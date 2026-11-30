@@ -1,0 +1,590 @@
+"""Integrasi autentikasi lewat HTTP pada skema hasil migrasi (ADR 0006).
+
+Aplikasi berjalan dengan role uji `app_rls_test` yang diberi **persis** grants migrasi 0003 (string
+`app_runtime` diganti), sehingga test juga membuktikan hak minimal role aplikasi sudah cukup.
+Setiap test memakai email & IP acak agar penghitung rate limit/lockout tidak saling memengaruhi.
+"""
+
+import asyncio
+import random
+import re
+from collections.abc import AsyncIterator, Iterator
+from datetime import UTC, datetime, timedelta
+from importlib.util import module_from_spec, spec_from_file_location
+from pathlib import Path
+from typing import Any
+
+import httpx
+import pytest
+from sqlalchemy import text
+from sqlalchemy.exc import DBAPIError
+from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
+from sqlalchemy.pool import NullPool
+
+from app.core.adapters.mailer import MemoryMailer
+from app.core.config import get_settings
+from app.core.db import get_session
+from app.core.ids import uuid7
+from app.core.ports.providers import get_access_token_codec, get_mailer
+from app.core.security.tokens import AccessTokenCodec
+from app.main import create_app
+from app.modules.auth import services
+from app.modules.auth.controllers import CSRF_HEADER, REFRESH_COOKIE
+from app.modules.auth.services import create_user
+from tests.integration.conftest import APP_TEST_ROLE
+from tests.integration.test_org import _provision_blocks, org_tables  # noqa: F401
+
+Factory = async_sessionmaker[AsyncSession]
+PASSWORD = "kata sandi yang panjang 1"
+_REPO = Path(__file__).resolve().parents[3]
+_AUTH_TABLES = (
+    "users",
+    "auth_sessions",
+    "auth_refresh_tokens",
+    "auth_password_resets",
+    "auth_throttles",
+    "security_events",
+)
+
+
+def _auth_grants_sql(role: str) -> str:
+    path = next((_REPO / "backend" / "migrations" / "versions").glob("*_0003_auth.py"))
+    spec = spec_from_file_location("migration_0003", path)
+    assert spec is not None and spec.loader is not None
+    module = module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return str(module.GRANTS_SQL).replace("app_runtime", role)
+
+
+@pytest.fixture(scope="session")
+def auth_tables(database_url: str, org_tables: None) -> Iterator[None]:  # noqa: F811
+    async def setup() -> None:
+        from sqlalchemy.ext.asyncio import create_async_engine
+
+        engine = create_async_engine(database_url, poolclass=NullPool)
+        try:
+            async with engine.begin() as conn:
+                await conn.execute(text(_auth_grants_sql(APP_TEST_ROLE)))
+        finally:
+            await engine.dispose()
+
+    asyncio.run(setup())
+    yield
+
+
+@pytest.fixture
+def factory(session_factory: Factory, auth_tables: None) -> Factory:
+    return session_factory
+
+
+@pytest.fixture
+def mailer() -> MemoryMailer:
+    return MemoryMailer()
+
+
+@pytest.fixture
+def codec() -> AccessTokenCodec:
+    return AccessTokenCodec("t" * 48, 900)
+
+
+@pytest.fixture
+def ip() -> str:
+    return f"10.{random.randint(0, 255)}.{random.randint(0, 255)}.{random.randint(1, 254)}"  # noqa: S311
+
+
+def _client(app: Any, ip: str) -> httpx.AsyncClient:
+    transport = httpx.ASGITransport(app=app, client=(ip, 50000))
+    # https: cookie `Secure` hanya dikirim balik lewat HTTPS.
+    return httpx.AsyncClient(transport=transport, base_url="https://testserver")
+
+
+@pytest.fixture
+async def app(factory: Factory, mailer: MemoryMailer, codec: AccessTokenCodec) -> Any:
+    application = create_app()
+
+    async def _session() -> AsyncIterator[AsyncSession]:
+        async with factory() as session:
+            yield session
+
+    application.dependency_overrides[get_session] = _session
+    application.dependency_overrides[get_mailer] = lambda: mailer
+    application.dependency_overrides[get_access_token_codec] = lambda: codec
+    return application
+
+
+@pytest.fixture
+async def client(app: Any, ip: str) -> AsyncIterator[httpx.AsyncClient]:
+    async with _client(app, ip) as c:
+        yield c
+
+
+async def _new_user(factory: Factory, *, active: bool = True) -> str:
+    email = f"user-{uuid7().hex}@example.com"
+    async with factory() as session:
+        user = await create_user(session, email=email.upper(), password=PASSWORD, full_name="U")
+        user.is_active = active
+        await session.commit()
+    return email
+
+
+async def _login(
+    http: httpx.AsyncClient, email: str, password: str = PASSWORD, **extra: Any
+) -> httpx.Response:
+    return await http.post(
+        "/api/v1/auth/login", json={"email": email, "password": password, **extra}
+    )
+
+
+async def _refresh_with_cookie(http: httpx.AsyncClient, token: str) -> httpx.Response:
+    http.cookies.clear()
+    return await http.post(
+        "/api/v1/auth/refresh", headers={CSRF_HEADER: "1", "Cookie": f"{REFRESH_COOKIE}={token}"}
+    )
+
+
+def _bearer(response: httpx.Response) -> dict[str, str]:
+    return {"Authorization": f"Bearer {response.json()['access_token']}"}
+
+
+async def _events(admin: AsyncEngine, email: str) -> list[tuple[str, dict[str, Any]]]:
+    async with admin.connect() as conn:
+        rows = await conn.execute(
+            text(
+                "SELECT e.event_type, e.details FROM security_events e "
+                "JOIN users u ON u.id = e.user_id WHERE u.email = :email "
+                "ORDER BY e.occurred_at, e.id"
+            ),
+            {"email": email},
+        )
+        return [(r[0], r[1]) for r in rows]
+
+
+# ---------------------------------------------------------------------------------------- login
+
+
+async def test_login_sets_hardened_cookie_and_never_returns_secrets(
+    client: httpx.AsyncClient, factory: Factory, admin_engine: AsyncEngine
+) -> None:
+    email = await _new_user(factory)
+    response = await _login(client, email.upper())  # email tidak peka huruf besar
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert body["token_type"] == "bearer" and body["expires_in"] == 900
+    assert body["refresh_token"] is None
+    assert body["user"]["email"] == email
+    assert PASSWORD not in response.text and "argon2" not in response.text
+    assert response.headers["cache-control"] == "no-store"
+    cookie = response.headers["set-cookie"].lower()
+    for part in ("httponly", "secure", "samesite=strict", "path=/api/v1/auth"):
+        assert part in cookie
+    me = await client.get("/api/v1/auth/me", headers=_bearer(response))
+    assert me.status_code == 200 and me.json()["email"] == email
+    assert [e for e, _ in await _events(admin_engine, email)] == ["login.succeeded"]
+
+
+async def test_password_is_hashed_with_argon2id(
+    factory: Factory, admin_engine: AsyncEngine
+) -> None:
+    email = await _new_user(factory)
+    async with admin_engine.connect() as conn:
+        stored = await conn.scalar(
+            text("SELECT password_hash FROM users WHERE email = :e"), {"e": email}
+        )
+    assert stored.startswith("$argon2id$") and PASSWORD not in stored
+
+
+async def test_wrong_password_unknown_email_and_inactive_user_are_identical(
+    client: httpx.AsyncClient, factory: Factory, admin_engine: AsyncEngine
+) -> None:
+    email = await _new_user(factory)
+    inactive = await _new_user(factory, active=False)
+    responses = [
+        await _login(client, email, "salah sekali password"),
+        await _login(client, f"nobody-{uuid7().hex}@example.com"),
+        await _login(client, inactive),
+    ]
+    assert {r.status_code for r in responses} == {401}
+    assert len({r.text for r in responses}) == 1
+    assert responses[0].json()["code"] == "auth.invalid_credentials"
+    assert responses[0].headers["www-authenticate"] == "Bearer"
+    events = await _events(admin_engine, email)
+    assert events == [
+        ("login.failed", {"email": services.mask_email(email), "consecutive_failures": 1})
+    ]
+
+
+async def test_five_consecutive_failures_lock_progressively_and_are_logged(
+    client: httpx.AsyncClient, factory: Factory, admin_engine: AsyncEngine
+) -> None:
+    email = await _new_user(factory)
+    for _ in range(4):
+        assert (await _login(client, email, "password salah 123")).status_code == 401
+    fifth = await _login(client, email, "password salah 123")
+    assert fifth.status_code == 401
+    # Terkunci: password benar pun ditolak tanpa verifikasi, dengan Retry-After.
+    blocked = await _login(client, email)
+    assert blocked.status_code == 429
+    assert blocked.json()["code"] == "auth.too_many_attempts"
+    assert 1 <= int(blocked.headers["retry-after"]) <= 30
+    kinds = [e for e, _ in await _events(admin_engine, email)]
+    assert kinds == ["login.failed"] * 5 + ["login.locked", "login.blocked"]
+
+    # Jeda habis → gagal ke-6 mengunci lebih lama (60 dtk).
+    async with admin_engine.begin() as conn:
+        await conn.execute(text("UPDATE auth_throttles SET locked_until = now() - interval '1 s'"))
+    assert (await _login(client, email, "password salah 123")).status_code == 401
+    again = await _login(client, email)
+    assert again.status_code == 429 and 30 < int(again.headers["retry-after"]) <= 60
+
+    # Login berhasil setelah jeda → penghitung direset.
+    async with admin_engine.begin() as conn:
+        await conn.execute(text("UPDATE auth_throttles SET locked_until = now() - interval '1 s'"))
+    assert (await _login(client, email)).status_code == 200
+    assert (await _login(client, email, "password salah 123")).status_code == 401
+    assert (await _login(client, email)).status_code == 200
+
+
+async def test_unknown_email_is_locked_too(client: httpx.AsyncClient) -> None:
+    email = f"ghost-{uuid7().hex}@example.com"
+    for _ in range(5):
+        assert (await _login(client, email)).status_code == 401
+    assert (await _login(client, email)).status_code == 429
+
+
+async def test_login_rate_limited_per_ip(
+    app: Any, ip: str, factory: Factory, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(services, "LOGIN_PER_IP", (3, 300))
+    email = await _new_user(factory)
+    async with _client(app, ip) as c:
+        codes = [(await _login(c, email)).status_code for _ in range(4)]
+    assert codes == [200, 200, 200, 429]
+    async with _client(app, ip.rsplit(".", 1)[0] + ".255") as other:
+        assert (await _login(other, email)).status_code == 200
+
+
+async def test_validation_error_never_echoes_password(client: httpx.AsyncClient) -> None:
+    secret = "rahasia-yang-tidak-boleh-muncul"
+    response = await client.post("/api/v1/auth/login", json={"email": "x", "password": secret})
+    assert response.status_code == 422
+    assert secret not in response.text
+
+
+# ---------------------------------------------------------------------------------- token
+
+
+async def test_access_token_required_and_validated(client: httpx.AsyncClient) -> None:
+    assert (await client.get("/api/v1/auth/me")).status_code == 401
+    bad = await client.get("/api/v1/auth/me", headers={"Authorization": "Bearer abc.def.ghi"})
+    assert bad.status_code == 401 and bad.json()["code"] == "auth.unauthenticated"
+
+
+async def test_refresh_rotates_and_reuse_revokes_whole_family(
+    client: httpx.AsyncClient, factory: Factory, admin_engine: AsyncEngine
+) -> None:
+    email = await _new_user(factory)
+    login = await _login(client, email)
+    first = client.cookies.get(REFRESH_COOKIE)
+    assert first
+
+    rotated = await client.post("/api/v1/auth/refresh", headers={CSRF_HEADER: "1"})
+    assert rotated.status_code == 200, rotated.text
+    second = client.cookies.get(REFRESH_COOKIE)
+    assert second and second != first
+    assert (await client.get("/api/v1/auth/me", headers=_bearer(rotated))).status_code == 200
+
+    # Penyerang memakai token lama → seluruh keluarga dicabut.
+    assert (await _refresh_with_cookie(client, first)).status_code == 401
+    assert (await _refresh_with_cookie(client, second)).status_code == 401
+    for response in (login, rotated):
+        assert (await client.get("/api/v1/auth/me", headers=_bearer(response))).status_code == 401
+    assert "token.reuse_detected" in [e for e, _ in await _events(admin_engine, email)]
+    async with admin_engine.connect() as conn:
+        reason = await conn.scalar(
+            text(
+                "SELECT s.revoked_reason FROM auth_sessions s JOIN users u ON u.id = s.user_id "
+                "WHERE u.email = :e"
+            ),
+            {"e": email},
+        )
+    assert reason == "token_reuse"
+
+
+async def test_cookie_refresh_requires_csrf_header(
+    client: httpx.AsyncClient, factory: Factory
+) -> None:
+    await _login(client, await _new_user(factory))
+    response = await client.post("/api/v1/auth/refresh")
+    assert response.status_code == 403 and response.json()["code"] == "auth.csrf_header_missing"
+    assert (
+        await client.post("/api/v1/auth/refresh", headers={CSRF_HEADER: "1"})
+    ).status_code == 200
+
+
+async def test_refresh_without_or_with_unknown_token(client: httpx.AsyncClient) -> None:
+    assert (
+        await client.post("/api/v1/auth/refresh", headers={CSRF_HEADER: "1"})
+    ).status_code == 401
+    unknown = await client.post("/api/v1/auth/refresh", json={"refresh_token": "nope"})
+    assert unknown.status_code == 401
+
+
+async def test_mobile_client_gets_refresh_token_in_body(
+    client: httpx.AsyncClient, factory: Factory
+) -> None:
+    login = await _login(client, await _new_user(factory), client="mobile")
+    assert login.status_code == 200
+    assert "set-cookie" not in login.headers
+    token = login.json()["refresh_token"]
+    rotated = await client.post("/api/v1/auth/refresh", json={"refresh_token": token})
+    assert rotated.status_code == 200
+    assert rotated.json()["refresh_token"] not in (None, token)
+    again = await client.post("/api/v1/auth/refresh", json={"refresh_token": token})
+    assert again.status_code == 401
+
+
+async def test_expired_refresh_token_is_rejected(
+    client: httpx.AsyncClient, factory: Factory, admin_engine: AsyncEngine
+) -> None:
+    email = await _new_user(factory)
+    token = (await _login(client, email, client="mobile")).json()["refresh_token"]
+    async with admin_engine.begin() as conn:
+        await conn.execute(
+            text(
+                "UPDATE auth_refresh_tokens SET expires_at = now() - interval '1 s' "
+                "WHERE session_id IN (SELECT s.id FROM auth_sessions s JOIN users u "
+                "ON u.id = s.user_id WHERE u.email = :e)"
+            ),
+            {"e": email},
+        )
+    assert (
+        await client.post("/api/v1/auth/refresh", json={"refresh_token": token})
+    ).status_code == 401
+
+
+# ------------------------------------------------------------------------- sesi & perangkat
+
+
+async def test_list_and_revoke_sessions(
+    app: Any, ip: str, factory: Factory, admin_engine: AsyncEngine
+) -> None:
+    email = await _new_user(factory)
+    async with _client(app, ip) as laptop, _client(app, ip) as phone:
+        a = await _login(laptop, email)
+        b = await _login(phone, email, client="mobile")
+        sessions = (await laptop.get("/api/v1/auth/sessions", headers=_bearer(a))).json()
+        assert len(sessions) == 2
+        assert sum(s["current"] for s in sessions) == 1
+        phone_session = next(s["id"] for s in sessions if not s["current"])
+
+        revoked = await laptop.delete(f"/api/v1/auth/sessions/{phone_session}", headers=_bearer(a))
+        assert revoked.status_code == 204
+        # Sesi dicabut → refresh token & access token sesi itu tidak berlaku lagi.
+        refresh = await phone.post(
+            "/api/v1/auth/refresh", json={"refresh_token": b.json()["refresh_token"]}
+        )
+        assert refresh.status_code == 401
+        assert (await phone.get("/api/v1/auth/me", headers=_bearer(b))).status_code == 401
+        again = await laptop.delete(f"/api/v1/auth/sessions/{phone_session}", headers=_bearer(a))
+        assert again.status_code == 404
+        remaining = (await laptop.get("/api/v1/auth/sessions", headers=_bearer(a))).json()
+        assert [s["current"] for s in remaining] == [True]
+    assert "session.revoked" in [e for e, _ in await _events(admin_engine, email)]
+
+
+async def test_cannot_see_or_revoke_sessions_of_other_users(
+    app: Any, ip: str, factory: Factory
+) -> None:
+    async with _client(app, ip) as alice, _client(app, ip) as bob:
+        a = await _login(alice, await _new_user(factory))
+        b = await _login(bob, await _new_user(factory))
+        bob_sessions = (await bob.get("/api/v1/auth/sessions", headers=_bearer(b))).json()
+        target = bob_sessions[0]["id"]
+        alice_sessions = (await alice.get("/api/v1/auth/sessions", headers=_bearer(a))).json()
+        assert target not in [s["id"] for s in alice_sessions]
+        denied = await alice.delete(f"/api/v1/auth/sessions/{target}", headers=_bearer(a))
+        assert denied.status_code == 404
+        assert (await bob.get("/api/v1/auth/me", headers=_bearer(b))).status_code == 200
+
+
+async def test_logout_revokes_session_and_clears_cookie(
+    client: httpx.AsyncClient, factory: Factory, admin_engine: AsyncEngine
+) -> None:
+    email = await _new_user(factory)
+    login = await _login(client, email)
+    cookie = client.cookies.get(REFRESH_COOKIE)
+    out = await client.post("/api/v1/auth/logout", headers=_bearer(login))
+    assert out.status_code == 204
+    assert (
+        'refresh_token=""' in out.headers["set-cookie"]
+        or "max-age=0" in out.headers["set-cookie"].lower()
+    )
+    assert (await client.get("/api/v1/auth/me", headers=_bearer(login))).status_code == 401
+    refresh = await client.post("/api/v1/auth/refresh", json={"refresh_token": cookie})
+    assert refresh.status_code == 401
+    assert "logout" in [e for e, _ in await _events(admin_engine, email)]
+
+
+# --------------------------------------------------------------------------- reset password
+
+
+def _token_from(mailer: MemoryMailer) -> str:
+    match = re.search(r"#token=([A-Za-z0-9_\-]+)", mailer.sent[-1].text)
+    assert match
+    return match.group(1)
+
+
+async def test_password_reset_flow(
+    client: httpx.AsyncClient, factory: Factory, mailer: MemoryMailer, admin_engine: AsyncEngine
+) -> None:
+    email = await _new_user(factory)
+    old_login = await _login(client, email)
+    unknown = await client.post(
+        "/api/v1/auth/password-reset/request", json={"email": f"x-{uuid7().hex}@example.com"}
+    )
+    known = await client.post("/api/v1/auth/password-reset/request", json={"email": email})
+    assert unknown.status_code == known.status_code == 202
+    assert unknown.content == known.content
+    assert len(mailer.sent) == 1 and mailer.sent[0].to == (email,)
+    token = _token_from(mailer)
+
+    weak = await client.post(
+        "/api/v1/auth/password-reset/confirm", json={"token": token, "new_password": "pendek"}
+    )
+    assert weak.status_code == 422 and weak.json()["code"] == "auth.password_policy"
+    assert "pendek" not in weak.text
+
+    new_password = "kata sandi baru yang panjang"
+    done = await client.post(
+        "/api/v1/auth/password-reset/confirm", json={"token": token, "new_password": new_password}
+    )
+    assert done.status_code == 204
+    # Token sekali pakai; sesi lama dicabut; password lama tak berlaku.
+    reuse = await client.post(
+        "/api/v1/auth/password-reset/confirm", json={"token": token, "new_password": new_password}
+    )
+    assert reuse.status_code == 400 and reuse.json()["code"] == "auth.invalid_reset_token"
+    assert (await client.get("/api/v1/auth/me", headers=_bearer(old_login))).status_code == 401
+    assert (await _login(client, email)).status_code == 401
+    assert (await _login(client, email, new_password)).status_code == 200
+    kinds = [e for e, _ in await _events(admin_engine, email)]
+    assert "password_reset.requested" in kinds and "password_reset.completed" in kinds
+
+
+async def test_new_reset_request_invalidates_previous_token(
+    client: httpx.AsyncClient, factory: Factory, mailer: MemoryMailer
+) -> None:
+    email = await _new_user(factory)
+    await client.post("/api/v1/auth/password-reset/request", json={"email": email})
+    first = _token_from(mailer)
+    await client.post("/api/v1/auth/password-reset/request", json={"email": email})
+    second = _token_from(mailer)
+    body = {"token": first, "new_password": "kata sandi baru yang panjang"}
+    assert (await client.post("/api/v1/auth/password-reset/confirm", json=body)).status_code == 400
+    body["token"] = second
+    assert (await client.post("/api/v1/auth/password-reset/confirm", json=body)).status_code == 204
+
+
+async def test_expired_reset_token_is_rejected(
+    client: httpx.AsyncClient, factory: Factory, mailer: MemoryMailer, admin_engine: AsyncEngine
+) -> None:
+    email = await _new_user(factory)
+    await client.post("/api/v1/auth/password-reset/request", json={"email": email})
+    async with admin_engine.begin() as conn:
+        await conn.execute(
+            text(
+                "UPDATE auth_password_resets SET expires_at = now() - interval '1 s' "
+                "WHERE user_id = (SELECT id FROM users WHERE email = :e)"
+            ),
+            {"e": email},
+        )
+    body = {"token": _token_from(mailer), "new_password": "kata sandi baru yang panjang"}
+    assert (await client.post("/api/v1/auth/password-reset/confirm", json=body)).status_code == 400
+
+
+async def test_reset_requests_per_email_are_capped_silently(
+    client: httpx.AsyncClient, factory: Factory, mailer: MemoryMailer
+) -> None:
+    email = await _new_user(factory)
+    for _ in range(5):
+        response = await client.post("/api/v1/auth/password-reset/request", json={"email": email})
+        assert response.status_code == 202
+    assert len(mailer.sent) == services.RESET_REQUEST_PER_EMAIL[0]
+
+
+async def test_secrets_never_reach_logs(
+    client: httpx.AsyncClient, factory: Factory, caplog: pytest.LogCaptureFixture
+) -> None:
+    caplog.set_level("DEBUG")
+    email = await _new_user(factory)
+    await _login(client, email, "password salah sekali")
+    await _login(client, email)
+    assert PASSWORD not in caplog.text and "password salah sekali" not in caplog.text
+
+
+# ------------------------------------------------------------------------- hak role aplikasi
+
+
+async def test_security_events_are_append_only_for_app_role(
+    session_factory: Factory, auth_tables: None
+) -> None:
+    async with session_factory() as session:
+        await session.execute(
+            text("INSERT INTO security_events (id, event_type) VALUES (:id, 'test')"),
+            {"id": uuid7()},
+        )
+        await session.commit()
+    for statement in ("UPDATE security_events SET event_type = 'x'", "DELETE FROM security_events"):
+        async with session_factory() as session:
+            with pytest.raises(DBAPIError, match="permission denied"):
+                await session.execute(text(statement))
+    for statement in ("DELETE FROM users", "DELETE FROM auth_sessions"):
+        async with session_factory() as session:
+            with pytest.raises(DBAPIError, match="permission denied"):
+                await session.execute(text(statement))
+
+
+async def test_provisioning_script_keeps_auth_grants_minimal(
+    auth_tables: None, admin_engine: AsyncEngine
+) -> None:
+    """Migrasi 0003 lalu skrip provisioning dijalankan ulang → hak `app_runtime` tetap minimal."""
+    quote = "$" * 2
+    role = "app_runtime"
+
+    async def privileges(conn: Any, table: str) -> set[str]:
+        out = set()
+        for priv in ("SELECT", "INSERT", "UPDATE", "DELETE", "TRUNCATE"):
+            q = text(f"SELECT has_table_privilege('{role}', '{table}', '{priv}')")
+            if await conn.scalar(q):
+                out.add(priv)
+        return out
+
+    expected = {
+        "users": {"SELECT", "INSERT", "UPDATE"},
+        "auth_sessions": {"SELECT", "INSERT", "UPDATE"},
+        "auth_refresh_tokens": {"SELECT", "INSERT", "UPDATE"},
+        "auth_password_resets": {"SELECT", "INSERT", "UPDATE"},
+        "auth_throttles": {"SELECT", "INSERT", "UPDATE", "DELETE"},
+        "security_events": {"SELECT", "INSERT"},
+    }
+    async with admin_engine.begin() as conn:
+        await conn.execute(
+            text(
+                f"DO {quote} BEGIN IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname = "
+                f"'{role}') THEN CREATE ROLE {role} NOLOGIN; END IF; END {quote}"
+            )
+        )
+        await conn.execute(text(_auth_grants_sql(role)))
+        assert {t: await privileges(conn, t) for t in _AUTH_TABLES} == expected
+        await conn.execute(
+            text(f"GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO {role}")
+        )
+        for block in _provision_blocks():
+            await conn.execute(text(block))
+        assert {t: await privileges(conn, t) for t in _AUTH_TABLES} == expected
+        await conn.rollback()
+
+
+def test_settings_default_reset_ttl_is_short() -> None:
+    assert get_settings().auth_password_reset_ttl_minutes <= 60
+    assert datetime.now(UTC) + timedelta(minutes=60) > datetime.now(UTC)

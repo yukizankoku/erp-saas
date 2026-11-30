@@ -15,6 +15,7 @@ from app.core.ports.providers import warn_unsafe_backends
 # Mendaftarkan listener `after_begin` (set_config app.tenant_id per transaksi) untuk semua Session.
 from app.core.tenancy import session as _tenancy_session  # noqa: F401
 from app.framework.errors import register_record_error_handlers
+from app.modules.auth.controllers import router as auth_router
 
 logger = logging.getLogger(__name__)
 
@@ -43,6 +44,7 @@ def create_app() -> FastAPI:
     )
     register_record_error_handlers(app)
     warn_unsafe_backends(settings)
+    app.include_router(auth_router, prefix=settings.api_prefix)
 
     @app.get(f"{settings.api_prefix}/health", response_model=HealthResponse, tags=["system"])
     async def health() -> HealthResponse:

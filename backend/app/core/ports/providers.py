@@ -19,6 +19,7 @@ from app.core.ports.mailer import Mailer
 from app.core.ports.pdf import PdfRenderer
 from app.core.ports.realtime import Realtime
 from app.core.ports.storage import ObjectStorage
+from app.core.security.tokens import AccessTokenCodec
 
 logger = logging.getLogger(__name__)
 
@@ -102,6 +103,8 @@ def unsafe_reasons(s: Settings) -> dict[str, str]:
     if len(s.storage_signing_secret or "") < 32:
         reason = "STORAGE_SIGNING_SECRET is missing or shorter than 32 characters"
         out["storage"] = f"{out['storage']}; {reason}" if "storage" in out else reason
+    if len(s.auth_token_secret or "") < 32:
+        out["auth"] = "AUTH_TOKEN_SECRET is missing or shorter than 32 characters"
     return out
 
 
@@ -161,3 +164,11 @@ def get_realtime() -> Realtime:
 
 def get_pdf_renderer() -> PdfRenderer:
     return UnavailablePdfRenderer()
+
+
+@lru_cache
+def get_access_token_codec() -> AccessTokenCodec:
+    """Codec access token (ADR 0006). Staging/production tanpa rahasia yang kuat → error."""
+    settings = get_settings()
+    _guard(settings, "auth")
+    return AccessTokenCodec(settings.auth_token_secret, settings.auth_access_token_ttl_seconds)
