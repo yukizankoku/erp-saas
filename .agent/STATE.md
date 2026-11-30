@@ -2,9 +2,9 @@
 
 > Diperbarui setiap checkpoint oleh PM Agent. Maks. 150 baris; ganti isi lama, jangan menumpuk riwayat.
 
-**Diperbarui:** 2026-11-28 19:15 WIB (run 2026-11-28T1908 ditutup)
+**Diperbarui:** 2026-11-30 22:00 WIB (run manual 2026-11-30T2042)
 **Fase aktif:** 1 — Platform Inti · **Mode:** active
-**Batas pemakaian:** berhenti bila mingguan ≥ 65% Sen–Jum; Sab–Min WIB s.d. 100% (keputusan PO 25 Nov). Terakhir: mingguan 94% (28 Nov 19:12 WIB); reset Sen 30 Nov 07:00 WIB.
+**Batas pemakaian:** berhenti bila mingguan ≥ 65% Sen–Jum; Sab–Min WIB s.d. 100% (keputusan PO 25 Nov). Terakhir: mingguan 6% (30 Nov 20:42 WIB).
 
 ## Selesai
 - Fase 0 lengkap (PRD v0.3, monorepo, CI, agent ops, ADR 0001–0003, runner + jadwal).
@@ -30,12 +30,24 @@
 - #10 bagian A (PR #45): ports `ObjectStorage`/`Mailer`/`JobQueue`/`Realtime`/`PdfRenderer` + adapter dev/in-memory,
   pemilihan via env, key allowlist + kepemilikan tenant, signed URL kanonik; produksi menolak adapter dev saat dipakai. ADR 0005.
 
+## Sedang ditinjau PO
+- **PR #55 — #4 P1-03 Autentikasi** (`needs-po`, jangan merge tanpa PO): Argon2id, JWT ≤15 mnt + cek sesi per request,
+  refresh token berotasi + deteksi reuse (cabut keluarga), cookie HttpOnly/Secure/SameSite=Strict + header
+  `X-CSRF-Protection`, lockout progresif pesimis per email, rate limit IP di tabel `auth_throttles`, sesi & perangkat,
+  reset password, `security_events` append-only, migrasi `0003` (tabel global), ADR 0006. Security 2 putaran selesai.
+  Branch PR: `ccr-ff5000a3-rn225e` (bukan `feat/4-…`; batasan sesi interaktif).
+
 ## Berikutnya (urutan)
-1. #4 P1-03 Autentikasi (login, token, sesi) → prasyarat #3 bagian B (API org + konteks company aktif, catatan di #3).
-2. #18 P1-17 i18n/zona waktu/mata uang → #19 P1-18 design system.
-3. #47 (p3) celah lapis 1 tersisa + follow-up review.
+1. Setelah PR #55 merged: #3 bagian B (API org + konteks company aktif; tenant dari keanggotaan user — perlu
+   tabel keanggotaan/CORE-IAM-01) memakai `get_current_principal`.
+2. Follow-up auth (buat issue): MFA TOTP (wajib admin), peringatan login perangkat baru, outbox email global
+   (wajib sebelum adapter mailer produksi), pemangkasan `auth_throttles`, undangan user.
+3. #18 P1-17 i18n/zona waktu/mata uang → #19 P1-18 design system.
+4. #47 (p3) celah lapis 1 tersisa + follow-up review.
 
 ## Menunggu PO
+- PR #55 (auth): setujui/merge; set env Vercel `AUTH_TOKEN_SECRET` (acak ≥ 32) & `CLIENT_IP_HEADER=x-real-ip`
+  (tanpa itu staging/production menolak auth); jalankan migrasi `0003` di Neon produksi lalu `db-provision-roles`.
 - #50 enkripsi NPWP company (Opsi A/B/C) — sebelum API org (#3 bagian B) di-merge.
 - Setelah migrasi `0001`/`0002` dijalankan di Neon produksi: jalankan ulang workflow `db-provision-roles`.
 - GitHub Environment `db-production`: pastikan *Required reviewers* aktif.
