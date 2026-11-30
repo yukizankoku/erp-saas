@@ -49,3 +49,8 @@
 - `/tmp/claude-0` berkala kembali ke izin 700 → PostgreSQL uji lokal crash; jalankan `chmod 711 /tmp/claude-0` lalu
   `scripts/dev_pg.sh` lagi.
 - TypeScript dikunci 6.x; proxy menolak hapus branch (lock via commit fast-forward, ADR 0002); runner persisten (ADR 0003).
+
+## Operasi agent (30 Nov 2026)
+- Run memakai **routine UI sesi baru** (lihat `.agent/ROUTINES.md`): "ERP · Work run malam" (00:07 & 18:07),
+  "ERP · Work run siang akhir pekan" (Sab–Min 05:07/10:07/15:07), "ERP · Laporan harian" (04:47). Uji laporan OK (#54).
+- Jadwal lama ke runner persisten dinonaktifkan; runner lama tidak dipakai lagi.
