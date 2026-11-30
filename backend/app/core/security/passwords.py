@@ -6,7 +6,10 @@ Kebijakan berbasis panjang (ASVS 2.1.1/2.1.2): 12 s.d. 128 karakter, tanpa atura
 rotasi paksa. Password tidak pernah dicatat, dikembalikan API, atau disertakan di pesan error.
 """
 
+import asyncio
 import contextlib
+from collections.abc import Callable, Iterator
+from concurrent.futures import ThreadPoolExecutor
 
 from argon2 import PasswordHasher
 from argon2.exceptions import InvalidHashError, VerificationError, VerifyMismatchError
@@ -20,8 +23,41 @@ _hasher = PasswordHasher()  # type=Argon2id (default)
 _DUMMY_HASH = _hasher.hash("dummy-password-for-timing-equalisation")
 
 
+# Argon2 (64 MiB/hash) berjalan di executor kecil milik sendiri: memori & CPU per proses terbatas,
+# event loop tidak terblokir. Antrean penuh → `HasherBusy` (gagal cepat, bukan antre tanpa batas).
+MAX_PARALLEL_HASHES = 4
+MAX_QUEUED_HASHES = 32
+_executor = ThreadPoolExecutor(max_workers=MAX_PARALLEL_HASHES, thread_name_prefix="argon2")
+_in_flight = 0
+
+
 class PasswordPolicyError(ValueError):
     """Password tidak memenuhi kebijakan panjang."""
+
+
+class HasherBusy(RuntimeError):
+    """Terlalu banyak hash/verifikasi Argon2 yang sedang berjalan atau mengantre di proses ini."""
+
+
+@contextlib.contextmanager
+def hashing_slot() -> Iterator[None]:
+    """Pesan satu slot Argon2 sebelum pekerjaan dimulai; penuh → `HasherBusy`.
+
+    Penghitung hanya diubah dari thread event loop (tanpa `await` antara cek & tambah).
+    """
+    global _in_flight
+    if _in_flight >= MAX_QUEUED_HASHES:
+        raise HasherBusy()
+    _in_flight += 1
+    try:
+        yield
+    finally:
+        _in_flight -= 1
+
+
+async def run_in_hasher[T](fn: Callable[..., T], *args: object) -> T:
+    """Jalankan fungsi hash/verifikasi di executor Argon2 (pemanggil memegang `hashing_slot`)."""
+    return await asyncio.get_running_loop().run_in_executor(_executor, fn, *args)
 
 
 def check_password_policy(password: str) -> None:
@@ -33,6 +69,11 @@ def check_password_policy(password: str) -> None:
 
 def hash_password(password: str) -> str:
     check_password_policy(password)
+    return _hasher.hash(password)
+
+
+def rehash_password(password: str) -> str:
+    """Hash ulang password yang SUDAH terverifikasi (tanpa cek kebijakan: password lama sah)."""
     return _hasher.hash(password)
 
 

@@ -103,8 +103,14 @@ def unsafe_reasons(s: Settings) -> dict[str, str]:
     if len(s.storage_signing_secret or "") < 32:
         reason = "STORAGE_SIGNING_SECRET is missing or shorter than 32 characters"
         out["storage"] = f"{out['storage']}; {reason}" if "storage" in out else reason
+    auth = []
     if len(s.auth_token_secret or "") < 32:
-        out["auth"] = "AUTH_TOKEN_SECRET is missing or shorter than 32 characters"
+        auth.append("AUTH_TOKEN_SECRET is missing or shorter than 32 characters")
+    if not s.client_ip_header:
+        # Di belakang proxy (Vercel/nginx) semua klien berbagi satu bucket rate limit IP.
+        auth.append("CLIENT_IP_HEADER is not set")
+    if auth:
+        out["auth"] = "; ".join(auth)
     return out
 
 

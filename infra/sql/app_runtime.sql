@@ -94,8 +94,14 @@ BEGIN
     RAISE EXCEPTION 'app_runtime can still modify public.security_events';
   END IF;
   IF COALESCE(has_table_privilege('app_runtime', to_regclass('public.users'),
-                                  'DELETE, TRUNCATE'), false) THEN
-    RAISE EXCEPTION 'app_runtime can still DELETE/TRUNCATE public.users';
+                                  'DELETE, TRUNCATE'), false)
+     OR COALESCE(has_table_privilege('app_runtime', to_regclass('public.auth_sessions'),
+                                     'DELETE, TRUNCATE'), false)
+     OR COALESCE(has_table_privilege('app_runtime', to_regclass('public.auth_refresh_tokens'),
+                                     'DELETE, TRUNCATE'), false)
+     OR COALESCE(has_table_privilege('app_runtime', to_regclass('public.auth_password_resets'),
+                                     'DELETE, TRUNCATE'), false) THEN
+    RAISE EXCEPTION 'app_runtime can still DELETE/TRUNCATE auth tables';
   END IF;
 END
 $$;

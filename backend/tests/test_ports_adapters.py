@@ -401,7 +401,7 @@ def env_settings(monkeypatch: pytest.MonkeyPatch) -> Iterator[Any]:
 def test_unsafe_reasons_in_guarded_envs(env: str) -> None:
     reasons = unsafe_reasons(_settings(environment=env, storage_signing_secret="s" * 32))
     assert set(reasons) == {"storage", "mailer", "jobqueue", "realtime", "auth"}
-    strong = _settings(environment=env, auth_token_secret="a" * 32)
+    strong = _settings(environment=env, auth_token_secret="a" * 32, client_ip_header="x-real-ip")
     assert "auth" not in unsafe_reasons(strong)
     pg = unsafe_reasons(_settings(environment=env, jobqueue_backend="postgres"))
     assert "jobqueue" not in pg

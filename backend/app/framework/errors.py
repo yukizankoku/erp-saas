@@ -6,6 +6,7 @@ ke paket i18n bersama saat P1-17 tersedia.
 """
 
 from fastapi import FastAPI, Request
+from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 
 PROBLEM_JSON = "application/problem+json"
@@ -61,6 +62,10 @@ _MESSAGES: dict[str, dict[str, tuple[str, str]]] = {
             "Code already in use",
             "This code is already used by another record. Use another code.",
         ),
+    },
+    "request.invalid": {
+        "id": ("Permintaan tidak valid", "Periksa kembali isian yang dikirim."),
+        "en": ("Invalid request", "Check the submitted fields."),
     },
     # Autentikasi (ADR 0006): sengaja generik — tidak membedakan email tak terdaftar, password
     # salah, akun nonaktif, atau token yang dicabut/kedaluwarsa.
@@ -221,7 +226,36 @@ async def _record_error_handler(request: Request, exc: Exception) -> JSONRespons
     return problem_response(exc, request)
 
 
+async def _validation_error_handler(request: Request, exc: Exception) -> JSONResponse:
+    """422 tanpa `input`/`ctx` Pydantic: isi body (password, token) tidak pernah dipantulkan."""
+    assert isinstance(exc, RequestValidationError)
+    lang = preferred_language(request.headers.get("accept-language"))
+    title, detail = _MESSAGES["request.invalid"][lang]
+    errors = [
+        {
+            "type": str(e.get("type", "")),
+            "loc": [str(x) for x in e.get("loc", ())],
+            "msg": e.get("msg"),
+        }
+        for e in exc.errors()
+    ]
+    return JSONResponse(
+        status_code=422,
+        content={
+            "type": "about:blank",
+            "title": title,
+            "status": 422,
+            "detail": detail,
+            "code": "request.invalid",
+            "errors": errors,
+        },
+        media_type=PROBLEM_JSON,
+        headers={"Content-Language": lang},
+    )
+
+
 def register_record_error_handlers(app: FastAPI) -> None:
+    app.add_exception_handler(RequestValidationError, _validation_error_handler)
     app.add_exception_handler(RecordNotFound, _record_error_handler)
     app.add_exception_handler(VersionConflict, _record_error_handler)
     app.add_exception_handler(RecordConflict, _record_error_handler)

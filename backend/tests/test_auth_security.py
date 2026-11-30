@@ -11,11 +11,13 @@ from argon2 import PasswordHasher
 
 from app.core.config import Settings
 from app.core.ids import uuid7
+from app.core.security import passwords
 from app.core.security.passwords import (
     PasswordPolicyError,
     check_password_policy,
     hash_password,
     needs_rehash,
+    rehash_password,
     verify_password,
 )
 from app.core.security.tokens import (
@@ -30,6 +32,7 @@ from app.modules.auth.controllers import client_ip, reset_email
 from app.modules.auth.services import (
     LOCKOUT_MAX_SECONDS,
     ResetTicket,
+    ip_rate_key,
     lockout_seconds,
     mask_email,
     normalize_email,
@@ -146,6 +149,28 @@ def test_lockout_is_progressive_and_capped() -> None:
     assert lockout_seconds(10_000) == LOCKOUT_MAX_SECONDS
 
 
+def test_ip_rate_key_groups_ipv6_per_64() -> None:
+    assert ip_rate_key("203.0.113.9") == "203.0.113.9"
+    assert ip_rate_key("2001:db8:1:2:aaaa::1") == ip_rate_key("2001:db8:1:2:bbbb::2")
+    assert ip_rate_key("2001:db8:1:2::1") == "2001:db8:1:2::/64"
+    assert ip_rate_key(None) == "-"
+
+
+def test_rehash_skips_policy_for_verified_legacy_passwords() -> None:
+    legacy = rehash_password("pendek")
+    assert verify_password(legacy, "pendek")
+
+
+def test_hashing_slot_fails_fast_when_full(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(passwords, "_in_flight", passwords.MAX_QUEUED_HASHES)
+    with pytest.raises(passwords.HasherBusy), passwords.hashing_slot():
+        pass
+    monkeypatch.undo()
+    with passwords.hashing_slot():
+        assert passwords._in_flight == 1
+    assert passwords._in_flight == 0
+
+
 def test_email_helpers() -> None:
     assert normalize_email("  Budi@Example.COM ") == "budi@example.com"
     assert mask_email("budi@example.com") == "b***@example.com"
@@ -165,7 +190,8 @@ def test_client_ip_ignores_forwarded_headers_unless_configured() -> None:
     assert client_ip(_request({"x-real-ip": "not-an-ip"}), trusted) is None
     assert client_ip(_request({}), trusted) is None
     xff = _settings(client_ip_header="x-forwarded-for")
-    assert client_ip(_request({"x-forwarded-for": "2001:db8::1, 10.0.0.1"}), xff) == "2001:db8::1"
+    # Entri paling kanan = yang ditambahkan proxy tepercaya; entri kiri bisa dipalsukan klien.
+    assert client_ip(_request({"x-forwarded-for": "6.6.6.6, 2001:db8::1"}), xff) == "2001:db8::1"
 
 
 @pytest.mark.parametrize("lang", ["id", "en"])

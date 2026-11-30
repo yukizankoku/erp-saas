@@ -1,0 +1,102 @@
+# 0006 — Autentikasi: password, token, sesi & perangkat
+
+**Status:** Diusulkan (30 Nov 2026) — perubahan model keamanan = gerbang PO ·
+**Rujukan:** issue #4 (P1-03), PRD §7.2 (CORE-IAM-02, CORE-IAM-06), §10.2, ADR 0004 §5, ADR 0005
+
+## Konteks
+Fase 1 butuh login sebelum API organisasi (#3 bagian B) dan permission (CORE-IAM-03/04). PRD §10.2 menetapkan Argon2id,
+access token ≤ 15 menit, refresh token berotasi dengan deteksi pemakaian ulang, cookie `HttpOnly`/`Secure`/`SameSite`
+untuk web, secure storage di mobile, lockout progresif, dan log keamanan append-only. Aplikasi berjalan di Vercel
+serverless (banyak instance tanpa memori bersama) dengan Neon lewat PgBouncer mode transaksi.
+
+## Keputusan
+### 1. Tabel global (tanpa `tenant_id`/RLS) — migrasi `0003`
+ADR 0004 §5 sudah menetapkan identitas user sebagai tabel global: satu email = satu akun lintas tenant; keanggotaan
+tenant/role menyusul (CORE-IAM-01/03). Tabel: `users`, `auth_sessions`, `auth_refresh_tokens`, `auth_password_resets`,
+`auth_throttles`, `security_events`. Hak `app_runtime`: SELECT/INSERT/UPDATE (tanpa DELETE); `auth_throttles` + DELETE;
+`security_events` hanya SELECT/INSERT (append-only dari aplikasi). `infra/sql/app_runtime.sql` mencabut ulang hak
+berlebih setiap kali dijalankan dan memverifikasinya. Setiap query sesi selalu menyertakan `user_id` pemilik (IDOR).
+
+### 2. Password
+- Argon2id lewat `argon2-cffi` (MIT), profil default RFC 9106 "low memory" (t=3, m=64 MiB, p=4); hash lama di-rehash
+  saat login berhasil (tanpa cek kebijakan: password lama sudah terverifikasi). Hash/verify berjalan di executor Argon2
+  milik sendiri (4 thread per proses, maks. 32 antre); penuh → 429 + `Retry-After: 1` (gagal cepat, memori terbatas).
+- Transaksi DB **tidak** pernah terbuka selama Argon2: login & konfirmasi reset = transaksi pendek (rate limit, klaim
+  percobaan / cek token) → commit → Argon2 → transaksi kedua (hasil; token reset dikunci & dicek ulang).
+- Kebijakan berbasis panjang 12–128 karakter, tanpa aturan komposisi & tanpa rotasi paksa (ASVS 2.1). Cek password bocor
+  (opsional di PRD) belum dibuat — butuh layanan pihak ketiga (gerbang PO).
+- Field password memakai `SecretStr` tanpa batasan Pydantic; panjang dicek di service. Handler 422 global membuang
+  `input`/`ctx` Pydantic (Problem Details `request.invalid`) sehingga body — termasuk field salah ketik — tidak pernah
+  dipantulkan. Login dengan password > 1024 karakter langsung gagal tanpa hashing.
+
+### 3. Token
+- **Access token:** JWT HS256 (`PyJWT`, MIT), umur `AUTH_ACCESS_TOKEN_TTL_SECONDS` (default & maks. 900). Klaim wajib
+  `sub`, `sid`, `typ=access`, `aud=erp-api`, `iat`, `exp`; algoritme dikunci HS256. Setiap request **juga** memeriksa
+  sesi (`sid`) belum dicabut/kedaluwarsa dan user aktif → pencabutan & penonaktifan berlaku seketika (1 query PK).
+  Rahasia `AUTH_TOKEN_SECRET` ≥ 32 karakter wajib di staging/production (`unsafe_reasons` → provider menolak);
+  kosong di lokal/test = acak per proses. **Secret baru = gerbang PO.**
+- **Refresh token:** 256 bit acak (`secrets.token_urlsafe(32)`), hanya SHA-256 yang disimpan. Satu login = satu sesi =
+  satu keluarga token. Setiap refresh: baris token dikunci `FOR UPDATE`, ditandai `used_at`, token baru diterbitkan.
+  Token yang sudah dirotasi dipakai lagi → sesi dicabut (`token_reuse`) sehingga seluruh keluarga, termasuk access token
+  sesi itu, tidak berlaku. Umur idle 14 hari (diperpanjang per rotasi), umur absolut sesi 30 hari.
+  Konsekuensi: dua refresh bersamaan dengan token yang sama (mis. dua tab) dianggap pencurian → klien web wajib
+  menyerialkan refresh (satu promise bersama).
+- **Web:** access token di body (disimpan di memori SPA, bukan `localStorage`); refresh token di cookie
+  `refresh_token; HttpOnly; Secure; SameSite=Strict; Path=/api/v1/auth`. Refresh lewat cookie mewajibkan header
+  `X-CSRF-Protection` (header kustom → lintas origin butuh preflight CORS). **Mobile:** `client=mobile` → refresh token
+  di body untuk secure storage; tanpa cookie.
+
+### 4. Lockout & rate limit (tabel `auth_throttles`, kunci = SHA-256 namespace + nilai)
+- Lockout per email (terdaftar atau tidak → bukan oracle keberadaan akun): percobaan ke-5 beruntun mengunci 30 dtk,
+  lalu berlipat dua per percobaan hingga 15 menit; percobaan > 24 jam tidak dihitung beruntun; login berhasil/reset
+  password mengosongkan penghitung. Selama terkunci password tidak diverifikasi → 429 `auth.too_many_attempts` +
+  `Retry-After`. Percobaan dihitung **pesimis sebelum verifikasi** dalam satu upsert yang mengunci baris bucket dan
+  memasang kunci di transaksi yang sama → permintaan paralel (dari IP mana pun) mendapat tepat satu verifikasi per
+  siklus kunci (temuan tinggi review Security putaran 1).
+  Konsekuensi: pihak lain dapat mengunci akun maksimal 15 menit per siklus (trade-off standar; MFA menyusul).
+- Rate limit jendela tetap per IP: login 30/5 mnt, refresh 120/5 mnt, minta reset 10/15 mnt, konfirmasi reset
+  20/15 mnt; minta reset per email 3/jam (diam-diam, tetap 202).
+- IP klien: alamat koneksi, kecuali `CLIENT_IP_HEADER` diisi header milik proxy tepercaya (daftar ber-koma → entri
+  paling kanan, satu hop proxy). IPv6 dihitung per /64. **Vercel: set `CLIENT_IP_HEADER=x-real-ip`** (DevOps
+  memverifikasi); staging/production tanpa nilai ini dianggap tidak aman (`unsafe_reasons` → endpoint auth menolak).
+- Port `Cache`/rate limiter (Redis, fase VPS) belum dibuat; logika ada di `AuthService` dan dapat dipindah ke port.
+
+### 5. Respons tanpa oracle
+Email tak terdaftar, password salah, akun tanpa password, dan akun nonaktif → 401 `auth.invalid_credentials` identik;
+email tak dikenal tetap menjalankan satu verifikasi Argon2id tiruan. Permintaan reset password selalu 202 dengan isi
+kosong; email dikirim di background task setelah respons.
+
+### 6. Reset password
+Token sekali pakai 256 bit (hash SHA-256), umur 30 menit; permintaan baru mematikan token lama (baris user dikunci →
+satu token aktif). Tautan `<WEB_BASE_URL>/reset-password#token=…` (fragment: tidak terkirim ke server/log/Referer).
+Konfirmasi: cek kebijakan, set hash baru, matikan semua token reset user, cabut **semua** sesi (`password_reset`),
+kosongkan lockout, kirim email pemberitahuan "kata sandi diubah" (ASVS 2.2.3).
+Email dikirim lewat `BackgroundTasks`; sebelum adapter mailer produksi dibuat, pengiriman wajib pindah ke outbox/job
+global dalam transaksi yang sama (di serverless background task dapat menahan respons → oracle waktu, atau hilang).
+
+### 7. Log keamanan (`security_events`)
+`login.succeeded`, `login.failed`, `login.locked`, `login.blocked`, `logout`, `token.reuse_detected`,
+`session.revoked`, `password_reset.requested`, `password_reset.completed` dengan `user_id`, `session_id`, IP,
+user agent, `details` (email disamarkan `a***@domain`, tanpa password/token). Tanpa FK ke `users` (log hidup lebih lama
+dari akun). Partisi bulanan & retensi menyusul bersama audit trail (CORE-AUD-04).
+
+### 8. Endpoint (`/api/v1/auth`)
+`POST /login`, `POST /refresh`, `POST /logout`, `GET /me`, `GET /sessions`, `DELETE /sessions/{id}`,
+`POST /password-reset/request`, `POST /password-reset/confirm`. Dependency `get_current_principal` (deny-by-default)
+dipakai endpoint lain; resolusi tenant/company dari keanggotaan menyusul (PRD §6.8: autentikasi → tenant → permission).
+
+## Konsekuensi
+- Endpoint bisnis berikutnya cukup memakai `CurrentPrincipal`; konteks tenant diset setelah keanggotaan tersedia.
+- Butuh PO: `AUTH_TOKEN_SECRET` di Vercel (preview & production) dan `CLIENT_IP_HEADER=x-real-ip`; migrasi `0003` di Neon
+  produksi lalu workflow `db-provision-roles` dijalankan ulang.
+- Belum termasuk (issue lanjutan): MFA TOTP (wajib admin), peringatan login dari perangkat baru, undangan user,
+  pemangkasan berkala `auth_throttles` (`purge_expired_auth_rows`, role owner), cek password bocor, outbox email global
+  (wajib sebelum adapter mailer produksi).
+
+## Alternatif yang ditolak
+- **Access token buram di database:** pencabutan seketika tanpa JWT, tetapi satu tulis per refresh plus satu tabel
+  besar; JWT + cek sesi memberi pencabutan seketika dengan satu baca PK.
+- **Refresh token di `localStorage`:** terbaca XSS. **Cookie `__Host-` ber-path `/`:** cookie ikut terkirim ke semua
+  request; path `/api/v1/auth` membatasi paparan.
+- **Rate limit di memori proses:** tidak berlaku lintas instance serverless.
+- **User per tenant (email unik per tenant):** login butuh slug tenant dan bertentangan dengan ADR 0004 §5.

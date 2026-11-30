@@ -9,25 +9,29 @@ Respons sengaja tidak membedakan email tak terdaftar, password salah, dan akun n
 email — terdaftar atau tidak — sehingga juga tidak menjadi oracle keberadaan akun.
 """
 
-import asyncio
 import hashlib
+import ipaddress
 import math
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import Any
 from uuid import UUID
 
-from sqlalchemy import case, delete, func, select, update
+from sqlalchemy import case, delete, func, or_, select, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import Settings
 from app.core.security.passwords import (
+    HasherBusy,
     PasswordPolicyError,
     check_password_policy,
     dummy_verify,
     hash_password,
+    hashing_slot,
     needs_rehash,
+    rehash_password,
+    run_in_hasher,
     verify_password,
 )
 from app.core.security.tokens import (
@@ -118,6 +122,16 @@ def lockout_seconds(consecutive_failures: int) -> int:
     return int(min(LOCKOUT_BASE_SECONDS * 2**exponent, LOCKOUT_MAX_SECONDS))
 
 
+def ip_rate_key(ip_address: str | None) -> str:
+    """Kunci rate limit IP: IPv6 per /64 (satu pelanggan biasanya memegang satu /64)."""
+    if not ip_address:
+        return "-"
+    ip = ipaddress.ip_address(ip_address)
+    if ip.version == 6:
+        return str(ipaddress.ip_network(f"{ip}/64", strict=False))
+    return str(ip)
+
+
 def _bucket(namespace: str, value: str) -> bytes:
     return hashlib.sha256(f"{namespace}\x00{value}".encode()).digest()
 
@@ -137,7 +151,7 @@ async def create_user(
     password_hash = None
     if password is not None:
         try:
-            password_hash = await asyncio.to_thread(hash_password, password)
+            password_hash = await run_in_hasher(hash_password, password)
         except PasswordPolicyError as exc:
             raise PasswordPolicyViolation() from exc
     user = User(
@@ -160,40 +174,57 @@ class AuthService:
     # ------------------------------------------------------------------ login & token
 
     async def login(self, email: str, password: str, meta: RequestMeta) -> IssuedTokens:
+        try:
+            with hashing_slot():
+                return await self._login(email, password, meta)
+        except HasherBusy:
+            raise TooManyAttempts(1) from None
+
+    async def _login(self, email: str, password: str, meta: RequestMeta) -> IssuedTokens:
         now = _now()
         email = normalize_email(email)
-        await self._enforce_rate("login-ip", meta.ip_address or "-", LOGIN_PER_IP, now)
-
+        # Transaksi 1 (pendek, tanpa Argon2): rate limit IP + klaim percobaan secara pesimis.
+        await self._enforce_rate("login-ip", ip_rate_key(meta.ip_address), LOGIN_PER_IP, now)
         user = await self.session.scalar(select(User).where(User.email == email))
+        user_id = user.id if user is not None else None
         fail_bucket = _bucket("login-fail", email)
-        locked_until = await self.session.scalar(
-            select(Throttle.locked_until).where(Throttle.bucket == fail_bucket)
-        )
-        if locked_until is not None and locked_until > now:
-            self._log(
-                "login.blocked",
-                meta,
-                user_id=user.id if user is not None else None,
-                details={"email": mask_email(email)},
+        attempt = await self._claim_login_attempt(fail_bucket, now)
+        if attempt is None:
+            locked_until = await self.session.scalar(
+                select(Throttle.locked_until).where(Throttle.bucket == fail_bucket)
             )
+            self._log("login.blocked", meta, user_id=user_id, details={"email": mask_email(email)})
             await self.session.commit()
-            raise TooManyAttempts(_seconds_until(locked_until, now))
+            raise TooManyAttempts(_seconds_until(locked_until or now, now))
+        # Lepas kunci baris & koneksi sebelum Argon2 (sekitar 0,1 s.d. 0,4 dtk, 64 MiB).
+        await self.session.commit()
 
         ok = False
+        new_hash: str | None = None
+        stored_hash = user.password_hash if user is not None else None
         if len(password) <= _MAX_LOGIN_PASSWORD_CHARS:
             if user is not None:
-                ok = await asyncio.to_thread(verify_password, user.password_hash, password)
+                ok = await run_in_hasher(verify_password, stored_hash, password)
             else:
-                await asyncio.to_thread(dummy_verify, password)
+                await run_in_hasher(dummy_verify, password)
+        if ok and stored_hash is not None and needs_rehash(stored_hash):
+            new_hash = await run_in_hasher(rehash_password, password)
+
+        # Transaksi 2: hasil.
         if not ok or user is None or not user.is_active:
-            await self._record_login_failure(fail_bucket, email, user, meta, now)
+            details = {"email": mask_email(email), "consecutive_failures": attempt}
+            self._log("login.failed", meta, user_id=user_id, details=details)
+            lock = lockout_seconds(attempt)
+            if lock:
+                self._log(
+                    "login.locked", meta, user_id=user_id, details={**details, "lock_seconds": lock}
+                )
             await self.session.commit()
             raise InvalidCredentials()
 
         await self.session.execute(delete(Throttle).where(Throttle.bucket == fail_bucket))
-        assert user.password_hash is not None
-        if needs_rehash(user.password_hash):
-            user.password_hash = await asyncio.to_thread(hash_password, password)
+        if new_hash is not None:
+            user.password_hash = new_hash
         user.last_login_at = now
         user.updated_at = now
         auth_session = AuthSession(
@@ -213,7 +244,7 @@ class AuthService:
 
     async def refresh(self, token: str, meta: RequestMeta) -> IssuedTokens:
         now = _now()
-        await self._enforce_rate("refresh-ip", meta.ip_address or "-", REFRESH_PER_IP, now)
+        await self._enforce_rate("refresh-ip", ip_rate_key(meta.ip_address), REFRESH_PER_IP, now)
         # FOR UPDATE: rotasi bersamaan dgn token sama diserialkan → yang kedua = pakai ulang.
         row = await self.session.scalar(
             select(RefreshToken)
@@ -343,11 +374,14 @@ class AuthService:
         """Buat token reset bila akun aktif ada. Pemanggil selalu menjawab 202 yang sama."""
         now = _now()
         email = normalize_email(email)
-        await self._enforce_rate("reset-ip", meta.ip_address or "-", RESET_REQUEST_PER_IP, now)
+        await self._enforce_rate(
+            "reset-ip", ip_rate_key(meta.ip_address), RESET_REQUEST_PER_IP, now
+        )
         if await self._over_limit("reset-email", email, RESET_REQUEST_PER_EMAIL, now):
             await self.session.commit()
             return None  # diam-diam (tanpa 429) agar tidak menjadi oracle keberadaan email
-        user = await self.session.scalar(select(User).where(User.email == email))
+        # FOR UPDATE: permintaan paralel untuk user yang sama diserialkan → satu token aktif.
+        user = await self.session.scalar(select(User).where(User.email == email).with_for_update())
         if user is None or not user.is_active:
             self._log("password_reset.requested", meta, details={"email": mask_email(email)})
             await self.session.commit()
@@ -369,25 +403,44 @@ class AuthService:
         await self.session.commit()
         return ResetTicket(token=token, email=user.email, expires_at=expires_at)
 
-    async def confirm_password_reset(
+    async def confirm_password_reset(self, token: str, new_password: str, meta: RequestMeta) -> str:
+        """Set password baru dari token reset; kembalikan email user (untuk email pemberitahuan)."""
+        try:
+            with hashing_slot():
+                return await self._confirm_password_reset(token, new_password, meta)
+        except HasherBusy:
+            raise TooManyAttempts(1) from None
+
+    async def _confirm_password_reset(
         self, token: str, new_password: str, meta: RequestMeta
-    ) -> None:
+    ) -> str:
         now = _now()
         await self._enforce_rate(
-            "reset-confirm-ip", meta.ip_address or "-", RESET_CONFIRM_PER_IP, now
+            "reset-confirm-ip", ip_rate_key(meta.ip_address), RESET_CONFIRM_PER_IP, now
         )
         try:
             check_password_policy(new_password)
         except PasswordPolicyError:
             await self.session.commit()
             raise PasswordPolicyViolation() from None
-        row = None
-        if len(token) <= 128:
-            row = await self.session.scalar(
-                select(PasswordReset)
-                .where(PasswordReset.token_hash == hash_token(token))
-                .with_for_update()
+        token_hash = hash_token(token) if len(token) <= 128 else None
+        usable = token_hash is not None and await self.session.scalar(
+            select(PasswordReset.id).where(
+                PasswordReset.token_hash == token_hash,
+                PasswordReset.used_at.is_(None),
+                PasswordReset.expires_at > now,
             )
+        )
+        # Transaksi 1 selesai sebelum Argon2; token dicek ulang dengan kunci di transaksi 2.
+        await self.session.commit()
+        if not usable:
+            raise InvalidResetToken()
+        new_hash = await run_in_hasher(hash_password, new_password)
+
+        now = _now()
+        row = await self.session.scalar(
+            select(PasswordReset).where(PasswordReset.token_hash == token_hash).with_for_update()
+        )
         if row is None or row.used_at is not None or row.expires_at <= now:
             await self.session.commit()
             raise InvalidResetToken()
@@ -397,8 +450,13 @@ class AuthService:
             await self.session.commit()
             raise InvalidResetToken()
 
-        row.used_at = now
-        user.password_hash = await asyncio.to_thread(hash_password, new_password)
+        # Token ini dan semua token reset lain milik user dimatikan.
+        await self.session.execute(
+            update(PasswordReset)
+            .where(PasswordReset.user_id == user.id, PasswordReset.used_at.is_(None))
+            .values(used_at=now)
+        )
+        user.password_hash = new_hash
         user.password_changed_at = now
         user.updated_at = now
         # Semua sesi lama dicabut: penyerang yang mungkin memegang sesi ikut keluar.
@@ -412,6 +470,7 @@ class AuthService:
         )
         self._log("password_reset.completed", meta, user_id=user.id)
         await self.session.commit()
+        return user.email
 
     # ------------------------------------------------------------------ internal
 
@@ -473,11 +532,16 @@ class AuthService:
             )
         )
 
-    async def _record_login_failure(
-        self, bucket: bytes, email: str, user: User | None, meta: RequestMeta, now: datetime
-    ) -> None:
+    async def _claim_login_attempt(self, bucket: bytes, now: datetime) -> int | None:
+        """Hitung satu percobaan login SEBELUM verifikasi; None = email sedang terkunci.
+
+        Upsert mengunci baris bucket sampai commit, dan kunci (`locked_until`) dipasang di transaksi
+        yang sama begitu ambang tercapai. Permintaan paralel menunggu baris itu lalu melihat kunci
+        → tepat satu verifikasi per siklus kunci (review Security #4). Login berhasil menghapus
+        bucket; kegagalan tidak perlu menulis lagi.
+        """
         stale = now - FAILURE_MEMORY
-        failures = await self.session.scalar(
+        attempt = await self.session.scalar(
             pg_insert(Throttle)
             .values(bucket=bucket, count=1, window_start=now, updated_at=now)
             .on_conflict_do_update(
@@ -489,23 +553,21 @@ class AuthService:
                     ),
                     "updated_at": now,
                 },
+                where=or_(Throttle.locked_until.is_(None), Throttle.locked_until <= now),
             )
             .returning(Throttle.count)
         )
-        assert failures is not None
-        user_id = user.id if user is not None else None
-        details = {"email": mask_email(email), "consecutive_failures": failures}
-        self._log("login.failed", meta, user_id=user_id, details=details)
-        lock = lockout_seconds(failures)
+        if attempt is None:
+            return None
+        attempt = int(attempt)
+        lock = lockout_seconds(attempt)
         if lock:
             await self.session.execute(
                 update(Throttle)
                 .where(Throttle.bucket == bucket)
                 .values(locked_until=now + timedelta(seconds=lock))
             )
-            self._log(
-                "login.locked", meta, user_id=user_id, details={**details, "lock_seconds": lock}
-            )
+        return attempt
 
     async def _over_limit(
         self, namespace: str, value: str, rule: tuple[int, int], now: datetime

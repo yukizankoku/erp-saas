@@ -9,7 +9,6 @@ import asyncio
 import random
 import re
 from collections.abc import AsyncIterator, Iterator
-from datetime import UTC, datetime, timedelta
 from importlib.util import module_from_spec, spec_from_file_location
 from pathlib import Path
 from typing import Any
@@ -22,10 +21,10 @@ from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 from sqlalchemy.pool import NullPool
 
 from app.core.adapters.mailer import MemoryMailer
-from app.core.config import get_settings
 from app.core.db import get_session
 from app.core.ids import uuid7
 from app.core.ports.providers import get_access_token_codec, get_mailer
+from app.core.security import passwords
 from app.core.security.tokens import AccessTokenCodec
 from app.main import create_app
 from app.modules.auth import services
@@ -227,7 +226,9 @@ async def test_five_consecutive_failures_lock_progressively_and_are_logged(
     assert blocked.json()["code"] == "auth.too_many_attempts"
     assert 1 <= int(blocked.headers["retry-after"]) <= 30
     kinds = [e for e, _ in await _events(admin_engine, email)]
-    assert kinds == ["login.failed"] * 5 + ["login.locked", "login.blocked"]
+    # login.failed & login.locked dicatat di transaksi yang sama (urutan di antara keduanya bebas).
+    assert sorted(kinds) == sorted(["login.failed"] * 5 + ["login.locked", "login.blocked"])
+    assert kinds[-1] == "login.blocked"
 
     # Jeda habis → gagal ke-6 mengunci lebih lama (60 dtk).
     async with admin_engine.begin() as conn:
@@ -251,6 +252,45 @@ async def test_unknown_email_is_locked_too(client: httpx.AsyncClient) -> None:
     assert (await _login(client, email)).status_code == 429
 
 
+async def test_parallel_attempts_cannot_bypass_lockout(app: Any, ip: str, factory: Factory) -> None:
+    """Review Security #4: 4 gagal + 12 percobaan paralel (12 IP) → hanya satu diverifikasi."""
+    email = await _new_user(factory)
+    subnet = ip.rsplit(".", 1)[0]
+    async with _client(app, ip) as c:
+        for _ in range(4):
+            assert (await _login(c, email, "password salah 123")).status_code == 401
+    clients = [_client(app, f"{subnet}.{i}") for i in range(201, 213)]
+    try:
+        responses = await asyncio.gather(*(_login(c, email, "password salah 123") for c in clients))
+    finally:
+        await asyncio.gather(*(c.aclose() for c in clients))
+    codes = sorted(r.status_code for r in responses)
+    assert codes == [401] + [429] * 11
+
+
+async def test_parallel_refresh_with_same_token_rotates_once(
+    client: httpx.AsyncClient, factory: Factory
+) -> None:
+    token = (await _login(client, await _new_user(factory), client="mobile")).json()[
+        "refresh_token"
+    ]
+    responses = await asyncio.gather(
+        *(client.post("/api/v1/auth/refresh", json={"refresh_token": token}) for _ in range(5))
+    )
+    assert sorted(r.status_code for r in responses) == [200] + [401] * 4
+
+
+async def test_login_fails_fast_when_hasher_is_saturated(
+    client: httpx.AsyncClient, factory: Factory, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    email = await _new_user(factory)
+    monkeypatch.setattr(passwords, "_in_flight", passwords.MAX_QUEUED_HASHES)
+    busy = await _login(client, email)
+    assert busy.status_code == 429 and busy.headers["retry-after"] == "1"
+    monkeypatch.undo()
+    assert (await _login(client, email)).status_code == 200
+
+
 async def test_login_rate_limited_per_ip(
     app: Any, ip: str, factory: Factory, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -263,11 +303,19 @@ async def test_login_rate_limited_per_ip(
         assert (await _login(other, email)).status_code == 200
 
 
-async def test_validation_error_never_echoes_password(client: httpx.AsyncClient) -> None:
-    secret = "rahasia-yang-tidak-boleh-muncul"
-    response = await client.post("/api/v1/auth/login", json={"email": "x", "password": secret})
-    assert response.status_code == 422
-    assert secret not in response.text
+async def test_validation_error_never_echoes_password_or_token(client: httpx.AsyncClient) -> None:
+    secret, token = "rahasia-yang-tidak-boleh-muncul", "token-reset-rahasia-123"
+    bodies = [
+        ("/api/v1/auth/login", {"email": "x", "password": secret}),
+        ("/api/v1/auth/login", {"email": "a@example.com", "pasword": secret}),  # salah ketik
+        ("/api/v1/auth/password-reset/confirm", {"token": token, "newpassword": secret}),
+        ("/api/v1/auth/refresh", {"refresh_token": 123, "x": secret}),
+    ]
+    for path, body in bodies:
+        response = await client.post(path, json=body)
+        assert response.status_code == 422, path
+        assert response.json()["code"] == "request.invalid"
+        assert secret not in response.text and token not in response.text
 
 
 # ---------------------------------------------------------------------------------- token
@@ -467,6 +515,8 @@ async def test_password_reset_flow(
     assert (await client.get("/api/v1/auth/me", headers=_bearer(old_login))).status_code == 401
     assert (await _login(client, email)).status_code == 401
     assert (await _login(client, email, new_password)).status_code == 200
+    notice = mailer.sent[-1]
+    assert notice.to == (email,) and "#token=" not in notice.text
     kinds = [e for e, _ in await _events(admin_engine, email)]
     assert "password_reset.requested" in kinds and "password_reset.completed" in kinds
 
@@ -513,13 +563,34 @@ async def test_reset_requests_per_email_are_capped_silently(
 
 
 async def test_secrets_never_reach_logs(
-    client: httpx.AsyncClient, factory: Factory, caplog: pytest.LogCaptureFixture
+    client: httpx.AsyncClient,
+    factory: Factory,
+    mailer: MemoryMailer,
+    admin_engine: AsyncEngine,
+    caplog: pytest.LogCaptureFixture,
 ) -> None:
     caplog.set_level("DEBUG")
     email = await _new_user(factory)
     await _login(client, email, "password salah sekali")
-    await _login(client, email)
-    assert PASSWORD not in caplog.text and "password salah sekali" not in caplog.text
+    login = await _login(client, email, client="mobile")
+    refresh_token = login.json()["refresh_token"]
+    await client.post("/api/v1/auth/refresh", json={"refresh_token": refresh_token})
+    await client.post("/api/v1/auth/password-reset/request", json={"email": email})
+    reset_token = _token_from(mailer)
+    async with admin_engine.connect() as conn:
+        stored = await conn.scalar(
+            text("SELECT password_hash FROM users WHERE email = :e"), {"e": email}
+        )
+        details = await conn.scalar(
+            text(
+                "SELECT string_agg(details::text, ' ') FROM security_events WHERE user_id = "
+                "(SELECT id FROM users WHERE email = :e)"
+            ),
+            {"e": email},
+        )
+    for value in (PASSWORD, "password salah sekali", stored, refresh_token, reset_token):
+        assert value not in caplog.text
+        assert value not in details
 
 
 # ------------------------------------------------------------------------- hak role aplikasi
@@ -583,8 +654,3 @@ async def test_provisioning_script_keeps_auth_grants_minimal(
             await conn.execute(text(block))
         assert {t: await privileges(conn, t) for t in _AUTH_TABLES} == expected
         await conn.rollback()
-
-
-def test_settings_default_reset_ttl_is_short() -> None:
-    assert get_settings().auth_password_reset_ttl_minutes <= 60
-    assert datetime.now(UTC) + timedelta(minutes=60) > datetime.now(UTC)

@@ -57,11 +57,15 @@ Service = Annotated[AuthService, Depends(get_auth_service)]
 
 
 def client_ip(request: Request, settings: Settings) -> str | None:
-    """IP klien: dari header proxy tepercaya (bila dikonfigurasi) atau alamat koneksi."""
+    """IP klien: dari header proxy tepercaya (bila dikonfigurasi) atau alamat koneksi.
+
+    Daftar ber-koma (X-Forwarded-For) → entri PALING KANAN, yaitu yang ditambahkan proxy tepercaya
+    (satu hop); entri kiri dapat dikirim klien apa adanya.
+    """
     raw: str | None = None
     if settings.client_ip_header:
         header = request.headers.get(settings.client_ip_header)
-        raw = header.split(",")[0].strip() if header else None
+        raw = header.split(",")[-1].strip() if header else None
     elif request.client is not None:
         raw = request.client.host
     if not raw:
@@ -229,11 +233,19 @@ async def request_password_reset(
 
 @router.post("/password-reset/confirm", status_code=status.HTTP_204_NO_CONTENT)
 async def confirm_password_reset(
-    body: PasswordResetConfirm, service: Service, meta: Meta
+    body: PasswordResetConfirm,
+    request: Request,
+    background: BackgroundTasks,
+    service: Service,
+    meta: Meta,
+    mailer: Annotated[Mailer, Depends(get_mailer)],
+    settings: Annotated[Settings, Depends(get_settings)],
 ) -> Response:
-    await service.confirm_password_reset(
+    email = await service.confirm_password_reset(
         body.token.get_secret_value(), body.new_password.get_secret_value(), meta
     )
+    lang = preferred_language(request.headers.get("accept-language"))
+    background.add_task(mailer.send, password_changed_email(email, settings, lang))
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
@@ -251,6 +263,30 @@ _RESET_EMAIL = {
         "If you did not request it, ignore this email; your password stays the same.",
     ),
 }
+
+
+_CHANGED_EMAIL = {
+    "id": (
+        "Kata sandi {app} Anda telah diubah",
+        "Kata sandi akun {app} Anda baru saja diubah dan semua sesi login telah dikeluarkan.\n\n"
+        "Jika bukan Anda yang mengubahnya, segera atur ulang kata sandi dan hubungi admin.",
+    ),
+    "en": (
+        "Your {app} password was changed",
+        "The password of your {app} account was just changed and all sessions were signed out.\n\n"
+        "If this was not you, reset your password right away and contact your administrator.",
+    ),
+}
+
+
+def password_changed_email(email: str, settings: Settings, lang: str) -> EmailMessage:
+    """Pemberitahuan setelah password diubah (ASVS 2.2.3)."""
+    subject, body = _CHANGED_EMAIL[lang]
+    return EmailMessage(
+        to=(email,),
+        subject=subject.format(app=settings.app_name),
+        text=body.format(app=settings.app_name),
+    )
 
 
 def reset_email(ticket: ResetTicket, settings: Settings, lang: str) -> EmailMessage:
