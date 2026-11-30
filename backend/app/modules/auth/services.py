@@ -174,17 +174,19 @@ class AuthService:
     # ------------------------------------------------------------------ login & token
 
     async def login(self, email: str, password: str, meta: RequestMeta) -> IssuedTokens:
+        # Rate limit IP sebelum memesan slot Argon2: satu IP tidak bisa memenuhi slot sendirian.
+        await self._enforce_rate("login-ip", ip_rate_key(meta.ip_address), LOGIN_PER_IP, _now())
         try:
             with hashing_slot():
                 return await self._login(email, password, meta)
         except HasherBusy:
+            await self.session.commit()  # hit rate limit tetap tersimpan
             raise TooManyAttempts(1) from None
 
     async def _login(self, email: str, password: str, meta: RequestMeta) -> IssuedTokens:
         now = _now()
         email = normalize_email(email)
-        # Transaksi 1 (pendek, tanpa Argon2): rate limit IP + klaim percobaan secara pesimis.
-        await self._enforce_rate("login-ip", ip_rate_key(meta.ip_address), LOGIN_PER_IP, now)
+        # Transaksi 1 (pendek, tanpa Argon2): klaim percobaan secara pesimis.
         user = await self.session.scalar(select(User).where(User.email == email))
         user_id = user.id if user is not None else None
         fail_bucket = _bucket("login-fail", email)
@@ -210,7 +212,16 @@ class AuthService:
         if ok and stored_hash is not None and needs_rehash(stored_hash):
             new_hash = await run_in_hasher(rehash_password, password)
 
-        # Transaksi 2: hasil.
+        # Transaksi 2: muat ulang & kunci user — bisa dinonaktifkan atau password-nya diganti
+        # (reset) selama Argon2 berjalan; hasil verifikasi hanya berlaku untuk hash yang sama.
+        if ok and user is not None:
+            user = await self.session.scalar(
+                select(User)
+                .where(User.id == user.id)
+                .with_for_update()
+                .execution_options(populate_existing=True)
+            )
+            ok = user is not None and user.password_hash == stored_hash
         if not ok or user is None or not user.is_active:
             details = {"email": mask_email(email), "consecutive_failures": attempt}
             self._log("login.failed", meta, user_id=user_id, details=details)
@@ -405,19 +416,20 @@ class AuthService:
 
     async def confirm_password_reset(self, token: str, new_password: str, meta: RequestMeta) -> str:
         """Set password baru dari token reset; kembalikan email user (untuk email pemberitahuan)."""
+        await self._enforce_rate(
+            "reset-confirm-ip", ip_rate_key(meta.ip_address), RESET_CONFIRM_PER_IP, _now()
+        )
         try:
             with hashing_slot():
                 return await self._confirm_password_reset(token, new_password, meta)
         except HasherBusy:
+            await self.session.commit()
             raise TooManyAttempts(1) from None
 
     async def _confirm_password_reset(
         self, token: str, new_password: str, meta: RequestMeta
     ) -> str:
         now = _now()
-        await self._enforce_rate(
-            "reset-confirm-ip", ip_rate_key(meta.ip_address), RESET_CONFIRM_PER_IP, now
-        )
         try:
             check_password_policy(new_password)
         except PasswordPolicyError:

@@ -291,6 +291,45 @@ async def test_login_fails_fast_when_hasher_is_saturated(
     assert (await _login(client, email)).status_code == 200
 
 
+@pytest.mark.parametrize(
+    "change",
+    [
+        "UPDATE users SET is_active = false WHERE email = :e",
+        "UPDATE users SET password_hash = 'diganti-saat-reset' WHERE email = :e",
+    ],
+)
+async def test_account_change_during_verification_issues_no_session(
+    client: httpx.AsyncClient,
+    factory: Factory,
+    admin_engine: AsyncEngine,
+    monkeypatch: pytest.MonkeyPatch,
+    change: str,
+) -> None:
+    """Review Security putaran 2: user dinonaktifkan/password direset selagi Argon2 berjalan."""
+    email = await _new_user(factory)
+    original = services.run_in_hasher
+
+    async def racing(fn: Any, *args: Any) -> Any:
+        result = await original(fn, *args)
+        if fn is passwords.verify_password:
+            async with admin_engine.begin() as conn:
+                await conn.execute(text(change), {"e": email})
+        return result
+
+    monkeypatch.setattr(services, "run_in_hasher", racing)
+    response = await _login(client, email)
+    assert response.status_code == 401
+    async with admin_engine.connect() as conn:
+        sessions = await conn.scalar(
+            text(
+                "SELECT count(*) FROM auth_sessions s JOIN users u ON u.id = s.user_id "
+                "WHERE u.email = :e"
+            ),
+            {"e": email},
+        )
+    assert sessions == 0
+
+
 async def test_login_rate_limited_per_ip(
     app: Any, ip: str, factory: Factory, monkeypatch: pytest.MonkeyPatch
 ) -> None:

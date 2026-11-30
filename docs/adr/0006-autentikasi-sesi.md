@@ -21,8 +21,13 @@ berlebih setiap kali dijalankan dan memverifikasinya. Setiap query sesi selalu m
 - Argon2id lewat `argon2-cffi` (MIT), profil default RFC 9106 "low memory" (t=3, m=64 MiB, p=4); hash lama di-rehash
   saat login berhasil (tanpa cek kebijakan: password lama sudah terverifikasi). Hash/verify berjalan di executor Argon2
   milik sendiri (4 thread per proses, maks. 32 antre); penuh → 429 + `Retry-After: 1` (gagal cepat, memori terbatas).
+- Slot Argon2 bersifat global per proses: banyak IP sekaligus dapat memenuhinya sementara (login semua user → 429
+  singkat). Rate limit IP diterapkan sebelum slot dipesan sehingga satu IP tidak bisa melakukannya sendirian; risiko
+  sisa diterima sampai ada WAF/rate limit di edge (fase VPS).
 - Transaksi DB **tidak** pernah terbuka selama Argon2: login & konfirmasi reset = transaksi pendek (rate limit, klaim
-  percobaan / cek token) → commit → Argon2 → transaksi kedua (hasil; token reset dikunci & dicek ulang).
+  percobaan / cek token) → commit → Argon2 → transaksi kedua (hasil). Di transaksi kedua user dimuat ulang dengan
+  `FOR UPDATE`: login hanya berhasil bila user masih aktif dan hash-nya sama dengan yang diverifikasi (user dinonaktifkan
+  atau password direset selama Argon2 → 401, tanpa sesi); token reset dikunci & dicek ulang.
 - Kebijakan berbasis panjang 12–128 karakter, tanpa aturan komposisi & tanpa rotasi paksa (ASVS 2.1). Cek password bocor
   (opsional di PRD) belum dibuat — butuh layanan pihak ketiga (gerbang PO).
 - Field password memakai `SecretStr` tanpa batasan Pydantic; panjang dicek di service. Handler 422 global membuang
