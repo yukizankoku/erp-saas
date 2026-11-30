@@ -15,12 +15,10 @@ public_holidays: []          # format "YYYY-MM-DD", mis. ["2026-12-25"]
 
 # Harus sama dengan scheduled task di claude.ai (dipakai untuk menghitung deadline run).
 schedule:
-  - days: [mon, tue, wed, thu, fri]
-    times: ["18:07"]
   - days: [mon, tue, wed, thu, fri, sat, sun]
-    times: ["00:07"]
+    times: ["00:07", "18:07"]
   - days: [sat, sun]
-    times: ["05:07", "10:07", "15:07", "19:07"]
+    times: ["05:07", "10:07", "15:07"]
 report_time: "04:47"          # laporan harian (read-only, tanpa lock)
 
 # Batas pemakaian mingguan (keputusan PO 24 Nov 2026): berhenti bila utilisasi 7 hari >= nilai ini.
