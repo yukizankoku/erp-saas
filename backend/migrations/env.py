@@ -14,6 +14,8 @@ from logging.config import fileConfig
 from alembic import context
 from sqlalchemy.ext.asyncio import create_async_engine
 
+from app.core import email_outbox as _email_outbox  # noqa: F401
+
 # Import model semua modul di sini agar terdeteksi autogenerate (diisi mulai Fase 1).
 from app.core.adapters import pg_jobs as _pg_jobs  # noqa: F401
 from app.core.db import Base, to_async_url

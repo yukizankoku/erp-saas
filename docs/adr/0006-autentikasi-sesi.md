@@ -76,8 +76,10 @@ Token sekali pakai 256 bit (hash SHA-256), umur 30 menit; permintaan baru memati
 satu token aktif). Tautan `<WEB_BASE_URL>/reset-password#token=…` (fragment: tidak terkirim ke server/log/Referer).
 Konfirmasi: cek kebijakan, set hash baru, matikan semua token reset user, cabut **semua** sesi (`password_reset`),
 kosongkan lockout, kirim email pemberitahuan "kata sandi diubah" (ASVS 2.2.3).
-Email dikirim lewat `BackgroundTasks`; sebelum adapter mailer produksi dibuat, pengiriman wajib pindah ke outbox/job
-global dalam transaksi yang sama (di serverless background task dapat menahan respons → oracle waktu, atau hilang).
+Email diantre di tabel global `email_outbox` dalam transaksi yang sama dengan aksinya (migrasi 0004, #59) dan dikirim
+terpisah oleh endpoint internal ber-secret (`docs/runbooks/email.md`); `BackgroundTasks` tidak dipakai (di serverless dapat
+menahan respons → oracle waktu, atau hilang). Outbox menyimpan nama template + parameter (token), bukan isi email; parameter
+ditimpa `{}` setelah terkirim/gagal permanen/kedaluwarsa. Penyedia: Resend.
 
 ### 7. Log keamanan (`security_events`)
 `login.succeeded`, `login.failed`, `login.locked`, `login.blocked`, `logout`, `token.reuse_detected`,
@@ -95,8 +97,7 @@ dipakai endpoint lain; resolusi tenant/company dari keanggotaan menyusul (PRD §
 - Butuh PO: `AUTH_TOKEN_SECRET` di Vercel (preview & production) dan `CLIENT_IP_HEADER=x-real-ip`; migrasi `0003` di Neon
   produksi lalu workflow `db-provision-roles` dijalankan ulang.
 - Belum termasuk (issue lanjutan): MFA TOTP (wajib admin), peringatan login dari perangkat baru, undangan user,
-  pemangkasan berkala `auth_throttles` (`purge_expired_auth_rows`, role owner), cek password bocor, outbox email global
-  (wajib sebelum adapter mailer produksi).
+  pemangkasan berkala `auth_throttles` (`purge_expired_auth_rows`, role owner) dan baris lama `email_outbox`, cek password bocor.
 
 ## Alternatif yang ditolak
 - **Access token buram di database:** pencabutan seketika tanpa JWT, tetapi satu tulis per refresh plus satu tabel

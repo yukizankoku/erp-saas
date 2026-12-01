@@ -1,0 +1,41 @@
+# Runbook — Email (Resend) & outbox
+
+Arsitektur: aksi (reset password, password diubah) menulis baris ke tabel global `email_outbox` **dalam transaksi
+yang sama**; pengirim terpisah mengirim lewat port `Mailer` (adapter `ResendMailer`, HTTP API Resend, tanpa SDK).
+Endpoint auth tidak menunggu pengiriman (selalu 202 untuk reset). Batas paket: `docs/runbooks/limits.md`.
+
+## Variabel lingkungan (Vercel: Preview + Production)
+
+| Variabel | Isi | Catatan |
+|---|---|---|
+| `MAILER_BACKEND` | `resend` | Staging/production menolak backend lain (`console`/`memory`). |
+| `RESEND_API_KEY` | API key Resend | **Secret** — tandai *Sensitive* di Vercel; jangan ditempel di chat/issue/log. |
+| `MAIL_FROM` | mis. `App <no-reply@domain-anda>` | Domain harus terverifikasi di Resend (SPF/DKIM). |
+| `OUTBOX_DISPATCH_SECRET` | acak >= 32 karakter | **Secret** — melindungi endpoint dispatch. Kosong/pendek = endpoint 404. |
+| `OUTBOX_BATCH_SIZE`, `OUTBOX_MAX_ATTEMPTS`, `OUTBOX_LEASE_SECONDS` | opsional (20 / 6 / 300) | |
+
+Bangkitkan secret: `python -c "import secrets; print(secrets.token_urlsafe(48))"`.
+
+## Langkah rilis
+1. PO: verifikasi domain pengirim di Resend (DNS SPF/DKIM), buat API key, simpan sebagai env Sensitive di Vercel.
+2. Jalankan migrasi `0004` (workflow `db-migrate`), lalu `db-provision-roles` agar hak `email_outbox` untuk `app_runtime`
+   (SELECT/INSERT/UPDATE, tanpa DELETE) terpasang.
+3. Deploy; atur penjadwal di bawah.
+
+## Penjadwalan pengirim
+
+Endpoint: `POST /api/internal/email-outbox/dispatch` dengan header `Authorization: Bearer <OUTBOX_DISPATCH_SECRET>`.
+Respons: `{"claimed","sent","retried","dead","expired"}`. Aman dipanggil paralel/berulang (klaim `FOR UPDATE SKIP LOCKED`
++ lease; kunci idempotensi Resend = id baris). Frekuensi disarankan setiap 1-5 menit.
+
+- **GitHub Actions** (`schedule` + `curl -fsS -X POST -H "Authorization: Bearer $OUTBOX_DISPATCH_SECRET" https://<host>/api/internal/email-outbox/dispatch`;
+  simpan secret sebagai GitHub Actions secret). Workflow belum dibuat — tugas DevOps lanjutan.
+- **Vercel Cron** memanggil lewat HTTP GET dan mengirim `Authorization: Bearer $CRON_SECRET`; endpoint ini hanya POST,
+  jadi Vercel Cron memerlukan perantara/penyesuaian terpisah (paket Hobby juga membatasi cron ke 1x/hari). Belum dipakai.
+
+## Retry, kedaluwarsa, dan token
+- Gagal sementara (timeout, 429, 5xx): retry dengan backoff 1, 2, 4, ... menit (maks 1 jam), sampai `OUTBOX_MAX_ATTEMPTS`.
+- Gagal permanen (4xx selain 408/409/429), template rusak, batas percobaan, atau lewat `expires_at` -> `dead`.
+- `email_outbox.params` memuat token reset hanya sementara; ditimpa `{}` saat `sent`/`dead`. `last_error` diredaksi
+  (tanpa token/alamat). Baris lama dipangkas role owner (aplikasi tidak punya DELETE).
+- Pemecahan masalah: `SELECT status, attempts, last_error, next_attempt_at FROM email_outbox ORDER BY created_at DESC LIMIT 20;`

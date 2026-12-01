@@ -7,7 +7,7 @@ from functools import lru_cache
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.core.adapters.jobs import MemoryJobQueue
-from app.core.adapters.mailer import ConsoleMailer, MemoryMailer
+from app.core.adapters.mailer import ConsoleMailer, MemoryMailer, ResendMailer
 from app.core.adapters.pdf import UnavailablePdfRenderer
 from app.core.adapters.pg_jobs import PostgresJobQueue, PostgresJobRunner
 from app.core.adapters.realtime import MemoryRealtime
@@ -49,7 +49,15 @@ def build_storage(s: Settings) -> ObjectStorage:
 
 
 def build_mailer(s: Settings) -> Mailer:
-    options: dict[str, Callable[[], Mailer]] = {"console": ConsoleMailer, "memory": MemoryMailer}
+    def resend() -> Mailer:
+        key = s.resend_api_key.get_secret_value() if s.resend_api_key else ""
+        return ResendMailer(key, s.mail_from or "")
+
+    options: dict[str, Callable[[], Mailer]] = {
+        "console": ConsoleMailer,
+        "memory": MemoryMailer,
+        "resend": resend,
+    }
     return _choose("MAILER_BACKEND", s.mailer_backend, options)
 
 
@@ -91,7 +99,6 @@ def unsafe_reasons(s: Settings) -> dict[str, str]:
         return {}
     dev = {
         "storage": (s.storage_backend, {"local", "memory"}),
-        "mailer": (s.mailer_backend, {"console", "memory"}),
         "jobqueue": (s.jobqueue_backend, {"memory"}),  # "postgres" aman
         "realtime": (s.realtime_backend, {"memory"}),
     }
@@ -100,6 +107,10 @@ def unsafe_reasons(s: Settings) -> dict[str, str]:
         for name, (value, banned) in dev.items()
         if value in banned
     }
+    if s.mailer_backend != "resend":
+        out["mailer"] = f"mailer backend {s.mailer_backend!r} is not allowed; use 'resend'"
+    elif not (s.resend_api_key and s.resend_api_key.get_secret_value()) or not s.mail_from:
+        out["mailer"] = "RESEND_API_KEY or MAIL_FROM is not set"
     if len(s.storage_signing_secret or "") < 32:
         reason = "STORAGE_SIGNING_SECRET is missing or shorter than 32 characters"
         out["storage"] = f"{out['storage']}; {reason}" if "storage" in out else reason
@@ -109,6 +120,9 @@ def unsafe_reasons(s: Settings) -> dict[str, str]:
     if not s.client_ip_header:
         # Di belakang proxy (Vercel/nginx) semua klien berbagi satu bucket rate limit IP.
         auth.append("CLIENT_IP_HEADER is not set")
+    secret = s.outbox_dispatch_secret.get_secret_value() if s.outbox_dispatch_secret else ""
+    if secret and len(secret) < 32:
+        out["outbox"] = "OUTBOX_DISPATCH_SECRET is shorter than 32 characters (endpoint disabled)"
     if auth:
         out["auth"] = "; ".join(auth)
     return out
