@@ -10,6 +10,7 @@ from sqlalchemy import text
 from app import __version__
 from app.core.config import get_settings
 from app.core.db import get_engine
+from app.core.internal_api import router as internal_router
 from app.core.ports.providers import warn_unsafe_backends
 
 # Mendaftarkan listener `after_begin` (set_config app.tenant_id per transaksi) untuk semua Session.
@@ -45,6 +46,7 @@ def create_app() -> FastAPI:
     register_record_error_handlers(app)
     warn_unsafe_backends(settings)
     app.include_router(auth_router, prefix=settings.api_prefix)
+    app.include_router(internal_router, prefix="/api")  # /api/internal/* (bukan versi publik)
 
     @app.get(f"{settings.api_prefix}/health", response_model=HealthResponse, tags=["system"])
     async def health() -> HealthResponse:

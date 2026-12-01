@@ -10,14 +10,13 @@ import ipaddress
 from typing import Annotated
 from uuid import UUID
 
-from fastapi import APIRouter, BackgroundTasks, Depends, Request, Response, status
+from fastapi import APIRouter, Depends, Request, Response, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import Settings, get_settings
 from app.core.db import get_session
-from app.core.ports.mailer import EmailMessage, Mailer
-from app.core.ports.providers import get_access_token_codec, get_mailer
+from app.core.ports.providers import get_access_token_codec
 from app.core.security.tokens import AccessTokenCodec
 from app.framework.errors import preferred_language
 from app.modules.auth.errors import CsrfHeaderMissing, Unauthenticated
@@ -35,7 +34,6 @@ from app.modules.auth.services import (
     IssuedTokens,
     Principal,
     RequestMeta,
-    ResetTicket,
 )
 
 REFRESH_COOKIE = "refresh_token"
@@ -215,89 +213,21 @@ async def revoke_session(
 
 @router.post("/password-reset/request", status_code=status.HTTP_202_ACCEPTED)
 async def request_password_reset(
-    body: PasswordResetRequest,
-    request: Request,
-    background: BackgroundTasks,
-    service: Service,
-    meta: Meta,
-    mailer: Annotated[Mailer, Depends(get_mailer)],
-    settings: Annotated[Settings, Depends(get_settings)],
+    body: PasswordResetRequest, request: Request, service: Service, meta: Meta
 ) -> Response:
-    """Selalu 202 dengan isi sama (terdaftar atau tidak). Email dikirim setelah respons."""
-    ticket = await service.request_password_reset(body.email, meta)
-    if ticket is not None:
-        lang = preferred_language(request.headers.get("accept-language"))
-        background.add_task(mailer.send, reset_email(ticket, settings, lang))
+    """Selalu 202 dengan isi sama (terdaftar atau tidak). Email diantre di outbox (transaksi yang
+    sama) dan dikirim terpisah, sehingga waktu respons tidak bergantung pada pengiriman."""
+    lang = preferred_language(request.headers.get("accept-language"))
+    await service.request_password_reset(body.email, meta, lang)
     return Response(status_code=status.HTTP_202_ACCEPTED)
 
 
 @router.post("/password-reset/confirm", status_code=status.HTTP_204_NO_CONTENT)
 async def confirm_password_reset(
-    body: PasswordResetConfirm,
-    request: Request,
-    background: BackgroundTasks,
-    service: Service,
-    meta: Meta,
-    mailer: Annotated[Mailer, Depends(get_mailer)],
-    settings: Annotated[Settings, Depends(get_settings)],
+    body: PasswordResetConfirm, request: Request, service: Service, meta: Meta
 ) -> Response:
-    email = await service.confirm_password_reset(
-        body.token.get_secret_value(), body.new_password.get_secret_value(), meta
-    )
     lang = preferred_language(request.headers.get("accept-language"))
-    background.add_task(mailer.send, password_changed_email(email, settings, lang))
+    await service.confirm_password_reset(
+        body.token.get_secret_value(), body.new_password.get_secret_value(), meta, lang
+    )
     return Response(status_code=status.HTTP_204_NO_CONTENT)
-
-
-_RESET_EMAIL = {
-    "id": (
-        "Atur ulang kata sandi {app}",
-        "Kami menerima permintaan untuk mengatur ulang kata sandi akun {app} Anda.\n\n"
-        "Buka tautan berikut dalam {minutes} menit:\n{link}\n\n"
-        "Jika Anda tidak memintanya, abaikan email ini; kata sandi Anda tidak berubah.",
-    ),
-    "en": (
-        "Reset your {app} password",
-        "We received a request to reset the password of your {app} account.\n\n"
-        "Open this link within {minutes} minutes:\n{link}\n\n"
-        "If you did not request it, ignore this email; your password stays the same.",
-    ),
-}
-
-
-_CHANGED_EMAIL = {
-    "id": (
-        "Kata sandi {app} Anda telah diubah",
-        "Kata sandi akun {app} Anda baru saja diubah dan semua sesi login telah dikeluarkan.\n\n"
-        "Jika bukan Anda yang mengubahnya, segera atur ulang kata sandi dan hubungi admin.",
-    ),
-    "en": (
-        "Your {app} password was changed",
-        "The password of your {app} account was just changed and all sessions were signed out.\n\n"
-        "If this was not you, reset your password right away and contact your administrator.",
-    ),
-}
-
-
-def password_changed_email(email: str, settings: Settings, lang: str) -> EmailMessage:
-    """Pemberitahuan setelah password diubah (ASVS 2.2.3)."""
-    subject, body = _CHANGED_EMAIL[lang]
-    return EmailMessage(
-        to=(email,),
-        subject=subject.format(app=settings.app_name),
-        text=body.format(app=settings.app_name),
-    )
-
-
-def reset_email(ticket: ResetTicket, settings: Settings, lang: str) -> EmailMessage:
-    # Token di fragment (#): tidak terkirim ke server/log akses maupun header Referer.
-    link = f"{settings.web_base_url.rstrip('/')}/reset-password#token={ticket.token}"
-    subject, body = _RESET_EMAIL[lang]
-    values = {
-        "app": settings.app_name,
-        "minutes": settings.auth_password_reset_ttl_minutes,
-        "link": link,
-    }
-    return EmailMessage(
-        to=(ticket.email,), subject=subject.format(**values), text=body.format(**values)
-    )
