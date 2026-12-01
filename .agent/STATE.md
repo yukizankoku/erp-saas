@@ -2,7 +2,7 @@
 
 > Diperbarui setiap checkpoint oleh PM Agent. Maks. 150 baris; ganti isi lama, jangan menumpuk riwayat.
 
-**Diperbarui:** 2026-12-01 10:05 WIB (sesi interaktif PO; lanjutan run 2026-11-30T2042)
+**Diperbarui:** 2026-12-01 18:40 WIB (run 2026-12-01T1808, mode hemat — kuota tak terbaca)
 **Fase aktif:** 1 — Platform Inti · **Mode:** active
 **Batas pemakaian:** berhenti bila mingguan ≥ 65% Sen–Jum; Sab–Min WIB s.d. 100% (keputusan PO 25 Nov). Terakhir: mingguan 6% (30 Nov 20:42 WIB).
 
@@ -36,21 +36,24 @@
   branch Neon `pre-migrate-20261201-0303-8d5f6b4` (kedaluwarsa 8 Des). Vercel: `AUTH_TOKEN_SECRET` &
   `CLIENT_IP_HEADER` sudah diset PO.
 
+- #47 P1-01f celah lapis 1 ORM (PR #58, security PASS-WITH-NITS putaran 2): DML bersarang/CTE & Core `Table` DML
+  ditolak, tanda tenant `(tenant_id, identity key)` untuk UPDATE/DELETE unit-of-work, INSERT ber-subquery BaseRecord
+  ditolak, transaksi tanpa konteks tak bisa dipakai 2 tenant. Larangan CI tetap. Nit tersisa (komentar PR #58):
+  `set_committed_value` pada PK, `from_statement` dengan `tenant_id` palsu — ditutup RLS. #47 ditutup.
+
 ## Sedang ditinjau PO
-- **PR #57 — workflow `db-migrate`** (`ops/db-migrate` → develop, `needs-po`): migrasi produksi Neon lewat Actions
-  (branch cadangan → `alembic upgrade head` → `alembic check` → provisioning `app_runtime`); provisioning dipisah ke
-  `scripts/neon_provision_roles.sh`. Run pertama sudah sukses (lihat Selesai).
+- (tidak ada PR terbuka)
 
 ## Berikutnya (urutan)
+0. Catatan pemilihan: backlog `status:ready` yang dependensinya terpenuhi habis setelah #47; #18 menunggu P1-02 (#3).
 1. #3 bagian B (API org + konteks company aktif; tenant dari keanggotaan user — perlu
    tabel keanggotaan/CORE-IAM-01) memakai `get_current_principal`.
 2. Follow-up auth (buat issue): MFA TOTP (wajib admin), peringatan login perangkat baru, outbox email global
    (wajib sebelum adapter mailer produksi), pemangkasan `auth_throttles`, undangan user.
 3. #18 P1-17 i18n/zona waktu/mata uang → #19 P1-18 design system.
-4. #47 (p3) celah lapis 1 tersisa + follow-up review.
 
 ## Menunggu PO
-- Redeploy production Vercel agar env auth baru terpakai; merge PR #57.
+- Redeploy production Vercel agar env auth baru terpakai. (PR #57 `db-migrate` sudah merged.)
 - #50 enkripsi NPWP company (Opsi A/B/C) — sebelum API org (#3 bagian B) di-merge.
 - GitHub Environment `db-production`: pastikan *Required reviewers* aktif.
 - Pengaturan repo: default branch `main`, hapus head branch otomatis, proteksi `main`.
