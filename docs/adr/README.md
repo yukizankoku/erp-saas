@@ -10,3 +10,4 @@ ADR tidak diedit setelah diterima — keputusan baru yang menggantikan ditulis s
 | 0003 | Run otomatis lewat satu sesi runner persisten | Diterima |
 | 0004 | BaseRecord, konteks tenant, dan RLS | Diusulkan |
 | 0005 | Ports & adapters infrastruktur (bagian A) | Diusulkan |
+| 0006 | Autentikasi: password, token, sesi & perangkat | Diusulkan |

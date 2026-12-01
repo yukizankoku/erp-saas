@@ -58,6 +58,20 @@ class Settings(BaseSettings):
     # Rahasia penanda-tangan URL lokal. Kosong = acak per proses (URL tak valid setelah restart).
     storage_signing_secret: str | None = None
 
+    # Autentikasi (ADR 0006). Rahasia HS256 access token: wajib ≥ 32 karakter di staging/production;
+    # kosong di lokal/test = acak per proses (token tak valid setelah restart).
+    auth_token_secret: str | None = None
+    auth_access_token_ttl_seconds: int = Field(default=900, ge=60, le=900)  # PRD §10.2: ≤ 15 menit
+    # Umur refresh token (idle): diperpanjang di setiap rotasi, tak melewati umur sesi.
+    auth_refresh_token_ttl_days: int = Field(default=14, ge=1, le=30)
+    auth_session_max_days: int = Field(default=30, ge=1, le=90)  # umur absolut satu sesi login
+    auth_password_reset_ttl_minutes: int = Field(default=30, ge=5, le=60)
+    # Header IP klien yang ditulis ulang oleh proxy tepercaya (mis. `x-real-ip` di Vercel).
+    # Kosong = alamat koneksi langsung. Jangan isi dengan header yang bisa dikirim klien apa adanya.
+    client_ip_header: str | None = None
+    # URL aplikasi web untuk tautan di email (reset password).
+    web_base_url: str = "http://localhost:5173"
+
 
 @lru_cache
 def get_settings() -> Settings:

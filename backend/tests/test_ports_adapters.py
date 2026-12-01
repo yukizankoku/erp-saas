@@ -32,6 +32,7 @@ from app.core.ports.providers import (
     build_mailer,
     build_realtime,
     build_storage,
+    get_access_token_codec,
     get_job_queue,
     get_mailer,
     get_realtime,
@@ -41,7 +42,7 @@ from app.core.ports.providers import (
 from app.core.ports.storage import InvalidStorageKey, validate_key
 from app.core.tenancy.context import TenantContextMissing, tenant_context
 
-SECRET = "test-secret-not-real"  # noqa: S105
+SECRET = "test-secret-not-real"
 T0 = datetime(2026, 1, 1, tzinfo=UTC)
 TID = uuid7()
 OTHER = uuid7()
@@ -374,7 +375,7 @@ async def test_console_mailer_masks_and_escapes(caplog: pytest.LogCaptureFixture
     assert "a***@example.com" in out and "alice" not in out and "a\\tb" in out
 
 
-_PROVIDERS = (get_storage, get_mailer, get_job_queue, get_realtime)
+_PROVIDERS = (get_storage, get_mailer, get_job_queue, get_realtime, get_access_token_codec)
 
 
 @pytest.fixture
@@ -386,20 +387,22 @@ def env_settings(monkeypatch: pytest.MonkeyPatch) -> Iterator[Any]:
         for k, v in extra.items():
             monkeypatch.setenv(k, v)
         get_settings.cache_clear()
-        for fn in (get_storage, get_mailer, get_realtime):
+        for fn in (get_storage, get_mailer, get_realtime, get_access_token_codec):
             fn.cache_clear()  # type: ignore[attr-defined]
 
     yield _set
     monkeypatch.undo()
     get_settings.cache_clear()
-    for fn in (get_storage, get_mailer, get_realtime):
+    for fn in (get_storage, get_mailer, get_realtime, get_access_token_codec):
         fn.cache_clear()  # type: ignore[attr-defined]
 
 
 @pytest.mark.parametrize("env", ["staging", "production"])
 def test_unsafe_reasons_in_guarded_envs(env: str) -> None:
     reasons = unsafe_reasons(_settings(environment=env, storage_signing_secret="s" * 32))
-    assert set(reasons) == {"storage", "mailer", "jobqueue", "realtime"}
+    assert set(reasons) == {"storage", "mailer", "jobqueue", "realtime", "auth"}
+    strong = _settings(environment=env, auth_token_secret="a" * 32, client_ip_header="x-real-ip")
+    assert "auth" not in unsafe_reasons(strong)
     pg = unsafe_reasons(_settings(environment=env, jobqueue_backend="postgres"))
     assert "jobqueue" not in pg
     short = unsafe_reasons(_settings(environment=env, storage_backend="x", mailer_backend="smtp"))
@@ -429,5 +432,5 @@ def test_create_app_boots_in_production_and_only_warns(
     env_settings("production", STORAGE_SIGNING_SECRET="topsecret-" + "x" * 30)
     caplog.set_level("WARNING", logger="app.core.ports.providers")
     assert create_app() is not None
-    assert len([r for r in caplog.records if "unsafe" in r.getMessage()]) == 4
+    assert len([r for r in caplog.records if "unsafe" in r.getMessage()]) == 5
     assert "topsecret" not in caplog.text

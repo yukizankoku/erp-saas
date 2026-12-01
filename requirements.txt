@@ -10,8 +10,14 @@ anyio==4.16.0
     # via
     #   fastapi
     #   starlette
+argon2-cffi==25.1.0
+    # via erp-backend
+argon2-cffi-bindings==26.2.0
+    # via argon2-cffi
 asyncpg==0.32.0
     # via erp-backend
+cffi==2.1.1
+    # via argon2-cffi-bindings
 click==8.5.1
     # via uvicorn
 fastapi==0.165.0
@@ -28,6 +34,8 @@ markupsafe==3.0.4
     # via mako
 opentelemetry-api==1.45.2
     # via fastapi
+pycparser==3.12 ; implementation_name != 'PyPy'
+    # via cffi
 pydantic==2.14.4
     # via
     #   erp-backend
@@ -36,6 +44,8 @@ pydantic==2.14.4
 pydantic-core==2.50.5
     # via pydantic
 pydantic-settings==2.16.3
+    # via erp-backend
+pyjwt==2.15.1
     # via erp-backend
 python-dotenv==1.2.4
     # via pydantic-settings

@@ -60,6 +60,13 @@ BEGIN
   IF to_regclass('public.jobs') IS NOT NULL THEN
     REVOKE DELETE, TRUNCATE ON public.jobs FROM app_runtime;
   END IF;
+  -- Autentikasi (migrasi 0003, ADR 0006): tanpa DELETE; log keamanan append-only (tanpa UPDATE).
+  IF to_regclass('public.users') IS NOT NULL THEN
+    REVOKE DELETE, TRUNCATE ON public.users, public.auth_sessions, public.auth_refresh_tokens,
+      public.auth_password_resets FROM app_runtime;
+    REVOKE TRUNCATE ON public.auth_throttles FROM app_runtime;
+    REVOKE UPDATE, DELETE, TRUNCATE ON public.security_events FROM app_runtime;
+  END IF;
 END
 $$;
 
@@ -81,6 +88,20 @@ BEGIN
   IF COALESCE(has_table_privilege('app_runtime', to_regclass('public.jobs'),
                                   'DELETE, TRUNCATE'), false) THEN
     RAISE EXCEPTION 'app_runtime can still DELETE/TRUNCATE public.jobs';
+  END IF;
+  IF COALESCE(has_table_privilege('app_runtime', to_regclass('public.security_events'),
+                                  'UPDATE, DELETE, TRUNCATE'), false) THEN
+    RAISE EXCEPTION 'app_runtime can still modify public.security_events';
+  END IF;
+  IF COALESCE(has_table_privilege('app_runtime', to_regclass('public.users'),
+                                  'DELETE, TRUNCATE'), false)
+     OR COALESCE(has_table_privilege('app_runtime', to_regclass('public.auth_sessions'),
+                                     'DELETE, TRUNCATE'), false)
+     OR COALESCE(has_table_privilege('app_runtime', to_regclass('public.auth_refresh_tokens'),
+                                     'DELETE, TRUNCATE'), false)
+     OR COALESCE(has_table_privilege('app_runtime', to_regclass('public.auth_password_resets'),
+                                     'DELETE, TRUNCATE'), false) THEN
+    RAISE EXCEPTION 'app_runtime can still DELETE/TRUNCATE auth tables';
   END IF;
 END
 $$;

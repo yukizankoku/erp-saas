@@ -6,6 +6,7 @@ ke paket i18n bersama saat P1-17 tersedia.
 """
 
 from fastapi import FastAPI, Request
+from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 
 PROBLEM_JSON = "application/problem+json"
@@ -62,6 +63,48 @@ _MESSAGES: dict[str, dict[str, tuple[str, str]]] = {
             "This code is already used by another record. Use another code.",
         ),
     },
+    "request.invalid": {
+        "id": ("Permintaan tidak valid", "Periksa kembali isian yang dikirim."),
+        "en": ("Invalid request", "Check the submitted fields."),
+    },
+    # Autentikasi (ADR 0006): sengaja generik — tidak membedakan email tak terdaftar, password
+    # salah, akun nonaktif, atau token yang dicabut/kedaluwarsa.
+    "auth.invalid_credentials": {
+        "id": ("Gagal masuk", "Email atau kata sandi salah."),
+        "en": ("Sign-in failed", "Incorrect email or password."),
+    },
+    "auth.too_many_attempts": {
+        "id": (
+            "Terlalu banyak percobaan",
+            "Terlalu banyak percobaan. Coba lagi beberapa saat lagi.",
+        ),
+        "en": ("Too many attempts", "Too many attempts. Please try again later."),
+    },
+    "auth.unauthenticated": {
+        "id": ("Perlu masuk", "Sesi tidak valid atau sudah berakhir. Silakan masuk kembali."),
+        "en": ("Sign-in required", "Your session is invalid or has ended. Please sign in again."),
+    },
+    "auth.invalid_reset_token": {
+        "id": (
+            "Tautan tidak valid",
+            "Tautan atur ulang kata sandi tidak valid atau sudah kedaluwarsa. Minta tautan baru.",
+        ),
+        "en": (
+            "Invalid link",
+            "The password reset link is invalid or has expired. Request a new one.",
+        ),
+    },
+    "auth.password_policy": {
+        "id": (
+            "Kata sandi tidak memenuhi syarat",
+            "Kata sandi harus terdiri dari 12 sampai 128 karakter.",
+        ),
+        "en": ("Password does not meet the policy", "Password must be 12 to 128 characters long."),
+    },
+    "auth.csrf_header_missing": {
+        "id": ("Permintaan ditolak", "Header pengaman permintaan tidak ditemukan."),
+        "en": ("Request rejected", "The request protection header is missing."),
+    },
     "org.in_use": {
         "id": (
             "Data masih dipakai",
@@ -75,7 +118,16 @@ _MESSAGES: dict[str, dict[str, tuple[str, str]]] = {
 }
 
 
-class RecordError(Exception):
+class ProblemError(Exception):
+    """Dasar error API yang dirender sebagai Problem Details (kode harus ada di `_MESSAGES`)."""
+
+    code: str = "error"
+    status_code: int = 500
+    # Detik sampai boleh mencoba lagi → header `Retry-After` (429).
+    retry_after: int | None = None
+
+
+class RecordError(ProblemError):
     code: str = "record.error"
     status_code: int = 500
 
@@ -147,9 +199,14 @@ def preferred_language(accept_language: str | None) -> str:
     return max(candidates)[2] if candidates else DEFAULT_LANGUAGE
 
 
-def problem_response(exc: RecordError, request: Request) -> JSONResponse:
+def problem_response(exc: ProblemError, request: Request) -> JSONResponse:
     lang = preferred_language(request.headers.get("accept-language"))
     title, detail = _MESSAGES[exc.code][lang]
+    headers = {"Content-Language": lang}
+    if exc.retry_after is not None:
+        headers["Retry-After"] = str(max(1, exc.retry_after))
+    if exc.status_code == 401:
+        headers["WWW-Authenticate"] = "Bearer"
     return JSONResponse(
         status_code=exc.status_code,
         content={
@@ -160,19 +217,49 @@ def problem_response(exc: RecordError, request: Request) -> JSONResponse:
             "code": exc.code,
         },
         media_type=PROBLEM_JSON,
-        headers={"Content-Language": lang},
+        headers=headers,
     )
 
 
 async def _record_error_handler(request: Request, exc: Exception) -> JSONResponse:
-    assert isinstance(exc, RecordError)
+    assert isinstance(exc, ProblemError)
     return problem_response(exc, request)
 
 
+async def _validation_error_handler(request: Request, exc: Exception) -> JSONResponse:
+    """422 tanpa `input`/`ctx` Pydantic: isi body (password, token) tidak pernah dipantulkan."""
+    assert isinstance(exc, RequestValidationError)
+    lang = preferred_language(request.headers.get("accept-language"))
+    title, detail = _MESSAGES["request.invalid"][lang]
+    errors = [
+        {
+            "type": str(e.get("type", "")),
+            "loc": [str(x) for x in e.get("loc", ())],
+            "msg": e.get("msg"),
+        }
+        for e in exc.errors()
+    ]
+    return JSONResponse(
+        status_code=422,
+        content={
+            "type": "about:blank",
+            "title": title,
+            "status": 422,
+            "detail": detail,
+            "code": "request.invalid",
+            "errors": errors,
+        },
+        media_type=PROBLEM_JSON,
+        headers={"Content-Language": lang},
+    )
+
+
 def register_record_error_handlers(app: FastAPI) -> None:
+    app.add_exception_handler(RequestValidationError, _validation_error_handler)
     app.add_exception_handler(RecordNotFound, _record_error_handler)
     app.add_exception_handler(VersionConflict, _record_error_handler)
     app.add_exception_handler(RecordConflict, _record_error_handler)
     app.add_exception_handler(RecordReferenceInvalid, _record_error_handler)
     app.add_exception_handler(CodeConflict, _record_error_handler)
     app.add_exception_handler(RecordInUse, _record_error_handler)
+    app.add_exception_handler(ProblemError, _record_error_handler)
