@@ -2,7 +2,7 @@
 
 > Diperbarui setiap checkpoint oleh PM Agent. Maks. 150 baris; ganti isi lama, jangan menumpuk riwayat.
 
-**Diperbarui:** 2026-12-01 18:40 WIB (run 2026-12-01T1808, mode hemat — kuota tak terbaca)
+**Diperbarui:** 2026-12-01 19:31 WIB (sesi interaktif PO: keputusan PO 1 Des)
 **Fase aktif:** 1 — Platform Inti · **Mode:** active
 **Batas pemakaian:** berhenti bila mingguan ≥ 65% Sen–Jum; Sab–Min WIB s.d. 100% (keputusan PO 25 Nov). Terakhir: mingguan 6% (30 Nov 20:42 WIB).
 
@@ -46,17 +46,26 @@
 
 ## Berikutnya (urutan)
 0. Catatan pemilihan: backlog `status:ready` yang dependensinya terpenuhi habis setelah #47; #18 menunggu P1-02 (#3).
-1. #3 bagian B (API org + konteks company aktif; tenant dari keanggotaan user — perlu
-   tabel keanggotaan/CORE-IAM-01) memakai `get_current_principal`.
-2. Follow-up auth (buat issue): MFA TOTP (wajib admin), peringatan login perangkat baru, outbox email global
-   (wajib sebelum adapter mailer produksi), pemangkasan `auth_throttles`, undangan user.
-3. #18 P1-17 i18n/zona waktu/mata uang → #19 P1-18 design system.
+1. #3 bagian B (API org): model tenant/company sudah diputuskan PO (lihat Keputusan PO). Prasyarat: tabel keanggotaan
+   user–tenant (CORE-IAM-01) + perluasan auth (klaim tenant, endpoint ganti tenant) → ADR baru, `security` wajib.
+2. #59 (p1, ready) adapter Mailer Resend + outbox email global — reset password production error 500 sampai selesai.
+3. Follow-up auth (buat issue): MFA TOTP (wajib admin), peringatan login perangkat baru, pemangkasan `auth_throttles`,
+   undangan user.
+4. #18 P1-17 i18n/zona waktu/mata uang (menunggu #3) → #19 P1-18 design system.
+
+## Keputusan PO (1 Des 2026, chat)
+- #50 NPWP company: **Opsi B** — NPWP badan tanpa enkripsi level field (data publik), disamarkan di UI; enkripsi
+  tetap wajib untuk NIK/NPWP orang (HR/payroll). #50 ditutup.
+- Tenant/company aktif (#3 B): **tenant dikunci di access token** (dipilih saat login / endpoint ganti tenant → token
+  baru, cek keanggotaan); **company aktif lewat header `X-Company-Id`** divalidasi ke hak akses user tiap request.
+- Penyedia email production: **Resend** → #59.
+- Routine tanpa `get_session`/`list_events`: Sab–Min normal, Sen–Jum **mode hemat** (PLAYBOOK A1.4).
+- #34 & #24 ditutup (selesai). `db-production` Required reviewers aktif (terbukti run `db-migrate` menunggu approve).
 
 ## Menunggu PO
-- Redeploy production Vercel agar env auth baru terpakai. (PR #57 `db-migrate` sudah merged.)
-- #50 enkripsi NPWP company (Opsi A/B/C) — sebelum API org (#3 bagian B) di-merge.
-- GitHub Environment `db-production`: pastikan *Required reviewers* aktif.
-- Pengaturan repo: default branch `main`, hapus head branch otomatis, proteksi `main`.
+- Edit prompt 2 routine kerja (paragraf LANGKAH 0 → teks di `.agent/ROUTINES.md`); agent tak bisa mengubah routine UI.
+- #59: domain pengirim terverifikasi di Resend + `RESEND_API_KEY` (Vercel, Sensitive) + alamat pengirim.
+- Hapus branch `ccr-ff5000a3-rn225e` (proxy agent menolak hapus branch). Proteksi branch `main`.
 
 ## Catatan teknis
 - Hemat kuota: kerjakan tugas di sesi dengan riwayat pendek (runner); sesi panjang yang bangun setelah jeda
@@ -72,3 +81,5 @@
 - Run memakai **routine UI sesi baru** (lihat `.agent/ROUTINES.md`): "ERP · Work run malam" (00:07 & 18:07),
   "ERP · Work run siang akhir pekan" (Sab–Min 05:07/10:07/15:07), "ERP · Laporan harian" (04:47). Uji laporan OK (#54).
 - Jadwal lama ke runner persisten dinonaktifkan; runner lama tidak dipakai lagi.
+- Sesi routine hanya mendapat sebagian tool `claude-code-remote` (tanpa `get_session`/`list_events`) → kuota mingguan
+  tak terbaca; ikuti fallback PLAYBOOK A1.4 (run 1 Des 00:07 NO-GO karena ini, sebelum fallback ada).
