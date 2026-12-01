@@ -65,6 +65,9 @@ class Settings(BaseSettings):
     outbox_dispatch_secret: SecretStr | None = None
     outbox_batch_size: int = Field(default=20, ge=1, le=100)
     outbox_max_attempts: int = Field(default=6, ge=1, le=20)
+    outbox_recipient_retention_days: int = Field(
+        default=30, ge=1, le=365
+    )  # lalu penerima disamarkan
     outbox_lease_seconds: int = Field(default=300, ge=30, le=3600)
 
     # Autentikasi (ADR 0006). Rahasia HS256 access token: wajib ≥ 32 karakter di staging/production;

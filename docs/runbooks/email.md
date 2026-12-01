@@ -12,6 +12,7 @@ Endpoint auth tidak menunggu pengiriman (selalu 202 untuk reset). Batas paket: `
 | `RESEND_API_KEY` | API key Resend | **Secret** — tandai *Sensitive* di Vercel; jangan ditempel di chat/issue/log. |
 | `MAIL_FROM` | mis. `App <no-reply@domain-anda>` | Domain harus terverifikasi di Resend (SPF/DKIM). |
 | `OUTBOX_DISPATCH_SECRET` | acak >= 32 karakter | **Secret** — melindungi endpoint dispatch. Kosong/pendek = endpoint 404. |
+| `OUTBOX_RECIPIENT_RETENTION_DAYS` | opsional (30) | Setelah N hari penerima baris selesai disamarkan. |
 | `OUTBOX_BATCH_SIZE`, `OUTBOX_MAX_ATTEMPTS`, `OUTBOX_LEASE_SECONDS` | opsional (20 / 6 / 300) | |
 
 Bangkitkan secret: `python -c "import secrets; print(secrets.token_urlsafe(48))"`.
@@ -37,5 +38,6 @@ Respons: `{"claimed","sent","retried","dead","expired"}`. Aman dipanggil paralel
 - Gagal sementara (timeout, 429, 5xx): retry dengan backoff 1, 2, 4, ... menit (maks 1 jam), sampai `OUTBOX_MAX_ATTEMPTS`.
 - Gagal permanen (4xx selain 408/409/429), template rusak, batas percobaan, atau lewat `expires_at` -> `dead`.
 - `email_outbox.params` memuat token reset hanya sementara; ditimpa `{}` saat `sent`/`dead`. `last_error` diredaksi
-  (tanpa token/alamat). Baris lama dipangkas role owner (aplikasi tidak punya DELETE).
+  (tanpa token/alamat). Masa simpan penerima: baris `sent`/`dead` lebih tua dari `OUTBOX_RECIPIENT_RETENTION_DAYS`
+  (default 30) disamarkan menjadi `a***@domain` oleh pengirim. Baris lama dipangkas role owner (aplikasi tidak punya DELETE).
 - Pemecahan masalah: `SELECT status, attempts, last_error, next_attempt_at FROM email_outbox ORDER BY created_at DESC LIMIT 20;`

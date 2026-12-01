@@ -121,8 +121,8 @@ def unsafe_reasons(s: Settings) -> dict[str, str]:
         # Di belakang proxy (Vercel/nginx) semua klien berbagi satu bucket rate limit IP.
         auth.append("CLIENT_IP_HEADER is not set")
     secret = s.outbox_dispatch_secret.get_secret_value() if s.outbox_dispatch_secret else ""
-    if secret and len(secret) < 32:
-        out["outbox"] = "OUTBOX_DISPATCH_SECRET is shorter than 32 characters (endpoint disabled)"
+    if len(secret) < 32:
+        out["outbox"] = "OUTBOX_DISPATCH_SECRET is missing or shorter than 32 characters"
     if auth:
         out["auth"] = "; ".join(auth)
     return out

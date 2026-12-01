@@ -143,8 +143,13 @@ class DispatchResult:
     expired: int = 0
 
 
+class UnexpectedMailError(RuntimeError):
+    """Pembungkus exception tak dikenal: hanya nama kelas yang disimpan (pesan bisa memuat PII)."""
+
+
 @dataclass(frozen=True, slots=True)
 class _Claimed:
+    lease_until: datetime
     id: UUID
     template: str
     recipient: str
@@ -212,6 +217,21 @@ class OutboxDispatcher:
                 )
                 .values(params=_EMPTY)
             )
+            # Masa simpan penerima: baris selesai yang lebih tua dari N hari -> `a***@domain`.
+            cutoff = now - timedelta(days=self._settings.outbox_recipient_retention_days)
+            await session.execute(
+                sa_update(EmailOutbox)
+                .where(
+                    EmailOutbox.status.in_((SENT, DEAD)),
+                    EmailOutbox.created_at < cutoff,
+                    EmailOutbox.recipient.not_like("%***@%"),
+                )
+                .values(
+                    recipient=func.left(EmailOutbox.recipient, 1)
+                    + "***@"
+                    + func.split_part(EmailOutbox.recipient, "@", 2)
+                )
+            )
         return int(getattr(expired, "rowcount", 0) or 0)
 
     async def _claim(self, limit: int) -> tuple[list[_Claimed], int]:
@@ -246,13 +266,22 @@ class OutboxDispatcher:
                 row.attempts += 1
                 row.locked_until = now + lease
                 claimed.append(
-                    _Claimed(row.id, row.template, row.recipient, dict(row.params), row.attempts)
+                    _Claimed(
+                        now + lease,
+                        row.id,
+                        row.template,
+                        row.recipient,
+                        dict(row.params),
+                        row.attempts,
+                    )
                 )
         return claimed, dead
 
     async def _deliver(self, item: _Claimed) -> str:
         error: BaseException | None = None
         retryable = True
+        if self._clock() >= item.lease_until:
+            return PENDING  # lease habis (batch lambat): lewati, baris diklaim ulang setelah lease
         try:
             message = render_template(self._settings, item.template, item.recipient, item.params)
             message = EmailMessage(
@@ -269,7 +298,7 @@ class OutboxDispatcher:
         except MailDeliveryError as exc:
             error, retryable = exc, exc.retryable
         except Exception as exc:  # dicatat teredaksi di baris, bukan ditelan
-            error = exc
+            error = UnexpectedMailError(type(exc).__name__)
         return await self._finish(item, error, retryable)
 
     async def _finish(self, item: _Claimed, error: BaseException | None, retryable: bool) -> str:

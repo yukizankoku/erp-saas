@@ -328,3 +328,61 @@ async def test_dispatch_endpoint_sends_with_valid_secret(
 async def test_dispatch_endpoint_not_in_openapi(client: httpx.AsyncClient) -> None:
     schema = (await client.get("/api/v1/openapi.json")).json()
     assert not any("internal" in path for path in schema["paths"])
+
+
+async def test_recipient_masked_after_retention(
+    factory: Factory, admin_engine: AsyncEngine
+) -> None:
+    old_sent = await _enqueue(factory)
+    old_pending = await _enqueue(factory)
+    fresh_sent = await _enqueue(factory)
+    async with admin_engine.begin() as conn:
+        await conn.execute(
+            text("UPDATE email_outbox SET status='sent', params='{}'::jsonb WHERE id IN (:a, :b)"),
+            {"a": old_sent, "b": fresh_sent},
+        )
+        await conn.execute(
+            text(
+                "UPDATE email_outbox SET created_at = now() - interval '31 days' "
+                "WHERE id IN (:a, :b)"
+            ),
+            {"a": old_sent, "b": old_pending},
+        )
+    await _dispatcher(factory, FlakyMailer(99)).dispatch()  # old_pending tak boleh disamarkan
+    async with admin_engine.connect() as conn:
+        rec = dict((await conn.execute(text("SELECT id, recipient FROM email_outbox"))).all())
+    assert rec[old_sent] == "s***@example.com"
+    assert rec[fresh_sent] == ADDRESS
+
+
+async def test_unexpected_exception_stores_class_name_only(
+    factory: Factory, admin_engine: AsyncEngine
+) -> None:
+    class Boom:
+        async def send(self, message: EmailMessage) -> None:
+            raise ValueError(f"private detail {ADDRESS}")
+
+    row_id = await _enqueue(factory)
+    await _dispatcher(factory, Boom()).dispatch()
+    row = await _row(admin_engine, row_id)
+    assert row.last_error == "UnexpectedMailError: ValueError"
+
+
+async def test_item_skipped_when_lease_expired_mid_batch(
+    factory: Factory, admin_engine: AsyncEngine
+) -> None:
+    row_id = await _enqueue(factory)
+    settings = Settings(_env_file=None)  # type: ignore[call-arg]
+    real = datetime.now(UTC)
+    calls = {"n": 0}
+
+    def clock() -> datetime:
+        calls["n"] += 1
+        # panggilan 1 (expire), 2 (claim): nyata; berikutnya (cek lease): jauh di depan
+        return real if calls["n"] <= 2 else real + timedelta(hours=1)
+
+    mailer = MemoryMailer()
+    await OutboxDispatcher(factory, mailer, settings, clock=clock).dispatch()
+    assert mailer.sent == []
+    row = await _row(admin_engine, row_id)
+    assert row.status == "sending" and row.attempts == 1

@@ -79,7 +79,8 @@ kosongkan lockout, kirim email pemberitahuan "kata sandi diubah" (ASVS 2.2.3).
 Email diantre di tabel global `email_outbox` dalam transaksi yang sama dengan aksinya (migrasi 0004, #59) dan dikirim
 terpisah oleh endpoint internal ber-secret (`docs/runbooks/email.md`); `BackgroundTasks` tidak dipakai (di serverless dapat
 menahan respons → oracle waktu, atau hilang). Outbox menyimpan nama template + parameter (token), bukan isi email; parameter
-ditimpa `{}` setelah terkirim/gagal permanen/kedaluwarsa. Penyedia: Resend.
+ditimpa `{}` setelah terkirim/gagal permanen/kedaluwarsa; penerima disamarkan setelah 30 hari. INSERT outbox menambah
+selisih waktu < 1 ms pada permintaan reset akun terdaftar — diterima. Penyedia: Resend.
 
 ### 7. Log keamanan (`security_events`)
 `login.succeeded`, `login.failed`, `login.locked`, `login.blocked`, `logout`, `token.reuse_detected`,
