@@ -38,6 +38,22 @@ sebelum migrasi (ADR 0004). Untuk sengaja memigrasi Neon, export eksplisit dari 
 
 Periksa baris `alembic: database tujuan host=…` sebelum melanjutkan. Migrasi produksi yang destruktif = gerbang PO.
 
+### Produksi lewat GitHub Actions (`db-migrate`)
+
+Sesi agent cloud tidak bisa TCP ke Neon, jadi migrasi produksi dijalankan workflow `.github/workflows/db-migrate.yml`:
+
+1. Push commit yang ingin dimigrasikan (biasanya `develop` terbaru) ke branch `ops/db-migrate`:
+   `git push origin origin/develop:refs/heads/ops/db-migrate` (atau lewat PR/merge ke branch itu).
+2. Run menunggu persetujuan di environment `db-production` → PO membuka tab Actions › run `db-migrate` ›
+   **Review deployments** › Approve. Pastikan *Required reviewers* aktif di Settings › Environments.
+3. Workflow: branch cadangan Neon `pre-migrate-<waktu>-<sha>` dari `production` (kedaluwarsa 7 hari) →
+   `alembic current` → `alembic upgrade head` → `alembic check` → `scripts/neon_provision_roles.sh` (grants
+   `app_runtime` untuk tabel baru + verifikasi login). Revisi sebelum/sesudah ada di ringkasan run.
+4. Gagal di tengah: migrasi Alembic berjalan dalam transaksi (DDL PostgreSQL transaksional) sehingga revisi yang
+   gagal dibatalkan; bila perlu pemulihan penuh, pulihkan dari branch cadangan (Neon console › Branches › Restore).
+
+Migrasi destruktif (drop kolom/tabel, ubah tipe) tetap gerbang PO dan harus mengikuti pola expand → migrate → contract.
+
 ## Uji ujung-ke-ujung
 
 Sesi agent cloud **tidak bisa** membuka koneksi TCP ke Postgres Neon (proxy hanya meneruskan HTTPS); API Neon
