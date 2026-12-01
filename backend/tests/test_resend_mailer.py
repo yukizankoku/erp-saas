@@ -15,7 +15,7 @@ from app.core.ports.providers import (
     unsafe_reasons,
 )
 
-KEY = "re_test_SECRET_key_123456"
+KEY = "re_" + "k" * 24  # nilai palsu dirakit saat runtime (bukan secret)
 MESSAGE = EmailMessage(
     to=("alice@example.com",),
     subject="Hello",

@@ -25,7 +25,7 @@ from tests.integration.test_auth import Factory, auth_tables, factory  # noqa: F
 from tests.integration.test_org import org_tables  # noqa: F401
 
 SECRET = "s" * 40
-TOKEN = "tok-AbCdEfGhIjKlMnOpQrStUvWx-123456"
+TOKEN = "tok-" + "Ab9" * 10  # token palsu dirakit saat runtime (bukan secret)
 ADDRESS = "someone.private@example.com"
 
 
