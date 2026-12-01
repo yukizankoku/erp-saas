@@ -163,7 +163,11 @@ Lapis 1 tidak lagi hanya konvensi `TenantRepository.select()`: `core/tenancy/orm
   `merge(load=False)`). Instance expired milik sendiri tetap boleh diubah/dihapus (tenant dikenali dari tanda; purge awal
   transaksi memakai tanda yang sama). (c) Transaksi yang dimulai tanpa konteks dikunci ke tenant pertama yang
   memakainya (`session.info["orm_tenant_seen"]`); tenant lain → `TenantRebindError`.
-- **Batas yang tersisa:** SELECT Core / `text()` pada `Table` tidak difilter (RLS lapis 2 penahan terakhir). Pemeriksaan
+- **Batas yang tersisa:** SELECT Core / `text()` pada `Table`, DML `text()` lewat `session.execute`, dan DML lewat
+  `(await session.connection()).execute(...)` berada di luar lapis 1 dan hanya dijaga RLS lapis 2 (penahan terakhir);
+  `check_orm_banned_apis.py` TIDAK menandainya (hanya API ORM tertentu) → review kode. Tanda instance = `(tenant, identity
+  key)` dan hanya dipasang bila `tenant_id` termuat sama dengan konteks. INSERT dengan subquery/FROM SELECT yang membaca
+  tabel `BaseRecord` ditolak. Pemeriksaan
   `.values()`/`ordered_values()` memakai atribut internal SQLAlchemy (`_values`, `_multi_values`, `_ordered_values`) dan
   tanda instance memakai event `load` dengan `context=None` pada `merge(load=False)` → **jalankan ulang test lapis 1
   saat upgrade SQLAlchemy**. Daftar larangan di `scripts/check_orm_banned_apis.py` dipertahankan (pertahanan berlapis);

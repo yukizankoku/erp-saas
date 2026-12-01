@@ -12,7 +12,7 @@ import pytest
 import sqlalchemy as sa
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
-from sqlalchemy.orm import make_transient_to_detached, selectinload
+from sqlalchemy.orm import make_transient, make_transient_to_detached, selectinload
 
 from app.core.ids import uuid7
 from app.core.tenancy.context import TenantContextMissing, tenant_context
@@ -595,3 +595,62 @@ async def test_transaction_begun_without_context_cannot_serve_two_tenants(
             with pytest.raises(TenantRebindError):
                 await ensure_tenant_bound(session)
         await session.rollback()
+
+
+async def test_mark_is_bound_to_row_not_object(
+    admin_engine: AsyncEngine, factory: async_sessionmaker[AsyncSession]
+) -> None:
+    tenant_a, tenant_b = uuid7(), uuid7()
+    row_a = await _seed_item(admin_engine, tenant_a, "mine")
+    row_b = await _seed_item(admin_engine, tenant_b, "victim")
+    for mutate in ("update", "delete"):
+        async with factory() as session:
+            with tenant_context(tenant_a):
+                x = await session.get(Item, row_a)
+                assert x is not None
+                session.expunge(x)
+                make_transient(x)
+                x.id = row_b
+                make_transient_to_detached(x)
+                session.add(x)
+                if mutate == "update":
+                    x.name = "pwned"
+                else:
+                    await session.delete(x)
+                with pytest.raises(TenantMismatchError):
+                    await session.commit()
+                await session.rollback()
+        assert await _raw_name(admin_engine, row_b) == "victim"
+
+
+async def test_from_statement_load_without_tenant_id_not_marked(
+    admin_engine: AsyncEngine, factory: async_sessionmaker[AsyncSession]
+) -> None:
+    tenant_a, tenant_b = uuid7(), uuid7()
+    row_b = await _seed_item(admin_engine, tenant_b, "victim")
+    async with factory() as session:
+        with tenant_context(tenant_a):
+            stmt = sa.select(Item).from_statement(
+                text("SELECT id, name FROM rls_test_items WHERE id = :i").bindparams(i=row_b)
+            )
+            obj = (await session.execute(stmt)).scalar_one()
+            obj.name = "pwned"
+            with pytest.raises(TenantMismatchError):
+                await session.commit()
+            await session.rollback()
+    assert await _raw_name(admin_engine, row_b) == "victim"
+
+
+async def test_insert_with_subquery_reading_records_rejected(
+    admin_engine: AsyncEngine, factory: async_sessionmaker[AsyncSession]
+) -> None:
+    tenant_a, tenant_b = uuid7(), uuid7()
+    row_b = await _seed_item(admin_engine, tenant_b, "secret")
+    new_id = uuid7()
+    sub = sa.select(Item.name).where(Item.id == row_b).scalar_subquery()
+    async with factory() as session:
+        with tenant_context(tenant_a):
+            with pytest.raises(TenantMismatchError):
+                await session.execute(sa.insert(Item).values(id=new_id, name=sub))
+            await session.rollback()
+    assert await _raw_name(admin_engine, new_id) is None
