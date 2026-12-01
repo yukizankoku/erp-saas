@@ -41,9 +41,13 @@
   ditolak, transaksi tanpa konteks tak bisa dipakai 2 tenant. Larangan CI tetap. Nit tersisa (komentar PR #58):
   `set_committed_value` pada PK, `from_statement` dengan `tenant_id` palsu — ditutup RLS. #47 ditutup.
 
+- #59 P1-09c outbox email global + adapter Resend (PR #61, menggantikan #60): migrasi `0004` `email_outbox`
+  (global, tanpa DELETE untuk `app_runtime`), dispatcher SKIP LOCKED + lease, endpoint
+  `POST /api/internal/email-outbox/dispatch` (Bearer `OUTBOX_DISPATCH_SECRET`), token di-scrub, recipient
+  disamarkan setelah 30 hari. Security PASS-WITH-NITS putaran 2. #59 ditutup.
+
 ## Sedang ditinjau PO
-- PR #61 (#59 outbox email + Resend): security PASS-WITH-NITS putaran 2. Merge oleh agent bila CI hijau.
-  Pengganti PR #60 (ditutup karena gitleaks menandai nilai uji palsu di riwayat).
+- (tidak ada PR terbuka)
 
 ## Berikutnya (urutan)
 0. Catatan pemilihan: backlog `status:ready` yang dependensinya terpenuhi habis setelah #47; #18 menunggu P1-02 (#3).
