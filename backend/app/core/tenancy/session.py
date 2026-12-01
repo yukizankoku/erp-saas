@@ -23,7 +23,12 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import Session, SessionTransaction
 
 from app.core.tenancy.context import get_context, require_tenant_id
-from app.core.tenancy.orm_filter import SESSION_INFO_KEY, TenantRebindError, purge_foreign_records
+from app.core.tenancy.orm_filter import (
+    SEEN_INFO_KEY,
+    SESSION_INFO_KEY,
+    TenantRebindError,
+    purge_foreign_records,
+)
 
 __all__ = ["SESSION_INFO_KEY", "SET_TENANT_SQL", "TenantRebindError", "ensure_tenant_bound"]
 
@@ -59,6 +64,7 @@ def _clear_binding(session: Session, transaction: SessionTransaction) -> None:
     # (belum punya koneksi) tampak terikat ke tenant sebelumnya.
     if transaction.parent is None:
         session.info.pop(SESSION_INFO_KEY, None)
+        session.info.pop(SEEN_INFO_KEY, None)
 
 
 async def ensure_tenant_bound(session: AsyncSession) -> UUID:
@@ -76,6 +82,8 @@ async def ensure_tenant_bound(session: AsyncSession) -> UUID:
         return tenant_id
     if bound is not None:
         raise TenantRebindError()
+    if session.info.get(SEEN_INFO_KEY, tenant_id) != tenant_id:
+        raise TenantRebindError()  # transaksi tak-terikat sudah dipakai tenant lain
     if session.in_nested_transaction():
         raise TenantRebindError(_SAVEPOINT_BIND)
     await session.execute(SET_TENANT_SQL, {"tid": str(tenant_id)})
