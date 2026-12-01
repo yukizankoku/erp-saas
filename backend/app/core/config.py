@@ -10,7 +10,7 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Literal
 
-from pydantic import AliasChoices, Field
+from pydantic import AliasChoices, Field, SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 _BACKEND_DIR = Path(__file__).resolve().parents[2]
@@ -50,13 +50,25 @@ class Settings(BaseSettings):
 
     # Ports & adapters (ADR 0005). Nilai tak dikenal ditolak saat provider dibangun.
     storage_backend: str = "local"  # local | memory
-    mailer_backend: str = "console"  # console | memory
+    mailer_backend: str = "console"  # console | memory | resend (staging/production: hanya resend)
     jobqueue_backend: str = "memory"  # memory | postgres
     realtime_backend: str = "memory"  # memory
     job_lease_seconds: int = 900  # job `running` lebih lama dari ini dapat diambil ulang
     storage_local_root: str = ".data/storage"
     # Rahasia penanda-tangan URL lokal. Kosong = acak per proses (URL tak valid setelah restart).
     storage_signing_secret: str | None = None
+
+    # Email produksi (Resend, HTTP API) + outbox global (CORE-IAM-02, #59). Secret tak pernah dilog.
+    resend_api_key: SecretStr | None = None
+    mail_from: str | None = None  # mis. "App <no-reply@domain-terverifikasi>"
+    # Secret endpoint `POST /api/internal/email-outbox/dispatch`. Kosong = endpoint mati (404).
+    outbox_dispatch_secret: SecretStr | None = None
+    outbox_batch_size: int = Field(default=20, ge=1, le=100)
+    outbox_max_attempts: int = Field(default=6, ge=1, le=20)
+    outbox_recipient_retention_days: int = Field(
+        default=30, ge=1, le=365
+    )  # lalu penerima disamarkan
+    outbox_lease_seconds: int = Field(default=300, ge=30, le=3600)
 
     # Autentikasi (ADR 0006). Rahasia HS256 access token: wajib ≥ 32 karakter di staging/production;
     # kosong di lokal/test = acak per proses (token tak valid setelah restart).

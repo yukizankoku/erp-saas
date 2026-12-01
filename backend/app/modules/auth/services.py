@@ -22,6 +22,7 @@ from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import Settings
+from app.core.email_outbox import enqueue_email
 from app.core.security.passwords import (
     HasherBusy,
     PasswordPolicyError,
@@ -41,6 +42,11 @@ from app.core.security.tokens import (
     new_opaque_token,
 )
 from app.framework.errors import RecordNotFound
+from app.modules.auth.emails import (
+    CHANGED_NOTICE_TTL_HOURS,
+    PASSWORD_CHANGED,
+    PASSWORD_RESET,
+)
 from app.modules.auth.errors import (
     InvalidCredentials,
     InvalidResetToken,
@@ -94,13 +100,6 @@ class IssuedTokens:
     refresh_expires_at: datetime
     user: User
     session_id: UUID
-
-
-@dataclass(frozen=True, slots=True)
-class ResetTicket:
-    token: str
-    email: str
-    expires_at: datetime
 
 
 def normalize_email(email: str) -> str:
@@ -381,8 +380,10 @@ class AuthService:
 
     # ------------------------------------------------------------------ reset password
 
-    async def request_password_reset(self, email: str, meta: RequestMeta) -> ResetTicket | None:
-        """Buat token reset bila akun aktif ada. Pemanggil selalu menjawab 202 yang sama."""
+    async def request_password_reset(self, email: str, meta: RequestMeta, lang: str = "id") -> None:
+        """Buat token reset bila akun aktif ada dan antre emailnya di outbox (transaksi yang sama).
+
+        Pemanggil selalu menjawab 202 yang sama."""
         now = _now()
         email = normalize_email(email)
         await self._enforce_rate(
@@ -390,13 +391,13 @@ class AuthService:
         )
         if await self._over_limit("reset-email", email, RESET_REQUEST_PER_EMAIL, now):
             await self.session.commit()
-            return None  # diam-diam (tanpa 429) agar tidak menjadi oracle keberadaan email
+            return  # diam-diam (tanpa 429) agar tidak menjadi oracle keberadaan email
         # FOR UPDATE: permintaan paralel untuk user yang sama diserialkan → satu token aktif.
         user = await self.session.scalar(select(User).where(User.email == email).with_for_update())
         if user is None or not user.is_active:
             self._log("password_reset.requested", meta, details={"email": mask_email(email)})
             await self.session.commit()
-            return None
+            return
         # Satu token aktif per user: token lama dimatikan.
         await self.session.execute(
             update(PasswordReset)
@@ -410,25 +411,38 @@ class AuthService:
                 user_id=user.id, token_hash=hash_token(token), created_at=now, expires_at=expires_at
             )
         )
+        # Token di `params` hanya sementara: ditimpa saat sent/dead/kedaluwarsa (email_outbox).
+        enqueue_email(
+            self.session,
+            template=PASSWORD_RESET,
+            recipient=user.email,
+            params={
+                "token": token,
+                "lang": lang,
+                "minutes": self.settings.auth_password_reset_ttl_minutes,
+            },
+            expires_at=expires_at,
+        )
         self._log("password_reset.requested", meta, user_id=user.id)
         await self.session.commit()
-        return ResetTicket(token=token, email=user.email, expires_at=expires_at)
 
-    async def confirm_password_reset(self, token: str, new_password: str, meta: RequestMeta) -> str:
-        """Set password baru dari token reset; kembalikan email user (untuk email pemberitahuan)."""
+    async def confirm_password_reset(
+        self, token: str, new_password: str, meta: RequestMeta, lang: str = "id"
+    ) -> None:
+        """Set password baru dari token reset; email pemberitahuan diantre (transaksi sama)."""
         await self._enforce_rate(
             "reset-confirm-ip", ip_rate_key(meta.ip_address), RESET_CONFIRM_PER_IP, _now()
         )
         try:
             with hashing_slot():
-                return await self._confirm_password_reset(token, new_password, meta)
+                await self._confirm_password_reset(token, new_password, meta, lang)
         except HasherBusy:
             await self.session.commit()
             raise TooManyAttempts(1) from None
 
     async def _confirm_password_reset(
-        self, token: str, new_password: str, meta: RequestMeta
-    ) -> str:
+        self, token: str, new_password: str, meta: RequestMeta, lang: str
+    ) -> None:
         now = _now()
         try:
             check_password_policy(new_password)
@@ -480,9 +494,15 @@ class AuthService:
         await self.session.execute(
             delete(Throttle).where(Throttle.bucket == _bucket("login-fail", user.email))
         )
+        enqueue_email(
+            self.session,
+            template=PASSWORD_CHANGED,
+            recipient=user.email,
+            params={"lang": lang},
+            expires_at=now + timedelta(hours=CHANGED_NOTICE_TTL_HOURS),
+        )
         self._log("password_reset.completed", meta, user_id=user.id)
         await self.session.commit()
-        return user.email
 
     # ------------------------------------------------------------------ internal
 

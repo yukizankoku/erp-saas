@@ -28,10 +28,10 @@ from app.core.security.tokens import (
     new_opaque_token,
 )
 from app.framework.errors import _MESSAGES
-from app.modules.auth.controllers import client_ip, reset_email
+from app.modules.auth.controllers import client_ip
+from app.modules.auth.emails import render_password_reset
 from app.modules.auth.services import (
     LOCKOUT_MAX_SECONDS,
-    ResetTicket,
     ip_rate_key,
     lockout_seconds,
     mask_email,
@@ -196,8 +196,10 @@ def test_client_ip_ignores_forwarded_headers_unless_configured() -> None:
 
 @pytest.mark.parametrize("lang", ["id", "en"])
 def test_reset_email_puts_token_in_fragment(lang: str) -> None:
-    ticket = ResetTicket(token="tok123", email="a@example.com", expires_at=datetime.now(UTC))
-    message = reset_email(ticket, _settings(web_base_url="https://app.example/"), lang)
+    params = {"token": "tok123", "lang": lang, "minutes": 30}
+    message = render_password_reset(
+        _settings(web_base_url="https://app.example/"), "a@example.com", params
+    )
     assert message.to == ("a@example.com",)
     assert "https://app.example/reset-password#token=tok123" in message.text
     assert "?" not in message.text.split("reset-password")[1].split("\n")[0]

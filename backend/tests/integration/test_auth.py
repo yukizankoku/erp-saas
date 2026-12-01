@@ -21,7 +21,9 @@ from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 from sqlalchemy.pool import NullPool
 
 from app.core.adapters.mailer import MemoryMailer
+from app.core.config import Settings
 from app.core.db import get_session
+from app.core.email_outbox import OutboxDispatcher
 from app.core.ids import uuid7
 from app.core.ports.providers import get_access_token_codec, get_mailer
 from app.core.security import passwords
@@ -43,16 +45,22 @@ _AUTH_TABLES = (
     "auth_password_resets",
     "auth_throttles",
     "security_events",
+    "email_outbox",
 )
 
 
-def _auth_grants_sql(role: str) -> str:
-    path = next((_REPO / "backend" / "migrations" / "versions").glob("*_0003_auth.py"))
-    spec = spec_from_file_location("migration_0003", path)
+def _grants_sql(pattern: str, role: str) -> str:
+    path = next((_REPO / "backend" / "migrations" / "versions").glob(pattern))
+    spec = spec_from_file_location(f"migration_{path.stem}", path)
     assert spec is not None and spec.loader is not None
     module = module_from_spec(spec)
     spec.loader.exec_module(module)
     return str(module.GRANTS_SQL).replace("app_runtime", role)
+
+
+def _auth_grants_sql(role: str) -> list[str]:
+    # 0003 (auth) + 0004 (email_outbox): grants persis seperti migrasi (satu statement per item).
+    return [_grants_sql("*_0003_auth.py", role), _grants_sql("*_0004_email_outbox.py", role)]
 
 
 @pytest.fixture(scope="session")
@@ -63,7 +71,8 @@ def auth_tables(database_url: str, org_tables: None) -> Iterator[None]:  # noqa:
         engine = create_async_engine(database_url, poolclass=NullPool)
         try:
             async with engine.begin() as conn:
-                await conn.execute(text(_auth_grants_sql(APP_TEST_ROLE)))
+                for grant in _auth_grants_sql(APP_TEST_ROLE):
+                    await conn.execute(text(grant))
         finally:
             await engine.dispose()
 
@@ -74,6 +83,18 @@ def auth_tables(database_url: str, org_tables: None) -> Iterator[None]:  # noqa:
 @pytest.fixture
 def factory(session_factory: Factory, auth_tables: None) -> Factory:
     return session_factory
+
+
+@pytest.fixture(autouse=True)
+async def _clean_outbox(factory: Factory, admin_engine: AsyncEngine) -> None:
+    """Outbox global: kosongkan sisa antrean test lain agar `_flush` hanya melihat test ini."""
+    async with admin_engine.begin() as conn:
+        await conn.execute(
+            text(
+                "UPDATE email_outbox SET status = 'dead', params = '{}'::jsonb "
+                "WHERE status IN ('pending', 'sending')"
+            )
+        )
 
 
 @pytest.fixture
@@ -515,6 +536,11 @@ async def test_logout_revokes_session_and_clears_cookie(
 # --------------------------------------------------------------------------- reset password
 
 
+async def _flush(factory: Factory, mailer: MemoryMailer) -> None:
+    """Jalankan outbox (seperti cron) agar email yang diantre sampai ke `mailer`."""
+    await OutboxDispatcher(factory, mailer, Settings()).dispatch(limit=100)
+
+
 def _token_from(mailer: MemoryMailer) -> str:
     match = re.search(r"#token=([A-Za-z0-9_\-]+)", mailer.sent[-1].text)
     assert match
@@ -532,6 +558,8 @@ async def test_password_reset_flow(
     known = await client.post("/api/v1/auth/password-reset/request", json={"email": email})
     assert unknown.status_code == known.status_code == 202
     assert unknown.content == known.content
+    assert mailer.sent == []  # diantre di outbox, belum dikirim
+    await _flush(factory, mailer)
     assert len(mailer.sent) == 1 and mailer.sent[0].to == (email,)
     token = _token_from(mailer)
 
@@ -554,8 +582,17 @@ async def test_password_reset_flow(
     assert (await client.get("/api/v1/auth/me", headers=_bearer(old_login))).status_code == 401
     assert (await _login(client, email)).status_code == 401
     assert (await _login(client, email, new_password)).status_code == 200
+    await _flush(factory, mailer)
+    assert len(mailer.sent) == 2
     notice = mailer.sent[-1]
     assert notice.to == (email,) and "#token=" not in notice.text
+    async with admin_engine.connect() as conn:  # token tidak tersimpan setelah terkirim
+        rows = (
+            await conn.execute(
+                text("SELECT status, params FROM email_outbox WHERE recipient = :e"), {"e": email}
+            )
+        ).all()
+    assert [(r[0], r[1]) for r in rows] == [("sent", {}), ("sent", {})]
     kinds = [e for e, _ in await _events(admin_engine, email)]
     assert "password_reset.requested" in kinds and "password_reset.completed" in kinds
 
@@ -565,8 +602,10 @@ async def test_new_reset_request_invalidates_previous_token(
 ) -> None:
     email = await _new_user(factory)
     await client.post("/api/v1/auth/password-reset/request", json={"email": email})
+    await _flush(factory, mailer)
     first = _token_from(mailer)
     await client.post("/api/v1/auth/password-reset/request", json={"email": email})
+    await _flush(factory, mailer)
     second = _token_from(mailer)
     body = {"token": first, "new_password": "kata sandi baru yang panjang"}
     assert (await client.post("/api/v1/auth/password-reset/confirm", json=body)).status_code == 400
@@ -587,6 +626,7 @@ async def test_expired_reset_token_is_rejected(
             ),
             {"e": email},
         )
+    await _flush(factory, mailer)
     body = {"token": _token_from(mailer), "new_password": "kata sandi baru yang panjang"}
     assert (await client.post("/api/v1/auth/password-reset/confirm", json=body)).status_code == 400
 
@@ -598,6 +638,7 @@ async def test_reset_requests_per_email_are_capped_silently(
     for _ in range(5):
         response = await client.post("/api/v1/auth/password-reset/request", json={"email": email})
         assert response.status_code == 202
+    await _flush(factory, mailer)
     assert len(mailer.sent) == services.RESET_REQUEST_PER_EMAIL[0]
 
 
@@ -615,6 +656,7 @@ async def test_secrets_never_reach_logs(
     refresh_token = login.json()["refresh_token"]
     await client.post("/api/v1/auth/refresh", json={"refresh_token": refresh_token})
     await client.post("/api/v1/auth/password-reset/request", json={"email": email})
+    await _flush(factory, mailer)
     reset_token = _token_from(mailer)
     async with admin_engine.connect() as conn:
         stored = await conn.scalar(
@@ -676,6 +718,7 @@ async def test_provisioning_script_keeps_auth_grants_minimal(
         "auth_password_resets": {"SELECT", "INSERT", "UPDATE"},
         "auth_throttles": {"SELECT", "INSERT", "UPDATE", "DELETE"},
         "security_events": {"SELECT", "INSERT"},
+        "email_outbox": {"SELECT", "INSERT", "UPDATE"},
     }
     async with admin_engine.begin() as conn:
         await conn.execute(
@@ -684,7 +727,8 @@ async def test_provisioning_script_keeps_auth_grants_minimal(
                 f"'{role}') THEN CREATE ROLE {role} NOLOGIN; END IF; END {quote}"
             )
         )
-        await conn.execute(text(_auth_grants_sql(role)))
+        for grant in _auth_grants_sql(role):
+            await conn.execute(text(grant))
         assert {t: await privileges(conn, t) for t in _AUTH_TABLES} == expected
         await conn.execute(
             text(f"GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO {role}")

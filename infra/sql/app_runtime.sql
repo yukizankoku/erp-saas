@@ -67,6 +67,10 @@ BEGIN
     REVOKE TRUNCATE ON public.auth_throttles FROM app_runtime;
     REVOKE UPDATE, DELETE, TRUNCATE ON public.security_events FROM app_runtime;
   END IF;
+  -- Outbox email global (migrasi 0004): SELECT/INSERT/UPDATE saja; baris lama dipangkas role owner.
+  IF to_regclass('public.email_outbox') IS NOT NULL THEN
+    REVOKE DELETE, TRUNCATE ON public.email_outbox FROM app_runtime;
+  END IF;
 END
 $$;
 
@@ -92,6 +96,10 @@ BEGIN
   IF COALESCE(has_table_privilege('app_runtime', to_regclass('public.security_events'),
                                   'UPDATE, DELETE, TRUNCATE'), false) THEN
     RAISE EXCEPTION 'app_runtime can still modify public.security_events';
+  END IF;
+  IF COALESCE(has_table_privilege('app_runtime', to_regclass('public.email_outbox'),
+                                  'DELETE, TRUNCATE'), false) THEN
+    RAISE EXCEPTION 'app_runtime can still DELETE/TRUNCATE public.email_outbox';
   END IF;
   IF COALESCE(has_table_privilege('app_runtime', to_regclass('public.users'),
                                   'DELETE, TRUNCATE'), false)
