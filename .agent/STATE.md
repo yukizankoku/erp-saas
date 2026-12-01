@@ -2,7 +2,7 @@
 
 > Diperbarui setiap checkpoint oleh PM Agent. Maks. 150 baris; ganti isi lama, jangan menumpuk riwayat.
 
-**Diperbarui:** 2026-12-01 19:31 WIB (sesi interaktif PO: keputusan PO 1 Des)
+**Diperbarui:** 2026-12-02 00:50 WIB (run 2026-12-02T0009, mode hemat)
 **Fase aktif:** 1 — Platform Inti · **Mode:** active
 **Batas pemakaian:** berhenti bila mingguan ≥ 65% Sen–Jum; Sab–Min WIB s.d. 100% (keputusan PO 25 Nov). Terakhir: mingguan 6% (30 Nov 20:42 WIB).
 
@@ -42,13 +42,15 @@
   `set_committed_value` pada PK, `from_statement` dengan `tenant_id` palsu — ditutup RLS. #47 ditutup.
 
 ## Sedang ditinjau PO
-- (tidak ada PR terbuka)
+- PR #61 (#59 outbox email + Resend): security PASS-WITH-NITS putaran 2. Merge oleh agent bila CI hijau.
+  Pengganti PR #60 (ditutup karena gitleaks menandai nilai uji palsu di riwayat).
 
 ## Berikutnya (urutan)
 0. Catatan pemilihan: backlog `status:ready` yang dependensinya terpenuhi habis setelah #47; #18 menunggu P1-02 (#3).
 1. #3 bagian B (API org): model tenant/company sudah diputuskan PO (lihat Keputusan PO). Prasyarat: tabel keanggotaan
    user–tenant (CORE-IAM-01) + perluasan auth (klaim tenant, endpoint ganti tenant) → ADR baru, `security` wajib.
-2. #59 (p1, ready) adapter Mailer Resend + outbox email global — reset password production error 500 sampai selesai.
+2. Setelah #61 merged: buat issue workflow GitHub Actions terjadwal untuk `POST /api/internal/email-outbox/dispatch`
+   (Vercel Cron memakai GET); migrasi `0004` ke Neon + `db-provision-roles`.
 3. Follow-up auth (buat issue): MFA TOTP (wajib admin), peringatan login perangkat baru, pemangkasan `auth_throttles`,
    undangan user.
 4. #18 P1-17 i18n/zona waktu/mata uang (menunggu #3) → #19 P1-18 design system.
@@ -64,7 +66,9 @@
 
 ## Menunggu PO
 - Edit prompt 2 routine kerja (paragraf LANGKAH 0 → teks di `.agent/ROUTINES.md`); agent tak bisa mengubah routine UI.
-- #59: domain pengirim terverifikasi di Resend + `RESEND_API_KEY` (Vercel, Sensitive) + alamat pengirim.
+- #59: domain pengirim terverifikasi di Resend; set di Vercel `RESEND_API_KEY` (Sensitive), `MAIL_FROM`,
+  `MAILER_BACKEND=resend`, dan **secret baru `OUTBOX_DISPATCH_SECRET`** (≥32 karakter acak; perlu persetujuan PO).
+  Setujui run `db-migrate` untuk `0004`. Tanpa secret dispatch, staging/prod memberi warning `outbox`.
 - Hapus branch `ccr-ff5000a3-rn225e` (proxy agent menolak hapus branch). Proteksi branch `main`.
 
 ## Catatan teknis
