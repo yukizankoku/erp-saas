@@ -1,0 +1,84 @@
+name: db-migrate
+
+# Migrasi Alembic ke branch Neon `production`, lalu provisioning ulang role `app_runtime` (grants tabel baru).
+# Runbook: docs/runbooks/neon.md › Migrasi ke Neon. Dipicu push ke branch `ops/db-migrate` (workflow_dispatch hanya
+# tersedia bila file ini ada di branch default `main`). Setiap run WAJIB disetujui PO lewat GitHub Environment
+# `db-production` (required reviewer). Sebelum migrasi dibuat branch cadangan Neon dari `production` (titik
+# pemulihan, kedaluwarsa 7 hari). Secret: NEON_API_KEY (repo), APP_RUNTIME_DB_PASSWORD (environment db-production).
+# URL/password tidak pernah masuk argv, GITHUB_ENV, atau log (di-mask).
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [ops/db-migrate]
+
+concurrency:
+  group: db-production
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  migrate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    environment: db-production
+    env:
+      NEON_PROJECT_ID: withered-waterfall-79816375
+      NEON_BRANCH: production
+      DO_NOT_TRACK: "1"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: astral-sh/setup-uv@v6
+        with:
+          enable-cache: true
+      - name: Pasang dependensi backend, Neon CLI (versi dikunci) & psql
+        run: |
+          (cd backend && uv sync --locked --no-dev)
+          npm i -g neon@9.9.6
+          command -v psql || { sudo apt-get update -qq && sudo apt-get install -y -qq postgresql-client; }
+          psql --version
+
+      - name: Cadangan — branch Neon dari production
+        env:
+          NEON_API_KEY: ${{ secrets.NEON_API_KEY }}
+        run: |
+          [ -n "$NEON_API_KEY" ] || { echo "::error::Secret NEON_API_KEY belum diatur"; exit 1; }
+          name="pre-migrate-$(date -u +%Y%m%d-%H%M)-${GITHUB_SHA::7}"
+          expires=$(date -u -d '+7 days' +%Y-%m-%dT%H:%M:%SZ)
+          neon branches create --project-id "$NEON_PROJECT_ID" --name "$name" \
+            --parent "$NEON_BRANCH" --expires-at "$expires" -o json > /dev/null
+          echo "Cadangan dibuat: \`$name\` (kedaluwarsa $expires)" | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - name: Migrasi Alembic (koneksi direct, role owner)
+        working-directory: backend
+        env:
+          NEON_API_KEY: ${{ secrets.NEON_API_KEY }}
+        run: |
+          set +x
+          direct=$(neon connection-string "$NEON_BRANCH" --project-id "$NEON_PROJECT_ID")
+          echo "::add-mask::$direct"
+          echo "::add-mask::$(URL="$direct" python3 -c 'import os,urllib.parse as u; print(u.urlsplit(os.environ["URL"]).password or "")')"
+          # Hanya environment proses (bukan argv/GITHUB_ENV); alembic mencetak host tujuan tanpa password.
+          export DATABASE_URL_UNPOOLED="$direct"
+          before=$(uv run alembic current 2>/dev/null | tail -1)
+          echo "Revisi sebelum: ${before:-<kosong>}"
+          uv run alembic upgrade head
+          after=$(uv run alembic current 2>/dev/null | tail -1)
+          echo "Revisi sesudah: $after"
+          uv run alembic check
+          {
+            echo "Revisi sebelum: \`${before:-<kosong>}\`"
+            echo
+            echo "Revisi sesudah: \`$after\` — skema cocok dengan model (\`alembic check\`)"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Provisioning ulang & verifikasi app_runtime
+        env:
+          NEON_API_KEY: ${{ secrets.NEON_API_KEY }}
+          APP_RUNTIME_DB_PASSWORD: ${{ secrets.APP_RUNTIME_DB_PASSWORD }}
+        run: bash scripts/neon_provision_roles.sh
