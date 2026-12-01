@@ -155,12 +155,23 @@ Lapis 1 tidak lagi hanya konvensi `TenantRepository.select()`: `core/tenancy/orm
 - **Batas:** statement Core, `text()`, dan objek `Table` tidak difilter → lapis 2 (RLS) penahan terakhir + aturan kode
   bisnis hanya lewat repository. `session.query(...).get()` (legacy) melewati pembungkus `get`: `session.query` dilarang
   di kode bisnis. Test lapis 1 berjalan di engine superuser (RLS tidak berlaku).
-- **Celah lapis 1 yang diketahui** (review security PR #44, keputusan PO 28 Nov: merge bertahap, lapis 2 aktif):
-  DML di dalam CTE dan UPDATE/DELETE unit-of-work pada objek yang identitasnya dibuat manual
-  (`make_transient_to_detached`, `merge(load=False)`). Ketiganya **dilarang di `backend/app/**`** (kecuali
-  `app/framework/`) oleh `scripts/check_orm_banned_apis.py` (AST, langkah CI `backend`). Pemeriksaan hanya melihat
-  rantai langsung `insert(...)….cte()`; statement DML yang disimpan di variabel lalu `.cte()` tidak terdeteksi →
-  review kode. Perbaikan di lapis 1 dilacak di issue lanjutan.
+- **Jaminan tambahan (#47):** (a) DML ke tabel `BaseRecord` hanya sebagai statement ORM tingkat atas — DML bersarang
+  (CTE, `insert(...).returning().cte()` termasuk yang disimpan di variabel) dan DML Core pada `Table` ditolak
+  (`TenantMismatchError`). (b) Instance ditandai `InstanceState.info["tenant"]` saat dimuat/di-refresh lewat query
+  terfilter atau disisipkan session (`merge(load=False)` memicu `load` tanpa query context → tidak ditandai);
+  `before_flush` menolak UPDATE/DELETE persistent tanpa tanda yang cocok dengan konteks (`make_transient_to_detached`,
+  `merge(load=False)`). Instance expired milik sendiri tetap boleh diubah/dihapus (tenant dikenali dari tanda; purge awal
+  transaksi memakai tanda yang sama). (c) Transaksi yang dimulai tanpa konteks dikunci ke tenant pertama yang
+  memakainya (`session.info["orm_tenant_seen"]`); tenant lain → `TenantRebindError`.
+- **Batas yang tersisa:** SELECT Core / `text()` pada `Table`, DML `text()` lewat `session.execute`, dan DML lewat
+  `(await session.connection()).execute(...)` berada di luar lapis 1 dan hanya dijaga RLS lapis 2 (penahan terakhir);
+  `check_orm_banned_apis.py` TIDAK menandainya (hanya API ORM tertentu) → review kode. Tanda instance = `(tenant, identity
+  key)` dan hanya dipasang bila `tenant_id` termuat sama dengan konteks. INSERT dengan subquery/FROM SELECT yang membaca
+  tabel `BaseRecord` ditolak. Pemeriksaan
+  `.values()`/`ordered_values()` memakai atribut internal SQLAlchemy (`_values`, `_multi_values`, `_ordered_values`) dan
+  tanda instance memakai event `load` dengan `context=None` pada `merge(load=False)` → **jalankan ulang test lapis 1
+  saat upgrade SQLAlchemy**. Daftar larangan di `scripts/check_orm_banned_apis.py` dipertahankan (pertahanan berlapis);
+  dilonggarkan hanya setelah review security PASS.
 
 ### 8. Strategi test
 - PostgreSQL nyata (CI service / `scripts/dev_pg.sh`); tanpa `DATABASE_URL` skip di lokal, **gagal** bila `CI=true`.

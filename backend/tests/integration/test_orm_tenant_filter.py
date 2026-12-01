@@ -12,12 +12,12 @@ import pytest
 import sqlalchemy as sa
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
-from sqlalchemy.orm import selectinload
+from sqlalchemy.orm import make_transient, make_transient_to_detached, selectinload
 
 from app.core.ids import uuid7
 from app.core.tenancy.context import TenantContextMissing, tenant_context
 from app.core.tenancy.orm_filter import TenantMismatchError
-from app.core.tenancy.session import TenantRebindError
+from app.core.tenancy.session import TenantRebindError, ensure_tenant_bound
 from tests.integration.models import Item
 
 pytestmark = pytest.mark.usefixtures("rls_tables")
@@ -453,3 +453,204 @@ async def test_repository_create_still_works(factory: async_sessionmaker[AsyncSe
             created = await ItemRepository(session).create({"name": "via-repo"})
             assert created.tenant_id == tenant_a
             await session.commit()
+
+
+async def test_dml_nested_in_cte_rejected(
+    admin_engine: AsyncEngine, factory: async_sessionmaker[AsyncSession]
+) -> None:
+    tenant_a, tenant_b = uuid7(), uuid7()
+    row_b = await _seed_item(admin_engine, tenant_b, "victim")
+    new_id = uuid7()
+    async with factory() as session:
+        with tenant_context(tenant_a):
+            ins = (
+                sa.insert(Item)
+                .values(id=new_id, tenant_id=tenant_b, name="evil")
+                .returning(Item.id)
+                .cte()
+            )
+            with pytest.raises(TenantMismatchError):
+                await session.execute(sa.select(ins))
+            await session.rollback()
+            upd = sa.update(Item).where(Item.id == row_b).values(name="pwned").returning(Item.id)
+            with pytest.raises(TenantMismatchError):
+                await session.execute(sa.select(upd.cte()))
+            await session.rollback()
+            dele = sa.delete(Item).where(Item.id == row_b).returning(Item.id)
+            with pytest.raises(TenantMismatchError):
+                await session.execute(sa.select(dele.cte()))
+            await session.rollback()
+    assert await _raw_name(admin_engine, new_id) is None
+    assert await _raw_name(admin_engine, row_b) == "victim"
+
+
+async def test_core_table_dml_rejected(
+    admin_engine: AsyncEngine, factory: async_sessionmaker[AsyncSession]
+) -> None:
+    tenant_a, tenant_b = uuid7(), uuid7()
+    row_b = await _seed_item(admin_engine, tenant_b, "victim")
+    table: Any = Item.__table__
+    new_id = uuid7()
+    async with factory() as session:
+        with tenant_context(tenant_a):
+            for stmt in (
+                sa.update(table).values(name="pwned"),
+                sa.delete(table),
+                sa.insert(table).values(id=new_id, tenant_id=tenant_b, name="evil"),
+            ):
+                with pytest.raises(TenantMismatchError):
+                    await session.execute(stmt)
+                await session.rollback()
+    assert await _raw_name(admin_engine, row_b) == "victim"
+    assert await _raw_name(admin_engine, new_id) is None
+
+
+async def test_make_transient_to_detached_cannot_update_or_delete(
+    admin_engine: AsyncEngine, factory: async_sessionmaker[AsyncSession]
+) -> None:
+    tenant_a, tenant_b = uuid7(), uuid7()
+    row_b = await _seed_item(admin_engine, tenant_b, "victim")
+    for mutate in ("update", "delete"):
+        async with factory() as session:
+            with tenant_context(tenant_a):
+                ghost = Item(id=row_b, tenant_id=tenant_a, name="pwned")
+                make_transient_to_detached(ghost)
+                session.add(ghost)
+                if mutate == "update":
+                    ghost.name = "pwned2"
+                else:
+                    await session.delete(ghost)
+                with pytest.raises(TenantMismatchError):
+                    await session.flush()
+                await session.rollback()
+        assert await _raw_name(admin_engine, row_b) == "victim"
+
+
+async def test_merge_load_false_cannot_update(
+    admin_engine: AsyncEngine, factory: async_sessionmaker[AsyncSession]
+) -> None:
+    tenant_a, tenant_b = uuid7(), uuid7()
+    row_b = await _seed_item(admin_engine, tenant_b, "victim")
+    async with factory() as session:
+        with tenant_context(tenant_a):
+            ghost = Item(id=row_b, tenant_id=tenant_a, name="pwned")
+            make_transient_to_detached(ghost)
+            merged = await session.merge(ghost, load=False)
+            merged.name = "pwned2"
+            with pytest.raises(TenantMismatchError):
+                await session.flush()
+            await session.rollback()
+    assert await _raw_name(admin_engine, row_b) == "victim"
+
+
+async def test_expired_own_object_can_be_edited_and_deleted(admin_engine: AsyncEngine) -> None:
+    tenant_a = uuid7()
+    row = await _seed_item(admin_engine, tenant_a, "mine")
+    maker = async_sessionmaker(admin_engine, expire_on_commit=True)
+    async with maker() as session:
+        with tenant_context(tenant_a):
+            obj = await session.get(Item, row)
+            assert obj is not None
+            await session.commit()  # expire_on_commit → tenant_id tak termuat
+            obj.name = "edited"
+            await session.commit()
+            assert await _raw_name(admin_engine, row) == "edited"
+            session.expire(obj)
+            obj.name = "edited2"
+            await session.flush()
+            await session.rollback()  # rollback meng-expire semua
+            await session.delete(obj)
+            await session.commit()
+    assert await _raw_name(admin_engine, row) is None
+
+
+async def test_inserted_object_is_editable_after_commit(admin_engine: AsyncEngine) -> None:
+    tenant_a = uuid7()
+    maker = async_sessionmaker(admin_engine, expire_on_commit=True)
+    async with maker() as session:
+        with tenant_context(tenant_a):
+            row_id = uuid7()
+            obj = Item(id=row_id, name="new")
+            session.add(obj)
+            await session.commit()
+            obj.name = "newer"
+            await session.commit()
+            assert await _raw_name(admin_engine, row_id) == "newer"
+
+
+async def test_transaction_begun_without_context_cannot_serve_two_tenants(
+    admin_engine: AsyncEngine, factory: async_sessionmaker[AsyncSession]
+) -> None:
+    tenant_a, tenant_b = uuid7(), uuid7()
+    row_b = await _seed_item(admin_engine, tenant_b)
+    async with factory() as session:
+        await session.execute(text("SELECT 1"))  # transaksi dimulai tanpa konteks
+        with tenant_context(tenant_a):
+            await session.execute(sa.select(Item))
+        with tenant_context(tenant_b):
+            with pytest.raises(TenantRebindError):
+                await session.execute(sa.select(Item))
+            with pytest.raises(TenantRebindError):
+                await session.get(Item, row_b)
+            with pytest.raises(TenantRebindError):
+                await ensure_tenant_bound(session)
+        await session.rollback()
+
+
+async def test_mark_is_bound_to_row_not_object(
+    admin_engine: AsyncEngine, factory: async_sessionmaker[AsyncSession]
+) -> None:
+    tenant_a, tenant_b = uuid7(), uuid7()
+    row_a = await _seed_item(admin_engine, tenant_a, "mine")
+    row_b = await _seed_item(admin_engine, tenant_b, "victim")
+    for mutate in ("update", "delete"):
+        async with factory() as session:
+            with tenant_context(tenant_a):
+                x = await session.get(Item, row_a)
+                assert x is not None
+                session.expunge(x)
+                make_transient(x)
+                x.id = row_b
+                make_transient_to_detached(x)
+                session.add(x)
+                if mutate == "update":
+                    x.name = "pwned"
+                else:
+                    await session.delete(x)
+                with pytest.raises(TenantMismatchError):
+                    await session.commit()
+                await session.rollback()
+        assert await _raw_name(admin_engine, row_b) == "victim"
+
+
+async def test_from_statement_load_without_tenant_id_not_marked(
+    admin_engine: AsyncEngine, factory: async_sessionmaker[AsyncSession]
+) -> None:
+    tenant_a, tenant_b = uuid7(), uuid7()
+    row_b = await _seed_item(admin_engine, tenant_b, "victim")
+    async with factory() as session:
+        with tenant_context(tenant_a):
+            stmt = sa.select(Item).from_statement(
+                text("SELECT id, name FROM rls_test_items WHERE id = :i").bindparams(i=row_b)
+            )
+            obj = (await session.execute(stmt)).scalar_one()
+            obj.name = "pwned"
+            with pytest.raises(TenantMismatchError):
+                await session.commit()
+            await session.rollback()
+    assert await _raw_name(admin_engine, row_b) == "victim"
+
+
+async def test_insert_with_subquery_reading_records_rejected(
+    admin_engine: AsyncEngine, factory: async_sessionmaker[AsyncSession]
+) -> None:
+    tenant_a, tenant_b = uuid7(), uuid7()
+    row_b = await _seed_item(admin_engine, tenant_b, "secret")
+    new_id = uuid7()
+    sub = sa.select(Item.name).where(Item.id == row_b).scalar_subquery()
+    async with factory() as session:
+        with tenant_context(tenant_a):
+            with pytest.raises(TenantMismatchError):
+                await session.execute(sa.insert(Item).values(id=new_id, name=sub))
+            await session.rollback()
+    assert await _raw_name(admin_engine, new_id) is None

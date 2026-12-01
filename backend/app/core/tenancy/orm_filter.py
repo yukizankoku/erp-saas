@@ -28,7 +28,15 @@ Terdaftar global pada `Session` saat modul diimpor (`app.core.tenancy.session` m
 5. Transaksi yang sudah terikat ke tenant lain dan dipakai di konteks berbeda → `TenantRebindError`
    (execute, get, flush; termasuk `merge`).
 
-Batas: statement Core / `text()` / objek `Table` tidak tercakup → lapis 2 (RLS) dan aturan "kode
+6. DML ke tabel `BaseRecord` hanya boleh sebagai statement ORM tingkat atas: DML bersarang (CTE) dan
+   DML Core pada objek `Table` ditolak (`TenantMismatchError`).
+7. Instance ditandai (`InstanceState.info["tenant"]`) saat dimuat/di-refresh lewat query terfilter
+   atau disisipkan session; `before_flush` menolak UPDATE/DELETE persistent tanpa tanda/tenant sama
+   (`make_transient_to_detached`, `merge(load=False)`). Instance expired milik sendiri lolos.
+8. Transaksi dimulai tanpa konteks lalu dipakai tenant A kemudian B → `TenantRebindError`.
+
+Batas: SELECT Core / `text()` / objek `Table` (juga DML `text()` lewat `session.execute` dan
+`(await session.connection()).execute(...)`) tidak tercakup → lapis 2 (RLS) dan aturan "kode
 bisnis hanya lewat repository". `session.query(...).get()` (legacy) melewati pembungkus `get` →
 `session.query` dilarang di kode bisnis.
 """
@@ -39,11 +47,19 @@ from uuid import UUID
 from sqlalchemy import Table, event, inspect
 from sqlalchemy.orm import ORMExecuteState, Session, with_loader_criteria
 from sqlalchemy.sql import visitors
+from sqlalchemy.sql.dml import Delete, Insert, Update
+from sqlalchemy.sql.selectable import Select
 
 from app.core.tenancy.context import TenantContextMissing, get_context
 from app.framework.record import BaseRecord
 
 SESSION_INFO_KEY = "rls_tenant_id"
+# Tenant pertama yang memakai transaksi yang dimulai TANPA konteks (binding None); dibersihkan di
+# akhir transaksi root. Mencegah satu transaksi tak-terikat dipakai A lalu B.
+SEEN_INFO_KEY = "orm_tenant_seen"
+# Tanda per-instance (`InstanceState.info`): (tenant konteks, identity key) saat dimuat lewat query
+# terfilter / disisipkan session. Tanpa tanda = identitas dibuat manual → tak boleh di-flush.
+_MARK = "tenant"
 _ALREADY_BOUND = "transaction is already bound to another tenant; commit/rollback before switching"
 
 
@@ -96,9 +112,44 @@ def _references_records(state: ORMExecuteState) -> bool:
 
 
 def _check_not_rebound(session: Session, tenant_id: UUID) -> None:
+    if not session.in_transaction():
+        return
     bound = session.info.get(SESSION_INFO_KEY)
-    if session.in_transaction() and bound is not None and bound != tenant_id:
+    if bound is None:
+        # Transaksi dimulai tanpa konteks: tenant pertama yang memakainya "mengunci" transaksi.
+        seen = session.info.setdefault(SEEN_INFO_KEY, tenant_id)
+        if seen != tenant_id:
+            raise TenantRebindError()
+    elif bound != tenant_id:
         raise TenantRebindError()
+
+
+_DML = (Insert, Update, Delete)
+
+
+def _check_dml_targets(state: ORMExecuteState) -> None:
+    """Deny by default: DML ke tabel `BaseRecord` hanya boleh sebagai statement ORM tingkat atas.
+
+    Menolak DML bersarang (CTE `insert(...).returning(...).cte()`, dll.) dan DML Core pada objek
+    `Table` (tidak tersentuh `with_loader_criteria`).
+    """
+    stmt: Any = state.statement
+    for el in visitors.iterate(stmt):
+        if not isinstance(el, _DML) or el.table not in _RECORD_TABLES:
+            continue
+        if el is stmt and state.is_orm_statement:
+            continue
+        raise TenantMismatchError()
+    if state.is_insert:
+        # INSERT (tabel apa pun) tidak mendapat kriteria loader: subquery/FROM SELECT yang membaca
+        # tabel `BaseRecord` akan menyalin data tenant lain.
+        for el in visitors.iterate(stmt):
+            if (
+                isinstance(el, Select)
+                and el is not stmt
+                and any(t in _RECORD_TABLES for t in visitors.iterate(el) if isinstance(t, Table))
+            ):
+                raise TenantMismatchError()
 
 
 def _tenant_criteria(tenant_id: UUID) -> Any:
@@ -160,6 +211,7 @@ def _apply_tenant_filter(state: ORMExecuteState) -> None:
             raise TenantContextMissing()
         return
     _check_not_rebound(state.session, ctx.tenant_id)
+    _check_dml_targets(state)
     if (state.is_insert or state.is_update or state.is_delete) and _references_records(state):
         _check_write(state)
     if not state.is_insert:
@@ -174,7 +226,9 @@ def purge_foreign_records(session: Session, tenant_id: UUID | None) -> None:
             continue
         # `dict` (bukan getattr): instance expired tidak boleh memicu query di sini.
         owner = obj.__dict__.get("tenant_id")
-        # tenant_id tidak termuat (expired) = dianggap asing; akan dimuat ulang lewat filter.
+        if owner is None:
+            # Expired: tenant diketahui dari tanda yang dipasang saat dimuat/disisipkan.
+            owner = (inspect(obj).info.get(_MARK) or (None,))[0]
         if owner is None or owner != tenant_id:
             session.expunge(obj)
 
@@ -220,6 +274,52 @@ def _check_flush(session: Session, flush_context: Any, instances: Any) -> None:
             raise TenantMismatchError()
         if obj in session.new:
             continue
-        # Persistent: tenant_id tak termuat (expired) atau diubah → tolak.
-        if owner is None or inspect(obj).attrs.tenant_id.history.has_changes():
+        # Persistent: wajib bertanda tenant konteks (dimuat lewat query terfilter / disisipkan
+        # session) — menolak `make_transient_to_detached` / `merge(load=False)`; `tenant_id` tak
+        # boleh berubah. Instance expired milik sendiri lolos lewat tanda.
+        # Tanda = (tenant, identity key): mengikat tanda ke BARIS, bukan ke objek Python
+        # (`make_transient` + ganti `id` + `make_transient_to_detached` mengubah key).
+        state = inspect(obj)
+        if (
+            state.info.get(_MARK) != (ctx.tenant_id, state.key)
+            or state.attrs.tenant_id.history.has_changes()
+        ):
             raise TenantMismatchError()
+
+
+def _mark_current(target: Any, query_context: Any, *_: Any) -> None:
+    """Tandai instance yang dimuat/di-refresh lewat query dengan `(tenant, identity key)`.
+
+    Hanya bila `tenant_id` ikut termuat dan sama dengan konteks (query `from_statement`/`text()`
+    tidak terfilter dan bisa memuat baris tenant lain tanpa kolom `tenant_id`). `merge(load=False)`
+    memicu `load` dengan `context=None` (bukan hasil query) → tidak ditandai. Nilai tak cocok
+    menghapus tanda lama.
+    """
+    ctx = get_context()
+    state = inspect(target)
+    if ctx is None or query_context is None:
+        return
+    loaded = target.__dict__.get("tenant_id")
+    if loaded == ctx.tenant_id:
+        state.info[_MARK] = (ctx.tenant_id, state.key)
+    elif loaded is not None:
+        state.info.pop(_MARK, None)
+
+
+event.listen(BaseRecord, "load", _mark_current, propagate=True)
+event.listen(BaseRecord, "refresh", _mark_current, propagate=True)
+
+
+@event.listens_for(Session, "pending_to_persistent")
+def _mark_inserted(session: Session, instance: Any) -> None:
+    # Flush yang menyisipkan objek ini sudah lolos `before_flush` di bawah konteks aktif.
+    ctx = get_context()
+    if isinstance(instance, BaseRecord) and ctx is not None:
+        state = inspect(instance)
+        state.info[_MARK] = (ctx.tenant_id, state.key)
+
+
+@event.listens_for(Session, "persistent_to_transient")
+def _unmark(session: Session, instance: Any) -> None:
+    if isinstance(instance, BaseRecord):
+        inspect(instance).info.pop(_MARK, None)
