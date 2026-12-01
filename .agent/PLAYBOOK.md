@@ -21,6 +21,11 @@ Sumber aturan: PRD §5. Bila bertentangan, PRD yang berlaku.
    (keputusan PO 25 Nov 2026; hari ditentukan dari `TZ=Asia/Jakarta date` saat pengecekan).
    Nilai ≥ batas → NO-GO "batas mingguan", akhiri sesi. Belum ada event →
    lanjut, lalu cek ulang setelah tugas pertama. Ulangi cek ini **sebelum setiap tugas** (A3) dan hentikan run bila lewat.
+   **Tool tidak tersedia** (sesi routine terjadwal hanya mendapat sebagian tool `claude-code-remote`; coba sekali lewat
+   ToolSearch `select:mcp__claude-code-remote__get_session,mcp__claude-code-remote__list_events`) → **jangan NO-GO**
+   (keputusan PO 1 Des 2026): Sabtu & Minggu → lanjut normal; Senin–Jumat → **mode hemat**: maks. 1 tugas, tanpa
+   sub-agent paralel, dan catat "kuota tak terbaca — mode hemat" di `.agent/runs/<RUN_ID>.md`. PO memantau kuota sendiri
+   dan dapat menjeda lewat `control.yaml` (`mode: paused`).
 5. Run ID = waktu mulai WIB, format `YYYY-MM-DDTHHMM`. Ambil lock:
    `python3 scripts/agent_lock.py acquire --run-id <RUN_ID>` → gagal = akhiri sesi.
 
@@ -72,7 +77,8 @@ dengan satu kalimat. `GO` → tangani hanya PR tersebut (perbaiki CI/merge), lal
 ## B. Laporan harian (dipicu 04:47 setiap hari — read-only, tanpa lock, tanpa coding)
 
 1. `git fetch origin develop` lalu baca `.agent/STATE.md` dan `.agent/runs/` 24 jam terakhir (dari `origin/develop`).
-2. Catat utilisasi pemakaian 5 jam & mingguan terbaru (cara A1 langkah 4) di bagian "Pemakaian agent".
+2. Catat utilisasi pemakaian 5 jam & mingguan terbaru (cara A1 langkah 4) di bagian "Pemakaian agent"; bila tool
+   tidak tersedia di sesi routine, tulis "tidak terbaca (sesi routine)" dan sebutkan run yang berjalan dalam mode hemat.
    Kumpulkan via GitHub: PR merged & terbuka 24 jam terakhir, issue `needs-po` & `blocked`, status CI PR terakhir
    (CI berjalan di PR, bukan di push ke `develop`),
    progres fase (issue `phase:<n>` tertutup vs total).
