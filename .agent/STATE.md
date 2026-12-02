@@ -2,7 +2,7 @@
 
 > Diperbarui setiap checkpoint oleh PM Agent. Maks. 150 baris; ganti isi lama, jangan menumpuk riwayat.
 
-**Diperbarui:** 2026-12-02 00:50 WIB (run 2026-12-02T0009, mode hemat)
+**Diperbarui:** 2026-12-02 18:35 WIB (run 2026-12-02T1809, mode hemat)
 **Fase aktif:** 1 — Platform Inti · **Mode:** active
 **Batas pemakaian:** berhenti bila mingguan ≥ 65% Sen–Jum; Sab–Min WIB s.d. 100% (keputusan PO 25 Nov). Terakhir: mingguan 6% (30 Nov 20:42 WIB).
 
@@ -47,15 +47,19 @@
   disamarkan setelah 30 hari. Security PASS-WITH-NITS putaran 2. #59 ditutup.
 
 ## Sedang ditinjau PO
-- (tidak ada PR terbuka)
+- PR #63 [P1-04] MFA TOTP (#5) — `needs-po`: perubahan auth/enkripsi + secret baru `FIELD_ENCRYPTION_KEYS`
+  (AES-256-GCM, dev key hanya local/test). Migrasi `0005`, ADR 0007, dep `cryptography`. Security putaran 1 (A)
+  1 MED+5 LOW diperbaiki; putaran 2 (B) PASS-WITH-NITS (nit di badan PR → buat issue follow-up setelah merge).
+  Request setup/activate kini wajib `password` (UI di #20).
 
 ## Berikutnya (urutan)
-0. Catatan pemilihan: backlog `status:ready` yang dependensinya terpenuhi habis setelah #47; #18 menunggu P1-02 (#3).
+0. Catatan pemilihan: backlog siap tanpa blokir = #5 (PR #63) dan **#6 P1-05 User/role/permission** (dep P1-03 saja)
+   → kerjakan #6 berikutnya (Tier A architect+dba, security wajib); P1-05 juga membuka #7/#8/#9/#14 dan admin-wajib-MFA.
 1. #3 bagian B (API org): model tenant/company sudah diputuskan PO (lihat Keputusan PO). Prasyarat: tabel keanggotaan
    user–tenant (CORE-IAM-01) + perluasan auth (klaim tenant, endpoint ganti tenant) → ADR baru, `security` wajib.
 2. Setelah #61 merged: buat issue workflow GitHub Actions terjadwal untuk `POST /api/internal/email-outbox/dispatch`
    (Vercel Cron memakai GET); migrasi `0004` ke Neon + `db-provision-roles`.
-3. Follow-up auth (buat issue): MFA TOTP (wajib admin), peringatan login perangkat baru, pemangkasan `auth_throttles`,
+3. Follow-up auth (buat issue): peringatan login perangkat baru, pemangkasan `auth_throttles`,
    undangan user.
 4. #18 P1-17 i18n/zona waktu/mata uang (menunggu #3) → #19 P1-18 design system.
 
@@ -73,6 +77,7 @@
 - #59: domain pengirim terverifikasi di Resend; set di Vercel `RESEND_API_KEY` (Sensitive), `MAIL_FROM`,
   `MAILER_BACKEND=resend`, dan **secret baru `OUTBOX_DISPATCH_SECRET`** (≥32 karakter acak; perlu persetujuan PO).
   Setujui run `db-migrate` untuk `0004`. Tanpa secret dispatch, staging/prod memberi warning `outbox`.
+- PR #63 (MFA): tinjau & merge; set `FIELD_ENCRYPTION_KEYS` di Vercel (preview/staging/production) — secret baru.
 - Hapus branch `ccr-ff5000a3-rn225e` (proxy agent menolak hapus branch). Proteksi branch `main`.
 
 ## Catatan teknis
