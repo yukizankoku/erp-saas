@@ -16,6 +16,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from app.core.config import Settings, get_settings
 from app.core.db import get_engine
 from app.core.email_outbox import OutboxDispatcher
+from app.core.iam.markers import INTERNAL_SECRET, mark
 from app.core.ports.mailer import Mailer
 from app.core.ports.providers import get_mailer
 
@@ -53,6 +54,9 @@ def require_dispatch_secret(
     valid = hmac.compare_digest(_digest(supplied), _digest(configured))
     if scheme.lower() != "bearer" or not valid:
         raise HTTPException(status.HTTP_401_UNAUTHORIZED)
+
+
+mark(require_dispatch_secret, INTERNAL_SECRET)  # penanda akses rute (ADR 0008 §5)
 
 
 @router.post(

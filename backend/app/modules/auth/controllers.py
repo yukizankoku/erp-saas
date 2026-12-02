@@ -16,6 +16,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import Settings, get_settings
 from app.core.db import get_session
+from app.core.iam.markers import authenticated_only, public_endpoint
 from app.core.ports.providers import get_access_token_codec
 from app.core.security.tokens import AccessTokenCodec
 from app.framework.errors import preferred_language
@@ -136,7 +137,7 @@ def _clear_cookie(response: Response, settings: Settings) -> None:
     )
 
 
-@router.post("/login", response_model=TokenResponse)
+@router.post("/login", response_model=TokenResponse, dependencies=[Depends(public_endpoint)])
 async def login(
     body: LoginRequest,
     response: Response,
@@ -148,7 +149,7 @@ async def login(
     return _token_response(issued, response, settings, mobile=body.client == "mobile")
 
 
-@router.post("/refresh", response_model=TokenResponse)
+@router.post("/refresh", response_model=TokenResponse, dependencies=[Depends(public_endpoint)])
 async def refresh(
     request: Request,
     response: Response,
@@ -169,7 +170,9 @@ async def refresh(
     return _token_response(issued, response, settings, mobile=False)
 
 
-@router.post("/logout", status_code=status.HTTP_204_NO_CONTENT)
+@router.post(
+    "/logout", status_code=status.HTTP_204_NO_CONTENT, dependencies=[Depends(authenticated_only)]
+)
 async def logout(
     principal: CurrentPrincipal,
     service: Service,
@@ -182,12 +185,14 @@ async def logout(
     return response
 
 
-@router.get("/me", response_model=UserOut)
+@router.get("/me", response_model=UserOut, dependencies=[Depends(authenticated_only)])
 async def me(principal: CurrentPrincipal, service: Service) -> UserOut:
     return UserOut.model_validate(await service.current_user(principal))
 
 
-@router.get("/sessions", response_model=list[SessionOut])
+@router.get(
+    "/sessions", response_model=list[SessionOut], dependencies=[Depends(authenticated_only)]
+)
 async def list_sessions(principal: CurrentPrincipal, service: Service) -> list[SessionOut]:
     return [
         SessionOut(
@@ -203,7 +208,11 @@ async def list_sessions(principal: CurrentPrincipal, service: Service) -> list[S
     ]
 
 
-@router.delete("/sessions/{session_id}", status_code=status.HTTP_204_NO_CONTENT)
+@router.delete(
+    "/sessions/{session_id}",
+    status_code=status.HTTP_204_NO_CONTENT,
+    dependencies=[Depends(authenticated_only)],
+)
 async def revoke_session(
     session_id: UUID, principal: CurrentPrincipal, service: Service, meta: Meta
 ) -> Response:
@@ -211,7 +220,11 @@ async def revoke_session(
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
-@router.post("/password-reset/request", status_code=status.HTTP_202_ACCEPTED)
+@router.post(
+    "/password-reset/request",
+    status_code=status.HTTP_202_ACCEPTED,
+    dependencies=[Depends(public_endpoint)],
+)
 async def request_password_reset(
     body: PasswordResetRequest, request: Request, service: Service, meta: Meta
 ) -> Response:
@@ -222,7 +235,11 @@ async def request_password_reset(
     return Response(status_code=status.HTTP_202_ACCEPTED)
 
 
-@router.post("/password-reset/confirm", status_code=status.HTTP_204_NO_CONTENT)
+@router.post(
+    "/password-reset/confirm",
+    status_code=status.HTTP_204_NO_CONTENT,
+    dependencies=[Depends(public_endpoint)],
+)
 async def confirm_password_reset(
     body: PasswordResetConfirm, request: Request, service: Service, meta: Meta
 ) -> Response:

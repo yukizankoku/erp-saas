@@ -3,19 +3,21 @@
 import logging
 import time
 
-from fastapi import FastAPI, Response, status
+from fastapi import Depends, FastAPI, Response, status
 from pydantic import BaseModel
 from sqlalchemy import text
 
 from app import __version__
 from app.core.config import get_settings
 from app.core.db import get_engine
+from app.core.iam.markers import public_endpoint
 from app.core.internal_api import router as internal_router
 from app.core.ports.providers import warn_unsafe_backends
 
 # Mendaftarkan listener `after_begin` (set_config app.tenant_id per transaksi) untuk semua Session.
 from app.core.tenancy import session as _tenancy_session  # noqa: F401
 from app.framework.errors import register_record_error_handlers
+from app.modules import registry as _permission_registry  # noqa: F401  # sebelum router/route
 from app.modules.auth.controllers import router as auth_router
 
 logger = logging.getLogger(__name__)
@@ -48,7 +50,12 @@ def create_app() -> FastAPI:
     app.include_router(auth_router, prefix=settings.api_prefix)
     app.include_router(internal_router, prefix="/api")  # /api/internal/* (bukan versi publik)
 
-    @app.get(f"{settings.api_prefix}/health", response_model=HealthResponse, tags=["system"])
+    @app.get(
+        f"{settings.api_prefix}/health",
+        response_model=HealthResponse,
+        tags=["system"],
+        dependencies=[Depends(public_endpoint)],
+    )
     async def health() -> HealthResponse:
         return HealthResponse(
             status="ok",
@@ -61,6 +68,7 @@ def create_app() -> FastAPI:
         f"{settings.api_prefix}/health/db",
         response_model=DatabaseHealthResponse,
         tags=["system"],
+        dependencies=[Depends(public_endpoint)],
         responses={503: {"model": DatabaseHealthResponse}},
     )
     async def health_db(response: Response) -> DatabaseHealthResponse:

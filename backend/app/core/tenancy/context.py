@@ -12,6 +12,8 @@ from contextvars import ContextVar
 from dataclasses import dataclass
 from uuid import UUID
 
+from app.core.tenancy.scope import DataScope
+
 
 class TenantContextMissing(RuntimeError):
     """Operasi data tenant dijalankan tanpa konteks tenant (fail-closed)."""
@@ -26,6 +28,9 @@ class TenantContext:
     user_id: UUID | None = None
     # Hanya untuk filter aplikasi `CompanyScoped` (P1-02); tidak dikirim ke database.
     company_id: UUID | None = None
+    # Batas data user (ADR 0008 §6). None = tanpa pembatasan: hanya kode sistem/job; request
+    # selalu lewat `require_permission` yang mengisinya.
+    scope: DataScope | None = None
 
     def __post_init__(self) -> None:
         # Validasi saat runtime juga: nilai ini dikirim ke `set_config` dan menjadi filter query.
@@ -35,6 +40,8 @@ class TenantContext:
             value = getattr(self, name)
             if value is not None and not isinstance(value, UUID):
                 raise TypeError(f"{name} must be a UUID or None")
+        if self.scope is not None and not isinstance(self.scope, DataScope):
+            raise TypeError("scope must be a DataScope or None")
 
 
 _current: ContextVar[TenantContext | None] = ContextVar("tenant_context", default=None)
@@ -62,9 +69,10 @@ def tenant_context(
     *,
     user_id: UUID | None = None,
     company_id: UUID | None = None,
+    scope: DataScope | None = None,
 ) -> Iterator[TenantContext]:
     """Set konteks tenant selama blok `with`, lalu kembalikan nilai sebelumnya."""
-    ctx = TenantContext(tenant_id=tenant_id, user_id=user_id, company_id=company_id)
+    ctx = TenantContext(tenant_id=tenant_id, user_id=user_id, company_id=company_id, scope=scope)
     token = _current.set(ctx)
     try:
         yield ctx

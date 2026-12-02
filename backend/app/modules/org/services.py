@@ -117,6 +117,7 @@ class BranchService:
         return await self.branches.list_by_company(company_id, page=page, page_size=page_size)
 
     async def create(self, data: BranchCreate) -> Branch:
+        self.branches.check_create_scope(data.model_dump())  # scope.denied sebelum cek referensi
         if await self.companies.get(data.company_id) is None:
             raise RecordReferenceInvalid()
         try:
@@ -178,6 +179,7 @@ class WarehouseService:
             raise RecordReferenceInvalid()
 
     async def create(self, data: WarehouseCreate) -> Warehouse:
+        self.warehouses.check_create_scope(data.model_dump())  # scope.denied sebelum cek referensi
         if await self.companies.get(data.company_id) is None:
             raise RecordReferenceInvalid()
         await self._check_branch(data.company_id, data.branch_id)
@@ -194,6 +196,9 @@ class WarehouseService:
         values = data.model_dump(exclude_unset=True)
         if "branch_id" in values:
             warehouse = await self.get(warehouse_id)
+            self.warehouses.check_write_scope(
+                lambda attr: values[attr] if attr in values else getattr(warehouse, attr)
+            )
             await self._check_branch(warehouse.company_id, values["branch_id"])
         try:
             return await self.warehouses.update(

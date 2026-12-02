@@ -1,0 +1,683 @@
+"""Integrasi IAM (ADR 0008 bagian A) pada PostgreSQL nyata dengan RLS aktif (role `app_rls_test`).
+
+Aplikasi uji = `create_app()` + router uji `/_t/*` (rute produksi bisnis belum ada). Konteks tenant
+diperoleh dengan login normal lalu menerbitkan access token ber-`tid` untuk `sid` yang sama.
+"""
+
+import asyncio
+from collections.abc import AsyncIterator, Iterator
+from typing import Annotated, Any
+from uuid import UUID
+
+import httpx
+import pytest
+from fastapi import APIRouter, Depends
+from sqlalchemy import text
+from sqlalchemy.exc import DBAPIError, IntegrityError
+from sqlalchemy.ext.asyncio import (
+    AsyncEngine,
+    AsyncSession,
+    async_sessionmaker,
+    create_async_engine,
+)
+from sqlalchemy.pool import NullPool
+
+from app.core.adapters.mailer import MemoryMailer
+from app.core.db import get_session
+from app.core.iam.registry import registry
+from app.core.ids import uuid7
+from app.core.ports.providers import get_access_token_codec, get_mailer
+from app.core.security.tokens import AccessTokenCodec
+from app.core.tenancy.context import tenant_context
+from app.core.tenancy.scope import DataScope
+from app.framework.errors import RecordNotFound, RecordReferenceInvalid, ScopeDenied
+from app.main import create_app
+from app.modules.iam import services
+from app.modules.iam.access import AccessContext, require_permission
+from app.modules.iam.provisioning import install_role_templates, provision_tenant
+from app.modules.iam.services import ScopeSpec
+from app.modules.iam.templates import TEMPLATES
+from app.modules.org.repositories import WarehouseRepository
+from app.modules.org.schemas import WarehouseCreate
+from app.modules.org.services import CompanyService, WarehouseService
+from tests.integration.conftest import APP_TEST_ROLE
+from tests.integration.iam_helpers import (
+    PASSWORD,
+    World,
+    add_member,
+    app_session,
+    build_world,
+    issue_tenant_token,
+    new_user,
+    tenant_headers,
+    tenant_session,
+)
+from tests.integration.test_auth import _client, auth_tables  # noqa: F401
+from tests.integration.test_org import org_tables  # noqa: F401
+
+Factory = async_sessionmaker[AsyncSession]
+IAM_TABLES = ("iam_memberships", "iam_roles", "iam_membership_roles", "iam_membership_scopes")
+EXPORT = "org.company.export"
+VIEW = "org.company.view"
+WH_VIEW, WH_CREATE = "org.warehouse.view", "org.warehouse.create"
+
+
+@pytest.fixture(scope="session")
+def iam_tables(database_url: str, auth_tables: None) -> Iterator[None]:  # noqa: F811
+    """Hak DML role uji = hak default `app_runtime` pada tabel baru (tanpa GRANT di migrasi)."""
+
+    async def setup() -> None:
+        engine = create_async_engine(database_url, poolclass=NullPool)
+        try:
+            async with engine.begin() as conn:
+                await conn.execute(
+                    text(f"GRANT SELECT, INSERT, UPDATE, DELETE ON {', '.join(IAM_TABLES)} "
+                         f"TO {APP_TEST_ROLE}")
+                )  # fmt: skip
+        finally:
+            await engine.dispose()
+
+    asyncio.run(setup())
+    yield
+
+
+@pytest.fixture
+def factory(session_factory: Factory, iam_tables: None) -> Factory:
+    return session_factory
+
+
+Session = Annotated[AsyncSession, Depends(get_session)]
+
+
+def _test_router() -> APIRouter:
+    router = APIRouter(prefix="/_t")
+
+    @router.get("/export")
+    async def export(
+        access: Annotated[AccessContext, Depends(require_permission(EXPORT))],
+    ) -> dict[str, Any]:
+        return {"tenant_id": str(access.tenant_id), "company_id": str(access.company_id)}
+
+    @router.get("/company-required")
+    async def company_required(
+        access: Annotated[AccessContext, Depends(require_permission(VIEW, company="required"))],
+    ) -> dict[str, Any]:
+        return {"company_id": str(access.company_id)}
+
+    @router.get("/company-none")
+    async def company_none(
+        access: Annotated[AccessContext, Depends(require_permission(VIEW, company="none"))],
+    ) -> dict[str, Any]:
+        return {"company_id": str(access.company_id)}
+
+    @router.get("/warehouses")
+    async def list_warehouses(
+        _: Annotated[AccessContext, Depends(require_permission(WH_VIEW))], session: Session
+    ) -> list[str]:
+        page = await WarehouseRepository(session).list(page_size=200)
+        return sorted(str(w.id) for w in page.items)
+
+    @router.get("/warehouses/{warehouse_id}")
+    async def get_warehouse(
+        warehouse_id: UUID,
+        _: Annotated[AccessContext, Depends(require_permission(WH_VIEW))],
+        session: Session,
+    ) -> str:
+        return str((await WarehouseService(session).get(warehouse_id)).id)
+
+    @router.post("/warehouses", status_code=201)
+    async def create_warehouse(
+        body: WarehouseCreate,
+        _: Annotated[AccessContext, Depends(require_permission(WH_CREATE))],
+        session: Session,
+    ) -> str:
+        warehouse = await WarehouseService(session).create(body)
+        await session.commit()
+        return str(warehouse.id)
+
+    @router.get("/companies")
+    async def list_companies(
+        _: Annotated[AccessContext, Depends(require_permission(VIEW))], session: Session
+    ) -> list[str]:
+        return sorted(str(c.id) for c in (await CompanyService(session).list()).items)
+
+    # Satu rute per kode terdaftar (Owner harus lolos semuanya).
+    for code in sorted(registry.codes()):
+
+        async def probe(_: Annotated[AccessContext, Depends(require_permission(code))]) -> str:
+            return "ok"
+
+        router.add_api_route(f"/perm/{code}", probe, methods=["GET"])
+    return router
+
+
+@pytest.fixture
+async def app(factory: Factory) -> Any:
+    application = create_app()
+
+    async def _session() -> AsyncIterator[AsyncSession]:
+        async with factory() as session:
+            yield session
+
+    application.dependency_overrides[get_session] = _session
+    application.dependency_overrides[get_mailer] = lambda: MemoryMailer()
+    application.dependency_overrides[get_access_token_codec] = lambda: AccessTokenCodec(
+        "t" * 48, 900
+    )
+    application.include_router(_test_router())
+    return application
+
+
+@pytest.fixture
+async def client(app: Any) -> AsyncIterator[httpx.AsyncClient]:
+    async with _client(app, f"10.9.{uuid7().int % 250}.{uuid7().int % 250 + 1}") as c:
+        yield c
+
+
+@pytest.fixture
+async def world(admin_engine: AsyncEngine, factory: Factory) -> World:
+    return await build_world(admin_engine)
+
+
+async def _headers(
+    app: Any, client: httpx.AsyncClient, user_id: UUID, email: str, tenant_id: UUID, **extra: str
+) -> dict[str, str]:
+    return await tenant_headers(app, client, user_id, email, tenant_id, **extra)
+
+
+def _code(response: httpx.Response) -> str:
+    return str(response.json()["code"])
+
+
+# ------------------------------------------------------------------ require_permission (§5)
+async def test_no_token_is_401(client: httpx.AsyncClient) -> None:
+    response = await client.get("/_t/export")
+    assert response.status_code == 401 and _code(response) == "auth.unauthenticated"
+
+
+async def test_token_without_tid_is_tenant_not_selected(
+    app: Any, client: httpx.AsyncClient, world: World, admin_engine: AsyncEngine
+) -> None:
+    _, email, *_ = await add_member(admin_engine, world.tenant_id, permissions=[EXPORT])
+    login = await client.post("/api/v1/auth/login", json={"email": email, "password": PASSWORD})
+    token = login.json()["access_token"]  # login produksi belum membawa tid (#3B)
+    response = await client.get("/_t/export", headers={"Authorization": f"Bearer {token}"})
+    assert response.status_code == 403 and _code(response) == "tenant.not_selected"
+
+
+async def test_export_requires_permission(
+    app: Any, client: httpx.AsyncClient, world: World, admin_engine: AsyncEngine
+) -> None:
+    no_export = await add_member(admin_engine, world.tenant_id, permissions=[VIEW])
+    with_export = await add_member(admin_engine, world.tenant_id, permissions=[VIEW, EXPORT])
+    no_role = await add_member(admin_engine, world.tenant_id)
+    for user_id, email, *_ in (no_export, no_role):
+        h = await _headers(app, client, user_id, email, world.tenant_id)
+        response = await client.get("/_t/export", headers=h)
+        assert response.status_code == 403 and _code(response) == "permission.denied"
+    user_id, email, *_ = with_export
+    h = await _headers(app, client, user_id, email, world.tenant_id)
+    response = await client.get("/_t/export", headers=h)
+    assert response.status_code == 200, response.text
+    assert response.json() == {"tenant_id": str(world.tenant_id), "company_id": "None"}
+
+
+async def test_inactive_member_other_tenant_and_unknown_user_are_identical(
+    app: Any, client: httpx.AsyncClient, world: World, admin_engine: AsyncEngine
+) -> None:
+    other = await build_world(admin_engine)
+    inactive = await add_member(
+        admin_engine, world.tenant_id, permissions=[EXPORT], status="inactive"
+    )
+    member_of_other = await add_member(admin_engine, other.tenant_id, permissions=[EXPORT])
+    outsider_id, outsider_email = await new_user(admin_engine)
+    cases = [
+        (inactive[0], inactive[1], world.tenant_id),  # member nonaktif
+        (member_of_other[0], member_of_other[1], world.tenant_id),  # member tenant lain
+        (outsider_id, outsider_email, world.tenant_id),  # bukan member mana pun
+        (outsider_id, outsider_email, uuid7()),  # tenant tidak ada
+    ]
+    bodies = set()
+    for user_id, email, tenant_id in cases:
+        h = await _headers(app, client, user_id, email, tenant_id)
+        response = await client.get("/_t/export", headers=h)
+        assert response.status_code == 403 and _code(response) == "tenant.access_denied"
+        bodies.add(response.text)
+    assert len(bodies) == 1  # pesan identik (tanpa oracle)
+
+
+async def test_inactive_tenant_is_access_denied(
+    app: Any, client: httpx.AsyncClient, world: World, admin_engine: AsyncEngine
+) -> None:
+    user_id, email, *_ = await add_member(admin_engine, world.tenant_id, permissions=[EXPORT])
+    h = await _headers(app, client, user_id, email, world.tenant_id)
+    assert (await client.get("/_t/export", headers=h)).status_code == 200
+    async with admin_engine.begin() as conn:
+        await conn.execute(
+            text("UPDATE tenants SET status = 'suspended' WHERE id = :t"), {"t": world.tenant_id}
+        )
+    response = await client.get("/_t/export", headers=h)
+    assert response.status_code == 403 and _code(response) == "tenant.access_denied"
+
+
+async def test_status_change_and_role_change_apply_on_next_request(
+    app: Any, client: httpx.AsyncClient, world: World, admin_engine: AsyncEngine
+) -> None:
+    user_id, email, member_id, role_id = await add_member(
+        admin_engine, world.tenant_id, permissions=[EXPORT]
+    )
+    h = await _headers(app, client, user_id, email, world.tenant_id)
+    assert (await client.get("/_t/export", headers=h)).status_code == 200
+    async with tenant_session(admin_engine, world.tenant_id) as session:
+        await services.set_member_status(
+            session, actor_id=None, membership_id=member_id, status="inactive"
+        )
+        await session.commit()
+    assert _code(await client.get("/_t/export", headers=h)) == "tenant.access_denied"
+    async with tenant_session(admin_engine, world.tenant_id) as session:
+        await services.set_member_status(
+            session, actor_id=None, membership_id=member_id, status="active"
+        )
+        assert role_id is not None
+        await services.set_role_permissions(
+            session, actor_id=None, role_id=role_id, permissions=[VIEW]
+        )
+        await session.commit()
+    assert _code(await client.get("/_t/export", headers=h)) == "permission.denied"
+
+
+async def test_stale_unregistered_codes_grant_nothing(
+    app: Any, client: httpx.AsyncClient, world: World, admin_engine: AsyncEngine
+) -> None:
+    user_id, email, _, role_id = await add_member(admin_engine, world.tenant_id, permissions=[VIEW])
+    async with admin_engine.begin() as conn:  # kode usang langsung di DB (modul dicabut)
+        await conn.execute(
+            text("UPDATE iam_roles SET permissions = array_append(permissions, 'old.menu.export') "
+                 "WHERE id = :id"), {"id": role_id},
+        )  # fmt: skip
+    h = await _headers(app, client, user_id, email, world.tenant_id)
+    assert (await client.get("/_t/companies", headers=h)).status_code == 200
+
+
+# ------------------------------------------------------------------ X-Company-Id
+async def test_company_header_validation_is_identical_for_all_failures(
+    app: Any, client: httpx.AsyncClient, world: World, admin_engine: AsyncEngine
+) -> None:
+    user_id, email, *_ = await add_member(
+        admin_engine, world.tenant_id, permissions=[VIEW, EXPORT],
+        scopes=[ScopeSpec(world.company_x)],
+    )  # fmt: skip
+    base = await _headers(app, client, user_id, email, world.tenant_id)
+    foreign = await build_world(admin_engine)
+    attempts = {
+        "out_of_scope": str(world.company_y),
+        "nonexistent": str(uuid7()),
+        "bad_format": "bukan-uuid",
+        "other_tenant": str(foreign.company_x),
+    }
+    texts = set()
+    for value in attempts.values():
+        response = await client.get("/_t/export", headers={**base, "X-Company-Id": value})
+        assert response.status_code == 403 and _code(response) == "company.access_denied"
+        texts.add(response.text)
+    assert len(texts) == 1
+    ok = await client.get("/_t/export", headers={**base, "X-Company-Id": str(world.company_x)})
+    assert ok.status_code == 200 and ok.json()["company_id"] == str(world.company_x)
+
+
+async def test_company_required_and_none_modes(
+    app: Any, client: httpx.AsyncClient, world: World, admin_engine: AsyncEngine
+) -> None:
+    user_id, email, *_ = await add_member(
+        admin_engine, world.tenant_id, permissions=[VIEW], scopes=[ScopeSpec(world.company_x)]
+    )
+    base = await _headers(app, client, user_id, email, world.tenant_id)
+    missing = await client.get("/_t/company-required", headers=base)
+    assert missing.status_code == 400 and _code(missing) == "company.required"
+    given = await client.get(
+        "/_t/company-required", headers={**base, "X-Company-Id": str(world.company_x)}
+    )
+    assert given.status_code == 200
+    # company="none" mengabaikan header (bahkan yang tidak valid).
+    ignored = await client.get("/_t/company-none", headers={**base, "X-Company-Id": "sampah"})
+    assert ignored.status_code == 200 and ignored.json() == {"company_id": "None"}
+
+
+async def test_permission_is_checked_before_company(
+    app: Any, client: httpx.AsyncClient, world: World, admin_engine: AsyncEngine
+) -> None:
+    user_id, email, *_ = await add_member(admin_engine, world.tenant_id, permissions=[VIEW])
+    h = await _headers(app, client, user_id, email, world.tenant_id, **{"X-Company-Id": "x"})
+    response = await client.get("/_t/export", headers=h)
+    assert _code(response) == "permission.denied"  # bukan company.access_denied
+
+
+async def test_all_scope_user_can_select_company_but_missing_company_is_denied(
+    app: Any, client: httpx.AsyncClient, world: World, admin_engine: AsyncEngine
+) -> None:
+    user_id, email, *_ = await add_member(
+        admin_engine, world.tenant_id, permissions=[EXPORT], scope_all=True
+    )
+    h = await _headers(app, client, user_id, email, world.tenant_id)
+    ok = await client.get("/_t/export", headers={**h, "X-Company-Id": str(world.company_y)})
+    assert ok.status_code == 200
+    ghost = await client.get("/_t/export", headers={**h, "X-Company-Id": str(uuid7())})
+    assert ghost.status_code == 403 and _code(ghost) == "company.access_denied"
+
+
+# ------------------------------------------------------------------ scope data (§6)
+async def test_branch_a_user_cannot_see_or_create_in_branch_b(
+    app: Any, client: httpx.AsyncClient, world: World, admin_engine: AsyncEngine
+) -> None:
+    user_id, email, *_ = await add_member(
+        admin_engine, world.tenant_id, permissions=[WH_VIEW, WH_CREATE],
+        scopes=[ScopeSpec(world.company_x, branch_id=world.branch_a)],
+    )  # fmt: skip
+    h = await _headers(app, client, user_id, email, world.tenant_id)
+    listed = await client.get("/_t/warehouses", headers=h)
+    assert listed.json() == [str(world.wh_a)]  # tanpa gudang cabang B & gudang tanpa cabang
+    assert (await client.get(f"/_t/warehouses/{world.wh_a}", headers=h)).status_code == 200
+    for hidden in (world.wh_b, world.wh_x, uuid7()):
+        response = await client.get(f"/_t/warehouses/{hidden}", headers=h)
+        assert response.status_code == 404 and _code(response) == "record.not_found"
+    body = {"company_id": str(world.company_x), "code": "NEW", "name": "Baru"}
+    denied = await client.post(
+        "/_t/warehouses", headers=h, json={**body, "branch_id": str(world.branch_b)}
+    )
+    assert denied.status_code == 403 and _code(denied) == "scope.denied", denied.text
+    no_branch = await client.post("/_t/warehouses", headers=h, json=body)
+    assert no_branch.status_code == 403 and _code(no_branch) == "scope.denied"
+    other_company = await client.post(
+        "/_t/warehouses", headers=h, json={**body, "company_id": str(world.company_y)}
+    )
+    assert other_company.status_code == 403 and _code(other_company) == "scope.denied"
+    created = await client.post(
+        "/_t/warehouses", headers=h, json={**body, "branch_id": str(world.branch_a)}
+    )
+    assert created.status_code == 201, created.text
+
+
+async def test_scope_denied_is_identical_for_branch_that_does_not_exist(
+    app: Any, client: httpx.AsyncClient, world: World, admin_engine: AsyncEngine
+) -> None:
+    user_id, email, *_ = await add_member(
+        admin_engine, world.tenant_id, permissions=[WH_CREATE],
+        scopes=[ScopeSpec(world.company_x, branch_id=world.branch_a)],
+    )  # fmt: skip
+    h = await _headers(app, client, user_id, email, world.tenant_id)
+    body = {"company_id": str(world.company_x), "code": "Z", "name": "Z"}
+    real = await client.post(
+        "/_t/warehouses", headers=h, json={**body, "branch_id": str(world.branch_b)}
+    )
+    fake = await client.post("/_t/warehouses", headers=h, json={**body, "branch_id": str(uuid7())})
+    assert (real.status_code, real.text) == (fake.status_code, fake.text)
+
+
+async def test_company_wide_scope_all_scope_and_empty_scope(
+    app: Any, client: httpx.AsyncClient, world: World, admin_engine: AsyncEngine
+) -> None:
+    perms = [WH_VIEW, VIEW]
+    wide = await add_member(
+        admin_engine, world.tenant_id, permissions=perms, scopes=[ScopeSpec(world.company_x)]
+    )
+    everything = await add_member(admin_engine, world.tenant_id, permissions=perms, scope_all=True)
+    nothing = await add_member(admin_engine, world.tenant_id, permissions=perms)
+    wh_only = await add_member(
+        admin_engine, world.tenant_id, permissions=perms,
+        scopes=[ScopeSpec(world.company_x, warehouse_id=world.wh_b)],
+    )  # fmt: skip
+    all_wh = sorted(str(x) for x in (world.wh_a, world.wh_b, world.wh_x))
+    expected = {
+        "wide": (wide, all_wh, [str(world.company_x)]),
+        "everything": (
+            everything,
+            all_wh,
+            sorted(str(c) for c in (world.company_x, world.company_y)),
+        ),
+        "nothing": (nothing, [], []),  # tanpa baris scope & scope_all=false → nol baris
+        "wh_only": (wh_only, [str(world.wh_b)], [str(world.company_x)]),
+    }
+    for name, ((user_id, email, *_), warehouses, companies) in expected.items():
+        h = await _headers(app, client, user_id, email, world.tenant_id)
+        assert (await client.get("/_t/warehouses", headers=h)).json() == warehouses, name
+        assert (await client.get("/_t/companies", headers=h)).json() == companies, name
+
+
+async def test_active_company_header_narrows_lists_but_company_list_stays(
+    app: Any, client: httpx.AsyncClient, world: World, admin_engine: AsyncEngine
+) -> None:
+    user_id, email, *_ = await add_member(
+        admin_engine, world.tenant_id, permissions=[WH_VIEW, VIEW], scope_all=True
+    )
+    async with tenant_session(admin_engine, world.tenant_id) as session:
+        other_wh = await WarehouseService(session).create(
+            WarehouseCreate(company_id=world.company_y, code="WY", name="WY")
+        )
+        other_wh_id = other_wh.id
+        await session.commit()
+    h = await _headers(app, client, user_id, email, world.tenant_id)
+    only_y = {**h, "X-Company-Id": str(world.company_y)}
+    assert (await client.get("/_t/warehouses", headers=only_y)).json() == [str(other_wh_id)]
+    assert len((await client.get("/_t/companies", headers=only_y)).json()) == 2  # daftar pilihan
+
+
+async def test_repository_without_scope_in_context_is_unrestricted_system_code(
+    world: World, admin_engine: AsyncEngine
+) -> None:
+    async with AsyncSession(admin_engine) as session:
+        with tenant_context(world.tenant_id):  # scope=None = kode sistem/job
+            assert len((await WarehouseRepository(session).list()).items) == 3
+        with tenant_context(world.tenant_id, scope=DataScope()):  # scope kosong = nol
+            assert (await WarehouseRepository(session).list()).items == []
+
+
+async def test_scoped_update_and_soft_delete_respect_scope(
+    world: World, admin_engine: AsyncEngine
+) -> None:
+    scope = DataScope.from_rows([(world.company_x, world.branch_a, None)])
+    async with AsyncSession(admin_engine) as session:
+        with tenant_context(world.tenant_id, scope=scope):
+            repo = WarehouseRepository(session)
+            with pytest.raises(RecordNotFound):
+                await repo.update(world.wh_b, {"name": "x"}, expected_version=1)
+            with pytest.raises(RecordNotFound):
+                await repo.soft_delete(world.wh_b, expected_version=1)
+            with pytest.raises(ScopeDenied):  # pindah gudang A ke cabang B
+                await repo.update(world.wh_a, {"branch_id": world.branch_b}, expected_version=1)
+            updated = await repo.update(world.wh_a, {"name": "ok"}, expected_version=1)
+            assert updated.name == "ok"
+        await session.rollback()
+
+
+# ------------------------------------------------------------------ provisioning & template (§8)
+async def test_provision_tenant_installs_ten_templates_and_owner(
+    app: Any, client: httpx.AsyncClient, world: World, admin_engine: AsyncEngine
+) -> None:
+    async with tenant_session(admin_engine, world.tenant_id) as session:
+        roles = await services.RoleRepository(session).templates()
+        assert set(roles) == {t.key for t in TEMPLATES} and len(roles) == 10
+        assert roles["owner"].grants_all and roles["owner"].permissions == []
+        assert set(roles["admin"].permissions) == registry.codes()
+        assert roles["employee"].permissions == sorted(registry.expand("org.*.view"))
+        again = await install_role_templates(session)  # idempoten
+        assert {k: r.id for k, r in again.items()} == {k: r.id for k, r in roles.items()}
+        members = await session.scalars(services.MembershipRepository(session).select())
+        [owner] = members.all()
+        assert owner.user_id == world.owner_id and owner.scope_all and owner.status == "active"
+    async with admin_engine.connect() as conn:
+        event = (
+            await conn.execute(
+                text("SELECT user_id, details FROM security_events "
+                     "WHERE event_type = 'iam.tenant_provisioned' AND details->>'tenant_id' = :t"),
+                {"t": str(world.tenant_id)},
+            )
+        ).one()  # fmt: skip
+    assert event[0] == world.owner_id and event[1]["roles"] == 10
+    # Owner lolos SEMUA permission terdaftar (termasuk modul yang ditambahkan kelak).
+    async with admin_engine.connect() as conn:
+        email = await conn.scalar(
+            text("SELECT email FROM users WHERE id = :u"), {"u": world.owner_id}
+        )
+    h = await _headers(app, client, world.owner_id, email, world.tenant_id)
+    for code in sorted(registry.codes()):
+        assert (await client.get(f"/_t/perm/{code}", headers=h)).status_code == 200, code
+
+
+async def test_provision_without_owner_creates_roles_only(admin_engine: AsyncEngine) -> None:
+    async with AsyncSession(admin_engine) as session:
+        tenant = await provision_tenant(session, name="Kosong", slug=f"k-{uuid7().hex}")
+        with tenant_context(tenant.id):
+            assert len(await services.RoleRepository(session).templates()) == 10
+            assert (await services.MembershipRepository(session).list()).items == []
+        await session.commit()
+
+
+async def test_template_role_constraints(world: World, admin_engine: AsyncEngine) -> None:
+    async with tenant_session(admin_engine, world.tenant_id) as session:
+        repo = services.RoleRepository(session)
+        with pytest.raises(IntegrityError):  # template_key unik per tenant
+            await repo.create({"name": "Dup", "template_key": "owner", "grants_all": True})
+        await session.rollback()
+    async with tenant_session(admin_engine, world.tenant_id) as session:
+        with pytest.raises(IntegrityError):  # nama unik tanpa peduli huruf besar
+            await services.RoleRepository(session).create({"name": "OWNER"})
+        await session.rollback()
+    async with tenant_session(admin_engine, world.tenant_id) as session:
+        with pytest.raises(IntegrityError):  # grants_all hanya untuk template owner
+            await services.RoleRepository(session).create({"name": "Sakti", "grants_all": True})
+        await session.rollback()
+
+
+# ------------------------------------------------------------------ audit (§9)
+async def _events(admin: AsyncEngine, tenant_id: UUID, kind: str) -> list[dict[str, Any]]:
+    async with admin.connect() as conn:
+        rows = await conn.execute(
+            text("SELECT user_id, details FROM security_events WHERE event_type = :k "
+                 "AND details->>'tenant_id' = :t ORDER BY occurred_at, id"),
+            {"k": kind, "t": str(tenant_id)},
+        )  # fmt: skip
+        return [{"user_id": r[0], **r[1]} for r in rows]
+
+
+async def test_iam_services_write_security_events_with_diff(
+    world: World, admin_engine: AsyncEngine
+) -> None:
+    actor = world.owner_id
+    _, _, member_id, role_id = await add_member(admin_engine, world.tenant_id, permissions=[VIEW])
+    other_role = (await add_member(admin_engine, world.tenant_id, permissions=[EXPORT]))[3]
+    assert role_id is not None and other_role is not None
+    async with tenant_session(admin_engine, world.tenant_id) as session:
+        await services.set_role_permissions(
+            session, actor_id=actor, role_id=role_id, permissions=[VIEW, EXPORT, "org.branch.view"]
+        )
+        await services.set_role_permissions(
+            session, actor_id=actor, role_id=role_id, permissions=[EXPORT, "org.branch.view"]
+        )
+        with pytest.raises(ValueError):
+            await services.set_role_permissions(
+                session, actor_id=actor, role_id=role_id, permissions=["ghost.menu.view"]
+            )
+        await services.assign_roles(
+            session, actor_id=actor, membership_id=member_id, role_ids=[other_role]
+        )
+        await services.set_scopes(
+            session, actor_id=actor, membership_id=member_id,
+            scopes=[ScopeSpec(world.company_x, branch_id=world.branch_a)],
+        )  # fmt: skip
+        await services.set_scopes(
+            session, actor_id=actor, membership_id=member_id,
+            scopes=[ScopeSpec(world.company_y)], scope_all=True,
+        )  # fmt: skip
+        await services.set_member_status(
+            session, actor_id=actor, membership_id=member_id, status="inactive"
+        )
+        await services.set_member_status(  # tanpa perubahan = tanpa event
+            session, actor_id=actor, membership_id=member_id, status="inactive"
+        )
+        await session.commit()
+    t = world.tenant_id
+    perms = await _events(admin_engine, t, "iam.role.permissions_changed")
+    changed = [e for e in perms if e["role_id"] == str(role_id)]
+    assert [(e["added"], e["removed"]) for e in changed] == [
+        (["org.branch.view", EXPORT], []),
+        ([], [VIEW]),
+    ]
+    assert all(e["user_id"] == actor for e in changed)
+    [roles_evt] = [
+        e for e in await _events(admin_engine, t, "iam.member.roles_changed")
+        if e["membership_id"] == str(member_id)
+    ]  # fmt: skip
+    assert roles_evt["added_role_ids"] == [str(other_role)]
+    assert roles_evt["removed_role_ids"] == [str(role_id)]
+    scopes_evts = [
+        e for e in await _events(admin_engine, t, "iam.member.scopes_changed")
+        if e["membership_id"] == str(member_id)
+    ]  # fmt: skip
+    assert len(scopes_evts) == 2
+    assert scopes_evts[0]["before"] == {"scope_all": False, "scopes": []}
+    assert scopes_evts[0]["after"]["scopes"] == [[str(world.company_x), str(world.branch_a), None]]
+    assert scopes_evts[1]["before"] == scopes_evts[0]["after"]
+    assert scopes_evts[1]["after"] == {
+        "scope_all": True,
+        "scopes": [[str(world.company_y), None, None]],
+    }
+    [status_evt] = [
+        e for e in await _events(admin_engine, t, "iam.member.status_changed")
+        if e["membership_id"] == str(member_id)
+    ]  # fmt: skip
+    assert (status_evt["from"], status_evt["to"]) == ("active", "inactive")
+
+
+async def test_set_scopes_rejects_branch_from_another_company(
+    world: World, admin_engine: AsyncEngine
+) -> None:
+    _, _, member_id, _ = await add_member(admin_engine, world.tenant_id, permissions=[VIEW])
+    async with tenant_session(admin_engine, world.tenant_id) as session:
+        with pytest.raises(RecordReferenceInvalid):
+            await services.set_scopes(
+                session, actor_id=None, membership_id=member_id,
+                scopes=[ScopeSpec(world.company_y, branch_id=world.branch_a)],
+            )  # fmt: skip
+        await session.rollback()
+
+
+# ------------------------------------------------------------------ RLS & isolasi tenant tabel baru
+async def test_iam_tables_are_isolated_per_tenant_under_rls(
+    factory: Factory, world: World, admin_engine: AsyncEngine
+) -> None:
+    other = await build_world(admin_engine)
+    for table in IAM_TABLES:
+        async with app_session(factory, world.tenant_id) as session:
+            await session.connection()
+            tenants = set(
+                await session.scalars(text(f"SELECT DISTINCT tenant_id FROM {table}"))  # noqa: S608
+            )
+            assert tenants <= {world.tenant_id}, table
+        async with factory() as session:  # tanpa konteks → nol baris (fail-closed)
+            assert (await session.scalar(text(f"SELECT count(*) FROM {table}"))) == 0  # noqa: S608
+    async with app_session(factory, world.tenant_id) as session:
+        repo = services.RoleRepository(session)
+        assert {r.tenant_id for r in (await repo.list(page_size=200)).items} == {world.tenant_id}
+        # INSERT dengan tenant_id tenant lain ditolak RLS (WITH CHECK).
+        with pytest.raises(DBAPIError):
+            await session.execute(
+                text("INSERT INTO iam_roles (id, tenant_id, name) VALUES (:i, :t, 'bocor')"),
+                {"i": uuid7(), "t": other.tenant_id},
+            )
+        await session.rollback()
+
+
+async def test_membership_cannot_reference_other_tenants_role(
+    world: World, admin_engine: AsyncEngine
+) -> None:
+    other = await build_world(admin_engine)
+    async with tenant_session(admin_engine, other.tenant_id) as session:
+        foreign_role = (await services.RoleRepository(session).templates())["employee"].id
+    _, _, member_id, _ = await add_member(admin_engine, world.tenant_id, permissions=[VIEW])
+    async with tenant_session(admin_engine, world.tenant_id) as session:
+        with pytest.raises(RecordReferenceInvalid):
+            await services.assign_roles(
+                session, actor_id=None, membership_id=member_id, role_ids=[foreign_role]
+            )
+        await session.rollback()
+    assert issue_tenant_token  # helper tersedia untuk test lain

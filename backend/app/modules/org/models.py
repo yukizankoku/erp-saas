@@ -1,7 +1,7 @@
 """Model organisasi (CORE-ORG). `Tenant` = tabel GLOBAL (tanpa BaseRecord/RLS)."""
 
 from datetime import datetime
-from typing import Any
+from typing import Any, ClassVar
 from uuid import UUID
 
 from sqlalchemy import (
@@ -41,6 +41,9 @@ class Tenant(Base):
 
 class Company(BaseRecord, Base):
     __tablename__ = "companies"
+    # Scope data (ADR 0008 §6); daftar company tetap tampil walau X-Company-Id aktif.
+    __scope_columns__: ClassVar[dict[str, str]] = {"company": "id"}
+    __active_company_filter__: ClassVar[bool] = False
     __table_args__ = (
         ForeignKeyConstraint(["tenant_id"], ["tenants.id"], ondelete="RESTRICT"),
         Index(
@@ -70,6 +73,7 @@ class Company(BaseRecord, Base):
 
 class Branch(BaseRecord, Base):
     __tablename__ = "branches"
+    __scope_columns__: ClassVar[dict[str, str]] = {"company": "company_id", "branch": "id"}
     __table_args__ = (
         tenant_fk("companies", "company_id", ondelete="RESTRICT"),
         # Target FK komposit warehouses → branches (menjamin gudang & cabang satu company).
@@ -93,9 +97,16 @@ class Branch(BaseRecord, Base):
 
 class Warehouse(BaseRecord, Base):
     __tablename__ = "warehouses"
+    __scope_columns__: ClassVar[dict[str, str]] = {
+        "company": "company_id",
+        "branch": "branch_id",
+        "warehouse": "id",
+    }
     __table_args__ = (
         tenant_fk("companies", "company_id", ondelete="RESTRICT"),
         # FK 3 kolom: branch wajib satu company; branch_id NULL melewati FK (MATCH SIMPLE).
+        # Target FK komposit iam_membership_scopes → warehouses (gudang & company konsisten).
+        UniqueConstraint("tenant_id", "company_id", "id"),
         ForeignKeyConstraint(
             ["tenant_id", "company_id", "branch_id"],
             ["branches.tenant_id", "branches.company_id", "branches.id"],

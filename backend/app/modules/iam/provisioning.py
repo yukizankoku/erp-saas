@@ -1,0 +1,58 @@
+"""Provisioning tenant (ADR 0008 §8): satu-satunya jalur pembuatan tenant untuk kode aplikasi.
+
+`provision_tenant` membuat tenant, memasang 10 role template, dan (bila ada) membership Owner
+dengan `scope_all` — satu transaksi, tanpa commit (milik pemanggil). Hanya kode platform (signup,
+seed, test): role runtime tidak boleh menulis `tenants`.
+"""
+
+from uuid import UUID
+
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.core.iam.registry import registry
+from app.core.tenancy.context import tenant_context
+from app.core.tenancy.session import ensure_tenant_bound
+from app.modules.iam import services
+from app.modules.iam.models import Role
+from app.modules.iam.templates import TEMPLATES
+from app.modules.org.models import Tenant
+from app.modules.org.services import create_tenant
+
+
+async def install_role_templates(session: AsyncSession) -> dict[str, Role]:
+    """Pasang template yang belum ada di tenant konteks (idempoten per `template_key`)."""
+    await ensure_tenant_bound(session)
+    repo = services.RoleRepository(session)
+    existing = await repo.templates()
+    for template in TEMPLATES:
+        if template.key in existing:
+            continue
+        existing[template.key] = await repo.create(
+            {
+                "name": template.name,
+                "description": template.description,
+                "template_key": template.key,
+                "grants_all": template.grants_all,
+                "permissions": [] if template.grants_all else template.expand(registry),
+            }
+        )
+    return existing
+
+
+async def provision_tenant(
+    session: AsyncSession, *, name: str, slug: str, owner_user_id: UUID | None = None
+) -> Tenant:
+    tenant = await create_tenant(session, name=name, slug=slug)
+    with tenant_context(tenant.id, user_id=owner_user_id):
+        roles = await install_role_templates(session)
+        if owner_user_id is not None:
+            await services.create_membership(
+                session, user_id=owner_user_id, scope_all=True, role_ids=[roles["owner"].id]
+            )
+        services.audit(
+            session,
+            "iam.tenant_provisioned",
+            owner_user_id,
+            {"roles": len(roles), "owner_user_id": str(owner_user_id) if owner_user_id else None},
+        )
+    return tenant

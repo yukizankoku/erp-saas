@@ -90,6 +90,7 @@ class RequestMeta:
 class Principal:
     user_id: UUID
     session_id: UUID
+    tenant_id: UUID | None = None  # klaim `tid`; hanya penunjuk (keanggotaan dicek per request)
 
 
 @dataclass(frozen=True, slots=True)
@@ -320,7 +321,9 @@ class AuthService:
         )
         if found is None:
             raise Unauthenticated()
-        return Principal(user_id=claims.user_id, session_id=claims.session_id)
+        return Principal(
+            user_id=claims.user_id, session_id=claims.session_id, tenant_id=claims.tenant_id
+        )
 
     async def logout(self, principal: Principal, meta: RequestMeta) -> None:
         auth_session = await self.session.get(

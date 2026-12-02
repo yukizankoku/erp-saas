@@ -105,6 +105,31 @@ _MESSAGES: dict[str, dict[str, tuple[str, str]]] = {
         "id": ("Permintaan ditolak", "Header pengaman permintaan tidak ditemukan."),
         "en": ("Request rejected", "The request protection header is missing."),
     },
+    # Otorisasi (ADR 0008 §10): pesan sengaja tanpa rincian agar bukan oracle keberadaan data.
+    "tenant.not_selected": {
+        "id": ("Tenant belum dipilih", "Pilih tenant terlebih dahulu sebelum mengakses data."),
+        "en": ("Tenant not selected", "Select a tenant before accessing this data."),
+    },
+    "tenant.access_denied": {
+        "id": ("Akses ditolak", "Anda tidak memiliki akses ke tenant ini."),
+        "en": ("Access denied", "You do not have access to this tenant."),
+    },
+    "permission.denied": {
+        "id": ("Izin tidak cukup", "Anda tidak memiliki izin untuk tindakan ini."),
+        "en": ("Permission denied", "You do not have permission to perform this action."),
+    },
+    "company.access_denied": {
+        "id": ("Akses company ditolak", "Company tidak valid atau di luar akses Anda."),
+        "en": ("Company access denied", "The company is invalid or outside your access."),
+    },
+    "company.required": {
+        "id": ("Company wajib dipilih", "Header X-Company-Id wajib diisi untuk permintaan ini."),
+        "en": ("Company required", "The X-Company-Id header is required for this request."),
+    },
+    "scope.denied": {
+        "id": ("Di luar cakupan data", "Data berada di luar cakupan akses Anda."),
+        "en": ("Outside data scope", "The data is outside your access scope."),
+    },
     "org.in_use": {
         "id": (
             "Data masih dipakai",
@@ -179,6 +204,46 @@ class RecordInUse(RecordError):
 
     code = "org.in_use"
     status_code = 409
+
+
+class AccessError(ProblemError):
+    """Penolakan otorisasi (ADR 0008 §10)."""
+
+
+class TenantNotSelected(AccessError):
+    code = "tenant.not_selected"
+    status_code = 403
+
+
+class TenantAccessDenied(AccessError):
+    """Bukan member aktif / member terhapus / tenant nonaktif (pesan identik)."""
+
+    code = "tenant.access_denied"
+    status_code = 403
+
+
+class PermissionDenied(AccessError):
+    code = "permission.denied"
+    status_code = 403
+
+
+class CompanyAccessDenied(AccessError):
+    """`X-Company-Id` salah format / tak ada / terhapus / di luar scope (identik)."""
+
+    code = "company.access_denied"
+    status_code = 403
+
+
+class CompanyRequired(AccessError):
+    code = "company.required"
+    status_code = 400
+
+
+class ScopeDenied(AccessError):
+    """Tulis ke company/cabang/gudang di luar scope user (identik untuk id ada/tidak ada)."""
+
+    code = "scope.denied"
+    status_code = 403
 
 
 def preferred_language(accept_language: str | None) -> str:
