@@ -82,7 +82,7 @@
 - #59: domain pengirim terverifikasi di Resend; set di Vercel `RESEND_API_KEY` (Sensitive), `MAIL_FROM`,
   `MAILER_BACKEND=resend`, dan **secret baru `OUTBOX_DISPATCH_SECRET`** (≥32 karakter acak; perlu persetujuan PO).
   Setujui run `db-migrate` untuk `0004`. Tanpa secret dispatch, staging/prod memberi warning `outbox`.
-- PR #63 (MFA): tinjau & merge; set `FIELD_ENCRYPTION_KEYS` di Vercel (preview/staging/production) — secret baru.
+- PR #63 (MFA): CI backend gagal (requirements.txt) → diperbaiki 3 Des 00:50, cek CI ulang; tinjau & merge; set `FIELD_ENCRYPTION_KEYS` di Vercel (preview/staging/production) — secret baru.
 - Hapus branch `ccr-ff5000a3-rn225e` (proxy agent menolak hapus branch). Proteksi branch `main`.
 
 ## Catatan teknis
