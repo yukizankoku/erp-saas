@@ -2,7 +2,7 @@
 
 > Diperbarui setiap checkpoint oleh PM Agent. Maks. 150 baris; ganti isi lama, jangan menumpuk riwayat.
 
-**Diperbarui:** 2026-12-02 18:35 WIB (run 2026-12-02T1809, mode hemat)
+**Diperbarui:** 2026-12-03 00:45 WIB (run 2026-12-03T0009, mode hemat)
 **Fase aktif:** 1 — Platform Inti · **Mode:** active
 **Batas pemakaian:** berhenti bila mingguan ≥ 65% Sen–Jum; Sab–Min WIB s.d. 100% (keputusan PO 25 Nov). Terakhir: mingguan 6% (30 Nov 20:42 WIB).
 
@@ -51,10 +51,15 @@
   (AES-256-GCM, dev key hanya local/test). Migrasi `0005`, ADR 0007, dep `cryptography`. Security putaran 1 (A)
   1 MED+5 LOW diperbaiki; putaran 2 (B) PASS-WITH-NITS (nit di badan PR → buat issue follow-up setelah merge).
   Request setup/activate kini wajib `password` (UI di #20).
+- PR #64 [P1-05] RBAC bagian A (#6) — `needs-po` (model permission): ADR 0008, migrasi `0006` (down_revision `0004`,
+  **rebase ke `0005` setelah #63 merged**), membership/role/permission/scope + `require_permission`, klaim `tid`,
+  10 template role via `provision_tenant`, meta-test route. Security putaran 1 (A) 1 MED+4 LOW diperbaiki; putaran 2 (B)
+  PASS-WITH-NITS. Pertanyaan PO: batasi `assign_roles` ke subset izin aktor? (rekomendasi: ya). Bagian B → #65.
 
 ## Berikutnya (urutan)
-0. Catatan pemilihan: backlog siap tanpa blokir = #5 (PR #63) dan **#6 P1-05 User/role/permission** (dep P1-03 saja)
-   → kerjakan #6 berikutnya (Tier A architect+dba, security wajib); P1-05 juga membuka #7/#8/#9/#14 dan admin-wajib-MFA.
+0. Setelah PR #63/#64 merged: rebase migrasi `0006` ke `0005`; lalu **#3 bagian B** (klaim `tid` saat login + ganti
+   tenant; ADR 0008 sudah menetapkan `auth_sessions.active_tenant_id` & `POST /auth/switch-tenant`; terbuka: cara user
+   melihat daftar tenant-nya saat login karena RLS) → #65 P1-05b. P1-05 membuka #7/#8/#9/#14.
 1. #3 bagian B (API org): model tenant/company sudah diputuskan PO (lihat Keputusan PO). Prasyarat: tabel keanggotaan
    user–tenant (CORE-IAM-01) + perluasan auth (klaim tenant, endpoint ganti tenant) → ADR baru, `security` wajib.
 2. Setelah #61 merged: buat issue workflow GitHub Actions terjadwal untuk `POST /api/internal/email-outbox/dispatch`
