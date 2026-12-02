@@ -105,6 +105,53 @@ _MESSAGES: dict[str, dict[str, tuple[str, str]]] = {
         "id": ("Permintaan ditolak", "Header pengaman permintaan tidak ditemukan."),
         "en": ("Request rejected", "The request protection header is missing."),
     },
+    "auth.mfa_setup_required": {
+        "id": (
+            "Aktifkan autentikasi dua faktor",
+            "Akun Anda wajib memakai autentikasi dua faktor. Selesaikan pendaftaran dulu.",
+        ),
+        "en": (
+            "Set up two-factor authentication",
+            "Your account requires two-factor authentication. Complete the setup first.",
+        ),
+    },
+    "auth.mfa_invalid_challenge": {
+        "id": (
+            "Verifikasi tidak valid",
+            "Sesi verifikasi tidak valid atau sudah berakhir. Masuk kembali.",
+        ),
+        "en": (
+            "Invalid verification",
+            "The verification session is invalid or has ended. Sign in again.",
+        ),
+    },
+    "auth.mfa_invalid_code": {
+        "id": ("Kode salah", "Kode verifikasi salah atau sudah tidak berlaku."),
+        "en": ("Incorrect code", "The verification code is incorrect or no longer valid."),
+    },
+    "auth.mfa_reauth_failed": {
+        "id": ("Verifikasi ulang gagal", "Kata sandi atau kode verifikasi salah."),
+        "en": ("Re-authentication failed", "The password or verification code is incorrect."),
+    },
+    "auth.mfa_already_enabled": {
+        "id": ("Sudah aktif", "Autentikasi dua faktor sudah aktif."),
+        "en": ("Already enabled", "Two-factor authentication is already enabled."),
+    },
+    "auth.mfa_not_enabled": {
+        "id": ("Belum aktif", "Autentikasi dua faktor belum aktif."),
+        "en": ("Not enabled", "Two-factor authentication is not enabled."),
+    },
+    "auth.mfa_setup_not_started": {
+        "id": (
+            "Pendaftaran belum dimulai",
+            "Mulai pendaftaran autentikasi dua faktor terlebih dahulu.",
+        ),
+        "en": ("Setup not started", "Start the two-factor authentication setup first."),
+    },
+    "auth.mfa_required_by_policy": {
+        "id": ("Tidak dapat dinonaktifkan", "Autentikasi dua faktor diwajibkan untuk akun ini."),
+        "en": ("Cannot be disabled", "Two-factor authentication is required for this account."),
+    },
     "org.in_use": {
         "id": (
             "Data masih dipakai",
