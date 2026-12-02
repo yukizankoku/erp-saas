@@ -365,7 +365,7 @@ class AuthService:
             raise Unauthenticated() from None
         now = _now()
         found = await self.session.execute(
-            select(AuthSession.id, UserMfa.enabled_at)
+            select(AuthSession.id, UserMfa.enabled_at, User)
             .join(User, User.id == AuthSession.user_id)
             .outerjoin(UserMfa, UserMfa.user_id == User.id)
             .where(
@@ -382,8 +382,9 @@ class AuthService:
         row = found.first()
         if row is None:
             raise Unauthenticated()
-        # Klaim `mfa_setup` basi (MFA sudah diaktifkan setelah token terbit) tidak mengunci user.
-        mfa_setup = claims.mfa_setup and row[1] is None
+        # Status wajib-daftar diturunkan dari DB (bukan klaim JWT): `mfa_required` yang baru
+        # dinyalakan berlaku seketika, klaim basi setelah MFA aktif tidak mengunci user.
+        mfa_setup = mfa_required_for(row[2]) and row[1] is None
         return Principal(
             user_id=claims.user_id,
             session_id=claims.session_id,

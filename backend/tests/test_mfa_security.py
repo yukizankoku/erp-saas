@@ -239,3 +239,78 @@ def test_mfa_error_messages_exist_in_both_languages() -> None:
     assert len(codes) >= 8
     for code in codes:
         assert set(_MESSAGES[code]) == {"id", "en"}
+
+
+# ------------------------------------------------------------------------- guard & migrasi
+
+
+def test_every_authenticated_route_requires_full_principal_except_allowlist() -> None:
+    from fastapi.routing import APIRoute
+
+    from app.modules.auth.controllers import (
+        get_current_principal,
+        get_principal_allow_setup,
+        router,
+    )
+
+    def calls(dependant: Any) -> set[Any]:
+        out = {dependant.call}
+        for sub in dependant.dependencies:
+            out |= calls(sub)
+        return out
+
+    setup_ok: set[tuple[str, str]] = set()
+    unauth: set[tuple[str, str]] = set()
+    for route in router.routes:
+        if not isinstance(route, APIRoute):
+            continue
+        flat = calls(route.dependant)
+        for method in route.methods:
+            key = (method, route.path)
+            if get_current_principal in flat:
+                continue
+            (setup_ok if get_principal_allow_setup in flat else unauth).add(key)
+
+    p = "/auth"
+    assert setup_ok == {
+        ("POST", f"{p}/logout"),
+        ("GET", f"{p}/me"),
+        ("GET", f"{p}/mfa/status"),
+        ("POST", f"{p}/mfa/totp/setup"),
+        ("POST", f"{p}/mfa/totp/activate"),
+    }
+    # Selain itu hanya endpoint publik auth yang sengaja tanpa token.
+    auth_public = {k for k in unauth if k[1].startswith(p)}
+    assert auth_public == {
+        ("POST", f"{p}/login"),
+        ("POST", f"{p}/refresh"),
+        ("POST", f"{p}/mfa/verify"),
+        ("POST", f"{p}/password-reset/request"),
+        ("POST", f"{p}/password-reset/confirm"),
+    }
+
+
+def test_downgrade_0005_refuses_when_mfa_is_enabled(monkeypatch: pytest.MonkeyPatch) -> None:
+    import importlib.util
+    from pathlib import Path
+
+    path = next(Path(__file__).parents[1].glob("migrations/versions/*_0005_mfa_totp.py"))
+    spec = importlib.util.spec_from_file_location("mig0005", path)
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+
+    class _Result:
+        def __init__(self, n: int) -> None:
+            self.n = n
+
+        def scalar_one(self) -> int:
+            return self.n
+
+    class _Bind:
+        def execute(self, *_: Any) -> _Result:
+            return _Result(2)
+
+    monkeypatch.setattr(module.op, "get_bind", lambda: _Bind())
+    with pytest.raises(RuntimeError, match="refusing to downgrade 0005"):
+        module.downgrade()

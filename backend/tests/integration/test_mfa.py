@@ -61,11 +61,13 @@ async def _enroll(
     login = await _login(http, email)
     assert login.status_code == 200, login.text
     headers = _bearer(login)
-    setup = await http.post(f"{API}/mfa/totp/setup", headers=headers)
+    setup = await http.post(f"{API}/mfa/totp/setup", headers=headers, json={"password": PASSWORD})
     assert setup.status_code == 200, setup.text
     secret = setup.json()["secret"]
     activate = await http.post(
-        f"{API}/mfa/totp/activate", headers=headers, json={"code": _code(secret)}
+        f"{API}/mfa/totp/activate",
+        headers=headers,
+        json={"password": PASSWORD, "code": _code(secret)},
     )
     assert activate.status_code == 200, activate.text
     body = activate.json()
@@ -104,7 +106,7 @@ async def test_setup_stores_encrypted_secret_and_activate_returns_recovery_codes
     email = await _new_user(factory)
     headers = _bearer(await _login(client, email))
     other = await _login(client, email)  # sesi kedua → harus dicabut saat aktivasi
-    setup = await client.post(f"{API}/mfa/totp/setup", headers=headers)
+    setup = await client.post(f"{API}/mfa/totp/setup", headers=headers, json={"password": PASSWORD})
     assert setup.status_code == 200 and setup.headers["cache-control"] == "no-store"
     secret, uri = setup.json()["secret"], setup.json()["otpauth_uri"]
     assert uri.startswith("otpauth://totp/") and f"secret={secret}" in uri
@@ -131,10 +133,14 @@ async def test_setup_stores_encrypted_secret_and_activate_returns_recovery_codes
         "recovery_codes_remaining": 0,
     }
 
-    wrong = await client.post(f"{API}/mfa/totp/activate", headers=headers, json={"code": "000000"})
+    wrong = await client.post(
+        f"{API}/mfa/totp/activate", headers=headers, json={"password": PASSWORD, "code": "000000"}
+    )
     assert wrong.status_code == 400 and wrong.json()["code"] == "auth.mfa_invalid_code"
     ok = await client.post(
-        f"{API}/mfa/totp/activate", headers=headers, json={"code": _code(secret)}
+        f"{API}/mfa/totp/activate",
+        headers=headers,
+        json={"password": PASSWORD, "code": _code(secret)},
     )
     assert ok.status_code == 200
     body = ok.json()
@@ -151,7 +157,7 @@ async def test_setup_stores_encrypted_secret_and_activate_returns_recovery_codes
     assert status["enabled"] is True and status["recovery_codes_remaining"] == 10
     assert "secret" not in status and "recovery_codes" not in status
     # Setelah aktif, secret & kode tidak pernah ditampilkan lagi.
-    again = await client.post(f"{API}/mfa/totp/setup", headers=headers)
+    again = await client.post(f"{API}/mfa/totp/setup", headers=headers, json={"password": PASSWORD})
     assert again.status_code == 409 and again.json()["code"] == "auth.mfa_already_enabled"
     assert secret not in again.text
     events = await _events(admin_engine, email)
@@ -183,7 +189,7 @@ async def test_activate_without_setup_is_rejected(
 ) -> None:
     headers = _bearer(await _login(client, await _new_user(factory)))
     response = await client.post(
-        f"{API}/mfa/totp/activate", headers=headers, json={"code": "123456"}
+        f"{API}/mfa/totp/activate", headers=headers, json={"password": PASSWORD, "code": "123456"}
     )
     assert response.status_code == 409 and response.json()["code"] == "auth.mfa_setup_not_started"
 
@@ -426,9 +432,11 @@ async def test_forced_enrollment_blocks_every_other_endpoint(
     refreshed = await client.post(f"{API}/refresh", headers={"X-CSRF-Protection": "1"})
     assert codec.decode(refreshed.json()["access_token"]).mfa_setup is True
 
-    setup = await client.post(f"{API}/mfa/totp/setup", headers=headers)
+    setup = await client.post(f"{API}/mfa/totp/setup", headers=headers, json={"password": PASSWORD})
     activate = await client.post(
-        f"{API}/mfa/totp/activate", headers=headers, json={"code": _code(setup.json()["secret"])}
+        f"{API}/mfa/totp/activate",
+        headers=headers,
+        json={"password": PASSWORD, "code": _code(setup.json()["secret"])},
     )
     assert activate.status_code == 200
     new_headers = {"Authorization": f"Bearer {activate.json()['access_token']}"}
@@ -567,10 +575,12 @@ async def test_secrets_never_reach_logs_events_or_later_responses(
     email = await _new_user(factory)
     login = await _login(client, email)
     headers = _bearer(login)
-    setup = await client.post(f"{API}/mfa/totp/setup", headers=headers)
+    setup = await client.post(f"{API}/mfa/totp/setup", headers=headers, json={"password": PASSWORD})
     secret = setup.json()["secret"]
     code = _code(secret)
-    activate = await client.post(f"{API}/mfa/totp/activate", headers=headers, json={"code": code})
+    activate = await client.post(
+        f"{API}/mfa/totp/activate", headers=headers, json={"password": PASSWORD, "code": code}
+    )
     codes = activate.json()["recovery_codes"]
     await _reset_step(admin_engine, email)
     token = await _challenge(client, email)
@@ -591,3 +601,124 @@ async def test_secrets_never_reach_logs_events_or_later_responses(
         )
     for needle in (secret, *codes, token):
         assert needle not in details
+
+
+# ------------------------------------------------------------------------------ review security 1
+
+
+async def test_setup_and_activate_require_current_password(
+    client: httpx.AsyncClient, factory: Factory, admin_engine: AsyncEngine
+) -> None:
+    """Token curian tanpa password tidak bisa mendaftarkan authenticator penyerang."""
+    email = await _new_user(factory)
+    headers = _bearer(await _login(client, email))
+    setup_url, activate_url = f"{API}/mfa/totp/setup", f"{API}/mfa/totp/activate"
+    assert (await client.post(setup_url, headers=headers)).status_code == 422
+    assert (await client.post(setup_url, headers=headers, json={})).status_code == 422
+    denied = await client.post(
+        setup_url, headers=headers, json={"password": "salah sekali password"}
+    )
+    assert denied.status_code == 403 and denied.json()["code"] == "auth.mfa_reauth_failed"
+    async with admin_engine.connect() as conn:
+        rows = await conn.scalar(
+            text(
+                "SELECT count(*) FROM user_mfa m JOIN users u ON u.id = m.user_id "
+                "WHERE u.email = :e"
+            ),
+            {"e": email},
+        )
+    assert rows == 0  # tidak ada secret pending
+
+    setup = await client.post(setup_url, headers=headers, json={"password": PASSWORD})
+    code = _code(setup.json()["secret"])
+    assert (
+        await client.post(activate_url, headers=headers, json={"code": code})
+    ).status_code == 422
+    bad = await client.post(
+        activate_url, headers=headers, json={"password": "salah sekali password", "code": code}
+    )
+    assert bad.status_code == 403 and bad.json()["code"] == "auth.mfa_reauth_failed"
+    status = (await client.get(f"{API}/mfa/status", headers=headers)).json()
+    assert status["enabled"] is False
+    events = await _events(admin_engine, email)
+    assert events.count("mfa.reauth_failed") == 2 and "mfa.setup_started" in events
+
+
+async def test_setup_password_failures_share_user_lockout(
+    client: httpx.AsyncClient, factory: Factory
+) -> None:
+    headers = _bearer(await _login(client, await _new_user(factory)))
+    for _ in range(5):
+        r = await client.post(
+            f"{API}/mfa/totp/setup", headers=headers, json={"password": "salah sekali password"}
+        )
+        assert r.status_code == 403
+    locked = await client.post(
+        f"{API}/mfa/totp/setup", headers=headers, json={"password": PASSWORD}
+    )
+    assert locked.status_code == 429
+
+
+async def test_mfa_required_takes_effect_immediately_from_db(
+    client: httpx.AsyncClient, factory: Factory, admin_engine: AsyncEngine
+) -> None:
+    email = await _new_user(factory)
+    headers = _bearer(await _login(client, email))  # token terbit tanpa klaim mfa_setup
+    assert (await client.get(f"{API}/sessions", headers=headers)).status_code == 200
+    async with admin_engine.begin() as conn:
+        await conn.execute(
+            text("UPDATE users SET mfa_required = true WHERE email = :e"), {"e": email}
+        )
+    blocked = await client.get(f"{API}/sessions", headers=headers)
+    assert blocked.status_code == 403 and blocked.json()["code"] == "auth.mfa_setup_required"
+    async with admin_engine.begin() as conn:
+        await conn.execute(
+            text("UPDATE users SET mfa_required = false WHERE email = :e"), {"e": email}
+        )
+    assert (await client.get(f"{API}/sessions", headers=headers)).status_code == 200
+
+
+async def test_unavailable_field_key_maps_to_503(
+    app: Any, client: httpx.AsyncClient, factory: Factory
+) -> None:
+    from app.core.security.field_crypto import FieldCipher
+
+    headers = _bearer(await _login(client, await _new_user(factory)))
+    app.dependency_overrides[get_field_cipher] = lambda: FieldCipher.unavailable("tidak ada kunci")
+    response = await client.post(
+        f"{API}/mfa/totp/setup", headers=headers, json={"password": PASSWORD}
+    )
+    assert response.status_code == 503
+    assert response.json()["code"] == "security.crypto_unavailable"
+    assert "kunci" not in response.text.lower().replace("fitur", "")
+    # Login tanpa MFA tetap jalan.
+    assert (await client.get(f"{API}/me", headers=headers)).status_code == 200
+
+
+async def test_secret_is_reencrypted_with_active_key_after_successful_verify(
+    app: Any, client: httpx.AsyncClient, factory: Factory, admin_engine: AsyncEngine
+) -> None:
+    import base64
+
+    from app.core.security.field_crypto import DEV_KEY, DEV_KEY_ID, FieldCipher, parse_keys
+
+    email = await _new_user(factory)
+    secret, _, _ = await _enroll(client, email, admin_engine)  # dienkripsi dengan kunci dev
+    new_key = base64.b64encode(b"N" * 32).decode()
+    rotated = FieldCipher([*parse_keys(f"k9:{new_key}"), (DEV_KEY_ID, DEV_KEY)])
+    app.dependency_overrides[get_field_cipher] = lambda: rotated
+    ok = await _verify(client, await _challenge(client, email), code=_code(secret))
+    assert ok.status_code == 200
+    async with admin_engine.connect() as conn:
+        enc, uid = (
+            await conn.execute(
+                text(
+                    "SELECT m.secret_enc, m.user_id FROM user_mfa m "
+                    "JOIN users u ON u.id = m.user_id WHERE u.email = :e"
+                ),
+                {"e": email},
+            )
+        ).one()
+    blob = bytes(enc)
+    assert blob[2 : 2 + blob[1]] == b"k9"
+    assert rotated.decrypt_str(blob, f"user_mfa.totp_secret:{uid}") == secret

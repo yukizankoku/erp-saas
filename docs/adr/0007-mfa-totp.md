@@ -53,9 +53,9 @@ kode salah → 401 `auth.mfa_invalid_code`. Tidak ada oracle keberadaan akun: ta
 `authenticate` juga menolak sesi tanpa `mfa_verified` bila MFA user aktif (menutup login yang berbarengan dengan aktivasi).
 
 ### 6. Pendaftaran & kelola (`/api/v1/auth/mfa/*`)
-- `POST /totp/setup` → secret base32 + URI `otpauth://` (QR dirender frontend; tanpa pustaka QR di backend). Disimpan
+- `POST /totp/setup {password}` → secret base32 + URI `otpauth://` (QR dirender frontend; tanpa pustaka QR di backend). Disimpan
   pending+terenkripsi; mengulang setup menimpa pending. Satu-satunya tempat secret ditampilkan.
-- `POST /totp/activate {code}` → MFA aktif, kode pemulihan (sekali), access token baru untuk sesi ini; sesi lain dicabut
+- `POST /totp/activate {password, code}` → MFA aktif, kode pemulihan (sekali), access token baru untuk sesi ini; sesi lain dicabut
   (`mfa_changed`); event `mfa.enabled`.
 - `POST /totp/disable`, `POST /recovery-codes/regenerate`: re-auth = password **dan** kode TOTP/pemulihan; gagal salah
   satu → 403 `auth.mfa_reauth_failed` identik. Password diverifikasi di luar transaksi (ADR 0006 §2). Disable
@@ -65,11 +65,18 @@ kode salah → 401 `auth.mfa_invalid_code`. Tidak ada oracle keberadaan akun: ta
   `mfa.activation_failed`, `mfa.disabled`, `mfa.recovery_codes_regenerated`, `mfa.recovery_code_used`,
   `mfa.reauth_failed`. Tanpa secret/kode di `details`.
 
+Setup & activate **wajib password saat ini** (re-auth dengan throttle/lockout `mfa-fail` yang sama dengan disable;
+gagal → 403 `auth.mfa_reauth_failed`, event `mfa.reauth_failed`) — token akses curian tanpa password tidak dapat
+mendaftarkan authenticator penyerang (review Security putaran 1). Secret yang masih memakai kunci non-aktif
+ditulis ulang dengan kunci aktif saat verifikasi TOTP berhasil. Kunci enkripsi tak tersedia → 503
+`security.crypto_unavailable`.
+
 ### 7. Pendaftaran paksa
 `mfa_required_for(user)` (kini hanya membaca `users.mfa_required`; **TODO P1-05:** wajib-MFA berbasis role admin dan
 kebijakan seluruh tenant) true & MFA belum aktif → login tetap menerbitkan token, access token membawa `mfa_setup: true`;
 dependency `CurrentPrincipal` menolak semua endpoint dengan 403 `auth.mfa_setup_required`, kecuali yang memakai
-`SetupPrincipal`: setup, activate, status, `me`, logout. Klaim basi setelah MFA aktif diabaikan (dicek ke DB).
+`SetupPrincipal`: setup, activate, status, `me`, logout. Status wajib-daftar diturunkan dari DB di setiap request (`mfa_required_for(user)` dan MFA belum aktif), bukan dari
+klaim JWT: `mfa_required` yang baru dinyalakan berlaku seketika; klaim `mfa_setup` hanya informasi untuk klien.
 Endpoint bisnis berikutnya otomatis terlindungi karena memakai `CurrentPrincipal`.
 
 ## Konsekuensi
@@ -79,8 +86,9 @@ Endpoint bisnis berikutnya otomatis terlindungi karena memakai `CurrentPrincipal
 - Kehilangan semua kunci = user ber-MFA terkunci dari TOTP (kode pemulihan juga butuh MFA aktif → reset manual oleh admin
   platform); simpan kunci di secret manager dengan cadangan.
 - Lockout per user dapat dipicu pihak yang tahu password (maks. 15 menit) — trade-off yang sama dengan ADR 0006 §4.
-- Access token yang sudah terbit tetap berlaku ≤ 15 mnt setelah `mfa_required` diubah (klaim `mfa_setup` dihitung saat
-  terbit/refresh); `mfa_required` diubah → refresh berikutnya menerapkannya.
+- Kunci dev publik hanya dipakai di `local`/`test`; `preview`/`staging`/`production` tanpa kunci valid gagal tertutup.
+- Downgrade migrasi `0005` **menolak** (RuntimeError) bila ada user dengan MFA aktif: akan membuang secret dan diam-diam
+  menghapus faktor kedua; nonaktifkan MFA mereka dulu.
 - Belum termasuk: WebAuthn/passkey, SMS/email OTP, "ingat perangkat ini", UI (issue frontend terpisah).
 
 ## Alternatif yang ditolak

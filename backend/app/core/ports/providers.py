@@ -205,6 +205,9 @@ def get_access_token_codec() -> AccessTokenCodec:
     return AccessTokenCodec(settings.auth_token_secret, settings.auth_access_token_ttl_seconds)
 
 
+_DEV_KEY_ENVS = ("local", "test")
+
+
 @lru_cache
 def get_field_cipher() -> FieldCipher:
     """Cipher field (ADR 0007). Tidak melempar saat dibangun: staging/production tanpa kunci valid
@@ -220,6 +223,6 @@ def get_field_cipher() -> FieldCipher:
             return FieldCipher(parse_keys(raw))
     except FieldCryptoUnavailable as exc:
         return FieldCipher.unavailable(str(exc))
-    if settings.environment in _GUARDED_ENVS:
+    if settings.environment not in _DEV_KEY_ENVS:  # preview/staging/production: gagal tertutup
         return FieldCipher.unavailable("FIELD_ENCRYPTION_KEYS is not set")
     return FieldCipher([(DEV_KEY_ID, DEV_KEY)])

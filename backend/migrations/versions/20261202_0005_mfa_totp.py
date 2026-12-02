@@ -124,6 +124,17 @@ def upgrade() -> None:
 
 
 def downgrade() -> None:
+    # Downgrade membuang secret TOTP: user ber-MFA diam-diam kehilangan faktor keduanya. Tolak.
+    enabled = (
+        op.get_bind()
+        .execute(sa.text("SELECT count(*) FROM user_mfa WHERE enabled_at IS NOT NULL"))
+        .scalar_one()
+    )
+    if enabled:
+        raise RuntimeError(
+            f"refusing to downgrade 0005: {enabled} user(s) have MFA enabled; "
+            "disable their MFA first (downgrade would silently remove their second factor)"
+        )
     op.drop_index(op.f("ix_mfa_challenges_user_id"), table_name="mfa_challenges")
     op.drop_table("mfa_challenges")
     op.drop_index(op.f("ix_mfa_recovery_codes_user_id"), table_name="mfa_recovery_codes")

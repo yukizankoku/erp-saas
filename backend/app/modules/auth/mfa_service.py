@@ -203,14 +203,14 @@ class MfaService(AuthService):
             "recovery_codes_remaining": remaining,
         }
 
-    async def setup(self, principal: Principal, meta: RequestMeta) -> tuple[str, str]:
+    async def setup(
+        self, principal: Principal, password: str, meta: RequestMeta
+    ) -> tuple[str, str]:
         """Mulai pendaftaran: secret baru disimpan terenkripsi sebagai *pending*. Mengulang setup
-        menimpa pending sebelumnya. Satu-satunya tempat secret ditampilkan ke user."""
+        menimpa pending sebelumnya. Wajib password saat ini (token curian tak cukup untuk
+        mendaftarkan authenticator penyerang). Satu-satunya tempat secret ditampilkan ke user."""
         now = _now()
-        await self._enforce_rate(
-            "mfa-manage-ip", ip_rate_key(meta.ip_address), MFA_MANAGE_PER_IP, now
-        )
-        user = await self._lock_user(principal.user_id)
+        user = await self._reauth_password(principal, password, meta)
         mfa = await self._lock_mfa(user.id)
         if mfa is not None and mfa.enabled_at is not None:
             await self.session.commit()
@@ -228,15 +228,12 @@ class MfaService(AuthService):
         return secret, uri
 
     async def activate(
-        self, principal: Principal, code: str, meta: RequestMeta
+        self, principal: Principal, password: str, code: str, meta: RequestMeta
     ) -> tuple[list[str], str]:
         """Aktifkan MFA dengan kode dari authenticator. Mengembalikan (kode pemulihan, access token
-        baru untuk sesi ini). Sesi lain dicabut."""
+        baru untuk sesi ini). Sesi lain dicabut. Wajib password saat ini."""
         now = _now()
-        await self._enforce_rate(
-            "mfa-manage-ip", ip_rate_key(meta.ip_address), MFA_MANAGE_PER_IP, now
-        )
-        user = await self._lock_user(principal.user_id)
+        user = await self._reauth_password(principal, password, meta)
         mfa = await self._lock_mfa(user.id)
         if mfa is not None and mfa.enabled_at is not None:
             await self.session.commit()
@@ -378,6 +375,8 @@ class MfaService(AuthService):
                 return None
             mfa.last_used_step = step
             mfa.updated_at = now
+            if self.cipher.needs_rotation(mfa.secret_enc):
+                mfa.secret_enc = self.cipher.encrypt(secret, _secret_aad(user_id))
             return "totp"
         if recovery_code is not None and len(recovery_code) <= _MAX_CODE_CHARS:
             # Atomik: dua permintaan paralel dengan kode yang sama → hanya satu yang mendapat baris.
@@ -420,6 +419,43 @@ class MfaService(AuthService):
             )
             .values(revoked_at=now, revoked_reason="mfa_changed")
         )
+
+    async def _reauth_password(
+        self, principal: Principal, password: str, meta: RequestMeta
+    ) -> User:
+        """Re-auth password saja (setup/activate): throttle & lockout sama dengan disable. Gagal →
+        403 `auth.mfa_reauth_failed`. Mengembalikan user terkunci (transaksi terbuka)."""
+        now = _now()
+        await self._enforce_rate(
+            "mfa-manage-ip", ip_rate_key(meta.ip_address), MFA_MANAGE_PER_IP, now
+        )
+        bucket = _bucket("mfa-fail", str(principal.user_id))
+        if await self._claim_login_attempt(bucket, now) is None:
+            locked_until = await self._locked_until(bucket)
+            await self.session.commit()
+            raise TooManyAttempts(_seconds_until(locked_until or now, now))
+        user = await self.session.get(User, principal.user_id)
+        if user is None or not user.is_active:
+            await self.session.commit()
+            raise Unauthenticated()
+        stored = user.password_hash
+        await self.session.commit()  # tanpa transaksi terbuka selama Argon2 (ADR 0006 §2)
+        ok = False
+        try:
+            with hashing_slot():
+                if stored is not None and len(password) <= _MAX_PASSWORD_CHARS:
+                    ok = await run_in_hasher(verify_password, stored, password)
+                else:
+                    await run_in_hasher(dummy_verify, password)
+        except HasherBusy:
+            raise TooManyAttempts(1) from None
+        user = await self._lock_user(principal.user_id)
+        if not ok or user.password_hash != stored:
+            self._log("mfa.reauth_failed", meta, user_id=user.id, session_id=principal.session_id)
+            await self.session.commit()
+            raise MfaReauthFailed()
+        await self._clear_failures(bucket)
+        return user
 
     async def _reauthenticate(
         self,

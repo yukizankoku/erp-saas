@@ -29,6 +29,7 @@ from app.modules.auth.schemas import (
     MfaChallengeResponse,
     MfaReauthRequest,
     MfaRecoveryCodesResponse,
+    MfaSetupRequest,
     MfaSetupResponse,
     MfaStatusResponse,
     MfaVerifyRequest,
@@ -288,9 +289,13 @@ async def mfa_status(principal: SetupPrincipal, service: Service) -> MfaStatusRe
 
 @router.post("/mfa/totp/setup", response_model=MfaSetupResponse)
 async def mfa_totp_setup(
-    principal: SetupPrincipal, response: Response, service: Service, meta: Meta
+    body: MfaSetupRequest,
+    principal: SetupPrincipal,
+    response: Response,
+    service: Service,
+    meta: Meta,
 ) -> MfaSetupResponse:
-    secret, uri = await service.setup(principal, meta)
+    secret, uri = await service.setup(principal, body.password.get_secret_value(), meta)
     response.headers["Cache-Control"] = "no-store"
     return MfaSetupResponse(secret=secret, otpauth_uri=uri)
 
@@ -303,7 +308,9 @@ async def mfa_totp_activate(
     service: Service,
     meta: Meta,
 ) -> MfaActivateResponse:
-    codes, access_token = await service.activate(principal, body.code.get_secret_value(), meta)
+    codes, access_token = await service.activate(
+        principal, body.password.get_secret_value(), body.code.get_secret_value(), meta
+    )
     response.headers["Cache-Control"] = "no-store"
     return MfaActivateResponse(
         recovery_codes=codes, access_token=access_token, expires_in=service.codec.ttl_seconds

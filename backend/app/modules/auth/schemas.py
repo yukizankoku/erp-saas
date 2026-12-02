@@ -87,7 +87,12 @@ class MfaVerifyRequest(_CodeChoice):
     mfa_token: SecretStr
 
 
+class MfaSetupRequest(_Strict):
+    password: SecretStr
+
+
 class MfaActivateRequest(_Strict):
+    password: SecretStr
     code: SecretStr
 
 

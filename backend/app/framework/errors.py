@@ -9,6 +9,8 @@ from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 
+from app.core.security.field_crypto import FieldCryptoUnavailable
+
 PROBLEM_JSON = "application/problem+json"
 DEFAULT_LANGUAGE = "id"
 _SUPPORTED_LANGUAGES = ("id", "en")
@@ -151,6 +153,10 @@ _MESSAGES: dict[str, dict[str, tuple[str, str]]] = {
     "auth.mfa_required_by_policy": {
         "id": ("Tidak dapat dinonaktifkan", "Autentikasi dua faktor diwajibkan untuk akun ini."),
         "en": ("Cannot be disabled", "Two-factor authentication is required for this account."),
+    },
+    "security.crypto_unavailable": {
+        "id": ("Layanan tidak tersedia", "Fitur ini sementara tidak tersedia. Hubungi admin."),
+        "en": ("Service unavailable", "This feature is temporarily unavailable. Contact an admin."),
     },
     "org.in_use": {
         "id": (
@@ -301,7 +307,19 @@ async def _validation_error_handler(request: Request, exc: Exception) -> JSONRes
     )
 
 
+class CryptoUnavailable(ProblemError):
+    """Kunci enkripsi field tidak dikonfigurasi/tidak valid (gagal tertutup, tanpa rincian)."""
+
+    code = "security.crypto_unavailable"
+    status_code = 503
+
+
+async def _crypto_unavailable_handler(request: Request, exc: Exception) -> JSONResponse:
+    return problem_response(CryptoUnavailable(CryptoUnavailable.code), request)
+
+
 def register_record_error_handlers(app: FastAPI) -> None:
+    app.add_exception_handler(FieldCryptoUnavailable, _crypto_unavailable_handler)
     app.add_exception_handler(RequestValidationError, _validation_error_handler)
     app.add_exception_handler(RecordNotFound, _record_error_handler)
     app.add_exception_handler(VersionConflict, _record_error_handler)
