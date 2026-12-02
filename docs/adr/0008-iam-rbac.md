@@ -104,9 +104,14 @@ def require_permission(code: str, *, company: Literal["required", "optional", "n
   ```
   company ∈ full_companies
   OR (model tanpa dimensi branch/warehouse AND company ∈ visible_companies)   -- master data level company
-  OR (dimensi branch ada AND branch ∈ branch_ids)
-  OR (dimensi warehouse ada AND warehouse ∈ warehouse_ids)
+  OR (company ∈ visible_companies AND (branch ∈ branch_ids OR warehouse ∈ warehouse_ids))
   ```
+  (filter cabang/gudang selalu di-AND dengan company terlihat.) Padanan tulis `row_in_scope` lebih ketat: **setiap**
+  dimensi non-null harus tercakup, bukan salah satu — company terlihat (atau penuh → semua tercakup); `branch ∈ branch_ids`;
+  `warehouse ∈ warehouse_ids`, kecuali untuk model gudang sendiri (`warehouse → id`) yang cakupan cabangnya meliputi
+  dirinya. Cabang dari FK gudang di model lain tidak di-resolve (tanpa lookup) → fail-closed. Konsekuensi: user ber-scope
+  gudang-saja tidak dapat menulis `Warehouse` yang ber-`branch_id` (cabang tak tercakup) — menolak lebih aman daripada
+  memindah gudang ke cabang di luar scope.
   Ditambah `company = ctx.company_id` bila company aktif diset dan model berdimensi company (kecuali `Company` sendiri,
   `__active_company_filter__ = False`, agar daftar pilihan company tetap tampil). `X-Company-Id` valid bila `all` atau
   ∈ `visible_companies`.
@@ -143,6 +148,10 @@ ditulis di transaksi yang sama dengan perubahannya. Tanpa perubahan skema: `tena
 `iam.tenant_provisioned`, `iam.role.created|updated|deleted`, `iam.role.permissions_changed`
 (`details: {tenant_id, role_id, added[], removed[]}`), `iam.member.roles_changed` (`added_role_ids`, `removed_role_ids`),
 `iam.member.scopes_changed` (sebelum/sesudah), `iam.member.status_changed`. `user_id` = aktor; target di `details`.
+Guard service (403 `permission.denied`, aktor `None` = kode sistem dikecualikan dari guard aktor): `template_key` &
+`grants_all` role tak dapat diubah dan role kustom (`create_role`) tak boleh ber-`template_key`/`grants_all`; Owner aktif
+terakhir tak dapat dicopot role-nya atau dinonaktifkan; member tak dapat mengubah role/scope dirinya sendiri; hanya aktor
+ber-`grants_all` (Owner) yang boleh memberi/mencabut role Owner. Event tambahan: `iam.role.created|updated`.
 Saat CORE-AUD tersedia, event ini dipindah/diduplikasi ke audit tenant ber-RLS (ADR lanjutan).
 
 ### 10. Kode error (Problem Details, pesan id+en di `framework/errors.py`)
@@ -186,7 +195,7 @@ Saat CORE-AUD tersedia, event ini dipindah/diduplikasi ke audit tenant ber-RLS (
 ### Bagian B — issue lanjutan
 Undangan user via email (status `invited`, token sekali pakai di `email_outbox`), profil (`users.language`, `timezone`,
 `photo_key`), endpoint aktivasi/nonaktivasi member, API CRUD role & assignment & scope (dengan permission `iam.*`),
-pengaman "minimal satu Owner aktif" dan larangan eskalasi (user tidak dapat memberi permission yang tidak dimilikinya),
+larangan eskalasi (user tidak dapat memberi permission yang tidak dimilikinya),
 sinkronisasi template ke permission modul baru, menu UI berdasarkan permission (`GET /iam/me/permissions`), serta login
 dengan tenant / `switch-tenant` (#3B, §4).
 

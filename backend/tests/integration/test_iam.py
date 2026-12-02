@@ -30,7 +30,12 @@ from app.core.ports.providers import get_access_token_codec, get_mailer
 from app.core.security.tokens import AccessTokenCodec
 from app.core.tenancy.context import tenant_context
 from app.core.tenancy.scope import DataScope
-from app.framework.errors import RecordNotFound, RecordReferenceInvalid, ScopeDenied
+from app.framework.errors import (
+    PermissionDenied,
+    RecordNotFound,
+    RecordReferenceInvalid,
+    ScopeDenied,
+)
 from app.main import create_app
 from app.modules.iam import services
 from app.modules.iam.access import AccessContext, require_permission
@@ -681,3 +686,120 @@ async def test_membership_cannot_reference_other_tenants_role(
             )
         await session.rollback()
     assert issue_tenant_token  # helper tersedia untuk test lain
+
+
+# ------------------------------------------------------------------ guard service (§9)
+async def _owner_role_id(admin: AsyncEngine, tenant_id: UUID) -> UUID:
+    async with tenant_session(admin, tenant_id) as session:
+        return (await services.RoleRepository(session).templates())["owner"].id
+
+
+async def test_role_guards_template_key_and_grants_all(
+    world: World, admin_engine: AsyncEngine
+) -> None:
+    owner_role = await _owner_role_id(admin_engine, world.tenant_id)
+    async with tenant_session(admin_engine, world.tenant_id) as session:
+        for kwargs in ({"template_key": "owner"}, {"template_key": "x"}, {"grants_all": True}):
+            with pytest.raises(PermissionDenied):
+                await services.create_role(session, actor_id=None, name="Kustom", **kwargs)
+        role = await services.create_role(session, actor_id=None, name="Kustom", permissions=[VIEW])
+        with pytest.raises(PermissionDenied):
+            await services.update_role(
+                session, actor_id=None, role_id=role.id, values={"grants_all": True}
+            )
+        with pytest.raises(PermissionDenied):
+            await services.update_role(
+                session, actor_id=None, role_id=role.id, values={"template_key": "owner"}
+            )
+        with pytest.raises(PermissionDenied):  # template Owner: key/grants_all tak bisa dilepas
+            await services.update_role(
+                session, actor_id=None, role_id=owner_role, values={"grants_all": False}
+            )
+        renamed = await services.update_role(
+            session, actor_id=None, role_id=role.id, values={"name": "Baru"}
+        )
+        assert renamed.name == "Baru" and not renamed.grants_all and renamed.template_key is None
+        await session.rollback()
+
+
+async def test_last_owner_cannot_be_removed_or_deactivated(
+    world: World, admin_engine: AsyncEngine
+) -> None:
+    owner_role = await _owner_role_id(admin_engine, world.tenant_id)
+    async with tenant_session(admin_engine, world.tenant_id) as session:
+        owner_member = (await services.MembershipRepository(session).list()).items[0].id
+        with pytest.raises(PermissionDenied):
+            await services.assign_roles(
+                session, actor_id=None, membership_id=owner_member, role_ids=[]
+            )
+        with pytest.raises(PermissionDenied):
+            await services.set_member_status(
+                session, actor_id=None, membership_id=owner_member, status="inactive"
+            )
+        await session.rollback()
+    # Dengan Owner kedua, Owner pertama boleh dicopot.
+    _, _, second, _ = await add_member(admin_engine, world.tenant_id, permissions=[VIEW])
+    async with tenant_session(admin_engine, world.tenant_id) as session:
+        await services.assign_roles(
+            session, actor_id=None, membership_id=second, role_ids=[owner_role]
+        )
+        await services.assign_roles(session, actor_id=None, membership_id=owner_member, role_ids=[])
+        await session.rollback()
+
+
+async def test_member_cannot_change_own_roles_or_scopes(
+    world: World, admin_engine: AsyncEngine
+) -> None:
+    user_id, _, member_id, role_id = await add_member(
+        admin_engine, world.tenant_id, permissions=[VIEW]
+    )
+    assert role_id
+    async with tenant_session(admin_engine, world.tenant_id) as session:
+        with pytest.raises(PermissionDenied):
+            await services.assign_roles(
+                session, actor_id=user_id, membership_id=member_id, role_ids=[]
+            )
+        with pytest.raises(PermissionDenied):
+            await services.set_scopes(
+                session, actor_id=user_id, membership_id=member_id, scopes=[], scope_all=True
+            )
+        await session.rollback()
+
+
+async def test_only_owner_can_assign_owner_role(world: World, admin_engine: AsyncEngine) -> None:
+    owner_role = await _owner_role_id(admin_engine, world.tenant_id)
+    admin_user, _, _, _ = await add_member(admin_engine, world.tenant_id, permissions=[VIEW])
+    _, _, target, _ = await add_member(admin_engine, world.tenant_id, permissions=[VIEW])
+    async with tenant_session(admin_engine, world.tenant_id) as session:
+        with pytest.raises(PermissionDenied):  # aktor non-Owner
+            await services.assign_roles(
+                session, actor_id=admin_user, membership_id=target, role_ids=[owner_role]
+            )
+        await services.assign_roles(  # aktor Owner (owner_id dari provisioning)
+            session, actor_id=world.owner_id, membership_id=target, role_ids=[owner_role]
+        )
+        await session.rollback()
+
+
+async def test_scoped_write_requires_every_dimension(
+    world: World, admin_engine: AsyncEngine
+) -> None:
+    only_w = DataScope.from_rows([(world.company_x, None, world.wh_a)])
+    branch_b1 = DataScope.from_rows([(world.company_x, world.branch_a, None)])
+    async with AsyncSession(admin_engine) as session:
+        with (
+            tenant_context(world.tenant_id, scope=only_w),
+            pytest.raises(ScopeDenied),  # pindah gudang ke cabang di luar scope
+        ):
+            await WarehouseRepository(session).update(
+                world.wh_a, {"branch_id": world.branch_b}, expected_version=1
+            )
+        with (
+            tenant_context(world.tenant_id, scope=branch_b1),
+            pytest.raises(ScopeDenied),  # gudang cabang lain (id wh_b) ke cabang A
+        ):
+            await WarehouseRepository(session).create(
+                {"company_id": world.company_x, "branch_id": world.branch_b, "code": "Q",
+                 "name": "Q"}
+            )  # fmt: skip
+        await session.rollback()

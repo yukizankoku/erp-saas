@@ -2,7 +2,7 @@
 
 from collections.abc import Iterator
 
-from fastapi import APIRouter, Depends, FastAPI
+from fastapi import APIRouter, Depends, FastAPI, WebSocket
 from fastapi.dependencies.models import Dependant
 from fastapi.routing import APIRoute, RouteContext, iter_route_contexts
 
@@ -31,6 +31,25 @@ def api_routes(app: FastAPI) -> list[RouteContext]:
         rc
         for rc in iter_route_contexts(app.router.routes)
         if isinstance(rc.original_route, APIRoute)
+    ]
+
+
+# Rute non-`APIRoute` yang sengaja tanpa penanda akses (path → alasan). Tambah hanya dengan
+# alasan tertulis; WebSocket, Mount, dan `add_route` lain otomatis dianggap pelanggaran.
+NON_API_ROUTE_ALLOWLIST: dict[str, str] = {
+    "/api/v1/openapi.json": "skema OpenAPI bawaan FastAPI",
+    "/api/v1/docs": "Swagger UI bawaan FastAPI",
+    "/docs/oauth2-redirect": "redirect OAuth2 Swagger UI bawaan FastAPI",
+}
+
+
+def undeclared_non_api_routes(app: FastAPI) -> list[str]:
+    """Rute efektif yang bukan `APIRoute` dan tidak di-allowlist (lolos dari meta-test akses)."""
+    return [
+        f"{type(rc.original_route).__name__} {rc.path}"
+        for rc in iter_route_contexts(app.router.routes)
+        if not isinstance(rc.original_route, APIRoute)
+        and (rc.path or "") not in NON_API_ROUTE_ALLOWLIST
     ]
 
 
@@ -68,6 +87,7 @@ def test_every_app_route_declares_exactly_one_access_marker() -> None:
     app = create_app()
     assert len(api_routes(app)) >= 10  # auth, health, internal
     assert access_violations(app) == []
+    assert undeclared_non_api_routes(app) == []  # tanpa WebSocket/Mount/add_route liar
 
 
 def test_meta_test_detects_unmarked_and_double_marked_routes() -> None:
@@ -111,3 +131,25 @@ def test_internal_router_is_marked_internal_secret() -> None:
     app = create_app()
     routes = [r for r in api_routes(app) if (r.path or "").startswith("/api/internal")]
     assert routes and all(route_markers(r) == [("internal_secret", None)] for r in routes)
+
+
+def test_meta_test_flags_websocket_mount_and_add_route() -> None:
+    from starlette.responses import PlainTextResponse
+    from starlette.routing import Mount
+
+    app = FastAPI()
+
+    @app.websocket("/ws")
+    async def ws(socket: WebSocket) -> None: ...
+
+    app.mount("/static", FastAPI())
+    app.router.routes.append(Mount("/m", app=FastAPI()))
+    app.add_route("/raw", lambda request: PlainTextResponse("x"))
+    found = undeclared_non_api_routes(app)
+    assert any(f.endswith("/ws") for f in found)
+    assert any("/static" in f for f in found) and any(f.endswith("/raw") for f in found)
+    NON_API_ROUTE_ALLOWLIST["/raw"] = "uji"
+    try:
+        assert not any(f.endswith("/raw") for f in undeclared_non_api_routes(app))
+    finally:
+        del NON_API_ROUTE_ALLOWLIST["/raw"]

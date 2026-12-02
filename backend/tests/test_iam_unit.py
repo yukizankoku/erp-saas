@@ -1,7 +1,7 @@
 """Unit IAM tanpa database: registry, klaim `tid`, DataScope, scope, template (ADR 0008)."""
 
 from datetime import UTC, datetime
-from typing import Any
+from typing import Any, ClassVar
 from uuid import UUID
 
 import jwt
@@ -165,6 +165,47 @@ def test_row_in_scope_mirrors_criteria() -> None:
     assert not row_in_scope(Company, scope, row(id=other))
     assert not row_in_scope(Warehouse, DataScope(), row(company_id=c, branch_id=b))
     assert row_in_scope(Warehouse, DataScope(all=True), row(company_id=other))
+
+
+def test_row_in_scope_requires_every_dimension_covered() -> None:
+    c, b1, b2, w1, w2 = uuid7(), uuid7(), uuid7(), uuid7(), uuid7()
+
+    def row(**v: UUID | None) -> Any:
+        return lambda attr: v.get(attr)
+
+    # Gudang W1 (id) di cabang b1: user cabang b1 boleh, tapi tidak boleh memindah ke cabang b2.
+    b1_user = DataScope.from_rows([(c, b1, None)])
+    assert row_in_scope(Warehouse, b1_user, row(company_id=c, branch_id=b1, id=w1))
+    assert not row_in_scope(Warehouse, b1_user, row(company_id=c, branch_id=b2, id=w1))
+    # User gudang-saja: gudang W1 dipindah ke cabang di luar scope → ditolak (cabang tak tercakup).
+    w_user = DataScope.from_rows([(c, None, w1)])
+    assert not row_in_scope(Warehouse, w_user, row(company_id=c, branch_id=b2, id=w1))
+    assert row_in_scope(Warehouse, w_user, row(company_id=c, branch_id=None, id=w1))
+    assert not row_in_scope(Warehouse, w_user, row(company_id=c, branch_id=None, id=w2))
+
+    # Model lain dengan FK cabang + gudang: gudang dari cabang lain tidak "dipinjam" cabang b1.
+    class Stock:
+        __scope_columns__: ClassVar[dict[str, str]] = {
+            "company": "company_id",
+            "branch": "branch_id",
+            "warehouse": "wh_id",
+        }
+
+    assert not row_in_scope(Stock, b1_user, row(company_id=c, branch_id=b1, wh_id=w2))
+    both = DataScope.from_rows([(c, b1, None), (c, None, w2)])
+    assert row_in_scope(Stock, both, row(company_id=c, branch_id=b1, wh_id=w2))
+    assert not row_in_scope(Stock, both, row(company_id=c, branch_id=b2, wh_id=w2))
+    assert not row_in_scope(Stock, both, row(company_id=None, branch_id=b1, wh_id=w2))
+    # Company lain dengan id cabang/gudang yang "kebetulan" dalam scope ditolak.
+    assert not row_in_scope(Stock, both, row(company_id=uuid7(), branch_id=b1, wh_id=w2))
+    assert row_in_scope(Stock, DataScope.from_rows([(c, None, None)]), row(company_id=c, wh_id=w1))
+
+
+def test_scope_criteria_ands_branch_and_warehouse_with_visible_company() -> None:
+    c, b = uuid7(), uuid7()
+    sql = _sql(Warehouse, DataScope.from_rows([(c, b, None)]))
+    assert "warehouses.company_id IN" in sql and "warehouses.branch_id IN" in sql
+    assert " AND " in sql
 
 
 def test_tenant_context_scope_default_is_none_and_typed() -> None:
