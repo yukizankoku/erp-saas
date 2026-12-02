@@ -17,9 +17,13 @@ argon2-cffi-bindings==26.2.0
 asyncpg==0.32.0
     # via erp-backend
 cffi==2.1.1
-    # via argon2-cffi-bindings
+    # via
+    #   argon2-cffi-bindings
+    #   cryptography
 click==8.5.1
     # via uvicorn
+cryptography==51.0.0
+    # via erp-backend
 fastapi==0.165.0
     # via erp-backend
 greenlet==3.5.6
