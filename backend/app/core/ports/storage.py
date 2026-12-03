@@ -1,6 +1,7 @@
 """Port `ObjectStorage` + helper kunci objek berprefiks tenant (aman dari path traversal)."""
 
 import re
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Protocol, runtime_checkable
@@ -46,6 +47,10 @@ def assert_tenant_owned(key: str) -> str:
     return key
 
 
+# Header respons yang boleh dipaksakan pada URL unduh (huruf kecil).
+RESPONSE_HEADERS = frozenset({"content-disposition", "content-type", "x-content-type-options"})
+
+
 @dataclass(frozen=True, slots=True)
 class PresignedUrl:
     url: str
@@ -68,4 +73,10 @@ class ObjectStorage(Protocol):
         self, key: str, content_type: str, max_bytes: int, expires_in: int
     ) -> PresignedUrl: ...
 
-    async def presigned_download_url(self, key: str, expires_in: int) -> PresignedUrl: ...
+    async def presigned_download_url(
+        self, key: str, expires_in: int, *, response_headers: Mapping[str, str] | None = None
+    ) -> PresignedUrl:
+        """URL GET. `response_headers` (allowlist `RESPONSE_HEADERS`) dipaksakan adapter pada
+        respons (setara `response-content-disposition` S3); adapter yang tak sanggup wajib
+        menolak, bukan mengabaikan diam-diam."""
+        ...

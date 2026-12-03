@@ -71,6 +71,10 @@ BEGIN
   IF to_regclass('public.email_outbox') IS NOT NULL THEN
     REVOKE DELETE, TRUNCATE ON public.email_outbox FROM app_runtime;
   END IF;
+  -- Lampiran (migrasi 0007, ADR 0009): tanpa DELETE (hapus = soft delete).
+  IF to_regclass('public.attachments') IS NOT NULL THEN
+    REVOKE DELETE, TRUNCATE ON public.attachments FROM app_runtime;
+  END IF;
 END
 $$;
 
@@ -100,6 +104,10 @@ BEGIN
   IF COALESCE(has_table_privilege('app_runtime', to_regclass('public.email_outbox'),
                                   'DELETE, TRUNCATE'), false) THEN
     RAISE EXCEPTION 'app_runtime can still DELETE/TRUNCATE public.email_outbox';
+  END IF;
+  IF COALESCE(has_table_privilege('app_runtime', to_regclass('public.attachments'),
+                                  'DELETE, TRUNCATE'), false) THEN
+    RAISE EXCEPTION 'app_runtime can still DELETE/TRUNCATE public.attachments';
   END IF;
   IF COALESCE(has_table_privilege('app_runtime', to_regclass('public.users'),
                                   'DELETE, TRUNCATE'), false)
