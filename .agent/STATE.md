@@ -49,12 +49,10 @@
 - #67 P1-09d penjadwal email outbox (PR #68): workflow `email-outbox-dispatch.yml` (cron */5, nonaktif sampai variabel
   repo `OUTBOX_DISPATCH_ENABLED=true`) + runbook email. #67 ditutup.
 
-## Menunggu CI / merge
-- PR #69 [P1-11] Lampiran record (#12): tabel `attachments` (RLS, migrasi `0007` down_revision `0004` → **rebase setelah
-  #63/#64**), unggah signed PUT ke `<id>.upload` → validasi magic bytes → kunci final; unduh selalu attachment+nosniff;
-  kuota tenant; registry akses induk deny-by-default (TODO `require_permission` setelah #64). ADR 0009. Security
-  putaran 1 (A) 1 MED+2 LOW diperbaiki, putaran 2 (B) ReDoS diperbaiki → PASS-WITH-NITS. Nit → buat issue follow-up
-  (GC objek yatim/pending, stat/HEAD di port, kuota saat restore) setelah merge.
+- #12 P1-11 Lampiran record (PR #69, merged 4 Des): tabel `attachments` (RLS, migrasi `0007` down_revision `0004` →
+  **rebase head Alembic setelah #63/#64 merged**), signed PUT ke `<id>.upload` → magic bytes → kunci final; unduh
+  selalu attachment+nosniff; kuota tenant; registry akses induk deny-by-default (TODO `require_permission` setelah #64).
+  ADR 0009. Security PASS-WITH-NITS putaran 2. Follow-up (buat issue): GC objek yatim/pending, stat/HEAD di port, kuota saat restore.
 
 ## Sedang ditinjau PO
 - PR #63 [P1-04] MFA TOTP (#5) — `needs-po`: perubahan auth/enkripsi + secret baru `FIELD_ENCRYPTION_KEYS`
@@ -67,7 +65,7 @@
   PASS-WITH-NITS. Pertanyaan PO: batasi `assign_roles` ke subset izin aktor? (rekomendasi: ya). Bagian B → #65.
 
 ## Berikutnya (urutan)
-0. Setelah PR #63/#64 merged: rebase migrasi `0006` ke `0005`; lalu **#3 bagian B** (klaim `tid` saat login + ganti
+0. Setelah PR #63/#64 merged: rebase migrasi `0006` ke `0005` dan `0007` (lampiran) ke `0006`; lalu **#3 bagian B** (klaim `tid` saat login + ganti
    tenant; ADR 0008 sudah menetapkan `auth_sessions.active_tenant_id` & `POST /auth/switch-tenant`; terbuka: cara user
    melihat daftar tenant-nya saat login karena RLS) → #65 P1-05b. P1-05 membuka #7/#8/#9/#14.
 1. #3 bagian B (API org): model tenant/company sudah diputuskan PO (lihat Keputusan PO). Prasyarat: tabel keanggotaan
