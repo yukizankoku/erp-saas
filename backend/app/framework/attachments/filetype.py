@@ -29,7 +29,7 @@ _OOXML = {
     "ppt/": "application/vnd.openxmlformats-officedocument.presentationml.presentation",
 }
 _MARKUP = re.compile(
-    rb"<\s*[!?/]?\s*(html|head|body|script|svg|iframe|xml|doctype|object|embed)", re.I
+    rb"<\s*(?:[!?/]\s*)?(html|head|body|script|svg|iframe|xml|doctype|object|embed)", re.I
 )
 _TEXT_CONTROL = re.compile(rb"[\x00-\x08\x0b\x0c\x0e-\x1f]")
 

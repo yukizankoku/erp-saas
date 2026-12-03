@@ -165,3 +165,12 @@ async def test_signed_download_headers_are_signed_and_allowlisted() -> None:
             await storage.presigned_download_url(
                 key, 30, response_headers={"Content-Disposition": "a\r\nSet-Cookie: x"}
             )
+
+
+def test_plain_text_markup_regex_linear_time() -> None:
+    import time
+
+    data = b"a <" + b" " * (2 * 1024 * 1024) + b"x"
+    start = time.monotonic()
+    assert detect_content_type(data) == "text/plain"
+    assert time.monotonic() - start < 2
