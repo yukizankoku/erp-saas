@@ -46,9 +46,8 @@
   `POST /api/internal/email-outbox/dispatch` (Bearer `OUTBOX_DISPATCH_SECRET`), token di-scrub, recipient
   disamarkan setelah 30 hari. Security PASS-WITH-NITS putaran 2. #59 ditutup.
 
-## Sedang berjalan
-- PR #68 [P1-09d] penjadwal GitHub Actions email outbox (#67): workflow `email-outbox-dispatch.yml` (cron */5, nonaktif
-  sampai variabel repo `OUTBOX_DISPATCH_ENABLED=true`) + runbook email. Merge bila CI hijau.
+- #67 P1-09d penjadwal email outbox (PR #68): workflow `email-outbox-dispatch.yml` (cron */5, nonaktif sampai variabel
+  repo `OUTBOX_DISPATCH_ENABLED=true`) + runbook email. #67 ditutup.
 
 ## Sedang ditinjau PO
 - PR #63 [P1-04] MFA TOTP (#5) — `needs-po`: perubahan auth/enkripsi + secret baru `FIELD_ENCRYPTION_KEYS`
