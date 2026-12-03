@@ -2,7 +2,7 @@
 
 > Diperbarui setiap checkpoint oleh PM Agent. Maks. 150 baris; ganti isi lama, jangan menumpuk riwayat.
 
-**Diperbarui:** 2026-12-03 18:30 WIB (run 2026-12-03T1809, mode hemat)
+**Diperbarui:** 2026-12-04 00:35 WIB (run 2026-12-04T0009, mode hemat — kuota tak terbaca)
 **Fase aktif:** 1 — Platform Inti · **Mode:** active
 **Batas pemakaian:** berhenti bila mingguan ≥ 65% Sen–Jum; Sab–Min WIB s.d. 100% (keputusan PO 25 Nov). Terakhir: mingguan 6% (30 Nov 20:42 WIB).
 
@@ -48,6 +48,13 @@
 
 - #67 P1-09d penjadwal email outbox (PR #68): workflow `email-outbox-dispatch.yml` (cron */5, nonaktif sampai variabel
   repo `OUTBOX_DISPATCH_ENABLED=true`) + runbook email. #67 ditutup.
+
+## Menunggu CI / merge
+- PR #69 [P1-11] Lampiran record (#12): tabel `attachments` (RLS, migrasi `0007` down_revision `0004` → **rebase setelah
+  #63/#64**), unggah signed PUT ke `<id>.upload` → validasi magic bytes → kunci final; unduh selalu attachment+nosniff;
+  kuota tenant; registry akses induk deny-by-default (TODO `require_permission` setelah #64). ADR 0009. Security
+  putaran 1 (A) 1 MED+2 LOW diperbaiki, putaran 2 (B) ReDoS diperbaiki → PASS-WITH-NITS. Nit → buat issue follow-up
+  (GC objek yatim/pending, stat/HEAD di port, kuota saat restore) setelah merge.
 
 ## Sedang ditinjau PO
 - PR #63 [P1-04] MFA TOTP (#5) — `needs-po`: perubahan auth/enkripsi + secret baru `FIELD_ENCRYPTION_KEYS`
