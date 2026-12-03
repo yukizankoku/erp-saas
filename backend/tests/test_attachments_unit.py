@@ -74,6 +74,15 @@ def test_rejects_html_svg_and_unknown(data: bytes) -> None:
     assert detect_content_type(data) is None
 
 
+@pytest.mark.parametrize(
+    "tail",
+    [b"<script>alert(1)</script>", b"<svg onload=alert(1)>", b"\x00\x01binary", b"\xff\xfe"],
+)
+def test_text_markup_or_binary_after_first_4k_is_rejected(tail: bytes) -> None:
+    """Regresi: pemeriksaan teks mencakup seluruh isi, bukan hanya 4096 byte pertama."""
+    assert detect_content_type(b"a" * 5000 + tail) is None
+
+
 def test_spoofed_pdf_extension_is_judged_by_content() -> None:
     # Nama "laporan.pdf" tak berpengaruh: hanya isi yang dinilai.
     assert detect_content_type(b"<html><body>fake pdf</body></html>") is None

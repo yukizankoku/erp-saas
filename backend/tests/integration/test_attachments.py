@@ -357,6 +357,33 @@ async def test_confirm_is_idempotent(
             assert (await svc(s, storage, registry).confirm_upload(att_id)).status == "ready"
 
 
+async def test_reput_via_upload_url_after_confirm_cannot_swap_content(
+    factory: Factory, admin_engine: AsyncEngine, storage: MemoryStorage, registry: Any
+) -> None:
+    """Regresi: URL PUT masih valid setelah konfirmasi; objek final tak boleh bisa ditimpa."""
+    tenant, user = await new_tenant(admin_engine), uuid7()
+    parent = await make_company(factory, tenant, user)
+    async with scope(factory, tenant, user) as s:
+        ticket = await svc(s, storage, registry).request_upload(
+            PARENT_MODEL, parent, "a.pdf", len(PDF)
+        )
+        att_id, upload_key = ticket.attachment.id, ticket.attachment.storage_key
+    with tenant_context(tenant):
+        await storage.put(upload_key, PDF, "application/octet-stream")
+    async with scope(factory, tenant, user) as s:
+        att = await svc(s, storage, registry).confirm_upload(att_id)
+        final_key = att.storage_key
+    assert final_key != upload_key
+    swapped = HTML.ljust(len(PDF), b" ")
+    with tenant_context(tenant):
+        assert not await storage.exists(upload_key)  # kunci unggahan dibuang
+        await storage.put(upload_key, swapped, "application/octet-stream")  # re-PUT penyerang
+        assert await storage.get(final_key) == PDF  # isi tervalidasi tetap
+    async with scope(factory, tenant, user) as s:
+        link = await svc(s, storage, registry).download_url(att_id)
+    assert link.url.url.startswith(f"/_local-storage/{final_key}?")
+
+
 async def test_parent_soft_delete_hides_and_restore_brings_back(
     factory: Factory, admin_engine: AsyncEngine, storage: MemoryStorage, registry: Any
 ) -> None:
@@ -482,7 +509,7 @@ async def test_router_flow_and_errors(
         # tanpa objek di storage → 409
         assert (await c.post(f"/api/v1/attachments/{att_id}/confirm")).status_code == 409
         with tenant_context(tenant):
-            key = f"t/{tenant}/attachments/{att_id}"
+            key = f"t/{tenant}/attachments/{att_id}.upload"  # kunci unggahan sementara
             await storage.put(key, PDF, "application/octet-stream")
         r = await c.post(f"/api/v1/attachments/{att_id}/confirm")
         assert r.status_code == 200 and r.json()["content_type"] == "application/pdf"

@@ -31,7 +31,7 @@ _OOXML = {
 _MARKUP = re.compile(
     rb"<\s*[!?/]?\s*(html|head|body|script|svg|iframe|xml|doctype|object|embed)", re.I
 )
-_TEXT_CONTROL = set(range(0, 32)) - {9, 10, 13}
+_TEXT_CONTROL = re.compile(rb"[\x00-\x08\x0b\x0c\x0e-\x1f]")
 
 
 def _ooxml_type(data: bytes) -> str | None:
@@ -51,17 +51,16 @@ def _ooxml_type(data: bytes) -> str | None:
 def _is_plain_text(data: bytes) -> bool:
     if not data:
         return False
-    head = data[:4096]
-    if any(b in _TEXT_CONTROL for b in head):
+    # Seluruh isi diperiksa (bukan hanya kepala): markup/biner setelah byte ke-4096 tak lolos.
+    if _TEXT_CONTROL.search(data) is not None:
         return False
     try:
-        head.decode("utf-8")
-    except UnicodeDecodeError as exc:
-        if exc.start < len(head) - 4:  # potongan di batas 4096 byte bukan kesalahan
-            return False
-    stripped = head.lstrip(b"\xef\xbb\xbf \t\r\n")
+        data.decode("utf-8")
+    except UnicodeDecodeError:
+        return False
+    stripped = data.lstrip(b"\xef\xbb\xbf \t\r\n")
     # Teks yang diawali markup / memuat tag berbahaya = HTML/SVG/XML menyamar → tolak.
-    return not stripped.startswith(b"<") and _MARKUP.search(head) is None
+    return not stripped.startswith(b"<") and _MARKUP.search(data) is None
 
 
 def detect_content_type(data: bytes) -> str | None:

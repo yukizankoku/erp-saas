@@ -48,6 +48,17 @@ class AttachmentRepository(TenantRepository[Attachment]):
             items=rows[:page_size], page=page, page_size=page_size, has_more=len(rows) > page_size
         )
 
+    async def get_for_update(self, attachment_id: UUID) -> Attachment | None:
+        """Seperti `get` + `FOR UPDATE`: konfirmasi paralel atas baris yang sama diserialkan."""
+        await ensure_tenant_bound(self.session)
+        stmt = (
+            self.select()
+            .where(Attachment.id == attachment_id)
+            .with_for_update()
+            .execution_options(populate_existing=True)
+        )
+        return (await self.session.execute(stmt)).scalar_one_or_none()
+
     async def used_bytes(self, *, pending_ttl_seconds: int) -> int:
         """Kuota terpakai: `ready` aktif + `pending` yang belum kedaluwarsa. Serial per tenant."""
         tenant_id = await ensure_tenant_bound(self.session)

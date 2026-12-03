@@ -2,7 +2,8 @@
 
 Alur: `request_upload` (cek induk + batas + kuota → baris `pending` + signed PUT) → klien PUT
 langsung ke storage → `confirm_upload` (baca objek, deteksi magic bytes, cek ukuran, sha256 →
-`ready`; gagal → objek dihapus + `rejected`) → `download_url` (signed GET, selalu attachment).
+`ready`, isi disalin ke kunci final tanpa URL PUT; gagal → objek dihapus + `rejected`) →
+`download_url` (signed GET, selalu attachment).
 
 Service tidak commit, kecuali penolakan di `confirm_upload`: status `rejected` di-commit sebelum
 error dilempar (rollback pemanggil akan membatalkannya, sedangkan objek sudah terhapus).
@@ -89,7 +90,9 @@ class AttachmentService:
         if used + size_bytes > self.settings.attachment_tenant_quota_bytes:
             raise QuotaExceeded()
         attachment_id = uuid7()
-        key = tenant_key("attachments", str(attachment_id))
+        # Kunci unggahan sementara; setelah lolos validasi isi disalin ke kunci final yang tak
+        # pernah punya URL PUT (signed PUT masih valid s.d. TTL → bisa menimpa objek).
+        key = _upload_key(attachment_id)
         attachment = await self.attachments.create(
             {
                 "id": attachment_id,
@@ -111,7 +114,9 @@ class AttachmentService:
         return UploadTicket(attachment, upload)
 
     async def confirm_upload(self, attachment_id: UUID) -> Attachment:
-        attachment = await self._get(attachment_id)
+        attachment = await self.attachments.get_for_update(attachment_id)  # serial per baris
+        if attachment is None:
+            raise RecordNotFound()
         await self.registry.check(
             self.session, attachment.parent_model, attachment.parent_id, "write"
         )
@@ -125,7 +130,10 @@ class AttachmentService:
             raise NotPending()
         if not await self.storage.exists(attachment.storage_key):
             raise NotPending()
-        data = await self.storage.get(attachment.storage_key)
+        try:
+            data = await self.storage.get(attachment.storage_key)
+        except FileNotFoundError:
+            raise NotPending() from None
         if len(data) > self.settings.attachment_max_bytes:
             await self._reject(attachment, "too_large")
             raise FileTooLarge()
@@ -136,6 +144,12 @@ class AttachmentService:
         if content_type is None or content_type not in ALLOWED_TYPES:
             await self._reject(attachment, "type_not_allowed")
             raise TypeNotAllowed()
+        # Byte yang tervalidasi ditulis ke kunci final (immutable bagi klien); kunci unggahan
+        # dihapus. Re-PUT lewat URL unggahan yang belum kedaluwarsa tak menyentuh objek final.
+        final_key = _final_key(attachment.id)
+        await self.storage.put(final_key, data, content_type)
+        await self.storage.delete(attachment.storage_key)
+        attachment.storage_key = final_key
         attachment.content_type = content_type
         attachment.sha256 = hashlib.sha256(data).hexdigest()
         attachment.status = STATUS_READY
@@ -181,6 +195,14 @@ class AttachmentService:
         attachment.status = STATUS_REJECTED
         attachment.reject_reason = reason
         await self.session.commit()
+
+
+def _upload_key(attachment_id: UUID) -> str:
+    return tenant_key("attachments", f"{attachment_id}.upload")
+
+
+def _final_key(attachment_id: UUID) -> str:
+    return tenant_key("attachments", str(attachment_id))
 
 
 async def soft_delete_for_parent(
