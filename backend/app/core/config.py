@@ -58,6 +58,14 @@ class Settings(BaseSettings):
     # Rahasia penanda-tangan URL lokal. Kosong = acak per proses (URL tak valid setelah restart).
     storage_signing_secret: str | None = None
 
+    # Lampiran (CORE-ATT, ADR 0009). Kuota tenant = size_bytes aktif + pending.
+    attachment_max_bytes: int = Field(default=25 * 1024 * 1024, ge=1)
+    attachment_tenant_quota_bytes: int = Field(default=2 * 1024**3, ge=1)
+    attachment_upload_url_ttl_seconds: int = Field(default=300, ge=30, le=3600)
+    attachment_download_url_ttl_seconds: int = Field(default=60, ge=10, le=900)
+    # Upload pending lebih tua dari ini: tak dihitung kuota, tak bisa dikonfirmasi.
+    attachment_pending_ttl_seconds: int = Field(default=3600, ge=60, le=86400)
+
     # Email produksi (Resend, HTTP API) + outbox global (CORE-IAM-02, #59). Secret tak pernah dilog.
     resend_api_key: SecretStr | None = None
     mail_from: str | None = None  # mis. "App <no-reply@domain-terverifikasi>"

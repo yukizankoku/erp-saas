@@ -1,0 +1,41 @@
+# 0009 — Lampiran di setiap record
+
+**Status:** Diusulkan (3 Des 2026) · **Rujukan:** issue #12 (P1-11), CORE-ATT-01..04, ADR 0004, ADR 0005
+(0007/0008 dipakai PR terbuka; migrasi `0007` perlu rebase setelah #63/#64 merge).
+
+## Konteks
+Setiap record bisnis butuh lampiran. Upload file = jalur sensitif: pemalsuan tipe, XSS lewat HTML/SVG,
+akses lintas tenant, dan penyalahgunaan penyimpanan.
+
+## Keputusan
+1. **Tabel `attachments`** (`app/framework/attachments/`, `BaseRecord`, RLS FORCE, `app_runtime` tanpa DELETE).
+   Polimorfik: `parent_model` (kunci registry) + `parent_id` (tanpa FK; integritas via checker). Kolom: `storage_key`,
+   `filename` (disanitasi), `size_bytes`, `content_type` (hasil deteksi), `sha256`, `uploaded_by`, `status`
+   (`pending` -> `ready` | `rejected`, text + CHECK), `reject_reason`. Kunci objek `t/<tenant>/attachments/<id>` (tanpa nama file).
+2. **Alur:** `request_upload` (cek induk `write`, batas per berkas `ATTACHMENT_MAX_BYTES`, kuota tenant
+   `ATTACHMENT_TENANT_QUOTA_BYTES` = SUM(ready aktif) + pending belum kedaluwarsa, diserialkan `pg_advisory_xact_lock`
+   per tenant; lebih -> `attachment.too_large` 413 / `attachment.quota_exceeded` 422) -> signed PUT berumur pendek
+   (ukuran dikunci, tipe `application/octet-stream`) -> `confirm_upload` -> `download_url`.
+3. **Konfirmasi tidak percaya klien:** tipe dari **magic bytes** (`filetype.py`, tanpa dependensi baru), allowlist:
+   PDF, PNG, JPEG, GIF, WebP, OOXML (docx/xlsx/pptx), teks polos. HTML/SVG/XML/skrip/biner lain, serta teks yang diawali
+   markup, ditolak (`attachment.type_not_allowed`). Ukuran nyata harus = deklarasi dan <= batas. Gagal -> objek dihapus,
+   status `rejected` (di-commit sebelum error). Konfirmasi idempoten; pending > `ATTACHMENT_PENDING_TTL_SECONDS` ditolak.
+4. **Unduh aman:** URL GET bertanda tangan membawa `response_headers` (port `ObjectStorage.presigned_download_url`,
+   allowlist): `Content-Disposition: attachment; filename="..."; filename*=UTF-8''...` SELALU, `Content-Type:
+   application/octet-stream`, `X-Content-Type-Options: nosniff`. Adapter yang tak bisa memaksakannya wajib menolak.
+5. **Akses induk:** `ParentAccessRegistry` (deny-by-default: model tak terdaftar = `attachment.parent_forbidden` 403).
+   Checker memuat induk lewat repository tenant-scoped (induk tak ada / tenant lain / soft-deleted = 404). Contoh:
+   `org.company` (`app/modules/org/attachments.py`). TODO #64: `require_permission` per `action` read/write.
+6. **Soft delete:** `soft_delete_for_parent` / `restore_for_parent` (batch id induk) untuk dipanggil P1-10; lampiran
+   terhapus tak terlihat, tak masuk kuota. Tenant lain tak terpengaruh (RLS + filter).
+7. **Router** `/api/v1/attachments/*`: dependency `get_tenant_scope` bawaan menolak semua request (fail-closed) sampai
+   autentikasi + resolusi tenant (P1-05) tersedia.
+
+## Konsekuensi
+- `confirm_upload` membaca seluruh objek (<= batas, default 25 MB) ke memori; port belum punya baca-rentang. Adapter
+  vendor (R2/Blob) = gerbang PO; nanti tambahkan `get_range` + checksum dari storage.
+- Pending kedaluwarsa & objek yatim belum disapu (butuh job `attachments.sweep`, tindak lanjut). Restore dapat melampaui kuota.
+- Pemindaian malware tidak ada (di luar P1).
+
+## Alternatif
+Deteksi lewat `python-magic`/libmagic (dependensi native, ditolak); inline preview gambar (ditunda; wajib domain terpisah).
