@@ -423,13 +423,15 @@ class MfaService(AuthService):
     async def _reauth_password(
         self, principal: Principal, password: str, meta: RequestMeta
     ) -> User:
-        """Re-auth password saja (setup/activate): throttle & lockout sama dengan disable. Gagal →
+        """Re-auth password saja (setup/activate): lockout progresif sendiri (`mfa-pw`). Gagal →
         403 `auth.mfa_reauth_failed`. Mengembalikan user terkunci (transaksi terbuka)."""
         now = _now()
         await self._enforce_rate(
             "mfa-manage-ip", ip_rate_key(meta.ip_address), MFA_MANAGE_PER_IP, now
         )
-        bucket = _bucket("mfa-fail", str(principal.user_id))
+        # Bucket terpisah dari `mfa-fail` (tebakan TOTP): sukses password tidak boleh mereset
+        # penghitung tebakan kode (issue #73).
+        bucket = _bucket("mfa-pw", str(principal.user_id))
         if await self._claim_login_attempt(bucket, now) is None:
             locked_until = await self._locked_until(bucket)
             await self.session.commit()

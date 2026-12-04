@@ -65,7 +65,8 @@ kode salah → 401 `auth.mfa_invalid_code`. Tidak ada oracle keberadaan akun: ta
   `mfa.activation_failed`, `mfa.disabled`, `mfa.recovery_codes_regenerated`, `mfa.recovery_code_used`,
   `mfa.reauth_failed`. Tanpa secret/kode di `details`.
 
-Setup & activate **wajib password saat ini** (re-auth dengan throttle/lockout `mfa-fail` yang sama dengan disable;
+Setup & activate **wajib password saat ini** (re-auth password dengan lockout progresif bucket `mfa-pw` sendiri — sukses password tidak mereset
+`mfa-fail`, penghitung tebakan TOTP; tebakan kode di activate memakai `mfa-fail`, 1 jatah per panggilan;
 gagal → 403 `auth.mfa_reauth_failed`, event `mfa.reauth_failed`) — token akses curian tanpa password tidak dapat
 mendaftarkan authenticator penyerang (review Security putaran 1). Secret yang masih memakai kunci non-aktif
 ditulis ulang dengan kunci aktif saat verifikasi TOTP berhasil. Kunci enkripsi tak tersedia → 503

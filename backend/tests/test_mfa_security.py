@@ -245,13 +245,10 @@ def test_mfa_error_messages_exist_in_both_languages() -> None:
 
 
 def test_every_authenticated_route_requires_full_principal_except_allowlist() -> None:
-    from fastapi.routing import APIRoute
+    from fastapi.routing import APIRoute, iter_route_contexts
 
-    from app.modules.auth.controllers import (
-        get_current_principal,
-        get_principal_allow_setup,
-        router,
-    )
+    from app.main import create_app
+    from app.modules.auth.controllers import get_current_principal, get_principal_allow_setup
 
     def calls(dependant: Any) -> set[Any]:
         out = {dependant.call}
@@ -261,17 +258,18 @@ def test_every_authenticated_route_requires_full_principal_except_allowlist() ->
 
     setup_ok: set[tuple[str, str]] = set()
     unauth: set[tuple[str, str]] = set()
-    for route in router.routes:
-        if not isinstance(route, APIRoute):
+    # Seluruh app (rute efektif dgn prefix/dependency router ter-include), bukan hanya auth.
+    for route in iter_route_contexts(create_app().router.routes):
+        if not isinstance(route.original_route, APIRoute):
             continue
         flat = calls(route.dependant)
-        for method in route.methods:
+        for method in route.methods or ():
             key = (method, route.path)
             if get_current_principal in flat:
                 continue
             (setup_ok if get_principal_allow_setup in flat else unauth).add(key)
 
-    p = "/auth"
+    p = "/api/v1/auth"
     assert setup_ok == {
         ("POST", f"{p}/logout"),
         ("GET", f"{p}/me"),
