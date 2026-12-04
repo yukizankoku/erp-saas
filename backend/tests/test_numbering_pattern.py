@@ -36,6 +36,9 @@ def test_seq_without_width_and_overflow() -> None:
         ("INV-{FOO}-{SEQ:5}", "never"),  # token tak dikenal
         ("INV-{seq:5}", "never"),  # case-sensitive
         ("INV-{SEQ:0x}", "never"),
+        ("INV-{SEQ:0}", "never"),
+        ("INV-{SEQ:00}", "never"),
+        ("{COMPANY}/{BRANCH}/" + "X" * 30 + "/{SEQ:5}", "never"),  # bisa > 64
         ("INV-{SEQ:19}", "never"),  # terlalu lebar
         ("INV-{SEQ:5", "never"),  # kurung tak seimbang
         ("INV-}{SEQ:5}", "never"),
@@ -85,3 +88,14 @@ def test_schema_rejects_invalid_pattern() -> None:
     assert ok.gapless and ok.active
     with pytest.raises(ValidationError):
         SeriesUpdate(pattern=None)
+
+
+def test_render_rejects_unsafe_codes_and_overlong_numbers() -> None:
+    p = parse_pattern("{COMPANY}/{BRANCH}/{SEQ:3}")
+    for bad in ("A/B", "A{B}", "A B", "A\u202eB", "A\nB", ""):
+        with pytest.raises(InvalidPattern):
+            render(p, seq=1, local=LOCAL, branch=bad, company="HQ")
+    assert render(p, seq=1, local=LOCAL, branch="J-1.x_", company="HQ") == "HQ/J-1.x_/001"
+    big = parse_pattern("N-{SEQ:3}")
+    with pytest.raises(InvalidPattern):
+        render(big, seq=10**70, local=LOCAL, branch="", company="")

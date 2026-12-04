@@ -349,3 +349,45 @@ async def test_naive_datetime_rejected(admin_engine: AsyncEngine, factory: Facto
     await add_series(factory, w)
     with pytest.raises(ValueError):
         await issue(factory, w, at=DT(2026, 1, 1))
+
+
+async def test_update_cannot_bypass_reset_lock_during_first_issue(
+    admin_engine: AsyncEngine, factory: Factory
+) -> None:
+    w = await make_world(admin_engine, factory)
+    sid = await add_series(factory, w)
+    at = DT(2026, 12, 4, 3, tzinfo=UTC)
+
+    async def change() -> None:
+        async with scope(factory, w.tenant) as s:
+            svc = NumberingService(s)
+            cur = await svc.get_series(sid)
+            await svc.update_series(
+                sid,
+                SeriesUpdate(pattern="Y{YYYY}-{SEQ:3}", reset_period="yearly"),
+                expected_version=cur.version,
+            )
+
+    async with scope(factory, w.tenant) as holder:  # nomor pertama belum commit
+        assert await NumberingService(holder).next_number("inv", w.company, at=at)
+        task = asyncio.create_task(change())
+        await asyncio.sleep(0.3)
+        assert not task.done()  # menunggu lock baris seri
+    with pytest.raises(ResetPeriodLocked):
+        await asyncio.wait_for(task, 10)
+
+
+async def test_unsafe_org_code_rejected_before_counter_moves(
+    admin_engine: AsyncEngine, factory: Factory
+) -> None:
+    w = await make_world(admin_engine, factory)
+    async with scope(factory, w.tenant) as s:
+        bad = (
+            await BranchService(s).create(
+                BranchCreate(company_id=w.company, code="A/B", name="Bad")
+            )
+        ).id
+    await add_series(factory, w, pattern="{BRANCH}-{SEQ:3}")
+    with pytest.raises(InvalidPattern):
+        await issue(factory, w, branch_id=bad)
+    assert await issue(factory, w, branch_id=w.branch) == "JKT-001"

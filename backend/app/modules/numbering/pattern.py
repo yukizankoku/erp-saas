@@ -15,6 +15,9 @@ from app.modules.numbering.errors import InvalidPattern
 RESET_PERIODS = ("never", "yearly", "monthly")
 MAX_PATTERN_LENGTH = 100
 MAX_SEQ_WIDTH = 18
+MAX_NUMBER_LENGTH = 64  # panjang nomor dokumen hasil render (kolom nomor dokumen ≤ 64)
+MIN_SEQ_DIGITS_BUDGET = 9
+_ORG_CODE = re.compile(r"[A-Za-z0-9_.\-]+")
 NEVER_KEY = "-"
 
 _TOKEN = re.compile(r"\{([^{}]*)\}")
@@ -57,8 +60,8 @@ def parse_pattern(pattern: str, reset_period: str = "never") -> ParsedPattern:
         seq = _SEQ.fullmatch(body)
         if seq is not None:
             width = int(seq.group(1)) if seq.group(1) is not None else 0
-            if width > MAX_SEQ_WIDTH:
-                raise InvalidPattern(f"SEQ width must be <= {MAX_SEQ_WIDTH}")
+            if seq.group(1) is not None and not 1 <= width <= MAX_SEQ_WIDTH:
+                raise InvalidPattern(f"SEQ width must be 1..{MAX_SEQ_WIDTH}")
             seq_width = width
             tokens.append("SEQ")
             parts.append((None, "SEQ"))
@@ -81,7 +84,18 @@ def parse_pattern(pattern: str, reset_period: str = "never") -> ParsedPattern:
         raise InvalidPattern("yearly reset requires {YYYY} or {YY}")
     if reset_period == "monthly" and not (has_year and "MM" in have):
         raise InvalidPattern("monthly reset requires {YYYY} or {YY}, and {MM}")
-    return ParsedPattern(parts=tuple(parts), seq_width=seq_width, tokens=have)
+    result = ParsedPattern(parts=tuple(parts), seq_width=seq_width, tokens=have)
+    if _worst_case_length(result) > MAX_NUMBER_LENGTH:
+        raise InvalidPattern(f"rendered number could exceed {MAX_NUMBER_LENGTH} characters")
+    return result
+
+
+def _worst_case_length(parsed: ParsedPattern) -> int:
+    """Anggaran terburuk: kode org 16 (kolom 32, umumnya pendek; batas keras dicek saat render)
+    dan SEQ minimal 9 digit."""
+    widths = {"BRANCH": 16, "COMPANY": 16, "YYYY": 4, "YY": 2, "MM": 2, "DD": 2}
+    widths["SEQ"] = max(parsed.seq_width, MIN_SEQ_DIGITS_BUDGET)
+    return sum(len(lit) if lit is not None else widths[str(tok)] for lit, tok in parsed.parts)
 
 
 def period_key(reset_period: str, local: datetime) -> str:
@@ -95,7 +109,15 @@ def period_key(reset_period: str, local: datetime) -> str:
     raise InvalidPattern(f"unknown reset_period {reset_period!r}")
 
 
+def validate_codes(parsed: ParsedPattern, *, branch: str, company: str) -> None:
+    """Kode org yang dirender hanya `[A-Za-z0-9_.-]` (tanpa `/`, `{}`, spasi, kontrol, bidi)."""
+    for name, value in (("BRANCH", branch), ("COMPANY", company)):
+        if name in parsed.tokens and not _ORG_CODE.fullmatch(value):
+            raise InvalidPattern(f"{name} code has characters outside [A-Za-z0-9_.-]")
+
+
 def render(parsed: ParsedPattern, *, seq: int, local: datetime, branch: str, company: str) -> str:
+    validate_codes(parsed, branch=branch, company=company)
     values = {
         "YYYY": f"{local.year:04d}",
         "YY": f"{local.year % 100:02d}",
@@ -105,4 +127,7 @@ def render(parsed: ParsedPattern, *, seq: int, local: datetime, branch: str, com
         "COMPANY": company,
         "SEQ": str(seq).zfill(parsed.seq_width),
     }
-    return "".join(lit if lit is not None else values[str(tok)] for lit, tok in parsed.parts)
+    out = "".join(lit if lit is not None else values[str(tok)] for lit, tok in parsed.parts)
+    if len(out) > MAX_NUMBER_LENGTH:
+        raise InvalidPattern(f"rendered number exceeds {MAX_NUMBER_LENGTH} characters")
+    return out

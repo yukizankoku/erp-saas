@@ -38,6 +38,16 @@ dibatalkan tidak boleh menghabiskan nomor.
 7. **Permission:** `core.numbering.view` dan `core.numbering.configure` (aksi `manage` tidak ada di katalog; `configure`
    padanannya). Belum ada route; controller/endpoint ikut PR #74.
 
+8. **Penguncian seri (TOCTOU):** `next_number` mengambil baris seri `FOR SHARE` sebelum counter; `update_series`
+   mengambilnya `FOR UPDATE` sebelum cek `reset_period`/counter. Penerbitan nomor pertama yang belum commit
+   tidak bisa dilewati perubahan `reset_period` (`ResetPeriodLocked`). Pemanggil yang mengambil **beberapa seri
+   dalam satu transaksi wajib mengurutkannya secara tetap** (mis. per `doc_type`) agar tidak deadlock.
+9. **Keamanan render:** kode `{BRANCH}`/`{COMPANY}` hanya boleh `[A-Za-z0-9_.-]` (tanpa `/`, `{}`, spasi, karakter
+   kontrol/bidi) — dicek saat render, sebelum counter naik, bukan di schema org. Nomor hasil render dibatasi 64 karakter:
+   dicek saat render (batas keras) dan saat pola dibuat dengan anggaran terburuk (kode org 16, SEQ ≥ 9 digit).
+   Lebar `{SEQ:n}` 1..18 (`n = 0` ditolak). Unique violation dianggap balapan periode baru hanya bila nama
+   index-nya index counter; selain itu di-raise ulang.
+
 ## Konsekuensi
 Nomor selalu konsisten dengan dokumen yang tersimpan; throughput per seri dibatasi durasi transaksi. POS offline kelak
 memakai seri ber-`device_id` (rentang per perangkat) tanpa mengubah skema.

@@ -12,6 +12,7 @@ import sqlalchemy as sa
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.tenancy.context import require_tenant_id
 from app.core.tenancy.session import ensure_tenant_bound
 from app.framework.errors import RecordNotFound
 from app.framework.repository import UNIQUE_VIOLATION, Page, TenantRepository
@@ -23,13 +24,28 @@ from app.modules.numbering.errors import (
     SeriesUnavailable,
 )
 from app.modules.numbering.models import NumberSeries, NumberSeriesCounter
-from app.modules.numbering.pattern import parse_pattern, period_key, render
+from app.modules.numbering.pattern import parse_pattern, period_key, render, validate_codes
 from app.modules.numbering.schemas import SeriesCreate, SeriesUpdate
 from app.modules.org.services import BranchService, CompanyService
 
 
 def _is_unique_violation(exc: IntegrityError) -> bool:
     return getattr(exc.orig, "sqlstate", None) == UNIQUE_VIOLATION
+
+
+COUNTER_PERIOD_INDEX = "uq_number_series_counters_tenant_id_series_id_period_key"
+
+
+def _is_counter_period_violation(exc: IntegrityError) -> bool:
+    """23505 pada unique index periode counter saja (balapan periode baru); lainnya re-raise."""
+    if not _is_unique_violation(exc):
+        return False
+    orig = exc.orig
+    driver = getattr(orig, "driver_exception", None) or getattr(orig, "__cause__", None)
+    name = getattr(driver, "constraint_name", None) or getattr(
+        getattr(orig, "diag", None), "constraint_name", None
+    )
+    return bool(name == COUNTER_PERIOD_INDEX)
 
 
 class SeriesRepository(TenantRepository[NumberSeries]):
@@ -58,13 +74,37 @@ class SeriesRepository(TenantRepository[NumberSeries]):
             )
             .order_by(m.device_id.is_(None), m.branch_id.is_(None))
             .limit(1)
+            # FOR SHARE: berkonflik dengan FOR UPDATE di `update_series` (ADR 0011 §5) sehingga
+            # `reset_period` tak bisa berubah bersamaan dengan penerbitan nomor pertama.
+            .with_for_update(read=True)
+            .execution_options(populate_existing=True)
+        )
+        return (await self.session.scalars(stmt)).first()
+
+    async def get_for_update(self, series_id: UUID) -> NumberSeries | None:
+        await ensure_tenant_bound(self.session)
+        stmt = (
+            self.select()
+            .where(self.model.id == series_id)
+            .with_for_update()
+            .execution_options(populate_existing=True)
         )
         return (await self.session.scalars(stmt)).first()
 
     async def has_counters(self, series_id: UUID) -> bool:
+        # Counter bukan lewat `self.select()` (model lain): kriteria tenant eksplisit di bawah +
+        # filter ORM + RLS; tak punya scope company/cabang (ADR 0004 §7).
         await ensure_tenant_bound(self.session)
         c = NumberSeriesCounter
-        stmt = sa.select(c.id).where(c.series_id == series_id, c.deleted_at.is_(None)).limit(1)
+        stmt = (
+            sa.select(c.id)
+            .where(
+                c.tenant_id == require_tenant_id(),
+                c.series_id == series_id,
+                c.deleted_at.is_(None),
+            )
+            .limit(1)
+        )
         return (await self.session.scalars(stmt)).first() is not None
 
 
@@ -95,7 +135,11 @@ class NumberingService:
     async def update_series(
         self, series_id: UUID, data: SeriesUpdate, *, expected_version: int
     ) -> NumberSeries:
-        current = await self.get_series(series_id)
+        # Kunci baris seri dulu: penerbit nomor memegang FOR SHARE, jadi pengecekan counter di
+        # bawah tak bisa mendahului penerbitan nomor pertama yang belum commit.
+        current = await self.series.get_for_update(series_id)
+        if current is None:
+            raise RecordNotFound()
         values = data.model_dump(exclude_unset=True)
         reset = values.get("reset_period", current.reset_period)
         parse_pattern(values.get("pattern", current.pattern), reset)  # pola ⇄ reset konsisten
@@ -118,7 +162,12 @@ class NumberingService:
         device_id: str | None = None,
         at: datetime | None = None,
     ) -> str:
-        """Nomor berikutnya; dipanggil di transaksi yang sama dengan penyimpanan dokumen."""
+        """Nomor berikutnya; dipanggil di transaksi yang sama dengan penyimpanan dokumen.
+
+        Mengambil lock baris (seri, lalu counter) yang ditahan sampai commit/rollback. Pemanggil
+        yang mengambil beberapa seri dalam satu transaksi WAJIB mengambilnya dalam urutan tetap
+        (mis. urut `doc_type`) agar tidak deadlock.
+        """
         at = at or datetime.now(UTC)
         if at.tzinfo is None:
             raise ValueError("`at` must be timezone-aware")
@@ -138,6 +187,8 @@ class NumberingService:
             raise NumberingContextInvalid() from exc
         if "BRANCH" in parsed.tokens and branch is None:
             raise NumberingContextInvalid()
+        branch_code, company_code = (branch.code if branch else ""), company.code
+        validate_codes(parsed, branch=branch_code, company=company_code)  # sebelum counter naik
         # Periode & tanggal dalam zona cabang (bila diisi) lalu company (PRD §6.7: simpan UTC).
         local = at.astimezone(ZoneInfo((branch.timezone if branch else None) or company.timezone))
         seq = await self._take(series.id, period_key(series.reset_period, local))
@@ -145,12 +196,12 @@ class NumberingService:
             parsed,
             seq=seq,
             local=local,
-            branch=branch.code if branch else "",
-            company=company.code,
+            branch=branch_code,
+            company=company_code,
         )
 
     async def _lock_counter(self, series_id: UUID, key: str) -> NumberSeriesCounter | None:
-        c = NumberSeriesCounter
+        c = NumberSeriesCounter  # model lain dari repository seri: kriteria tenant eksplisit
         stmt = (
             sa.select(c)
             .where(
@@ -184,7 +235,7 @@ class NumberingService:
                     await self.session.flush()
                 return 1
             except IntegrityError as exc:
-                if not _is_unique_violation(exc):
+                if not _is_counter_period_violation(exc):
                     raise
                 counter = await self._lock_counter(series_id, key)
                 if counter is None:  # tak mungkin: counter tak pernah dihapus
