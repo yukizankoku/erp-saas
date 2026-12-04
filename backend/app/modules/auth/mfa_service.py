@@ -473,10 +473,9 @@ class MfaService(AuthService):
         await self._enforce_rate(
             "mfa-manage-ip", ip_rate_key(meta.ip_address), MFA_MANAGE_PER_IP, now
         )
-        bucket = _bucket("mfa-fail", str(principal.user_id))
-        attempt = await self._claim_login_attempt(bucket, now)
-        if attempt is None:
-            locked_until = await self._locked_until(bucket)
+        pw_bucket = _bucket("mfa-pw", str(principal.user_id))
+        if await self._claim_login_attempt(pw_bucket, now) is None:
+            locked_until = await self._locked_until(pw_bucket)
             await self.session.commit()
             raise TooManyAttempts(_seconds_until(locked_until or now, now))
         user = await self.session.get(User, principal.user_id)
@@ -503,13 +502,21 @@ class MfaService(AuthService):
         user = await self._lock_user(principal.user_id)
         mfa = await self._lock_mfa(user.id)
         method = None
+        fail_bucket = _bucket("mfa-fail", str(user.id))
         if ok and user.password_hash == stored and mfa is not None and mfa.enabled_at is not None:
+            # Hanya tebakan TOTP/pemulihan yang menghitung ke `mfa-fail`; kegagalan password
+            # sudah dihitung di `mfa-pw`.
+            if await self._claim_login_attempt(fail_bucket, now) is None:
+                locked_until = await self._locked_until(fail_bucket)
+                await self.session.commit()
+                raise TooManyAttempts(_seconds_until(locked_until or now, now))
             method = await self._check_second_factor(user.id, mfa, code, recovery_code, now)
         if method is None or mfa is None:
             self._log("mfa.reauth_failed", meta, user_id=user.id, session_id=principal.session_id)
             await self.session.commit()
             raise MfaReauthFailed()
-        await self._clear_failures(bucket)
+        await self._clear_failures(pw_bucket)
+        await self._clear_failures(fail_bucket)
         if method == "recovery":
             self._log(
                 "mfa.recovery_code_used", meta, user_id=user.id, session_id=principal.session_id

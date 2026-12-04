@@ -244,6 +244,16 @@ def test_mfa_error_messages_exist_in_both_languages() -> None:
 # ------------------------------------------------------------------------- guard & migrasi
 
 
+# TODO #71: rute lampiran sementara tertutup oleh dependency fail-closed (`get_tenant_scope`),
+# belum memakai principal; hapus dari daftar saat integrasi require_permission selesai.
+ATTACHMENT_UNAUTH = {
+    ("POST", "/api/v1/attachments/uploads"),
+    ("POST", "/api/v1/attachments/{attachment_id}/confirm"),
+    ("GET", "/api/v1/attachments"),
+    ("GET", "/api/v1/attachments/{attachment_id}/download-url"),
+}
+
+
 def test_every_authenticated_route_requires_full_principal_except_allowlist() -> None:
     from fastapi.routing import APIRoute, iter_route_contexts
 
@@ -277,14 +287,17 @@ def test_every_authenticated_route_requires_full_principal_except_allowlist() ->
         ("POST", f"{p}/mfa/totp/setup"),
         ("POST", f"{p}/mfa/totp/activate"),
     }
-    # Selain itu hanya endpoint publik auth yang sengaja tanpa token.
-    auth_public = {k for k in unauth if k[1].startswith(p)}
-    assert auth_public == {
+    # Selain itu: daftar eksplisit rute tanpa principal (app-wide). Rute baru tanpa auth → gagal.
+    assert unauth == {
         ("POST", f"{p}/login"),
         ("POST", f"{p}/refresh"),
         ("POST", f"{p}/mfa/verify"),
         ("POST", f"{p}/password-reset/request"),
         ("POST", f"{p}/password-reset/confirm"),
+        ("GET", "/api/v1/health"),
+        ("GET", "/api/v1/health/db"),
+        ("POST", "/api/internal/email-outbox/dispatch"),
+        *ATTACHMENT_UNAUTH,
     }
 
 
