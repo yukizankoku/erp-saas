@@ -25,6 +25,7 @@ from app.framework.attachments import models as _attachment_models  # noqa: F401
 from app.framework.audit import models as _audit_models  # noqa: F401
 from app.modules.auth import models as _auth_models  # noqa: F401
 from app.modules.iam import models as _iam_models  # noqa: F401
+from app.modules.numbering import models as _numbering_models  # noqa: F401
 from app.modules.org import models as _org_models  # noqa: F401
 
 config = context.config

@@ -15,3 +15,4 @@ ADR tidak diedit setelah diterima — keputusan baru yang menggantikan ditulis s
 | 0008 | IAM: keanggotaan tenant, role, permission & scope data | Diusulkan |
 | 0009 | Lampiran di setiap record | Diusulkan |
 | 0010 | Audit trail append-only (bagian A) | Diusulkan |
+| 0011 | Penomoran dokumen | Diusulkan |
