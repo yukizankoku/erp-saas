@@ -2,7 +2,7 @@
 
 > Diperbarui setiap checkpoint oleh PM Agent. Maks. 150 baris; ganti isi lama, jangan menumpuk riwayat.
 
-**Diperbarui:** 2026-12-04 13:20 WIB (run OVERRIDE 2026-12-04T1134 — perintah PO langsung lewat chat)
+**Diperbarui:** 2026-12-04 18:20 WIB (run 2026-12-04T1809, mode hemat — kuota tak terbaca)
 **Fase aktif:** 1 — Platform Inti · **Mode:** active
 **Batas pemakaian:** berhenti bila mingguan ≥ 65% Sen–Jum; Sab–Min WIB s.d. 100% (keputusan PO 25 Nov). Terakhir: mingguan 6% (30 Nov 20:42 WIB).
 
@@ -57,6 +57,8 @@
 - Run OVERRIDE 4 Des (siang, perintah PO): konflik #63/#64 dengan develop diselesaikan lewat merge (tanpa force-push);
   rantai migrasi linear `0004 → 0007 → 0005 → 0006`; #64 ditumpuk di atas #63; larangan eskalasi diterapkan di #64;
   akar CI merah #63 diperbaiki (lihat Catatan teknis). Issue #71 dibuat.
+- Review security merge `9c77b71` + guard eskalasi `e4b6fb7` (run 4 Des malam, Tier B): PASS-WITH-NITS, tanpa
+  bypass; temuan low/nit → #72 (termasuk pertanyaan PO: batasi pemberian role sesuai scope aktor, rekomendasi Opsi A).
 - #5 P1-04 MFA TOTP (PR #63) dan #6 P1-05 RBAC bagian A (PR #64): **merged PO 4 Des** (merge commit `106ff2d`, `648f68e`).
   #5 & #6 ditutup; bagian B → #65. `FIELD_ENCRYPTION_KEYS` sudah diset PO di Vercel.
 - **Neon produksi dimigrasi 4 Des** (run `db-migrate` 47271882135, disetujui PO): `0003` → `0004 → 0007 → 0005 → 0006`
@@ -64,16 +66,13 @@
   branch Neon `pre-migrate-20261204-0610-648f68e` (kedaluwarsa 11 Des).
 
 ## Review tertunda
-- Review security sub-agent (Tier B, 1 putaran) atas commit `9c77b71` (resolusi merge MFA×RBAC: tokens, auth
-  services/controllers, meta-test) dan `e4b6fb7` (guard eskalasi `iam/services.py`) — sudah merged tanpa review
-  sub-agent (run OVERRIDE, ditinjau manual). Temuan → issue `security-review`.
 - Nit security putaran 2 PR #63 (badan PR) → buat issue follow-up.
 
 ## Berikutnya (urutan)
-1. Review tertunda di atas (murah, Tier B).
+1. Nit PR #63 di atas (murah: baca badan PR, buat issue).
 2. **#3 bagian B** (klaim `tid` saat login + `POST /auth/switch-tenant`; ADR 0008 §4; terbuka: cara user melihat daftar
    tenant-nya saat login karena RLS). Catatan: `AuthService._access_token` harus membawa `tid` dari sesi agar token
-   yang diterbitkan ulang saat aktivasi MFA tidak kehilangan tenant.
+   yang diterbitkan ulang saat aktivasi MFA tidak kehilangan tenant (juga refresh — #72 item 1).
 3. #65 P1-05b (undangan, profil, API role/scope). Catatan: `create_membership(role_ids=...)` belum memakai guard
    eskalasi — undangan dengan role wajib memanggil `_guard_within_actor`; nit terbuka: non-Owner bisa menangguhkan /
    mengubah scope Owner yang bukan Owner terakhir (tanyakan PO). P1-05 membuka #7/#8/#9/#14.
