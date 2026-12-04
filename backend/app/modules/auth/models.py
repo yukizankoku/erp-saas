@@ -66,6 +66,11 @@ class AuthSession(Base):
 
     __tablename__ = "auth_sessions"
     __table_args__ = (
+        Index(
+            "ix_auth_sessions_active_tenant_id",
+            "active_tenant_id",
+            postgresql_where=text("active_tenant_id IS NOT NULL"),
+        ),
         CheckConstraint(
             "revoked_reason IS NULL OR revoked_reason IN "
             "('logout', 'revoked', 'token_reuse', 'password_reset', 'user_disabled', "
@@ -90,6 +95,7 @@ class AuthSession(Base):
     active_tenant_id: Mapped[UUID | None] = mapped_column(
         ForeignKey("tenants.id", ondelete="SET NULL")
     )
+    # Indeks parsial di `__table_args__` (migrasi 0008).
 
 
 class RefreshToken(Base):

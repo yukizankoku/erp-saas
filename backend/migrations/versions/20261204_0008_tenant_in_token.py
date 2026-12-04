@@ -37,6 +37,12 @@ def upgrade() -> None:
         ["id"],
         ondelete="SET NULL",
     )
+    op.create_index(
+        op.f("ix_auth_sessions_active_tenant_id"),
+        "auth_sessions",
+        ["active_tenant_id"],
+        postgresql_where=sa.text("active_tenant_id IS NOT NULL"),
+    )
     op.add_column("mfa_challenges", sa.Column("requested_tenant_id", sa.Uuid(), nullable=True))
     op.execute(
         f"CREATE POLICY {SELF_POLICY} ON iam_memberships AS PERMISSIVE FOR SELECT "
@@ -47,6 +53,7 @@ def upgrade() -> None:
 def downgrade() -> None:
     op.execute(f"DROP POLICY IF EXISTS {SELF_POLICY} ON iam_memberships")
     op.drop_column("mfa_challenges", "requested_tenant_id")
+    op.drop_index(op.f("ix_auth_sessions_active_tenant_id"), table_name="auth_sessions")
     op.drop_constraint(
         op.f("fk_auth_sessions_active_tenant_id_tenants"), "auth_sessions", type_="foreignkey"
     )

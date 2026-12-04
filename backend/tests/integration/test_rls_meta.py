@@ -192,6 +192,24 @@ async def migrated_head(admin_engine: AsyncEngine) -> str | None:
     return head
 
 
+async def test_only_one_policy_references_self_user_guc(
+    admin_engine: AsyncEngine, migrated_head: str | None
+) -> None:
+    """Penjaga utama GUC `app.self_user_id`: pemindai string bisa diakali, pg_policy tidak."""
+    async with admin_engine.connect() as conn:
+        rows = (
+            await conn.execute(
+                text(
+                    "SELECT c.relname, p.polname FROM pg_policy p "
+                    "JOIN pg_class c ON c.oid = p.polrelid "
+                    "WHERE pg_get_expr(p.polqual, p.polrelid) LIKE '%app.self_user_id%' "
+                    "OR pg_get_expr(p.polwithcheck, p.polrelid) LIKE '%app.self_user_id%'"
+                )
+            )
+        ).all()
+    assert [tuple(r) for r in rows] == [(SELF_TABLE, SELF_POLICY)]
+
+
 async def test_self_membership_policy_is_exact_after_migrations(
     admin_engine: AsyncEngine, migrated_head: str | None
 ) -> None:

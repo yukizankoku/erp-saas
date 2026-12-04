@@ -281,9 +281,13 @@ class AuthService:
         await self.session.execute(delete(Throttle).where(Throttle.bucket == fail_bucket))
         if new_hash is not None:
             user.password_hash = new_hash
+        mfa_enabled = await self._mfa_enabled(user.id)
+        if tenant_id is not None and not mfa_enabled:
+            # Sebelum `last_login_at` diubah: tenant ditolak → tidak ada login yang tercatat.
+            await self._require_membership(user.id, tenant_id, meta)
         user.last_login_at = now
         user.updated_at = now
-        if await self._mfa_enabled(user.id):
+        if mfa_enabled:
             # Faktor kedua wajib: tanpa sesi & token sampai `POST /auth/mfa/verify` lolos.
             token = new_opaque_token()
             self.session.add(
@@ -301,8 +305,6 @@ class AuthService:
             self._log("login.mfa_challenge", meta, user_id=user.id)
             await self.session.commit()
             return MfaChallengeIssued(token=token, expires_in=MFA_CHALLENGE_TTL_SECONDS)
-        if tenant_id is not None:
-            await self._require_membership(user.id, tenant_id, meta)
         auth_session = AuthSession(
             user_id=user.id,
             created_at=now,
@@ -463,10 +465,11 @@ class AuthService:
             await self.session.commit()
             raise Unauthenticated()
         await self._require_membership(principal.user_id, tenant_id, meta, auth_session.id)
+        previous = auth_session.active_tenant_id  # baris terkunci, bukan klaim token
         auth_session.active_tenant_id = tenant_id
         self._log_switched(
             meta, principal.user_id, auth_session.id, tenant_id, via="switch",
-            previous=principal.tenant_id,
+            previous=previous,
         )  # fmt: skip
         mfa_enabled = await self._mfa_enabled(user.id)
         await self.session.commit()

@@ -505,3 +505,59 @@ async def test_tenant_isolation_policy_still_applies_to_membership_reads(
         )
         # Konteks tenant A tanpa GUC diri: baris tenant lain tidak terlihat.
         assert user_id not in await _count(session)
+
+
+async def test_mfa_activation_drops_tid_when_membership_was_lost(
+    app: Any, client: httpx.AsyncClient, world: World, admin_engine: AsyncEngine
+) -> None:
+    _, email, member_id, _ = await add_member(admin_engine, world.tenant_id, permissions=[EXPORT])
+    login = await _login(client, email, tenant_id=str(world.tenant_id))
+    setup = await client.post(
+        f"{API}/mfa/totp/setup", headers=_auth(login), json={"password": PASSWORD}
+    )
+    async with admin_engine.begin() as conn:
+        await conn.execute(
+            text("UPDATE iam_memberships SET status = 'inactive' WHERE id = :m"), {"m": member_id}
+        )
+    activate = await client.post(
+        f"{API}/mfa/totp/activate",
+        headers=_auth(login),
+        json={"password": PASSWORD, "code": _code(setup.json()["secret"])},
+    )
+    assert activate.status_code == 200, activate.text
+    assert _tid(app, activate.json()["access_token"]) is None
+    assert await _active_tenant(admin_engine, email) == [None]
+    assert await _events(admin_engine, email, "tenant.cleared") == [
+        {"tenant_id": str(world.tenant_id), "reason": "membership_lost"}
+    ]
+
+
+async def test_denied_tenant_login_does_not_touch_last_login_at(
+    client: httpx.AsyncClient, world: World, admin_engine: AsyncEngine
+) -> None:
+    _, email = await new_user(admin_engine)
+    denied = await _login(client, email, tenant_id=str(world.tenant_id))
+    _assert_denied(denied)
+    async with admin_engine.connect() as conn:
+        last = await conn.scalar(
+            text("SELECT last_login_at FROM users WHERE email = :e"), {"e": email}
+        )
+    assert last is None
+
+
+async def test_switch_audit_uses_locked_session_row_for_previous_tenant(
+    client: httpx.AsyncClient, world: World, admin_engine: AsyncEngine
+) -> None:
+    user_id, email, *_ = await add_member(admin_engine, world.tenant_id, permissions=[EXPORT])
+    second = await _new_tenant(admin_engine, "Kedua")
+    await _join(admin_engine, second, user_id)
+    stale = await _login(client, email)  # token tanpa tid
+    first = await client.post(
+        f"{API}/switch-tenant", headers=_auth(stale), json={"tenant_id": str(world.tenant_id)}
+    )
+    assert first.status_code == 200
+    await client.post(  # token lama (tanpa tid) dipakai lagi: asal diambil dari sesi
+        f"{API}/switch-tenant", headers=_auth(stale), json={"tenant_id": str(second)}
+    )
+    events = await _events(admin_engine, email, "tenant.switched")
+    assert events[-1]["from_tenant_id"] == str(world.tenant_id)

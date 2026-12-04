@@ -150,12 +150,13 @@ class MfaService(AuthService):
 
         await self._clear_failures(bucket)
         challenge.used_at = now
-        user.last_login_at = now
-        user.updated_at = now
         tenant_id = challenge.requested_tenant_id
         if tenant_id is not None:
-            # Dicek ulang saat token diterbitkan; ditolak → 403 identik (tantangan sudah terpakai).
+            # Dicek ulang saat token diterbitkan; ditolak → 403 identik (tantangan sudah terpakai)
+            # dan `last_login_at` tidak diubah.
             await self._require_membership(user.id, tenant_id, meta)
+        user.last_login_at = now
+        user.updated_at = now
         auth_session = AuthSession(
             user_id=user.id,
             created_at=now,
@@ -279,6 +280,16 @@ class MfaService(AuthService):
         assert auth_session is not None  # sesi sudah divalidasi `authenticate`
         auth_session.mfa_verified = True
         self._log("mfa.enabled", meta, user_id=user.id, session_id=principal.session_id)
+        active_tenant = auth_session.active_tenant_id
+        if active_tenant is not None and not await self._is_member(user.id, active_tenant):
+            auth_session.active_tenant_id = None  # fail-closed, seperti refresh
+            self._log(
+                "tenant.cleared",
+                meta,
+                user_id=user.id,
+                session_id=auth_session.id,
+                details={"tenant_id": str(active_tenant), "reason": "membership_lost"},
+            )
         await self.session.commit()
         token = self._access_token(user, auth_session, mfa_enabled=True, now=now)
         return codes, token

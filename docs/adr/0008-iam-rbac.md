@@ -78,7 +78,7 @@ komposit lewat `tenant_fk()` (ADR 0004 §4a), unique parsial `WHERE deleted_at I
   mengakhiri transaksi; `scripts/check_orm_banned_apis.py` dan `tests/test_self_user_guc_meta.py` melarang string
   itu di tempat lain; meta-test RLS hanya mengizinkan policy ini (bentuk persis, `SELECT`, tabel itu). Risiko:
   hanya mengungkap keanggotaan user sendiri (policy tanpa hak tulis; tanpa GUC → NULL → 0 baris); celahnya ada bila
-  kode lain men-set GUC dengan id user lain, itulah yang dikunci larangan di atas. Alternatif ditolak:
+  kode lain men-set GUC dengan id user lain, itulah yang dikunci larangan di atas. Penjaga utama: meta-test `pg_policy` (hanya satu policy yang memuat GUC itu). Penolakan tenant saat login tidak mengubah `last_login_at`; aktivasi MFA mengecek ulang keanggotaan (hilang → `tid` dibuang, `tenant.cleared`). Alternatif ditolak:
   fungsi `SECURITY DEFINER` (bergantung owner ber-`BYPASSRLS` yang tidak dijamin di Neon) dan tabel direktori global
   user→tenant (data ganda yang harus disinkronkan dengan keanggotaan).
 
