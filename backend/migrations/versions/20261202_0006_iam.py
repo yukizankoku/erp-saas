@@ -5,7 +5,7 @@ FK komposit scope gudang). Hak `app_runtime` = DML standar dari `ALTER DEFAULT P
 Tabel hanya berisi data tenant: downgrade membuang seluruh keanggotaan/role (destruktif; dev saja).
 
 Revision ID: 0006
-Revises: 0004
+Revises: 0005 (semula 0004; disambung setelah 0007 dan 0005)
 Create Date: 2026-12-02 17:17:08.693866
 """
 
@@ -18,7 +18,7 @@ from sqlalchemy.dialects import postgresql
 from app.core.tenancy.rls import disable_tenant_rls, enable_tenant_rls
 
 revision: str = "0006"
-down_revision: str | None = "0004"
+down_revision: str | None = "0005"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

@@ -19,6 +19,13 @@ from app.core.ports.mailer import Mailer
 from app.core.ports.pdf import PdfRenderer
 from app.core.ports.realtime import Realtime
 from app.core.ports.storage import ObjectStorage
+from app.core.security.field_crypto import (
+    DEV_KEY,
+    DEV_KEY_ID,
+    FieldCipher,
+    FieldCryptoUnavailable,
+    parse_keys,
+)
 from app.core.security.tokens import AccessTokenCodec
 
 logger = logging.getLogger(__name__)
@@ -125,6 +132,10 @@ def unsafe_reasons(s: Settings) -> dict[str, str]:
         out["outbox"] = "OUTBOX_DISPATCH_SECRET is missing or shorter than 32 characters"
     if auth:
         out["auth"] = "; ".join(auth)
+    try:
+        parse_keys(s.field_encryption_keys.get_secret_value() if s.field_encryption_keys else "")
+    except FieldCryptoUnavailable as exc:
+        out["field_crypto"] = str(exc)
     return out
 
 
@@ -192,3 +203,26 @@ def get_access_token_codec() -> AccessTokenCodec:
     settings = get_settings()
     _guard(settings, "auth")
     return AccessTokenCodec(settings.auth_token_secret, settings.auth_access_token_ttl_seconds)
+
+
+_DEV_KEY_ENVS = ("local", "test")
+
+
+@lru_cache
+def get_field_cipher() -> FieldCipher:
+    """Cipher field (ADR 0007). Tidak melempar saat dibangun: staging/production tanpa kunci valid
+    -> cipher yang gagal tertutup saat dipakai (login tanpa MFA tetap jalan). Lokal/test tanpa
+    kunci -> kunci dev tak rahasia;
+    kunci yang diisi tetapi rusak tidak pernah jatuh ke kunci dev."""
+    settings = get_settings()
+    raw = (
+        settings.field_encryption_keys.get_secret_value() if settings.field_encryption_keys else ""
+    )
+    try:
+        if raw:
+            return FieldCipher(parse_keys(raw))
+    except FieldCryptoUnavailable as exc:
+        return FieldCipher.unavailable(str(exc))
+    if settings.environment not in _DEV_KEY_ENVS:  # preview/staging/production: gagal tertutup
+        return FieldCipher.unavailable("FIELD_ENCRYPTION_KEYS is not set")
+    return FieldCipher([(DEV_KEY_ID, DEV_KEY)])

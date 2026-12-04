@@ -2,6 +2,7 @@
 
 from collections.abc import Iterator
 
+import pytest
 from fastapi import APIRouter, Depends, FastAPI, WebSocket
 from fastapi.dependencies.models import Dependant
 from fastapi.routing import APIRoute, RouteContext, iter_route_contexts
@@ -14,8 +15,10 @@ from app.core.iam.markers import (
     public_endpoint,
 )
 from app.core.iam.registry import registry
+from app.framework.attachments import router as attachments_router
+from app.framework.attachments.errors import ParentForbidden
 from app.main import create_app
-from app.modules.auth.controllers import get_current_principal
+from app.modules.auth.controllers import get_current_principal, get_principal_allow_setup
 from app.modules.iam.access import authenticated_only, require_permission
 
 
@@ -43,6 +46,18 @@ NON_API_ROUTE_ALLOWLIST: dict[str, str] = {
 }
 
 
+# Dependency penutup (selalu menolak) untuk rute yang dibuat sebelum RBAC ada. Rute yang
+# memakainya boleh tanpa penanda akses sampai diganti `require_permission`. Tambah hanya dengan
+# issue tindak lanjut.
+FAIL_CLOSED_PLACEHOLDERS: dict[object, str] = {
+    attachments_router.get_tenant_scope: "lampiran (#69): integrasi require_permission menyusul",
+}
+
+
+def _fail_closed(route: RouteContext) -> bool:
+    return any(dep.call in FAIL_CLOSED_PLACEHOLDERS for dep in _walk(route.dependant))
+
+
 def undeclared_non_api_routes(app: FastAPI) -> list[str]:
     """Rute efektif yang bukan `APIRoute` dan tidak di-allowlist (lolos dari meta-test akses)."""
     return [
@@ -64,7 +79,10 @@ def route_markers(route: RouteContext) -> list[tuple[str, str | None]]:
 
 
 def _uses_principal(route: RouteContext) -> bool:
-    return any(dep.call is get_current_principal for dep in _walk(route.dependant))
+    # `SetupPrincipal` (pendaftaran MFA, ADR 0007) juga mengautentikasi;
+    # `CurrentPrincipal` membungkusnya.
+    authenticators = (get_current_principal, get_principal_allow_setup)
+    return any(dep.call in authenticators for dep in _walk(route.dependant))
 
 
 def access_violations(app: FastAPI) -> list[str]:
@@ -72,6 +90,8 @@ def access_violations(app: FastAPI) -> list[str]:
     for route in api_routes(app):
         label = f"{','.join(sorted(route.methods or ()))} {route.path}"
         markers = route_markers(route)
+        if not markers and _fail_closed(route):
+            continue
         if len(markers) != 1:
             problems.append(f"{label}: {len(markers)} penanda akses (wajib tepat 1)")
             continue
@@ -153,3 +173,8 @@ def test_meta_test_flags_websocket_mount_and_add_route() -> None:
         assert not any(f.endswith("/raw") for f in undeclared_non_api_routes(app))
     finally:
         del NON_API_ROUTE_ALLOWLIST["/raw"]
+
+
+async def test_fail_closed_placeholders_always_deny() -> None:
+    with pytest.raises(ParentForbidden):
+        await anext(attachments_router.get_tenant_scope())

@@ -17,12 +17,23 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.config import Settings, get_settings
 from app.core.db import get_session
 from app.core.iam.markers import authenticated_only, public_endpoint
-from app.core.ports.providers import get_access_token_codec
+from app.core.ports.providers import get_access_token_codec, get_field_cipher
+from app.core.security.field_crypto import FieldCipher
 from app.core.security.tokens import AccessTokenCodec
 from app.framework.errors import preferred_language
-from app.modules.auth.errors import CsrfHeaderMissing, Unauthenticated
+from app.modules.auth.errors import CsrfHeaderMissing, MfaSetupRequired, Unauthenticated
+from app.modules.auth.mfa_service import MfaService
 from app.modules.auth.schemas import (
     LoginRequest,
+    MfaActivateRequest,
+    MfaActivateResponse,
+    MfaChallengeResponse,
+    MfaReauthRequest,
+    MfaRecoveryCodesResponse,
+    MfaSetupRequest,
+    MfaSetupResponse,
+    MfaStatusResponse,
+    MfaVerifyRequest,
     PasswordResetConfirm,
     PasswordResetRequest,
     RefreshRequest,
@@ -31,8 +42,8 @@ from app.modules.auth.schemas import (
     UserOut,
 )
 from app.modules.auth.services import (
-    AuthService,
     IssuedTokens,
+    MfaChallengeIssued,
     Principal,
     RequestMeta,
 )
@@ -48,11 +59,12 @@ def get_auth_service(
     session: Annotated[AsyncSession, Depends(get_session)],
     codec: Annotated[AccessTokenCodec, Depends(get_access_token_codec)],
     settings: Annotated[Settings, Depends(get_settings)],
-) -> AuthService:
-    return AuthService(session, codec, settings)
+    cipher: Annotated[FieldCipher, Depends(get_field_cipher)],
+) -> MfaService:
+    return MfaService(session, codec, settings, cipher)
 
 
-Service = Annotated[AuthService, Depends(get_auth_service)]
+Service = Annotated[MfaService, Depends(get_auth_service)]
 
 
 def client_ip(request: Request, settings: Settings) -> str | None:
@@ -87,17 +99,29 @@ def request_meta(
 Meta = Annotated[RequestMeta, Depends(request_meta)]
 
 
-async def get_current_principal(
+async def get_principal_allow_setup(
     service: Service,
     credentials: Annotated[HTTPAuthorizationCredentials | None, Depends(_bearer)],
 ) -> Principal:
-    """Dependency autentikasi untuk endpoint lain (deny-by-default: tanpa token → 401)."""
+    """Autentikasi saja (tanpa 403 pendaftaran MFA). Hanya untuk endpoint yang boleh dipakai user
+    yang wajib-MFA tetapi belum mendaftar: pendaftaran MFA, status, logout, `me`."""
     if credentials is None or credentials.scheme.lower() != "bearer":
         raise Unauthenticated()
     return await service.authenticate(credentials.credentials)
 
 
+async def get_current_principal(
+    principal: Annotated[Principal, Depends(get_principal_allow_setup)],
+) -> Principal:
+    """Dependency autentikasi untuk endpoint lain (deny-by-default: tanpa token → 401). User yang
+    wajib-MFA tetapi belum mendaftar → 403 `auth.mfa_setup_required` (ADR 0007)."""
+    if principal.mfa_setup_required:
+        raise MfaSetupRequired()
+    return principal
+
+
 CurrentPrincipal = Annotated[Principal, Depends(get_current_principal)]
+SetupPrincipal = Annotated[Principal, Depends(get_principal_allow_setup)]
 
 
 def _cookie_path(settings: Settings) -> str:
@@ -137,15 +161,24 @@ def _clear_cookie(response: Response, settings: Settings) -> None:
     )
 
 
-@router.post("/login", response_model=TokenResponse, dependencies=[Depends(public_endpoint)])
+@router.post(
+    "/login",
+    response_model=TokenResponse | MfaChallengeResponse,
+    dependencies=[Depends(public_endpoint)],
+)
 async def login(
     body: LoginRequest,
     response: Response,
     service: Service,
     meta: Meta,
     settings: Annotated[Settings, Depends(get_settings)],
-) -> TokenResponse:
-    issued = await service.login(body.email, body.password.get_secret_value(), meta)
+) -> TokenResponse | MfaChallengeResponse:
+    issued = await service.login(
+        body.email, body.password.get_secret_value(), meta, client=body.client
+    )
+    if isinstance(issued, MfaChallengeIssued):
+        response.headers["Cache-Control"] = "no-store"
+        return MfaChallengeResponse(mfa_token=issued.token, expires_in=issued.expires_in)
     return _token_response(issued, response, settings, mobile=body.client == "mobile")
 
 
@@ -174,7 +207,7 @@ async def refresh(
     "/logout", status_code=status.HTTP_204_NO_CONTENT, dependencies=[Depends(authenticated_only)]
 )
 async def logout(
-    principal: CurrentPrincipal,
+    principal: SetupPrincipal,
     service: Service,
     meta: Meta,
     settings: Annotated[Settings, Depends(get_settings)],
@@ -186,7 +219,7 @@ async def logout(
 
 
 @router.get("/me", response_model=UserOut, dependencies=[Depends(authenticated_only)])
-async def me(principal: CurrentPrincipal, service: Service) -> UserOut:
+async def me(principal: SetupPrincipal, service: Service) -> UserOut:
     return UserOut.model_validate(await service.current_user(principal))
 
 
@@ -248,3 +281,109 @@ async def confirm_password_reset(
         body.token.get_secret_value(), body.new_password.get_secret_value(), meta, lang
     )
     return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+# ----------------------------------------------------------------------------------- MFA (ADR 0007)
+
+
+@router.post("/mfa/verify", response_model=TokenResponse, dependencies=[Depends(public_endpoint)])
+async def mfa_verify(
+    body: MfaVerifyRequest,
+    response: Response,
+    service: Service,
+    meta: Meta,
+    settings: Annotated[Settings, Depends(get_settings)],
+) -> TokenResponse:
+    issued = await service.verify(
+        body.mfa_token.get_secret_value(),
+        body.code.get_secret_value() if body.code else None,
+        body.recovery_code.get_secret_value() if body.recovery_code else None,
+        meta,
+    )
+    return _token_response(issued, response, settings, mobile=issued.client == "mobile")
+
+
+@router.get(
+    "/mfa/status", response_model=MfaStatusResponse, dependencies=[Depends(authenticated_only)]
+)
+async def mfa_status(principal: SetupPrincipal, service: Service) -> MfaStatusResponse:
+    return MfaStatusResponse.model_validate(await service.status(principal))
+
+
+@router.post(
+    "/mfa/totp/setup",
+    response_model=MfaSetupResponse,
+    dependencies=[Depends(authenticated_only)],
+)
+async def mfa_totp_setup(
+    body: MfaSetupRequest,
+    principal: SetupPrincipal,
+    response: Response,
+    service: Service,
+    meta: Meta,
+) -> MfaSetupResponse:
+    secret, uri = await service.setup(principal, body.password.get_secret_value(), meta)
+    response.headers["Cache-Control"] = "no-store"
+    return MfaSetupResponse(secret=secret, otpauth_uri=uri)
+
+
+@router.post(
+    "/mfa/totp/activate",
+    response_model=MfaActivateResponse,
+    dependencies=[Depends(authenticated_only)],
+)
+async def mfa_totp_activate(
+    body: MfaActivateRequest,
+    principal: SetupPrincipal,
+    response: Response,
+    service: Service,
+    meta: Meta,
+) -> MfaActivateResponse:
+    codes, access_token = await service.activate(
+        principal, body.password.get_secret_value(), body.code.get_secret_value(), meta
+    )
+    response.headers["Cache-Control"] = "no-store"
+    return MfaActivateResponse(
+        recovery_codes=codes, access_token=access_token, expires_in=service.codec.ttl_seconds
+    )
+
+
+@router.post(
+    "/mfa/totp/disable",
+    status_code=status.HTTP_204_NO_CONTENT,
+    dependencies=[Depends(authenticated_only)],
+)
+async def mfa_totp_disable(
+    body: MfaReauthRequest, principal: CurrentPrincipal, service: Service, meta: Meta
+) -> Response:
+    await service.disable(
+        principal,
+        body.password.get_secret_value(),
+        body.code.get_secret_value() if body.code else None,
+        body.recovery_code.get_secret_value() if body.recovery_code else None,
+        meta,
+    )
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+@router.post(
+    "/mfa/recovery-codes/regenerate",
+    response_model=MfaRecoveryCodesResponse,
+    dependencies=[Depends(authenticated_only)],
+)
+async def mfa_regenerate_recovery_codes(
+    body: MfaReauthRequest,
+    principal: CurrentPrincipal,
+    response: Response,
+    service: Service,
+    meta: Meta,
+) -> MfaRecoveryCodesResponse:
+    codes = await service.regenerate_recovery_codes(
+        principal,
+        body.password.get_secret_value(),
+        body.code.get_secret_value() if body.code else None,
+        body.recovery_code.get_secret_value() if body.recovery_code else None,
+        meta,
+    )
+    response.headers["Cache-Control"] = "no-store"
+    return MfaRecoveryCodesResponse(recovery_codes=codes)

@@ -29,7 +29,8 @@ def public_endpoint() -> None:
 
 def authenticated_only() -> None:
     """Rute terautentikasi tanpa tenant (`/me`, `/sessions`, `/logout`); rute wajib memakai
-    `CurrentPrincipal` dan tidak boleh memakai repository tenant (dicek meta-test + review)."""
+    `CurrentPrincipal` (atau `SetupPrincipal` untuk pendaftaran MFA, ADR 0007) dan tidak boleh
+    memakai repository tenant (dicek meta-test + review)."""
 
 
 mark(public_endpoint, PUBLIC)

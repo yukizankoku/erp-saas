@@ -10,6 +10,7 @@ from typing import Any
 from uuid import UUID
 
 from sqlalchemy import (
+    BigInteger,
     Boolean,
     CheckConstraint,
     DateTime,
@@ -18,6 +19,7 @@ from sqlalchemy import (
     Integer,
     LargeBinary,
     String,
+    UniqueConstraint,
     Uuid,
     func,
     text,
@@ -28,7 +30,14 @@ from sqlalchemy.orm import Mapped, mapped_column
 from app.core.db import Base
 from app.core.ids import uuid7
 
-REVOKE_REASONS = ("logout", "revoked", "token_reuse", "password_reset", "user_disabled")
+REVOKE_REASONS = (
+    "logout",
+    "revoked",
+    "token_reuse",
+    "password_reset",
+    "user_disabled",
+    "mfa_changed",
+)
 
 
 def _now_column() -> Mapped[datetime]:
@@ -44,6 +53,8 @@ class User(Base):
     full_name: Mapped[str] = mapped_column(String(200), server_default=text("''"))
     password_hash: Mapped[str | None] = mapped_column(String(255))
     is_active: Mapped[bool] = mapped_column(Boolean, server_default=text("true"))
+    # Kebijakan MFA per user (ADR 0007); dibaca lewat `mfa_required_for` (P1-05: aturan role).
+    mfa_required: Mapped[bool] = mapped_column(Boolean, server_default=text("false"))
     password_changed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     last_login_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     created_at: Mapped[datetime] = _now_column()
@@ -57,7 +68,8 @@ class AuthSession(Base):
     __table_args__ = (
         CheckConstraint(
             "revoked_reason IS NULL OR revoked_reason IN "
-            "('logout', 'revoked', 'token_reuse', 'password_reset', 'user_disabled')",
+            "('logout', 'revoked', 'token_reuse', 'password_reset', 'user_disabled', "
+            "'mfa_changed')",
             name="revoked_reason",
         ),
     )
@@ -71,6 +83,8 @@ class AuthSession(Base):
     revoked_reason: Mapped[str | None] = mapped_column(String(30))
     user_agent: Mapped[str] = mapped_column(String(500), server_default=text("''"))
     ip_address: Mapped[str | None] = mapped_column(String(45))
+    # True = sesi lahir dari login yang lolos faktor kedua (klaim `amr` mencakup "otp").
+    mfa_verified: Mapped[bool] = mapped_column(Boolean, server_default=text("false"))
 
 
 class RefreshToken(Base):
@@ -133,3 +147,53 @@ class SecurityEvent(Base):
     ip_address: Mapped[str | None] = mapped_column(String(45))
     user_agent: Mapped[str] = mapped_column(String(500), server_default=text("''"))
     details: Mapped[dict[str, Any]] = mapped_column(JSONB, server_default=text("'{}'::jsonb"))
+
+
+class UserMfa(Base):
+    """Faktor TOTP user (ADR 0007). Secret terenkripsi AES-256-GCM (AAD = konteks + user_id).
+
+    `enabled_at` terisi = MFA aktif. `pending_secret_enc` = secret setup yang belum diaktifkan.
+    `last_used_step` = langkah waktu TOTP terakhir yang diterima (anti replay).
+    """
+
+    __tablename__ = "user_mfa"
+
+    user_id: Mapped[UUID] = mapped_column(
+        ForeignKey("users.id", ondelete="CASCADE"), primary_key=True
+    )
+    secret_enc: Mapped[bytes | None] = mapped_column(LargeBinary)
+    pending_secret_enc: Mapped[bytes | None] = mapped_column(LargeBinary)
+    enabled_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    last_used_step: Mapped[int | None] = mapped_column(BigInteger)
+    created_at: Mapped[datetime] = _now_column()
+    updated_at: Mapped[datetime] = _now_column()
+
+
+class MfaRecoveryCode(Base):
+    """Hanya hash kode pemulihan; `used_at` terisi = sudah dipakai / dibatalkan (tanpa DELETE)."""
+
+    __tablename__ = "mfa_recovery_codes"
+    __table_args__ = (UniqueConstraint("user_id", "code_hash"),)
+
+    id: Mapped[UUID] = mapped_column(Uuid, primary_key=True, default=uuid7)
+    user_id: Mapped[UUID] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    code_hash: Mapped[bytes] = mapped_column(LargeBinary(32))
+    created_at: Mapped[datetime] = _now_column()
+    used_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class MfaChallenge(Base):
+    """Tantangan login MFA: token acak (hash SHA-256), TTL 5 menit, sekali pakai, maks. 5 salah."""
+
+    __tablename__ = "mfa_challenges"
+
+    id: Mapped[UUID] = mapped_column(Uuid, primary_key=True, default=uuid7)
+    user_id: Mapped[UUID] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    token_hash: Mapped[bytes] = mapped_column(LargeBinary(32), unique=True)
+    client: Mapped[str] = mapped_column(String(10), server_default=text("'web'"))
+    ip_address: Mapped[str | None] = mapped_column(String(45))
+    user_agent: Mapped[str] = mapped_column(String(500), server_default=text("''"))
+    attempts: Mapped[int] = mapped_column(Integer, server_default=text("0"))
+    created_at: Mapped[datetime] = _now_column()
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    used_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))

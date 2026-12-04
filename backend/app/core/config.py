@@ -58,6 +58,14 @@ class Settings(BaseSettings):
     # Rahasia penanda-tangan URL lokal. Kosong = acak per proses (URL tak valid setelah restart).
     storage_signing_secret: str | None = None
 
+    # Lampiran (CORE-ATT, ADR 0009). Kuota tenant = size_bytes aktif + pending.
+    attachment_max_bytes: int = Field(default=25 * 1024 * 1024, ge=1)
+    attachment_tenant_quota_bytes: int = Field(default=2 * 1024**3, ge=1)
+    attachment_upload_url_ttl_seconds: int = Field(default=300, ge=30, le=3600)
+    attachment_download_url_ttl_seconds: int = Field(default=60, ge=10, le=900)
+    # Upload pending lebih tua dari ini: tak dihitung kuota, tak bisa dikonfirmasi.
+    attachment_pending_ttl_seconds: int = Field(default=3600, ge=60, le=86400)
+
     # Email produksi (Resend, HTTP API) + outbox global (CORE-IAM-02, #59). Secret tak pernah dilog.
     resend_api_key: SecretStr | None = None
     mail_from: str | None = None  # mis. "App <no-reply@domain-terverifikasi>"
@@ -78,6 +86,9 @@ class Settings(BaseSettings):
     auth_refresh_token_ttl_days: int = Field(default=14, ge=1, le=30)
     auth_session_max_days: int = Field(default=30, ge=1, le=90)  # umur absolut satu sesi login
     auth_password_reset_ttl_minutes: int = Field(default=30, ge=5, le=60)
+    # MFA TOTP (ADR 0007). Kunci enkripsi field `kid1:base64(32 byte),kid0:...` (pertama = aktif).
+    # Wajib valid di staging/production (gagal tertutup); kosong di lokal/test = kunci dev publik.
+    field_encryption_keys: SecretStr | None = None
     # Header IP klien yang ditulis ulang oleh proxy tepercaya (mis. `x-real-ip` di Vercel).
     # Kosong = alamat koneksi langsung. Jangan isi dengan header yang bisa dikirim klien apa adanya.
     client_ip_header: str | None = None

@@ -29,8 +29,14 @@ Endpoint: `POST /api/internal/email-outbox/dispatch` dengan header `Authorizatio
 Respons: `{"claimed","sent","retried","dead","expired"}`. Aman dipanggil paralel/berulang (klaim `FOR UPDATE SKIP LOCKED`
 + lease; kunci idempotensi Resend = id baris). Frekuensi disarankan setiap 1-5 menit.
 
-- **GitHub Actions** (`schedule` + `curl -fsS -X POST -H "Authorization: Bearer $OUTBOX_DISPATCH_SECRET" https://<host>/api/internal/email-outbox/dispatch`;
-  simpan secret sebagai GitHub Actions secret). Workflow belum dibuat — tugas DevOps lanjutan.
+- **GitHub Actions** — workflow `.github/workflows/email-outbox-dispatch.yml` (issue #67), cron `*/5 * * * *`
+  (minimum GitHub; repo publik → tanpa biaya menit) + `workflow_dispatch`. Mengaktifkan (PO, Settings → Secrets and variables → Actions):
+  1. Secret repo `OUTBOX_DISPATCH_SECRET` = nilai yang **sama** dengan env Vercel `OUTBOX_DISPATCH_SECRET`.
+  2. Variabel repo `OUTBOX_DISPATCH_URL` = `https://<host-produksi>/api/internal/email-outbox/dispatch`.
+  3. Variabel repo `OUTBOX_DISPATCH_ENABLED` = `true` (selain itu job dilewati, tidak gagal).
+  4. Uji sekali lewat "Run workflow"; harus `HTTP 200` + hitungan. Respons non-200 → job gagal → email notifikasi GitHub.
+  `schedule` hanya berjalan dari default branch (`main`) dan bisa tertunda beberapa menit saat GitHub sibuk;
+  GitHub menonaktifkan cron repo publik setelah 60 hari tanpa aktivitas repo. Mematikan: set `OUTBOX_DISPATCH_ENABLED` ≠ `true`.
 - **Vercel Cron** memanggil lewat HTTP GET dan mengirim `Authorization: Bearer $CRON_SECRET`; endpoint ini hanya POST,
   jadi Vercel Cron memerlukan perantara/penyesuaian terpisah (paket Hobby juga membatasi cron ke 1x/hari). Belum dipakai.
 
