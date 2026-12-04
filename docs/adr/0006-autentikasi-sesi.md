@@ -64,6 +64,8 @@ berlebih setiap kali dijalankan dan memverifikasinya. Setiap query sesi selalu m
 - IP klien: alamat koneksi, kecuali `CLIENT_IP_HEADER` diisi header milik proxy tepercaya (daftar ber-koma → entri
   paling kanan, satu hop proxy). IPv6 dihitung per /64. **Vercel: set `CLIENT_IP_HEADER=x-real-ip`** (DevOps
   memverifikasi); staging/production tanpa nilai ini dianggap tidak aman (`unsafe_reasons` → endpoint auth menolak).
+- Namespace bucket MFA (ADR 0007): `mfa-fail` = tebakan TOTP/pemulihan saja; `mfa-pw` = kegagalan password re-auth MFA
+  (setup, activate, disable, regenerate). Sukses password tidak mereset `mfa-fail`.
 - Port `Cache`/rate limiter (Redis, fase VPS) belum dibuat; logika ada di `AuthService` dan dapat dipindah ke port.
 
 ### 5. Respons tanpa oracle

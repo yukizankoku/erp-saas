@@ -244,14 +244,21 @@ def test_mfa_error_messages_exist_in_both_languages() -> None:
 # ------------------------------------------------------------------------- guard & migrasi
 
 
-def test_every_authenticated_route_requires_full_principal_except_allowlist() -> None:
-    from fastapi.routing import APIRoute
+# TODO #71: rute lampiran sementara tertutup oleh dependency fail-closed (`get_tenant_scope`),
+# belum memakai principal; hapus dari daftar saat integrasi require_permission selesai.
+ATTACHMENT_UNAUTH = {
+    ("POST", "/api/v1/attachments/uploads"),
+    ("POST", "/api/v1/attachments/{attachment_id}/confirm"),
+    ("GET", "/api/v1/attachments"),
+    ("GET", "/api/v1/attachments/{attachment_id}/download-url"),
+}
 
-    from app.modules.auth.controllers import (
-        get_current_principal,
-        get_principal_allow_setup,
-        router,
-    )
+
+def test_every_authenticated_route_requires_full_principal_except_allowlist() -> None:
+    from fastapi.routing import APIRoute, iter_route_contexts
+
+    from app.main import create_app
+    from app.modules.auth.controllers import get_current_principal, get_principal_allow_setup
 
     def calls(dependant: Any) -> set[Any]:
         out = {dependant.call}
@@ -261,17 +268,18 @@ def test_every_authenticated_route_requires_full_principal_except_allowlist() ->
 
     setup_ok: set[tuple[str, str]] = set()
     unauth: set[tuple[str, str]] = set()
-    for route in router.routes:
-        if not isinstance(route, APIRoute):
+    # Seluruh app (rute efektif dgn prefix/dependency router ter-include), bukan hanya auth.
+    for route in iter_route_contexts(create_app().router.routes):
+        if not isinstance(route.original_route, APIRoute):
             continue
         flat = calls(route.dependant)
-        for method in route.methods:
+        for method in route.methods or ():
             key = (method, route.path)
             if get_current_principal in flat:
                 continue
             (setup_ok if get_principal_allow_setup in flat else unauth).add(key)
 
-    p = "/auth"
+    p = "/api/v1/auth"
     assert setup_ok == {
         ("POST", f"{p}/logout"),
         ("GET", f"{p}/me"),
@@ -279,14 +287,17 @@ def test_every_authenticated_route_requires_full_principal_except_allowlist() ->
         ("POST", f"{p}/mfa/totp/setup"),
         ("POST", f"{p}/mfa/totp/activate"),
     }
-    # Selain itu hanya endpoint publik auth yang sengaja tanpa token.
-    auth_public = {k for k in unauth if k[1].startswith(p)}
-    assert auth_public == {
+    # Selain itu: daftar eksplisit rute tanpa principal (app-wide). Rute baru tanpa auth → gagal.
+    assert unauth == {
         ("POST", f"{p}/login"),
         ("POST", f"{p}/refresh"),
         ("POST", f"{p}/mfa/verify"),
         ("POST", f"{p}/password-reset/request"),
         ("POST", f"{p}/password-reset/confirm"),
+        ("GET", "/api/v1/health"),
+        ("GET", "/api/v1/health/db"),
+        ("POST", "/api/internal/email-outbox/dispatch"),
+        *ATTACHMENT_UNAUTH,
     }
 
 

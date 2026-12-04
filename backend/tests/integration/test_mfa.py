@@ -659,6 +659,66 @@ async def test_setup_password_failures_share_user_lockout(
     assert locked.status_code == 429
 
 
+async def _fail_count(admin: AsyncEngine, namespace: str, email: str) -> int | None:
+    from app.modules.auth.services import _bucket
+
+    async with admin.connect() as conn:
+        uid = await conn.scalar(text("SELECT id FROM users WHERE email = :e"), {"e": email})
+        bucket = _bucket(namespace, str(uid))
+        return await conn.scalar(
+            text("SELECT count FROM auth_throttles WHERE bucket = :b"), {"b": bucket}
+        )
+
+
+async def test_activate_uses_exactly_one_totp_attempt_per_call(
+    client: httpx.AsyncClient, factory: Factory, admin_engine: AsyncEngine
+) -> None:
+    email = await _new_user(factory)
+    headers = _bearer(await _login(client, email))
+    url = f"{API}/mfa/totp/activate"
+    await client.post(f"{API}/mfa/totp/setup", headers=headers, json={"password": PASSWORD})
+    for expected in (1, 2, 3):
+        bad = await client.post(url, headers=headers, json={"password": PASSWORD, "code": "000000"})
+        assert bad.status_code == 400
+        assert await _fail_count(admin_engine, "mfa-fail", email) == expected
+
+
+async def test_password_reauth_success_does_not_reset_totp_guess_counter(
+    client: httpx.AsyncClient, factory: Factory, admin_engine: AsyncEngine
+) -> None:
+    email = await _new_user(factory)
+    headers = _bearer(await _login(client, email))
+    url = f"{API}/mfa/totp/activate"
+    setup = await client.post(f"{API}/mfa/totp/setup", headers=headers, json={"password": PASSWORD})
+    secret = setup.json()["secret"]
+    # Setiap panggilan lolos re-auth password (sukses), tetapi tebakan TOTP salah.
+    for _ in range(5):
+        await client.post(url, headers=headers, json={"password": PASSWORD, "code": "000000"})
+    assert await _fail_count(admin_engine, "mfa-fail", email) == 5
+    # Password benar berulang tidak membuka kunci: kode benar pun tetap 429.
+    locked = await client.post(
+        url, headers=headers, json={"password": PASSWORD, "code": _code(secret)}
+    )
+    assert locked.status_code == 429 and locked.json()["code"] == "auth.too_many_attempts"
+    assert await _fail_count(admin_engine, "mfa-fail", email) == 5
+
+
+async def test_disable_wrong_password_counts_mfa_pw_not_mfa_fail(
+    client: httpx.AsyncClient, factory: Factory, admin_engine: AsyncEngine
+) -> None:
+    email = await _new_user(factory)
+    secret, _, token = await _enroll(client, email, admin_engine)
+    headers = {"Authorization": f"Bearer {token}"}
+    bad = await client.post(
+        f"{API}/mfa/totp/disable",
+        headers=headers,
+        json={"password": "salah sekali password", "code": _code(secret)},
+    )
+    assert bad.status_code == 403 and bad.json()["code"] == "auth.mfa_reauth_failed"
+    assert await _fail_count(admin_engine, "mfa-pw", email) == 1
+    assert await _fail_count(admin_engine, "mfa-fail", email) is None
+
+
 async def test_mfa_required_takes_effect_immediately_from_db(
     client: httpx.AsyncClient, factory: Factory, admin_engine: AsyncEngine
 ) -> None:
