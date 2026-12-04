@@ -1,8 +1,10 @@
 """Model khusus test integrasi (metadata terpisah dari `app.core.db.Base`)."""
 
+from datetime import date
+from decimal import Decimal
 from uuid import UUID
 
-from sqlalchemy import Index, MetaData, String, text
+from sqlalchemy import Date, Index, MetaData, Numeric, String, text
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
 
 from app.core.db import NAMING_CONVENTION
@@ -50,3 +52,25 @@ Item.children = relationship(ItemChild, lazy="select")  # type: ignore[attr-defi
 
 class ItemRepository(TenantRepository[Item]):
     model = Item
+
+
+class AuditProbe(BaseRecord, IntegrationBase):
+    """Model uji audit: kolom sensitif, `status`, kolom dikecualikan & diredaksi per model."""
+
+    __tablename__ = "rls_test_audit_probes"
+    __table_args__ = (Index("ix_rls_test_audit_probes_tenant_id_name", "tenant_id", "name"),)
+    __audit_exclude__ = frozenset({"internal_note"})
+    __audit_redact__ = frozenset({"memo"})
+
+    name: Mapped[str] = mapped_column(String(100))
+    status: Mapped[str] = mapped_column(String(20), server_default=text("'draft'"))
+    password_hash: Mapped[str | None] = mapped_column(String(200))
+    api_token: Mapped[str | None] = mapped_column(String(200))
+    memo: Mapped[str | None] = mapped_column(String(200))
+    internal_note: Mapped[str | None] = mapped_column(String(200))
+    amount: Mapped[Decimal | None] = mapped_column(Numeric(20, 4))
+    due_on: Mapped[date | None] = mapped_column(Date)
+
+
+class AuditProbeRepository(TenantRepository[AuditProbe]):
+    model = AuditProbe

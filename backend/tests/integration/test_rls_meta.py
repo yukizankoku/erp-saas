@@ -181,6 +181,8 @@ TENANT_FK_SQL = text(
     JOIN pg_attribute t
       ON t.attrelid = c.oid AND t.attname = 'tenant_id' AND t.attnum > 0 AND NOT t.attisdropped
     WHERE c.relkind IN ('r', 'p') AND n.nspname = 'public'
+      -- Log audit berpartisi: unique wajib memuat kunci partisi; tak ada FK ke sana (ADR 0010)
+      AND c.relname <> 'audit_log' AND NOT c.relispartition
     ORDER BY 1
     """
 )
@@ -321,3 +323,31 @@ async def test_audit_flags_unprotected_tenant_table(admin_engine: AsyncEngine) -
             "public.meta_probe_weak: tidak ada indeks berawalan tenant_id",
         ]
     )
+
+
+async def test_audit_log_partitions_all_secured_and_ungranted(
+    admin_engine: AsyncEngine, migrated_head: str | None
+) -> None:
+    """Setiap partisi `audit_log` (termasuk DEFAULT): RLS ENABLE+FORCE + policy tenant, dan
+    `app_runtime` tanpa hak apa pun (akses hanya lewat induk; ADR 0010 §3)."""
+    async with admin_engine.connect() as conn:
+        parts = (
+            await conn.execute(
+                text(
+                    "SELECT c.relname, c.relrowsecurity, c.relforcerowsecurity, "
+                    "(SELECT count(*) FROM pg_policies p WHERE p.tablename = c.relname "
+                    " AND p.policyname = :policy AND p.qual = :expected "
+                    " AND p.with_check = :expected), "
+                    "CASE WHEN EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'app_runtime') "
+                    "THEN has_table_privilege('app_runtime', c.oid, "
+                    " 'SELECT, INSERT, UPDATE, DELETE, TRUNCATE, REFERENCES, TRIGGER') "
+                    "ELSE false END "
+                    "FROM pg_inherits i JOIN pg_class c ON c.oid = i.inhrelid "
+                    "WHERE i.inhparent = 'audit_log'::regclass ORDER BY 1"
+                ),
+                {"policy": POLICY_NAME, "expected": EXPECTED_POLICY_EXPR},
+            )
+        ).all()
+    names = [r[0] for r in parts]
+    assert "audit_log_default" in names and len(names) >= 26
+    assert [r[0] for r in parts if tuple(r[1:]) != (True, True, 1, False)] == []

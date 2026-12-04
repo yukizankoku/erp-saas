@@ -66,7 +66,7 @@ def test_global_registry_has_part_a_permissions() -> None:
         for m in ("member", "role")
         for a in ("view", "create", "edit", "delete", "configure")
     }
-    assert registry.codes() == org | iam
+    assert registry.codes() == org | iam | {"core.audit.view"}
 
 
 def test_require_permission_unregistered_code_fails_at_declaration() -> None:

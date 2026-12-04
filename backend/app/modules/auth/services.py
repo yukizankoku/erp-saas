@@ -11,6 +11,7 @@ email — terdaftar atau tidak — sehingga juga tidak menjadi oracle keberadaan
 
 import hashlib
 import ipaddress
+import logging
 import math
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
@@ -42,6 +43,7 @@ from app.core.security.tokens import (
     new_opaque_token,
 )
 from app.framework.errors import RecordNotFound
+from app.modules.audit.services import record_auth_event
 from app.modules.auth.emails import (
     CHANGED_NOTICE_TTL_HOURS,
     PASSWORD_CHANGED,
@@ -84,6 +86,8 @@ MFA_CHALLENGE_TTL_SECONDS = 300
 MFA_CHALLENGE_MAX_ATTEMPTS = 5
 
 _MAX_LOGIN_PASSWORD_CHARS = 1024  # di atas ini langsung gagal tanpa hashing (anti DoS)
+
+logger = logging.getLogger(__name__)
 
 
 @dataclass(frozen=True, slots=True)
@@ -398,10 +402,32 @@ class AuthService:
         auth_session = await self.session.get(
             AuthSession, principal.session_id, with_for_update=True
         )
-        if auth_session is not None and auth_session.revoked_at is None:
+        revoked = auth_session is not None and auth_session.revoked_at is None
+        if auth_session is not None and revoked:
             self._revoke(auth_session, "logout", _now())
             self._log("logout", meta, user_id=principal.user_id, session_id=principal.session_id)
-        await self.session.commit()
+        await (
+            self.session.commit()
+        )  # pencabutan sesi dulu: kegagalan audit tak boleh membatalkannya
+        if revoked:
+            await self._audit_logout(principal, meta)
+
+    async def _audit_logout(self, principal: Principal, meta: RequestMeta) -> None:
+        # Tenant diketahui (klaim `tid`) → juga ke audit_log tenant; tanpa tenant: hanya
+        # security_events (global). Login/login_failed: tenant belum ada (ADR 0010 §5).
+        try:
+            await record_auth_event(
+                self.session,
+                "logout",
+                tenant_id=principal.tenant_id,
+                user_id=principal.user_id,
+                ip=meta.ip_address,
+                user_agent=meta.user_agent,
+            )
+            await self.session.commit()
+        except Exception:
+            await self.session.rollback()
+            logger.exception("audit: failed to record logout (session already revoked)")
 
     async def current_user(self, principal: Principal) -> User:
         user = await self.session.get(User, principal.user_id)
