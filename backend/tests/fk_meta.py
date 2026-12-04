@@ -2,6 +2,10 @@
 
 from sqlalchemy import MetaData, Table, UniqueConstraint
 
+# Log append-only berpartisi: unique wajib memuat kunci partisi (UNIQUE (tenant_id, id) mustahil);
+# tidak ada FK yang merujuknya (ADR 0010 §1).
+EXEMPT_TABLES = frozenset({"audit_log"})
+
 
 def _has_tenant_id(table: Table) -> bool:
     return "tenant_id" in table.c
@@ -11,7 +15,7 @@ def check_tenant_fk_rules(metadata: MetaData) -> list[str]:
     """Kembalikan daftar pelanggaran (kosong = patuh)."""
     problems: list[str] = []
     for table in metadata.tables.values():
-        if not _has_tenant_id(table):
+        if not _has_tenant_id(table) or table.name in EXEMPT_TABLES:
             continue
         uniques = {
             tuple(c.name for c in con.columns)

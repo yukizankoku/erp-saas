@@ -8,6 +8,7 @@ ke stderr (tanpa password) sebelum migrasi berjalan.
 
 import asyncio
 import os
+import re
 import sys
 from logging.config import fileConfig
 
@@ -21,6 +22,7 @@ from app.core.adapters import pg_jobs as _pg_jobs  # noqa: F401
 from app.core.db import Base, to_async_url
 from app.core.migration_target import describe_target, select_migration_target
 from app.framework.attachments import models as _attachment_models  # noqa: F401
+from app.framework.audit import models as _audit_models  # noqa: F401
 from app.modules.auth import models as _auth_models  # noqa: F401
 from app.modules.iam import models as _iam_models  # noqa: F401
 from app.modules.org import models as _org_models  # noqa: F401
@@ -30,6 +32,13 @@ if config.config_file_name is not None:
     fileConfig(config.config_file_name)
 
 target_metadata = Base.metadata
+
+
+def include_object(object, name, type_, reflected, compare_to):  # type: ignore[no-untyped-def]
+    """Partisi `audit_log_*` dikelola helper SQL (migrasi 0009), bukan metadata model."""
+    return not (
+        type_ == "table" and reflected and re.fullmatch(r"audit_log_(y\d{4}m\d{2}|default)", name)
+    )
 
 
 def _database_url() -> str:
@@ -47,13 +56,19 @@ def run_migrations_offline() -> None:
         target_metadata=target_metadata,
         literal_binds=True,
         compare_type=True,
+        include_object=include_object,
     )
     with context.begin_transaction():
         context.run_migrations()
 
 
 def _do_run_migrations(connection) -> None:  # type: ignore[no-untyped-def]
-    context.configure(connection=connection, target_metadata=target_metadata, compare_type=True)
+    context.configure(
+        connection=connection,
+        target_metadata=target_metadata,
+        compare_type=True,
+        include_object=include_object,
+    )
     with context.begin_transaction():
         context.run_migrations()
 

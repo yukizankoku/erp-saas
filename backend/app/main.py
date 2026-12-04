@@ -17,8 +17,10 @@ from app.core.ports.providers import warn_unsafe_backends
 # Mendaftarkan listener `after_begin` (set_config app.tenant_id per transaksi) untuk semua Session.
 from app.core.tenancy import session as _tenancy_session  # noqa: F401
 from app.framework.attachments.router import router as attachments_router
+from app.framework.audit.middleware import AuditContextMiddleware
 from app.framework.errors import register_record_error_handlers
 from app.modules import registry as _permission_registry  # noqa: F401  # sebelum router/route
+from app.modules.auth.controllers import client_ip
 from app.modules.auth.controllers import router as auth_router
 from app.modules.iam.tenant_access import IamTenantAccess
 from app.modules.org.attachments import register_attachment_access
@@ -49,6 +51,10 @@ def create_app() -> FastAPI:
         redoc_url=None,
     )
     register_record_error_handlers(app)
+    # IP klien: logika CLIENT_IP_HEADER milik auth (tanpa model kepercayaan baru; ADR 0010 §4).
+    app.add_middleware(
+        AuditContextMiddleware, ip_resolver=lambda request: client_ip(request, settings)
+    )
     warn_unsafe_backends(settings)
     register_attachment_access()
     # Titik rakit: `auth` memakai port keanggotaan yang diimplementasikan `iam` (ADR 0008 §1).

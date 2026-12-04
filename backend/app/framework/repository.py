@@ -29,6 +29,7 @@ from sqlalchemy.orm.exc import StaleDataError
 from app.core.ids import uuid7
 from app.core.tenancy.context import current_user_id, get_context, require_tenant_id
 from app.core.tenancy.session import ensure_tenant_bound
+from app.framework.audit import recorder as _audit_recorder  # noqa: F401  # after_flush listener
 from app.framework.errors import (
     RecordConflict,
     RecordNotFound,
