@@ -113,17 +113,15 @@ class ModuleService:
     ) -> TenantModule | None:
         """Aktif/nonaktifkan modul (audit otomatis lewat BaseRecord).
 
-        `permissions` = permission pemanggil; wajib memuat `core.modules.configure` (defense in
-        depth selain controller). `company_id` dicek terhadap `DataScope` konteks bila ada.
+        `permissions` = permission pemanggil dari `AccessContext` (jangan literal); wajib memuat
+        `core.modules.configure` (defense in depth selain controller). `company_id` wajib berada
+        di `DataScope` konteks — tanpa scope ditolak (fail-closed).
         """
         if MODULES_CONFIGURE not in permissions:
             raise PermissionDenied()
         ctx = get_context()
-        if (
-            company_id is not None
-            and ctx is not None
-            and ctx.scope is not None
-            and not ctx.scope.can_access_company(company_id)
+        if company_id is not None and (
+            ctx is None or ctx.scope is None or not ctx.scope.can_access_company(company_id)
         ):
             raise CompanyAccessDenied()
         manifest = self.registry.get(module_key)

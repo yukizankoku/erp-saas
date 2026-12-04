@@ -97,8 +97,11 @@ def factory(session_factory: Factory, mod_tables: None) -> Factory:
 async def scope(
     factory: Factory, tenant: UUID, *, commit: bool = True
 ) -> AsyncIterator[AsyncSession]:
+    from app.core.tenancy.scope import DataScope
+
     async with factory() as session:
-        with tenant_context(tenant, user_id=uuid7()):
+        # Admin tenant penuh: scope semua company (set_enabled per company menolak tanpa scope).
+        with tenant_context(tenant, user_id=uuid7(), scope=DataScope.from_rows([], scope_all=True)):
             yield session
             if commit:
                 await session.commit()
@@ -299,6 +302,11 @@ async def test_service_requires_configure_permission_and_company_scope(
         with pytest.raises(PermissionDenied):
             await ModuleService(s, REG).set_enabled("crm", True, permissions={"core.modules.view"})
     async with factory() as s:
+        with tenant_context(t, user_id=uuid7()), pytest.raises(CompanyAccessDenied):
+            # Tanpa DataScope di konteks → fail-closed.
+            await ModuleService(s, REG).set_enabled(
+                "crm", False, c2, permissions={"core.modules.configure"}
+            )
         only_c1 = DataScope.from_rows([(c1, None, None)], scope_all=False)
         with tenant_context(t, user_id=uuid7(), scope=only_c1):
             svc = ModuleService(s, REG)
