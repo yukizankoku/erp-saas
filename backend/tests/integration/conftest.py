@@ -13,10 +13,14 @@
 import asyncio
 import os
 from collections.abc import AsyncIterator, Iterator
+from importlib.util import module_from_spec, spec_from_file_location
+from pathlib import Path
 from typing import Any
 
 import pytest
-from sqlalchemy import event, text
+from alembic import command
+from alembic.config import Config
+from sqlalchemy import Connection, event, text
 from sqlalchemy.ext.asyncio import (
     AsyncEngine,
     AsyncSession,
@@ -27,7 +31,7 @@ from sqlalchemy.pool import NullPool
 
 from app.core.db import engine_options, to_async_url
 from app.core.tenancy.rls import tenant_rls_sql
-from tests.integration.models import IntegrationBase, Item, ItemChild
+from tests.integration.models import AuditProbe, IntegrationBase, Item, ItemChild
 
 APP_TEST_ROLE = "app_rls_test"
 
@@ -45,6 +49,26 @@ ROLE_SQL = [
     f"ALTER ROLE {APP_TEST_ROLE} NOLOGIN NOSUPERUSER NOBYPASSRLS NOCREATEDB NOCREATEROLE",
     f"GRANT USAGE ON SCHEMA public TO {APP_TEST_ROLE}",
 ]
+
+
+BACKEND_DIR = Path(__file__).resolve().parents[2]
+
+
+def audit_grants_sql(role: str) -> str:
+    """Hak `app_runtime` pada `audit_log` persis seperti migrasi 0009, untuk `role` uji."""
+    path = next((BACKEND_DIR / "migrations" / "versions").glob("*_0009_audit_log.py"))
+    spec = spec_from_file_location(f"migration_{path.stem}", path)
+    assert spec is not None and spec.loader is not None
+    module = module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return str(module.GRANTS_SQL).replace("app_runtime", role)
+
+
+def _upgrade_head(connection: Connection) -> None:
+    config = Config()  # tanpa file ini env.py tidak memanggil fileConfig (logging pytest utuh)
+    config.set_main_option("script_location", str(BACKEND_DIR / "migrations"))
+    config.attributes["connection"] = connection
+    command.upgrade(config, "head")
 
 
 def _database_url() -> str:
@@ -79,7 +103,11 @@ async def _setup(url: str) -> None:
                 await conn.execute(text(statement))
             await conn.run_sync(IntegrationBase.metadata.drop_all)
             await conn.run_sync(IntegrationBase.metadata.create_all)
-            for model in (Item, ItemChild):
+            # Tulis BaseRecord otomatis menulis `audit_log` (ADR 0010): skema migrasi wajib ada,
+            # dan role uji (setara app_runtime) boleh INSERT + SELECT di sana.
+            await conn.run_sync(_upgrade_head)
+            await conn.execute(text(audit_grants_sql(APP_TEST_ROLE)))
+            for model in (Item, ItemChild, AuditProbe):
                 for statement in tenant_rls_sql(model.__tablename__):
                     await conn.execute(text(statement))
                 await conn.execute(

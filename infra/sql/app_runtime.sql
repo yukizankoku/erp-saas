@@ -49,6 +49,8 @@ ALTER DEFAULT PRIVILEGES FOR ROLE :"owner" IN SCHEMA public
 -- kode platform dengan role owner — migrasi 0001). GRANT ... ON ALL TABLES di atas memberi ulang hak tulis,
 -- jadi dicabut lagi di sini setiap kali skrip dijalankan.
 DO $$
+DECLARE
+  part regclass;
 BEGIN
   IF to_regclass('public.alembic_version') IS NOT NULL THEN
     REVOKE INSERT, UPDATE, DELETE, TRUNCATE ON public.alembic_version FROM app_runtime;
@@ -74,6 +76,15 @@ BEGIN
   -- Lampiran (migrasi 0007, ADR 0009): tanpa DELETE (hapus = soft delete).
   IF to_regclass('public.attachments') IS NOT NULL THEN
     REVOKE DELETE, TRUNCATE ON public.attachments FROM app_runtime;
+  END IF;
+  -- Audit trail (migrasi 0009, ADR 0010): append-only — induk hanya SELECT + INSERT; partisi (termasuk
+  -- DEFAULT dan yang dibuat helper kelak) tanpa hak apa pun, akses hanya lewat induk.
+  IF to_regclass('public.audit_log') IS NOT NULL THEN
+    REVOKE UPDATE, DELETE, TRUNCATE, REFERENCES, TRIGGER ON public.audit_log FROM app_runtime;
+    FOR part IN SELECT inhrelid::regclass FROM pg_inherits WHERE inhparent = 'public.audit_log'::regclass
+    LOOP
+      EXECUTE format('REVOKE ALL ON TABLE %s FROM app_runtime', part);
+    END LOOP;
   END IF;
   -- MFA TOTP (migrasi 0005, ADR 0007): SELECT/INSERT/UPDATE saja (kode pemulihan hanya diberi used_at).
   IF to_regclass('public.user_mfa') IS NOT NULL THEN
@@ -113,6 +124,17 @@ BEGIN
   IF COALESCE(has_table_privilege('app_runtime', to_regclass('public.attachments'),
                                   'DELETE, TRUNCATE'), false) THEN
     RAISE EXCEPTION 'app_runtime can still DELETE/TRUNCATE public.attachments';
+  END IF;
+  IF COALESCE(has_table_privilege('app_runtime', to_regclass('public.audit_log'),
+                                  'UPDATE, DELETE, TRUNCATE, REFERENCES, TRIGGER'), false) THEN
+    RAISE EXCEPTION 'app_runtime can still modify public.audit_log';
+  END IF;
+  IF to_regclass('public.audit_log') IS NOT NULL AND EXISTS (
+       SELECT FROM pg_inherits i
+        WHERE i.inhparent = 'public.audit_log'::regclass
+          AND has_table_privilege('app_runtime', i.inhrelid,
+                                  'SELECT, INSERT, UPDATE, DELETE, TRUNCATE, REFERENCES, TRIGGER')) THEN
+    RAISE EXCEPTION 'app_runtime has privileges on audit_log partitions (access must go via the parent)';
   END IF;
   IF COALESCE(has_table_privilege('app_runtime', to_regclass('public.users'),
                                   'DELETE, TRUNCATE'), false)

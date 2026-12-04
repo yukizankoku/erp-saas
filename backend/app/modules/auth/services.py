@@ -42,6 +42,7 @@ from app.core.security.tokens import (
     new_opaque_token,
 )
 from app.framework.errors import RecordNotFound
+from app.modules.audit.services import record_auth_event
 from app.modules.auth.emails import (
     CHANGED_NOTICE_TTL_HOURS,
     PASSWORD_CHANGED,
@@ -401,6 +402,16 @@ class AuthService:
         if auth_session is not None and auth_session.revoked_at is None:
             self._revoke(auth_session, "logout", _now())
             self._log("logout", meta, user_id=principal.user_id, session_id=principal.session_id)
+            # Tenant diketahui (klaim `tid`) → juga ke audit_log tenant; tanpa tenant: hanya
+            # security_events (global). Login/login_failed: tenant belum ada (ADR 0010 §5).
+            await record_auth_event(
+                self.session,
+                "logout",
+                tenant_id=principal.tenant_id,
+                user_id=principal.user_id,
+                ip=meta.ip_address,
+                user_agent=meta.user_agent,
+            )
         await self.session.commit()
 
     async def current_user(self, principal: Principal) -> User:

@@ -181,6 +181,8 @@ TENANT_FK_SQL = text(
     JOIN pg_attribute t
       ON t.attrelid = c.oid AND t.attname = 'tenant_id' AND t.attnum > 0 AND NOT t.attisdropped
     WHERE c.relkind IN ('r', 'p') AND n.nspname = 'public'
+      -- Log audit berpartisi: unique wajib memuat kunci partisi; tak ada FK ke sana (ADR 0010)
+      AND c.relname <> 'audit_log' AND NOT c.relispartition
     ORDER BY 1
     """
 )
