@@ -146,6 +146,5 @@ Migrasi Neon berikutnya: push `origin/develop` ke `ops/db-migrate` (fast-forward
 ## Operasi agent (30 Nov 2026)
 - Run memakai **routine UI sesi baru** (lihat `.agent/ROUTINES.md`): "ERP · Work run malam" (00:07 & 18:07),
   "ERP · Work run siang akhir pekan" (Sab–Min 05:07/10:07/15:07), "ERP · Laporan harian" (04:47). Uji laporan OK (#54).
-- Jadwal lama ke runner persisten dinonaktifkan; runner lama tidak dipakai lagi.
 - Sesi routine hanya mendapat sebagian tool `claude-code-remote` (tanpa `get_session`/`list_events`) → kuota mingguan
   tak terbaca; ikuti fallback PLAYBOOK A1.4 (run 1 Des 00:07 NO-GO karena ini, sebelum fallback ada).
