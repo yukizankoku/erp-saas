@@ -226,6 +226,47 @@ _MESSAGES: dict[str, dict[str, tuple[str, str]]] = {
             "The record cannot be deleted because it still has active branches or warehouses.",
         ),
     },
+    "numbering.invalid_pattern": {
+        "id": ("Pola penomoran tidak valid", "Pola atau tipe dokumen penomoran tidak valid."),
+        "en": ("Invalid numbering pattern", "The numbering pattern or document type is invalid."),
+    },
+    "numbering.series_unavailable": {
+        "id": (
+            "Seri penomoran tidak tersedia",
+            "Tidak ada seri penomoran aktif untuk dokumen ini.",
+        ),
+        "en": (
+            "Numbering series unavailable",
+            "There is no active numbering series for this document.",
+        ),
+    },
+    "numbering.context_invalid": {
+        "id": (
+            "Konteks penomoran tidak valid",
+            "Cabang tidak sesuai atau wajib diisi untuk pola ini.",
+        ),
+        "en": ("Invalid numbering context", "The branch is invalid or required by this pattern."),
+    },
+    "numbering.series_exists": {
+        "id": (
+            "Seri sudah ada",
+            "Seri untuk company, cabang, tipe dokumen, dan perangkat ini sudah ada.",
+        ),
+        "en": (
+            "Series already exists",
+            "A series for this company, branch, document type and device already exists.",
+        ),
+    },
+    "numbering.reset_period_locked": {
+        "id": (
+            "Periode reset terkunci",
+            "Periode reset tidak dapat diubah setelah seri menerbitkan nomor.",
+        ),
+        "en": (
+            "Reset period locked",
+            "The reset period cannot be changed once the series has issued numbers.",
+        ),
+    },
 }
 
 

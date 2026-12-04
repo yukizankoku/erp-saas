@@ -80,7 +80,7 @@ async def test_migration_up_down_up_and_alembic_check_on_clean_db(clean_db: Asyn
         await conn.run_sync(run, command.check)  # model == migrasi (partisi diabaikan)
 
     async with clean_db.begin() as conn:
-        assert head == "0009"  # re-chain oleh PM: sesuaikan bila ada migrasi setelahnya
+        assert head == "0010"  # re-chain oleh PM: sesuaikan bila ada migrasi setelahnya
         await conn.run_sync(run, command.downgrade, parent)
         assert not await _exists(conn, "SELECT to_regclass('public.audit_log') IS NOT NULL")
         assert not await _exists(

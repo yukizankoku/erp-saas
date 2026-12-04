@@ -1,0 +1,108 @@
+"""Parser/validator/renderer pola nomor (murni, tanpa I/O). ADR 0011 §2.
+
+Token: `{BRANCH}` `{COMPANY}` `{YYYY}` `{YY}` `{MM}` `{DD}` dan tepat satu `{SEQ:n}` (n = lebar
+zero-pad 1..18; `{SEQ}` = tanpa pad). Teks literal: huruf, angka, spasi, `/ _ . -`.
+Reset yearly butuh `{YYYY}`/`{YY}`; monthly butuh `{YYYY}`/`{YY}` + `{MM}` (kalau tidak, dua
+periode menghasilkan nomor dokumen yang sama).
+"""
+
+import re
+from dataclasses import dataclass
+from datetime import datetime
+
+from app.modules.numbering.errors import InvalidPattern
+
+RESET_PERIODS = ("never", "yearly", "monthly")
+MAX_PATTERN_LENGTH = 100
+MAX_SEQ_WIDTH = 18
+NEVER_KEY = "-"
+
+_TOKEN = re.compile(r"\{([^{}]*)\}")
+_LITERAL = re.compile(r"[A-Za-z0-9 /_.\-]*")
+_SEQ = re.compile(r"SEQ(?::([0-9]{1,2}))?")
+_SIMPLE = frozenset({"BRANCH", "COMPANY", "YYYY", "YY", "MM", "DD"})
+_DOC_TYPE = re.compile(r"[a-z][a-z0-9_.]{0,63}")
+
+
+@dataclass(frozen=True, slots=True)
+class ParsedPattern:
+    # (literal, None) atau (None, nama token); SEQ disimpan terpisah.
+    parts: tuple[tuple[str | None, str | None], ...]
+    seq_width: int
+    tokens: frozenset[str]
+
+
+def validate_doc_type(value: str) -> str:
+    if not _DOC_TYPE.fullmatch(value):
+        raise InvalidPattern("doc_type must match [a-z][a-z0-9_.]{0,63}")
+    return value
+
+
+def parse_pattern(pattern: str, reset_period: str = "never") -> ParsedPattern:
+    if reset_period not in RESET_PERIODS:
+        raise InvalidPattern(f"unknown reset_period {reset_period!r}")
+    if not pattern or len(pattern) > MAX_PATTERN_LENGTH:
+        raise InvalidPattern(f"pattern must be 1..{MAX_PATTERN_LENGTH} characters")
+    parts: list[tuple[str | None, str | None]] = []
+    tokens: list[str] = []
+    seq_width = 0
+    pos = 0
+    for m in _TOKEN.finditer(pattern):
+        literal = pattern[pos : m.start()]
+        if not _LITERAL.fullmatch(literal):
+            raise InvalidPattern("pattern contains unsupported characters or unbalanced braces")
+        if literal:
+            parts.append((literal, None))
+        body = m.group(1)
+        seq = _SEQ.fullmatch(body)
+        if seq is not None:
+            width = int(seq.group(1)) if seq.group(1) is not None else 0
+            if width > MAX_SEQ_WIDTH:
+                raise InvalidPattern(f"SEQ width must be <= {MAX_SEQ_WIDTH}")
+            seq_width = width
+            tokens.append("SEQ")
+            parts.append((None, "SEQ"))
+        elif body in _SIMPLE:
+            tokens.append(body)
+            parts.append((None, body))
+        else:
+            raise InvalidPattern(f"unknown token {{{body}}}")
+        pos = m.end()
+    tail = pattern[pos:]
+    if not _LITERAL.fullmatch(tail):
+        raise InvalidPattern("pattern contains unsupported characters or unbalanced braces")
+    if tail:
+        parts.append((tail, None))
+    if tokens.count("SEQ") != 1:
+        raise InvalidPattern("pattern must contain exactly one {SEQ:n} token")
+    have = frozenset(tokens)
+    has_year = "YYYY" in have or "YY" in have
+    if reset_period == "yearly" and not has_year:
+        raise InvalidPattern("yearly reset requires {YYYY} or {YY}")
+    if reset_period == "monthly" and not (has_year and "MM" in have):
+        raise InvalidPattern("monthly reset requires {YYYY} or {YY}, and {MM}")
+    return ParsedPattern(parts=tuple(parts), seq_width=seq_width, tokens=have)
+
+
+def period_key(reset_period: str, local: datetime) -> str:
+    """Kunci periode counter dari waktu LOKAL (zona company/cabang)."""
+    if reset_period == "yearly":
+        return f"{local.year:04d}"
+    if reset_period == "monthly":
+        return f"{local.year:04d}-{local.month:02d}"
+    if reset_period == "never":
+        return NEVER_KEY
+    raise InvalidPattern(f"unknown reset_period {reset_period!r}")
+
+
+def render(parsed: ParsedPattern, *, seq: int, local: datetime, branch: str, company: str) -> str:
+    values = {
+        "YYYY": f"{local.year:04d}",
+        "YY": f"{local.year % 100:02d}",
+        "MM": f"{local.month:02d}",
+        "DD": f"{local.day:02d}",
+        "BRANCH": branch,
+        "COMPANY": company,
+        "SEQ": str(seq).zfill(parsed.seq_width),
+    }
+    return "".join(lit if lit is not None else values[str(tok)] for lit, tok in parsed.parts)

@@ -77,6 +77,10 @@ BEGIN
   IF to_regclass('public.attachments') IS NOT NULL THEN
     REVOKE DELETE, TRUNCATE ON public.attachments FROM app_runtime;
   END IF;
+  -- Penomoran dokumen (migrasi 0010, ADR 0011): tanpa DELETE (soft delete; counter tak pernah dihapus).
+  IF to_regclass('public.number_series') IS NOT NULL THEN
+    REVOKE DELETE, TRUNCATE ON public.number_series, public.number_series_counters FROM app_runtime;
+  END IF;
   -- Audit trail (migrasi 0009, ADR 0010): append-only — induk hanya SELECT + INSERT; partisi (termasuk
   -- DEFAULT dan yang dibuat helper kelak) tanpa hak apa pun, akses hanya lewat induk.
   IF to_regclass('public.audit_log') IS NOT NULL THEN
@@ -124,6 +128,12 @@ BEGIN
   IF COALESCE(has_table_privilege('app_runtime', to_regclass('public.attachments'),
                                   'DELETE, TRUNCATE'), false) THEN
     RAISE EXCEPTION 'app_runtime can still DELETE/TRUNCATE public.attachments';
+  END IF;
+  IF COALESCE(has_table_privilege('app_runtime', to_regclass('public.number_series'),
+                                  'DELETE, TRUNCATE'), false)
+     OR COALESCE(has_table_privilege('app_runtime', to_regclass('public.number_series_counters'),
+                                     'DELETE, TRUNCATE'), false) THEN
+    RAISE EXCEPTION 'app_runtime can still DELETE/TRUNCATE number_series tables';
   END IF;
   IF COALESCE(has_table_privilege('app_runtime', to_regclass('public.audit_log'),
                                   'UPDATE, DELETE, TRUNCATE, REFERENCES, TRIGGER'), false) THEN
