@@ -60,8 +60,27 @@ komposit lewat `tenant_fk()` (ADR 0004 §4a), unique parsial `WHERE deleted_at I
   `tenant_id`: tabel global, bukan data milik tenant). `POST /auth/login` dengan `tenant_id` opsional dan
   `POST /auth/switch-tenant {tenant_id}` mengecek keanggotaan aktif di konteks tenant tersebut, menyimpan
   `active_tenant_id`, mencatat `security_events` `tenant.switched`, dan menerbitkan access token ber-`tid`; refresh
-  menerbitkan `tid` dari `active_tenant_id`. Penemuan daftar tenant milik user (lintas tenant, terhalang RLS) diputuskan
-  di #3B.
+  menerbitkan `tid` dari `active_tenant_id`. Penemuan daftar tenant milik user: lihat paragraf di bawah.
+- **Implementasi #3B:** migrasi `0008` (`auth_sessions.active_tenant_id` FK `tenants` `ON DELETE SET NULL`;
+  `mfa_challenges.requested_tenant_id` membawa tenant lewat tantangan MFA; policy di bawah). Cek keanggotaan
+  (login, switch, refresh, verifikasi MFA) berjalan di `tenant_context` + `ensure_tenant_bound` (RLS tetap
+  berlaku) dan gagal → 403 `tenant.access_denied` identik (tenant tak ada / bukan member / nonaktif). Refresh
+  yang menemukan keanggotaan hilang menerbitkan token tanpa `tid` dan men-NULL-kan `active_tenant_id` (peristiwa
+  `tenant.cleared`), bukan error. Karena `iam → auth` (§1), `auth` hanya mendeklarasikan port
+  `TenantAccessPort` (`auth/ports.py`); implementasinya di `iam/tenant_access.py` disuntikkan di titik rakit
+  `create_app` (`app.state.tenant_access`).
+- **Penemuan tenant (#3B):** `GET /auth/tenants` (`authenticated_only`) mengembalikan `{tenant_id, name}` keanggotaan
+  aktif milik user sendiri di tenant aktif. `iam_memberships` ber-RLS per tenant, sehingga ditambah policy
+  **permissive `FOR SELECT`** `self_membership_select`:
+  `USING (user_id = NULLIF(current_setting('app.self_user_id', true), '')::uuid)` — GUC khusus (bukan `app.tenant_id`).
+  GUC hanya di-set `set_config('app.self_user_id', <principal.user_id>, true)` (transaction-local) oleh SATU fungsi
+  (`list_user_tenants`, `iam/tenant_access.py`) yang menjalankan SQL eksplisit `iam_memberships JOIN tenants` lalu
+  mengakhiri transaksi; `scripts/check_orm_banned_apis.py` dan `tests/test_self_user_guc_meta.py` melarang string
+  itu di tempat lain; meta-test RLS hanya mengizinkan policy ini (bentuk persis, `SELECT`, tabel itu). Risiko:
+  hanya mengungkap keanggotaan user sendiri (policy tanpa hak tulis; tanpa GUC → NULL → 0 baris); celahnya ada bila
+  kode lain men-set GUC dengan id user lain, itulah yang dikunci larangan di atas. Penjaga utama: meta-test `pg_policy` (hanya satu policy yang memuat GUC itu). Penolakan tenant saat login tidak mengubah `last_login_at`; aktivasi MFA mengecek ulang keanggotaan (hilang → `tid` dibuang, `tenant.cleared`). Alternatif ditolak:
+  fungsi `SECURITY DEFINER` (bergantung owner ber-`BYPASSRLS` yang tidak dijamin di Neon) dan tabel direktori global
+  user→tenant (data ganda yang harus disinkronkan dengan keanggotaan).
 
 ### 5. `require_permission` (`app/modules/iam/access.py`)
 ```python
