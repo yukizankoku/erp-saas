@@ -44,6 +44,8 @@ class Company(BaseRecord, Base):
     # Scope data (ADR 0008 §6); daftar company tetap tampil walau X-Company-Id aktif.
     __scope_columns__: ClassVar[dict[str, str]] = {"company": "id"}
     __active_company_filter__: ClassVar[bool] = False
+    # Audit (ADR 0010 §6): kunci storage & NPWP tak ditulis nilainya ke audit_log.
+    __audit_redact__: ClassVar[frozenset[str]] = frozenset({"logo_key", "npwp"})
     __table_args__ = (
         ForeignKeyConstraint(["tenant_id"], ["tenants.id"], ondelete="RESTRICT"),
         Index(

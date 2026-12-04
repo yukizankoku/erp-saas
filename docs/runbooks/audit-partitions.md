@@ -13,6 +13,9 @@ Helper membuat `audit_log_yYYYYmMM`, mengaktifkan RLS ENABLE + FORCE + policy `t
 `app_runtime` pada partisi itu (akses hanya lewat induk). Setelah menjalankannya, `psql -f infra/sql/app_runtime.sql`
 (idempoten) memverifikasi ulang hak.
 
+**Dilarang** membuat partisi dengan `CREATE TABLE ... PARTITION OF audit_log` polos: partisi itu tanpa RLS/FORCE/policy dan
+hak default `app_runtime` (DML penuh). Selalu lewat `audit_log_create_partition`; meta-test `test_rls_meta` gagal bila ada yang lolos.
+
 ## Memeriksa
 ```sql
 SELECT inhrelid::regclass, pg_get_expr(c.relpartbound, c.oid) FROM pg_inherits i JOIN pg_class c ON c.oid = i.inhrelid

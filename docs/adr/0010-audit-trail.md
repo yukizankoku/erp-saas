@@ -39,13 +39,21 @@ tenant-scoped, viewer global, retensi per paket, CORE-AUD-05/06.
    api_key|private_key|credential|cvv|ciphertext|*_hash|*_enc|*_encrypted|pin` diganti `"[redacted]"` (perubahan tercatat,
    nilai tidak); nilai `bytes` (kolom `field_crypto`) selalu diredaksi; string dipotong 2000 karakter; UUID/Decimal/
    tanggal/enum diserialisasi aman. `redact_error` (antrean job) dibiarkan: khusus teks error bebas, bukan field terstruktur.
+   **Aturan PII:** kolom `str` yang memuat PII/rahasia yang namanya tak tertangkap denylist (kunci storage, NPWP, alamat
+   pribadi, dsb.) WAJIB dideklarasikan di `__audit_redact__` model-nya (kini: `Attachment.storage_key`,
+   `Company.logo_key`/`npwp`); review PR model baru memeriksanya.
 7. **`AuditContext`** (contextvar beku; `context.py`) diisi `AuditContextMiddleware` (ASGI murni): IP dari fungsi
    `client_ip` milik auth (`CLIENT_IP_HEADER`, tanpa model kepercayaan baru), user-agent, `X-Request-ID` (divalidasi,
    atau dibuat server), `source="api"`. Di luar request: `source="system"`. Aktor = `AuditContext.actor_user_id` atau
    `TenantContext.user_id`. `audit_context(source="import"|"sync"...)` untuk job/impor.
+   **Batas kepercayaan:** `X-Request-ID` datang dari klien = tak tepercaya (hanya label korelasi, divalidasi pola &
+   panjang; jangan dipakai untuk keputusan keamanan). Parameter override `record_event` (`actor_user_id`, `source`,
+   `company_id`, `entity_*`) TIDAK BOLEH berasal dari input request. IP dibersihkan (`%scope` dibuang, ≤ 45 karakter).
+   Perekam otomatis hanya melihat flush ORM: bulk Core/`update()`/`delete()` tidak terekam, pemanggilnya WAJIB memanggil
+   `record_event` eksplisit. Objek bermasalah (`UnmappedInstanceError`) dilewati + dilog, bukan membuang seluruh batch.
 8. **Event auth:** identitas (`users`) global dan token belum membawa tenant saat login → `login`/`login_failed` tetap hanya di
    `security_events` (global, sudah ada; tidak diduplikasi). `record_auth_event` menulis ke `audit_log` **hanya bila tenant
-   diketahui**; kini dipakai `logout` (klaim `tid` token). `login`/`login_failed` per tenant dihubungkan di bagian B
+   diketahui**; kini dipakai `logout` (klaim `tid` token), ditulis SETELAH pencabutan sesi di-commit dan kegagalannya hanya dilog — audit tak pernah membatalkan revoke. `login`/`login_failed` per tenant dihubungkan di bagian B
    saat ada pemilihan tenant; tidak ada pelemahan RLS (tidak ada baris tanpa tenant).
 9. **Baca & event umum:** `AuditService.history(entity_type, entity_id)`, `.search(AuditFilters, limit ≤ 200, cursor)`
    (keyset `(occurred_at, id)` menurun, selalu `tenant_id` konteks + RLS), `record_event(action, ...)` untuk

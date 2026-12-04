@@ -205,3 +205,36 @@ def test_model_declares_partitioning_and_allowlist() -> None:
     assert AuditLog.__table__.dialect_options["postgresql"]["partition_by"] == "RANGE (occurred_at)"
     assert {"create", "update", "delete", "restore", "login_failed", "export"} <= set(ACTIONS)
     assert isinstance(uuid7(), UUID)
+
+
+def test_sanitize_ip_strips_scope_and_caps_length() -> None:
+    from app.framework.audit.context import MAX_IP, sanitize_ip
+
+    assert sanitize_ip("fe80::1%eth0") == "fe80::1"
+    assert sanitize_ip("%eth0") is None and sanitize_ip("") is None and sanitize_ip(None) is None
+    assert sanitize_ip("1.2.3.4") == "1.2.3.4"
+    assert len(sanitize_ip("a" * 500) or "") == MAX_IP
+    with audit_context(ip="fe80::abcd%en0"):
+        assert get_audit_context().ip == "fe80::abcd"
+    assert AuditContext(ip="x" * 100).ip == "x" * MAX_IP
+
+
+def test_collect_rows_skips_only_the_unmapped_object(monkeypatch: pytest.MonkeyPatch) -> None:
+    from types import SimpleNamespace
+
+    from sqlalchemy.orm.exc import UnmappedInstanceError
+
+    from app.framework.audit import recorder
+
+    good, bad = _loaded_probe(name="good"), _loaded_probe(name="bad")
+    real = recorder.snapshot
+
+    def flaky(entity: Any) -> dict[str, Any]:
+        if entity is bad:
+            raise UnmappedInstanceError(entity)
+        return real(entity)
+
+    monkeypatch.setattr(recorder, "snapshot", flaky)
+    session = SimpleNamespace(new=[bad, good], dirty=[], deleted=[])
+    rows = recorder.collect_rows(session)  # type: ignore[arg-type]
+    assert [r["entity_id"] for r in rows] == [good.id]

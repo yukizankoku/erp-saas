@@ -17,6 +17,16 @@ MAX_USER_AGENT = 512
 MAX_REQUEST_ID = 64
 
 
+MAX_IP = 45  # panjang kolom `audit_log.ip` (IPv6 teks penuh)
+
+
+def sanitize_ip(value: str | None) -> str | None:
+    """Buang `%scope` IPv6 dan batasi 45 karakter agar nilai aneh tak menggagalkan INSERT audit."""
+    if not value:
+        return None
+    return value.split("%", 1)[0][:MAX_IP] or None
+
+
 @dataclass(frozen=True, slots=True)
 class AuditContext:
     actor_user_id: UUID | None = None
@@ -26,6 +36,7 @@ class AuditContext:
     request_id: str | None = None
 
     def __post_init__(self) -> None:
+        object.__setattr__(self, "ip", sanitize_ip(self.ip))
         if self.source not in SOURCES:
             raise ValueError(f"invalid audit source: {self.source!r}")
 

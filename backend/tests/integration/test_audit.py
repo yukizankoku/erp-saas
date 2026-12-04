@@ -571,3 +571,15 @@ async def test_check_constraints_reject_unknown_action_and_source(
                     {"id": uuid7(), "t": tenant, "a": action, "s": source},
                 )
             assert _sqlstate(exc.value) == "23514"
+
+
+async def test_odd_ip_values_cannot_break_audited_writes(
+    session_factory: Factory, admin_engine: AsyncEngine
+) -> None:
+    tenant = uuid7()
+    with audit_context(ip="fe80::1%" + "eth0" * 50):
+        await _create_probe(session_factory, tenant, uuid7())
+    with audit_context(ip="9" * 300):
+        await _create_probe(session_factory, tenant, uuid7())
+    ips = [r["ip"] for r in await _rows(admin_engine, tenant)]
+    assert ips[0] == "fe80::1" and len(ips[1]) == 45

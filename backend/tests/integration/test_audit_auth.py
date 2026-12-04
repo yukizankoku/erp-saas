@@ -115,3 +115,40 @@ async def test_login_and_logout_without_tenant_stay_in_security_events_only(
         ).scalars().all()  # fmt: skip
     assert after == before  # tenant tak diketahui → tidak ada baris audit_log (tanpa duplikasi)
     assert {"login.failed", "login.succeeded", "logout"} <= set(events)
+
+
+async def test_audit_failure_never_undoes_logout_revoke(
+    http: tuple[httpx.AsyncClient, AccessTokenCodec, str],
+    session_factory: Factory,
+    admin_engine: AsyncEngine,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from app.modules.auth import services
+
+    async def boom(*args: Any, **kwargs: Any) -> None:
+        raise RuntimeError("audit down")
+
+    monkeypatch.setattr(services, "record_auth_event", boom)
+    client, codec, _ = http
+    email = await _new_user(session_factory)
+    login = await _login(client, email)
+    async with admin_engine.connect() as conn:
+        user_id, session_id = (
+            await conn.execute(
+                text(
+                    "SELECT s.user_id, s.id FROM auth_sessions s JOIN users u ON u.id = s.user_id "
+                    "WHERE u.email = :e"
+                ),
+                {"e": email.lower()},
+            )
+        ).one()
+    token = codec.issue(user_id, session_id, tenant_id=uuid7())
+    out = await client.post("/api/v1/auth/logout", headers={"Authorization": f"Bearer {token}"})
+    assert out.status_code == 204
+    async with admin_engine.connect() as conn:
+        revoked = await conn.scalar(
+            text("SELECT revoked_at IS NOT NULL FROM auth_sessions WHERE id = :s"),
+            {"s": session_id},
+        )
+    assert revoked is True
+    assert (await client.get("/api/v1/auth/me", headers=_bearer(login))).status_code == 401

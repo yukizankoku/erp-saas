@@ -16,7 +16,8 @@ Model dapat mengatur: `__audit_exclude__` (kolom dihilangkan), `__audit_redact__
 diredaksi), `__audit_disabled__ = True` (model tidak diaudit sama sekali).
 """
 
-from collections.abc import Mapping
+import logging
+from collections.abc import Callable, Mapping
 from typing import Any, cast
 from uuid import UUID
 
@@ -38,6 +39,7 @@ from app.framework.record import BaseRecord
 NOISE_COLUMNS: frozenset[str] = frozenset(
     {"id", "tenant_id", "created_at", "created_by", "updated_at", "updated_by", "version"}
 )
+logger = logging.getLogger(__name__)
 _AUDIT_TABLE = cast(sa.Table, AuditLog.__table__)
 
 
@@ -152,26 +154,34 @@ def _entity_row(entity: BaseRecord, action: str, changes: Mapping[str, Any]) -> 
 def collect_rows(session: Session) -> list[dict[str, Any]]:
     """Baris audit untuk perubahan `BaseRecord` yang baru di-flush."""
     rows: list[dict[str, Any]] = []
+
+    def add(entity: object, build: Callable[[BaseRecord], dict[str, Any] | None]) -> None:
+        if not isinstance(entity, BaseRecord) or _skip(entity):
+            return
+        try:
+            row = build(entity)
+        except UnmappedInstanceError:  # lewati objek bermasalah saja, jangan buang seluruh batch
+            logger.warning("audit: skipped unmapped instance %s", type(entity).__name__)
+            return
+        if row is not None:
+            rows.append(row)
+
+    def on_update(entity: BaseRecord) -> dict[str, Any] | None:
+        changes = diff(entity)
+        return _entity_row(entity, _update_action(changes), changes) if changes else None
+
     for entity in session.new:
-        if isinstance(entity, BaseRecord) and not _skip(entity):
-            rows.append(_entity_row(entity, "create", snapshot(entity)))
+        add(entity, lambda e: _entity_row(e, "create", snapshot(e)))
     for entity in session.dirty:
-        if isinstance(entity, BaseRecord) and not _skip(entity):
-            changes = diff(entity)
-            if changes:
-                rows.append(_entity_row(entity, _update_action(changes), changes))
+        add(entity, on_update)
     for entity in session.deleted:
-        if isinstance(entity, BaseRecord) and not _skip(entity):
-            rows.append(_entity_row(entity, "delete", snapshot(entity)))
+        add(entity, lambda e: _entity_row(e, "delete", snapshot(e)))
     return rows
 
 
 @event.listens_for(Session, "after_flush")
 def _audit_after_flush(session: Session, flush_context: Any) -> None:
-    try:
-        rows = collect_rows(session)
-    except UnmappedInstanceError:  # pragma: no cover - objek non-ORM di session.new
-        return
+    rows = collect_rows(session)
     if rows:
         session.connection().execute(sa.insert(_AUDIT_TABLE), rows)
 
