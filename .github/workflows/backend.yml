@@ -69,8 +69,25 @@ jobs:
         run: uv run python ../scripts/check_orm_banned_apis.py app
       - name: Test
         run: uv run pytest && uv run pytest ../scripts/tests
-      - name: Migrasi (upgrade → check → downgrade → upgrade)
+      # Database bersih: data sisa test (mis. user ber-MFA) sengaja membuat downgrade 0005 menolak (ADR 0007).
+      - name: Migrasi di database bersih (upgrade → check → downgrade → upgrade)
+        env:
+          DATABASE_URL: postgresql://erp:erp_ci_only@localhost:5432/erp_migrate
         run: |
+          uv run python - <<'PY'
+          import asyncio
+
+          import asyncpg
+
+
+          async def main() -> None:
+              conn = await asyncpg.connect("postgresql://erp:erp_ci_only@localhost:5432/erp")
+              await conn.execute("CREATE DATABASE erp_migrate")
+              await conn.close()
+
+
+          asyncio.run(main())
+          PY
           uv run alembic upgrade head
           uv run alembic check
           uv run alembic downgrade base
