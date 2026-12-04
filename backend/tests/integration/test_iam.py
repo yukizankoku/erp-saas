@@ -781,6 +781,57 @@ async def test_only_owner_can_assign_owner_role(world: World, admin_engine: Asyn
         await session.rollback()
 
 
+async def test_non_owner_grants_only_permissions_they_hold(
+    world: World, admin_engine: AsyncEngine
+) -> None:
+    """Keputusan PO 4 Des 2026 (ADR 0008 §9): aktor non-Owner tidak bisa memberi permission yang
+    tidak ia pegang — lewat assign_roles, create_role, maupun set_role_permissions."""
+    branch_view = "org.branch.view"
+    manager, _, _, _ = await add_member(admin_engine, world.tenant_id, permissions=[VIEW, EXPORT])
+    idle, _, _, _ = await add_member(
+        admin_engine, world.tenant_id, permissions=[VIEW, EXPORT], status="inactive"
+    )
+    _, _, target, _ = await add_member(admin_engine, world.tenant_id)
+    narrow = (await add_member(admin_engine, world.tenant_id, permissions=[VIEW]))[3]
+    broad = (await add_member(admin_engine, world.tenant_id, permissions=[VIEW, branch_view]))[3]
+    assert narrow is not None and broad is not None
+    async with tenant_session(admin_engine, world.tenant_id) as session:
+        with pytest.raises(PermissionDenied):  # role lebih luas dari aktor
+            await services.assign_roles(
+                session, actor_id=manager, membership_id=target, role_ids=[narrow, broad]
+            )
+        with pytest.raises(PermissionDenied):  # membership aktor tidak aktif = tanpa permission
+            await services.assign_roles(
+                session, actor_id=idle, membership_id=target, role_ids=[narrow]
+            )
+        await services.assign_roles(
+            session, actor_id=manager, membership_id=target, role_ids=[narrow]
+        )
+        with pytest.raises(PermissionDenied):
+            await services.create_role(
+                session, actor_id=manager, name="Luas", permissions=[VIEW, branch_view]
+            )
+        own = await services.create_role(
+            session, actor_id=manager, name="Sempit", permissions=[EXPORT]
+        )
+        with pytest.raises(PermissionDenied):  # menambah permission yang tak dipegang
+            await services.set_role_permissions(
+                session, actor_id=manager, role_id=own.id, permissions=[EXPORT, branch_view]
+            )
+        # Mengurangi tetap boleh, walau role memuat permission di luar aktor.
+        await services.set_role_permissions(
+            session, actor_id=manager, role_id=broad, permissions=[VIEW]
+        )
+        # Owner (grants_all) tidak dibatasi.
+        await services.assign_roles(
+            session, actor_id=world.owner_id, membership_id=target, role_ids=[narrow, own.id]
+        )
+        await services.create_role(
+            session, actor_id=world.owner_id, name="Owner-made", permissions=[branch_view]
+        )
+        await session.rollback()
+
+
 async def test_scoped_write_requires_every_dimension(
     world: World, admin_engine: AsyncEngine
 ) -> None:

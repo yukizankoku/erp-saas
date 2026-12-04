@@ -179,6 +179,53 @@ def _guard_not_self(membership: Membership, actor_id: UUID | None) -> None:
         raise PermissionDenied()  # tidak boleh mengubah role/scope diri sendiri
 
 
+async def _actor_permissions(session: AsyncSession, actor_id: UUID) -> tuple[bool, set[str]]:
+    """(Owner?, gabungan permission) dari role aktif aktor di tenant aktif."""
+    await ensure_tenant_bound(session)
+    stmt = (
+        sa.select(Role.permissions, Role.grants_all)
+        .join(MembershipRole, MembershipRole.role_id == Role.id)
+        .join(Membership, Membership.id == MembershipRole.membership_id)
+        .where(
+            Membership.user_id == actor_id,
+            Membership.status == "active",
+            Membership.deleted_at.is_(None),
+            MembershipRole.deleted_at.is_(None),
+            Role.deleted_at.is_(None),
+        )
+    )
+    rows = (await session.execute(stmt)).all()
+    held: set[str] = set()
+    for permissions, grants_all in rows:
+        if grants_all:
+            return True, held
+        held.update(permissions)
+    return False, held
+
+
+async def _guard_within_actor(
+    session: AsyncSession, actor_id: UUID | None, codes: Iterable[str]
+) -> None:
+    """Aktor non-Owner hanya boleh memberi permission yang ia pegang sendiri (keputusan PO
+    4 Des 2026, ADR 0008 §9) — mencegah eskalasi hak lewat role."""
+    wanted = set(codes)
+    if actor_id is None or not wanted:
+        return
+    is_owner, held = await _actor_permissions(session, actor_id)
+    if not is_owner and not wanted <= held:
+        raise PermissionDenied()
+
+
+async def _role_permissions(session: AsyncSession, role_ids: Iterable[UUID]) -> set[str]:
+    """Gabungan permission role (termasuk yang terhapus: menolak lebih aman daripada melewatkan)."""
+    ids = set(role_ids)
+    if not ids:
+        return set()
+    await ensure_tenant_bound(session)
+    rows = (await session.scalars(sa.select(Role.permissions).where(Role.id.in_(ids)))).all()
+    return {code for permissions in rows for code in permissions}
+
+
 async def create_role(
     session: AsyncSession,
     *,
@@ -196,6 +243,7 @@ async def create_role(
     unknown = [code for code in codes if not registry.is_registered(code)]
     if unknown:
         raise ValueError(f"unregistered permission codes: {unknown}")
+    await _guard_within_actor(session, actor_id, codes)
     role = await RoleRepository(session).create(
         {"name": name, "description": description, "permissions": codes}
     )
@@ -246,6 +294,7 @@ async def set_role_permissions(
     if role.grants_all:
         raise ValueError("a grants_all role has no editable permission list")
     old = set(role.permissions)
+    await _guard_within_actor(session, actor_id, set(new) - old)
     updated = await repo.update(role_id, {"permissions": new}, expected_version=role.version)
     added, removed = sorted(set(new) - old), sorted(old - set(new))
     audit(
@@ -260,7 +309,8 @@ async def set_role_permissions(
 async def assign_roles(
     session: AsyncSession, *, actor_id: UUID | None, membership_id: UUID, role_ids: Iterable[UUID]
 ) -> None:
-    """Ganti seluruh role member dengan `role_ids` (diff ditambah/dilepas)."""
+    """Ganti seluruh role member dengan `role_ids` (diff ditambah/dilepas). Role yang ditambahkan
+    oleh aktor non-Owner harus berisi permission yang dipegang aktor itu sendiri."""
     membership = await MembershipRepository(session).get(membership_id)
     if membership is None:
         raise RecordNotFound()
@@ -276,6 +326,8 @@ async def assign_roles(
                 raise PermissionDenied()  # hanya Owner yang memberi/mencabut role Owner
             if owner_changed & current.keys() and not owner_changed & wanted:
                 await _guard_not_last_owner(session, membership_id)
+        added_roles = wanted - current.keys()
+        await _guard_within_actor(session, actor_id, await _role_permissions(session, added_roles))
     for role_id in sorted(wanted - current.keys()):
         await repo.create({"membership_id": membership_id, "role_id": role_id})
     for role_id in sorted(current.keys() - wanted):

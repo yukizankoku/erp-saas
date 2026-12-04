@@ -19,7 +19,7 @@ request. Issue berukuran L sehingga dibagi dua bagian (lihat akhir dokumen).
 - Registry & tipe scope murni (tanpa SQLAlchemy): `app/core/iam/registry.py`, `app/core/tenancy/scope.py` (`DataScope`).
   Penyusun kriteria SQL scope: `app/framework/scope.py`.
 
-### 2. Tabel (migrasi `0006`, `down_revision = "0004"` → di-rebase ke `0005` setelah PR #63 merge)
+### 2. Tabel (migrasi `0006`, `down_revision = "0005"`; rantai linear `0004 → 0007 → 0005 → 0006`)
 Semua tabel di bawah = `BaseRecord` + `enable_tenant_rls()` (RLS + FORCE, ADR 0004 §5), FK antar-tabel bisnis
 komposit lewat `tenant_fk()` (ADR 0004 §4a), unique parsial `WHERE deleted_at IS NULL`. Hapus = soft delete. Hak
 `app_runtime` = DML standar dari `ALTER DEFAULT PRIVILEGES` (tanpa GRANT khusus).
@@ -128,6 +128,9 @@ wajib punya **tepat satu** penanda: permission (`require_permission`), `public_e
 `internal_secret`. Rute tanpa penanda / dengan dua penanda → gagal dengan daftar `METHOD path`. Test negatif: app uji
 dengan satu rute tanpa penanda membuat fungsi pemeriksa mengembalikan pelanggaran. Juga dicek: setiap kode permission
 yang dipakai terdaftar, dan rute `authenticated_only` tidak memakai repository tenant (cukup konvensi + review).
+`authenticated_only` sah dengan `CurrentPrincipal` maupun `SetupPrincipal` (pendaftaran MFA, ADR 0007). Rute yang dibuat
+sebelum RBAC dan ditutup oleh dependency yang selalu menolak (lampiran #69: `get_tenant_scope`) diizinkan tanpa penanda
+lewat `FAIL_CLOSED_PLACEHOLDERS` sampai diganti `require_permission`; test memastikan placeholder itu selalu menolak.
 
 ### 8. Template role & provisioning tenant
 - `templates.py`: 10 template sebagai daftar pola (`*` per segmen), diekspansi terhadap registry saat seeding:
@@ -151,7 +154,11 @@ ditulis di transaksi yang sama dengan perubahannya. Tanpa perubahan skema: `tena
 Guard service (403 `permission.denied`, aktor `None` = kode sistem dikecualikan dari guard aktor): `template_key` &
 `grants_all` role tak dapat diubah dan role kustom (`create_role`) tak boleh ber-`template_key`/`grants_all`; Owner aktif
 terakhir tak dapat dicopot role-nya atau dinonaktifkan; member tak dapat mengubah role/scope dirinya sendiri; hanya aktor
-ber-`grants_all` (Owner) yang boleh memberi/mencabut role Owner. Event tambahan: `iam.role.created|updated`.
+ber-`grants_all` (Owner) yang boleh memberi/mencabut role Owner. **Larangan eskalasi** (keputusan PO 4 Des 2026):
+aktor non-Owner hanya boleh memberi permission yang ia pegang sendiri (gabungan role aktif di membership aktifnya) —
+berlaku untuk role yang ditambahkan lewat `assign_roles`, isi `create_role`, dan kode yang **ditambahkan** lewat
+`set_role_permissions` (mengurangi tetap boleh). Tanpa aturan di `create_role`/`set_role_permissions`, larangan di
+`assign_roles` bisa dilewati dengan menambah izin ke role yang sudah dipegang. Event tambahan: `iam.role.created|updated`.
 Saat CORE-AUD tersedia, event ini dipindah/diduplikasi ke audit tenant ber-RLS (ADR lanjutan).
 
 ### 10. Kode error (Problem Details, pesan id+en di `framework/errors.py`)
@@ -195,7 +202,7 @@ Saat CORE-AUD tersedia, event ini dipindah/diduplikasi ke audit tenant ber-RLS (
 ### Bagian B — issue lanjutan
 Undangan user via email (status `invited`, token sekali pakai di `email_outbox`), profil (`users.language`, `timezone`,
 `photo_key`), endpoint aktivasi/nonaktivasi member, API CRUD role & assignment & scope (dengan permission `iam.*`),
-larangan eskalasi (user tidak dapat memberi permission yang tidak dimilikinya),
+larangan eskalasi di service sudah ada sejak bagian A (§9) — API cukup memanggil service dengan `actor_id`;
 sinkronisasi template ke permission modul baru, menu UI berdasarkan permission (`GET /iam/me/permissions`), serta login
 dengan tenant / `switch-tenant` (#3B, §4).
 
