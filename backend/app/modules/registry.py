@@ -1,13 +1,42 @@
-"""Memuat deklarasi permission semua modul sebelum router dipasang (ADR 0008 §3).
+"""Memuat manifest semua modul, deklarasi permission-nya, dan `module_registry` (ADR 0008 §3, 0012).
 
-Modul baru menambahkan impor `permissions.py`-nya di sini sehingga registry lengkap saat startup
-dan test. Impor ini wajib sebelum `require_permission(...)` dievaluasi pada deklarasi route.
+Modul baru menambahkan manifest-nya ke `MANIFESTS`. Impor `permissions.py` tiap manifest dilakukan
+di sini sebelum validasi dan sebelum `require_permission(...)` dievaluasi pada deklarasi route.
+Manifest tak valid (dependensi hilang, siklus, duplikat, permission menu tak terdaftar) membuat
+impor ini — jadi startup aplikasi — gagal (fail fast).
 """
 
-from app.core.iam.registry import registry
-from app.modules.audit import permissions as _audit_permissions  # noqa: F401
-from app.modules.iam import permissions as _iam_permissions  # noqa: F401
-from app.modules.numbering import permissions as _numbering_permissions  # noqa: F401
-from app.modules.org import permissions as _org_permissions  # noqa: F401
+from importlib import import_module
 
-__all__ = ["registry"]
+from app.core.iam.registry import registry
+from app.core.modules.manifest import ModuleManifest
+from app.core.modules.registry import ManifestError, ModuleRegistry
+from app.modules.audit.manifest import manifest as _audit
+from app.modules.auth.manifest import manifest as _auth
+from app.modules.enablement.manifest import manifest as _enablement
+from app.modules.iam.manifest import manifest as _iam
+from app.modules.numbering.manifest import manifest as _numbering
+from app.modules.org.manifest import manifest as _org
+
+MANIFESTS: tuple[ModuleManifest, ...] = (_auth, _org, _iam, _audit, _numbering, _enablement)
+
+
+def _is_view_permission(code: str) -> bool:
+    return registry.is_registered(code) and code.endswith(".view")
+
+
+def load_module_registry(manifests: tuple[ModuleManifest, ...] = MANIFESTS) -> ModuleRegistry:
+    for manifest in manifests:
+        if manifest.permissions is not None:
+            expected = f"app.modules.{manifest.key}."
+            if not manifest.permissions.startswith(expected):
+                raise ManifestError(
+                    [f"{manifest.key}: permissions module must live under {expected!r}"]
+                )
+            import_module(manifest.permissions)
+    return ModuleRegistry(manifests, is_view_permission=_is_view_permission)
+
+
+module_registry = load_module_registry()
+
+__all__ = ["MANIFESTS", "load_module_registry", "module_registry", "registry"]

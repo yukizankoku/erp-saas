@@ -226,6 +226,33 @@ _MESSAGES: dict[str, dict[str, tuple[str, str]]] = {
             "The record cannot be deleted because it still has active branches or warehouses.",
         ),
     },
+    "module.unknown": {
+        "id": ("Modul tidak dikenal", "Modul yang diminta tidak terdaftar."),
+        "en": ("Unknown module", "The requested module is not registered."),
+    },
+    "module.core_immutable": {
+        "id": ("Modul inti", "Modul inti selalu aktif dan tidak dapat diubah."),
+        "en": ("Core module", "Core modules are always enabled and cannot be changed."),
+    },
+    "module.dependency_missing": {
+        "id": ("Dependensi modul belum aktif", "Aktifkan modul yang dibutuhkan terlebih dahulu."),
+        "en": ("Module dependency disabled", "Enable the required modules first."),
+    },
+    "module.in_use": {
+        "id": (
+            "Modul masih dipakai",
+            "Modul aktif lain bergantung padanya. Nonaktifkan lebih dulu.",
+        ),
+        "en": ("Module in use", "Another enabled module depends on it. Disable that one first."),
+    },
+    "module.tenant_required": {
+        "id": ("Modul belum aktif di tenant", "Aktifkan modul di level tenant terlebih dahulu."),
+        "en": ("Module not enabled for tenant", "Enable the module at tenant level first."),
+    },
+    "module.disabled": {
+        "id": ("Tidak ditemukan", "Fitur ini tidak tersedia."),
+        "en": ("Not found", "This feature is not available."),
+    },
     "numbering.invalid_pattern": {
         "id": ("Pola penomoran tidak valid", "Pola atau tipe dokumen penomoran tidak valid."),
         "en": ("Invalid numbering pattern", "The numbering pattern or document type is invalid."),

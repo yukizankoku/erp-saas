@@ -19,10 +19,12 @@ from app.core.tenancy import session as _tenancy_session  # noqa: F401
 from app.framework.attachments.router import router as attachments_router
 from app.framework.audit.middleware import AuditContextMiddleware
 from app.framework.errors import register_record_error_handlers
-from app.modules import registry as _permission_registry  # noqa: F401  # sebelum router/route
 from app.modules.auth.controllers import client_ip
 from app.modules.auth.controllers import router as auth_router
 from app.modules.org.attachments import register_attachment_access
+from app.modules.registry import (
+    module_registry,
+)  # memuat+validasi manifest (fail fast); sebelum route
 
 logger = logging.getLogger(__name__)
 
@@ -54,6 +56,7 @@ def create_app() -> FastAPI:
     app.add_middleware(
         AuditContextMiddleware, ip_resolver=lambda request: client_ip(request, settings)
     )
+    logger.info("modules loaded: %s", ", ".join(module_registry.topological_order()))
     warn_unsafe_backends(settings)
     register_attachment_access()
     app.include_router(auth_router, prefix=settings.api_prefix)
