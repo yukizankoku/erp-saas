@@ -2,7 +2,7 @@
 
 > Diperbarui setiap checkpoint oleh PM Agent. Maks. 150 baris; ganti isi lama, jangan menumpuk riwayat.
 
-**Diperbarui:** 2026-12-05 00:40 WIB (run 2026-12-05T0009, Sabtu — kuota tak terbaca, mode normal)
+**Diperbarui:** 2026-12-05 05:40 WIB (run 2026-12-05T0511, Sabtu — kuota tak terbaca, mode normal)
 **Fase aktif:** 1 — Platform Inti · **Mode:** active
 **Batas pemakaian:** berhenti bila mingguan ≥ 65% Sen–Jum; Sab–Min WIB s.d. 100% (keputusan PO 25 Nov). Terakhir: mingguan 6% (30 Nov 20:42 WIB).
 
@@ -65,14 +65,22 @@
   (head), `alembic check` bersih, `app_runtime` diprovisioning ulang & login terverifikasi (direct+pooled). Cadangan:
   branch Neon `pre-migrate-20261204-0610-648f68e` (kedaluwarsa 11 Des).
 
+- #9 P1-08 audit trail **bagian A** (PR #77, merged 5 Des `806fc91`): `audit_log` partisi bulanan 2026-12..2028-12
+  + DEFAULT, RLS FORCE di induk & tiap partisi, `app_runtime` hanya SELECT/INSERT induk (tanpa hak di partisi),
+  pencatatan otomatis `after_flush` (diff field), redaksi field sensitif (`__audit_redact__`), `logout` diaudit,
+  `AuditService` + `core.audit.view`. Migrasi `0009`. ADR 0010, runbook `audit-partitions.md`. Security PASS-WITH-NITS
+  (2 putaran). #9 tetap terbuka untuk bagian B (API HTTP, login per tenant, retensi, metrik gagal audit logout).
+
 ## Dalam review / menunggu
+- **#15 P1-14 penomoran dokumen** (branch `feat/15-penomoran-dokumen`, migrasi `0010` down `0009`) — dikerjakan run 0511.
 - #73 selesai: PR #75 **merged** 5 Des (bucket throttle `mfa-pw` untuk semua re-auth password MFA, activate 1 jatah,
   meta-test rute: set rute tanpa principal app-wide = allowlist persis — rute publik baru wajib ditambah ke allowlist).
   Nit diterima: 429 vs 403 saat `mfa-fail` terkunci. PR #74 sudah di-merge develop (576 test hijau).
 - **PR #74** (#3 bagian B1, `needs-po`): tenant di access token — login `tenant_id`, `POST /auth/switch-tenant`, refresh &
   aktivasi MFA bawa `tid` (cek ulang keanggotaan; menutup #72 item 1), `GET /auth/tenants` via policy RLS
   `self_membership_select` + GUC `app.self_user_id` (addendum ADR 0008 §4). Migrasi `0008` (down `0006`). Port
-  `TenantAccessPort` (auth tidak impor iam). Security PASS-WITH-NITS→PASS (2 putaran). Setelah merge: migrasi Neon 0006→0008.
+  `TenantAccessPort` (auth tidak impor iam). Security PASS-WITH-NITS→PASS (2 putaran). Develop (#77) sudah di-merge ke
+  branch ini; rantai `0006 → 0008 → 0009`. Setelah merge: migrasi Neon 0006→0009 (+0010 bila #15 merge).
 
 ## Berikutnya (urutan)
 1. Tindak lanjut PR #74 (keputusan PO; CI hijau).
