@@ -15,7 +15,7 @@ dengan `id` yang sudah dipakai (PK global, tenant mana pun) me-rollback transaks
 diisolasi savepoint sehingga tulisan lain di transaksi tetap utuh.
 """
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any
@@ -27,15 +27,17 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm.exc import StaleDataError
 
 from app.core.ids import uuid7
-from app.core.tenancy.context import current_user_id, require_tenant_id
+from app.core.tenancy.context import current_user_id, get_context, require_tenant_id
 from app.core.tenancy.session import ensure_tenant_bound
 from app.framework.errors import (
     RecordConflict,
     RecordNotFound,
     RecordReferenceInvalid,
+    ScopeDenied,
     VersionConflict,
 )
 from app.framework.record import SYSTEM_COLUMNS, BaseRecord
+from app.framework.scope import active_company_criteria, row_in_scope, scope_criteria
 
 DEFAULT_PAGE_SIZE = 50
 MAX_PAGE_SIZE = 200
@@ -60,12 +62,18 @@ class TenantRepository[T: BaseRecord]:
         self.session = session
 
     def select(self) -> sa.Select[T]:
-        """Query dasar: hanya baris tenant konteks yang belum dihapus."""
+        """Query dasar: baris tenant konteks, belum dihapus, dan dalam scope user (ADR 0008 §6)."""
         model = self.model
-        return sa.select(model).where(
+        stmt = sa.select(model).where(
             model.tenant_id == require_tenant_id(),
             model.deleted_at.is_(None),
         )
+        ctx = get_context()
+        if ctx is not None:
+            stmt = stmt.where(active_company_criteria(model, ctx.company_id))
+            if ctx.scope is not None:
+                stmt = stmt.where(scope_criteria(model, ctx.scope))
+        return stmt
 
     async def get(self, id: UUID) -> T | None:
         await ensure_tenant_bound(self.session)
@@ -96,6 +104,7 @@ class TenantRepository[T: BaseRecord]:
         """Buat record; `id` boleh dari klien (offline), kolom sistem selalu dari framework."""
         self._check_values(values, allow_id=True)
         tenant_id = await ensure_tenant_bound(self.session)
+        self.check_write_scope(lambda attr: values.get(attr))
         record = self.model()
         for key, value in values.items():
             setattr(record, key, value)
@@ -130,6 +139,9 @@ class TenantRepository[T: BaseRecord]:
         """Ubah record bila versinya masih `expected_version` (If-Match); versi lalu naik 1."""
         self._check_values(values, allow_id=False)
         record = await self._get_for_write(id, expected_version)
+        self.check_write_scope(
+            lambda attr: values[attr] if attr in values else getattr(record, attr)
+        )
         await self.session.flush()  # tulisan tertunda pemanggil: IntegrityError apa adanya
         try:
             # Savepoint dibuka sebelum atribut diubah (begin_nested mem-flush perubahan tertunda).
@@ -154,6 +166,20 @@ class TenantRepository[T: BaseRecord]:
         record.delete_batch_id = batch
         await self._flush()  # version ikut naik → perubahan terlihat oleh sinkron (§6.6)
         return batch
+
+    def check_create_scope(self, values: Mapping[str, Any]) -> None:
+        """Service memanggil ini SEBELUM validasi referensi agar tulis di luar scope = 403."""
+        self.check_write_scope(values.get)
+
+    def check_write_scope(self, value_of: Callable[[str], Any]) -> None:
+        """Tulis ke company/cabang/gudang di luar scope → 403 `scope.denied` (sebelum flush)."""
+        ctx = get_context()
+        if (
+            ctx is not None
+            and ctx.scope is not None
+            and not row_in_scope(self.model, ctx.scope, value_of)
+        ):
+            raise ScopeDenied()
 
     async def _get_for_write(self, id: UUID, expected_version: int) -> T:
         await ensure_tenant_bound(self.session)

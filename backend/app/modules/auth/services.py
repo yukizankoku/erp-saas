@@ -96,6 +96,7 @@ class RequestMeta:
 class Principal:
     user_id: UUID
     session_id: UUID
+    tenant_id: UUID | None = None  # klaim `tid`; hanya penunjuk (keanggotaan dicek per request)
     # True = MFA wajib tetapi belum didaftarkan (klaim `mfa_setup`): endpoint lain harus menolak.
     mfa_setup_required: bool = False
     amr: tuple[str, ...] = ("pwd",)
@@ -388,6 +389,7 @@ class AuthService:
         return Principal(
             user_id=claims.user_id,
             session_id=claims.session_id,
+            tenant_id=claims.tenant_id,
             mfa_setup_required=mfa_setup,
             amr=claims.amr,
         )
