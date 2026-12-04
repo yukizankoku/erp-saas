@@ -2,7 +2,7 @@
 
 > Diperbarui setiap checkpoint oleh PM Agent. Maks. 150 baris; ganti isi lama, jangan menumpuk riwayat.
 
-**Diperbarui:** 2026-12-04 11:50 WIB (run OVERRIDE 2026-12-04T1134 — perintah PO langsung lewat chat)
+**Diperbarui:** 2026-12-04 13:20 WIB (run OVERRIDE 2026-12-04T1134 — perintah PO langsung lewat chat)
 **Fase aktif:** 1 — Platform Inti · **Mode:** active
 **Batas pemakaian:** berhenti bila mingguan ≥ 65% Sen–Jum; Sab–Min WIB s.d. 100% (keputusan PO 25 Nov). Terakhir: mingguan 6% (30 Nov 20:42 WIB).
 
@@ -56,41 +56,39 @@
 
 - Run OVERRIDE 4 Des (siang, perintah PO): konflik #63/#64 dengan develop diselesaikan lewat merge (tanpa force-push);
   rantai migrasi linear `0004 → 0007 → 0005 → 0006`; #64 ditumpuk di atas #63; larangan eskalasi diterapkan di #64;
-  akar CI merah #63 diperbaiki (lihat Catatan teknis). CI kedua PR hijau, `mergeable_state: clean`. Issue #71 dibuat.
+  akar CI merah #63 diperbaiki (lihat Catatan teknis). Issue #71 dibuat.
+- #5 P1-04 MFA TOTP (PR #63) dan #6 P1-05 RBAC bagian A (PR #64): **merged PO 4 Des** (merge commit `106ff2d`, `648f68e`).
+  #5 & #6 ditutup; bagian B → #65. `FIELD_ENCRYPTION_KEYS` sudah diset PO di Vercel.
+- **Neon produksi dimigrasi 4 Des** (run `db-migrate` 47271882135, disetujui PO): `0003` → `0004 → 0007 → 0005 → 0006`
+  (head), `alembic check` bersih, `app_runtime` diprovisioning ulang & login terverifikasi (direct+pooled). Cadangan:
+  branch Neon `pre-migrate-20261204-0610-648f68e` (kedaluwarsa 11 Des).
 
-## Sedang ditinjau PO — siap merge (CI hijau 4 Des)
-- PR #63 [P1-04] MFA TOTP (#5) — `needs-po`. Head `bfe1622`: develop sudah di-merge, `0005` → `down_revision "0007"`,
-  langkah migrasi CI di DB bersih. `FIELD_ENCRYPTION_KEYS` sudah diset PO di Vercel (4 Des). Nit putaran 2 di badan
-  PR → buat issue follow-up setelah merge. **Merge lebih dulu.**
-- PR #64 [P1-05] RBAC bagian A (#6) — `needs-po`. Head `9da1b0a`, **berisi branch #63** (diff menyusut setelah #63
-  merged; bila #63 berubah lagi → merge ulang `feat/5-mfa-totp` ke `feat/6-iam-rbac`). `0006` → `down_revision "0005"`.
-  Rute MFA diberi penanda akses; rute lampiran diizinkan fail-closed lewat `FAIL_CLOSED_PLACEHOLDERS` (→ #71).
-  Larangan eskalasi (keputusan PO 4 Des) di `iam/services.py`: `assign_roles`, `create_role`, `set_role_permissions`.
-  **Review security sub-agent untuk diff baru belum dijalankan** (run OVERRIDE tanpa sub-agent; ditinjau manual):
-  run berikutnya → 1 putaran Tier B atas commit `9c77b71` (resolusi merge MFA×RBAC: tokens, auth services/controllers,
-  meta-test) dan `e4b6fb7` (guard eskalasi); temuan → komentar PR / issue.
+## Review tertunda
+- Review security sub-agent (Tier B, 1 putaran) atas commit `9c77b71` (resolusi merge MFA×RBAC: tokens, auth
+  services/controllers, meta-test) dan `e4b6fb7` (guard eskalasi `iam/services.py`) — sudah merged tanpa review
+  sub-agent (run OVERRIDE, ditinjau manual). Temuan → issue `security-review`.
+- Nit security putaran 2 PR #63 (badan PR) → buat issue follow-up.
 
 ## Berikutnya (urutan)
-0. Setelah PO merge #63 lalu #64: **migrasi Neon produksi** (keputusan PO 4 Des) — `git push origin
-   origin/develop:refs/heads/ops/db-migrate` → beri tahu PO untuk approve run `db-migrate` (`0003` → `0006`,
-   termasuk `0004`, `0007`, `0005`; workflow juga memprovisioning grants `app_runtime`). Laporkan revisi sebelum/sesudah.
-1. Review security Tier B diff baru #64 (lihat atas) bila belum dilakukan.
+1. Review tertunda di atas (murah, Tier B).
 2. **#3 bagian B** (klaim `tid` saat login + `POST /auth/switch-tenant`; ADR 0008 §4; terbuka: cara user melihat daftar
    tenant-nya saat login karena RLS). Catatan: `AuthService._access_token` harus membawa `tid` dari sesi agar token
    yang diterbitkan ulang saat aktivasi MFA tidak kehilangan tenant.
 3. #65 P1-05b (undangan, profil, API role/scope). Catatan: `create_membership(role_ids=...)` belum memakai guard
    eskalasi — undangan dengan role wajib memanggil `_guard_within_actor`; nit terbuka: non-Owner bisa menangguhkan /
    mengubah scope Owner yang bukan Owner terakhir (tanyakan PO). P1-05 membuka #7/#8/#9/#14.
-4. #71 lampiran → `require_permission` (setelah #64 & #3B). Follow-up auth (buat issue): peringatan login perangkat
+4. #71 lampiran → `require_permission` (setelah #3B). Follow-up auth (buat issue): peringatan login perangkat
    baru, pemangkasan `auth_throttles`.
 5. #18 P1-17 i18n/zona waktu/mata uang (menunggu #3) → #19 P1-18 design system.
+Migrasi Neon berikutnya: push `origin/develop` ke `ops/db-migrate` (fast-forward) → PO approve.
 
 ## Keputusan PO (4 Des 2026, chat)
 - "KERJAKAN SEKARANG": selesaikan konflik #63/#64 (selesai di run 2026-12-04T1134).
 - #64: **larangan eskalasi — ya** (aktor non-Owner hanya memberi permission yang ia pegang).
 - `FIELD_ENCRYPTION_KEYS` sudah diset di Vercel.
 - Email production (Resend, #59 setup, penjadwal outbox): **HOLD** — jangan diminta/diingatkan sampai PO membuka lagi.
-- Migrasi Neon produksi: agent memicu `db-migrate` setelah #63/#64 merged; PO yang approve.
+- Migrasi Neon produksi `0003 → 0006`: dijalankan & disetujui PO (selesai).
+- Ruleset `main` diaktifkan PO (enforcement active). Rule `required_status_checks` masih tanpa check (opsional: `security`).
 - Repo sengaja **public**: Vercel Hobby memblokir deploy repo private bila author commit bukan pemilik akun (commit
   agent = "Claude"). Menyimpang dari Keputusan #7 PRD (Private) → ditinjau ulang bersama Keputusan #4 (Vercel Pro /
   VPS) sebelum trial publik; PRD diubah lewat PR hanya bila PO memutuskan.
@@ -105,10 +103,7 @@
 - #34 & #24 ditutup (selesai). `db-production` Required reviewers aktif (terbukti run `db-migrate` menunggu approve).
 
 ## Menunggu PO
-- Merge PR #63, lalu PR #64 (keduanya CI hijau, `clean`).
-- Approve run `db-migrate` setelah agent push ke `ops/db-migrate` (lihat Berikutnya 0).
-- **Ruleset `main` dibuat tetapi enforcement `disabled`** (cek API 4 Des) → Settings › Rules › Rulesets › main ›
-  Enforcement status: Active. Rule `required_status_checks` tanpa check: isi `security` (selalu jalan) atau hapus rule.
+- Tidak ada yang mendesak. Opsional: isi check wajib di ruleset `main` (mis. `security`).
 - HOLD (jangan diingatkan): Resend — domain, `RESEND_API_KEY`, `MAIL_FROM`, `MAILER_BACKEND=resend`,
   `OUTBOX_DISPATCH_SECRET`; penjadwal outbox (secret/variabel Actions setelah #68 sampai `main`).
 
@@ -118,6 +113,7 @@
 - Sub-agent berbagi folder kerja dengan PM → PM memakai `git worktree` untuk kerja paralel; stage file eksplisit.
 - Sesi agent cloud tidak bisa TCP ke Postgres Neon (hanya HTTPS); uji Neon lewat GitHub Actions (`neon-smoke`).
   Migrasi produksi: push commit ke `ops/db-migrate` → PO approve environment `db-production` (runbook neon.md).
+  Token agent tidak bisa approve deployment (403 "Resource not accessible by integration") — harus PO di UI.
 - PostgreSQL uji lokal: `PG_DEV_DIR=/var/tmp/erp-pg eval "$(scripts/dev_pg.sh)"` — jangan di bawah `/tmp/claude-0`
   (izinnya berkala kembali ke 700 → server crash).
 - GitHub **tidak menjalankan workflow `pull_request` bila PR konflik** (`mergeable_state: dirty`) → selesaikan konflik
