@@ -66,7 +66,13 @@ def test_global_registry_has_part_a_permissions() -> None:
         for m in ("member", "role")
         for a in ("view", "create", "edit", "delete", "configure")
     }
-    extra = {"core.audit.view", "core.numbering.view", "core.numbering.configure"}
+    extra = {
+        "core.audit.view",
+        "core.numbering.view",
+        "core.numbering.configure",
+        "core.modules.view",
+        "core.modules.configure",
+    }
     assert registry.codes() == org | iam | extra
 
 

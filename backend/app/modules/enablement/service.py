@@ -1,0 +1,152 @@
+"""Layanan aktivasi modul + menu dinamis (CORE-MOD-02/03, ADR 0012).
+
+Resolusi: core selalu aktif; selain itu baris level tenant harus `enabled` (default nonaktif);
+baris company hanya bisa menonaktifkan lebih lanjut. Service tidak commit (transaksi pemanggil).
+"""
+
+from collections.abc import Collection, Iterable
+from dataclasses import dataclass
+from uuid import UUID
+
+import sqlalchemy as sa
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.core.modules.manifest import MenuItem
+from app.core.modules.registry import ModuleRegistry
+from app.core.tenancy.context import require_tenant_id
+from app.core.tenancy.session import ensure_tenant_bound
+from app.framework.repository import TenantRepository
+from app.modules.enablement.errors import (
+    ModuleCoreImmutable,
+    ModuleDependencyMissing,
+    ModuleInUse,
+    ModuleTenantDisabled,
+    ModuleUnknown,
+)
+from app.modules.enablement.models import TenantModule
+
+
+@dataclass(frozen=True, slots=True)
+class MenuNode:
+    key: str
+    label: str
+    module: str
+    icon: str
+    order: int
+    route: str | None
+    children: tuple["MenuNode", ...] = ()
+
+
+def resolve_enabled(
+    registry: ModuleRegistry, rows: Iterable[TenantModule], company_id: UUID | None
+) -> frozenset[str]:
+    """Aturan resolusi murni (tanpa I/O): core + tenant aktif - company menonaktifkan."""
+    enabled = set(registry.core_keys())
+    company_off: set[str] = set()
+    known = registry.keys()
+    for row in rows:
+        if row.module_key not in known:
+            continue  # baris modul yang sudah tak terdaftar diabaikan
+        if row.company_id is None:
+            if row.enabled:
+                enabled.add(row.module_key)
+        elif company_id is not None and row.company_id == company_id and not row.enabled:
+            company_off.add(row.module_key)
+    return frozenset(enabled - company_off)
+
+
+class ModuleRepository(TenantRepository[TenantModule]):
+    model = TenantModule
+
+    async def all_rows(self) -> list[TenantModule]:
+        await ensure_tenant_bound(self.session)
+        stmt = self.select().execution_options(populate_existing=True)
+        return list((await self.session.scalars(stmt)).all())
+
+
+class ModuleService:
+    def __init__(self, session: AsyncSession, registry: ModuleRegistry | None = None) -> None:
+        if registry is None:
+            from app.modules.registry import module_registry
+
+            registry = module_registry
+        self.session = session
+        self.registry = registry
+        self.rows = ModuleRepository(session)
+
+    async def enabled_modules(self, company_id: UUID | None = None) -> frozenset[str]:
+        return resolve_enabled(self.registry, await self.rows.all_rows(), company_id)
+
+    async def set_enabled(
+        self, module_key: str, enabled: bool, company_id: UUID | None = None
+    ) -> TenantModule | None:
+        """Aktif/nonaktifkan modul (audit otomatis lewat BaseRecord). Permission di controller."""
+        manifest = self.registry.get(module_key)
+        if manifest is None:
+            raise ModuleUnknown()
+        if manifest.core:
+            raise ModuleCoreImmutable()
+        tenant_id = require_tenant_id()
+        await ensure_tenant_bound(self.session)
+        # Serialisasi perubahan per tenant agar invarian dependensi tak dilanggar balapan.
+        await self.session.execute(
+            sa.text("SELECT pg_advisory_xact_lock(hashtextextended(:k, 0))"),
+            {"k": f"tenant_modules:{tenant_id}"},
+        )
+        rows = await self.rows.all_rows()
+        tenant_on = resolve_enabled(self.registry, rows, None)
+        if company_id is not None:
+            if enabled and module_key not in tenant_on:
+                raise ModuleTenantDisabled()  # company tak bisa mengaktifkan melampaui tenant
+            scope_on = resolve_enabled(self.registry, rows, company_id)
+        else:
+            scope_on = tenant_on
+        if enabled:
+            if not set(manifest.depends_on) <= scope_on:
+                raise ModuleDependencyMissing()
+        elif self.registry.dependents_of(module_key) & scope_on:
+            raise ModuleInUse()
+        current = next(
+            (r for r in rows if r.module_key == module_key and r.company_id == company_id),
+            None,
+        )
+        if current is None:
+            return await self.rows.create(
+                {"module_key": module_key, "company_id": company_id, "enabled": enabled}
+            )
+        if current.enabled == enabled:
+            return current
+        return await self.rows.update(
+            current.id, {"enabled": enabled}, expected_version=current.version
+        )
+
+    async def menu_for(
+        self, permissions: Collection[str], company_id: UUID | None = None
+    ) -> list[MenuNode]:
+        """Menu: modul aktif ∩ item yang permission `view`-nya dimiliki; grup kosong dibuang."""
+        enabled = await self.enabled_modules(company_id)
+        return build_menu(self.registry, enabled, permissions)
+
+
+def build_menu(
+    registry: ModuleRegistry, enabled: Collection[str], permissions: Collection[str]
+) -> list[MenuNode]:
+    def build(items: Iterable[MenuItem], module: str, icon: str) -> list[MenuNode]:
+        nodes: list[MenuNode] = []
+        for item in sorted(items, key=lambda i: (i.order, i.key)):
+            if item.children:
+                children = tuple(build(item.children, module, icon))
+                if not children:
+                    continue  # grup tanpa anak terlihat disembunyikan
+                nodes.append(
+                    MenuNode(item.key, item.label, module, icon, item.order, None, children)
+                )
+            elif item.permission in permissions:
+                nodes.append(MenuNode(item.key, item.label, module, icon, item.order, item.route))
+        return nodes
+
+    roots: list[MenuNode] = []
+    for manifest in registry.manifests():
+        if manifest.key in enabled:
+            roots.extend(build(manifest.menu, manifest.key, manifest.icon))
+    return sorted(roots, key=lambda n: (n.order, n.key))
