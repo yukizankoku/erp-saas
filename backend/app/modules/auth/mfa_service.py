@@ -48,6 +48,7 @@ from app.modules.auth.models import (
     User,
     UserMfa,
 )
+from app.modules.auth.ports import TenantAccessPort
 from app.modules.auth.services import (
     MFA_CHALLENGE_MAX_ATTEMPTS,
     AuthService,
@@ -84,8 +85,9 @@ class MfaService(AuthService):
         cipher: FieldCipher,
         *,
         clock: Callable[[], float] | None = None,
+        tenant_access: TenantAccessPort | None = None,
     ) -> None:
-        super().__init__(session, codec, settings)
+        super().__init__(session, codec, settings, tenant_access)
         self.cipher = cipher
         self._clock = clock  # test: waktu TOTP; None = waktu sistem
 
@@ -150,6 +152,10 @@ class MfaService(AuthService):
         challenge.used_at = now
         user.last_login_at = now
         user.updated_at = now
+        tenant_id = challenge.requested_tenant_id
+        if tenant_id is not None:
+            # Dicek ulang saat token diterbitkan; ditolak → 403 identik (tantangan sudah terpakai).
+            await self._require_membership(user.id, tenant_id, meta)
         auth_session = AuthSession(
             user_id=user.id,
             created_at=now,
@@ -158,6 +164,7 @@ class MfaService(AuthService):
             user_agent=meta.user_agent[:500],
             ip_address=meta.ip_address,
             mfa_verified=True,
+            active_tenant_id=tenant_id,
         )
         self.session.add(auth_session)
         await self.session.flush()
@@ -171,6 +178,8 @@ class MfaService(AuthService):
             session_id=auth_session.id,
             details={"mfa": method},
         )
+        if tenant_id is not None:
+            self._log_switched(meta, user.id, auth_session.id, tenant_id, via="login")
         await self.session.commit()
         return self._issue(
             user, auth_session, refresh, refresh_expires, now,

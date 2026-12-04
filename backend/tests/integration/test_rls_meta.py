@@ -26,6 +26,14 @@ EXPECTED_POLICY_EXPR = (
     "(tenant_id = (NULLIF(current_setting('app.tenant_id'::text, true), ''::text))::uuid)"
 )
 
+# Satu-satunya policy permissive tambahan yang diizinkan (ADR 0008 §4, #3B): SELECT-only pada
+# `iam_memberships`, membuka hanya baris milik user pada GUC `app.self_user_id` (persis).
+SELF_POLICY = "self_membership_select"
+SELF_TABLE = "iam_memberships"
+EXPECTED_SELF_EXPR = (
+    "(user_id = (NULLIF(current_setting('app.self_user_id'::text, true), ''::text))::uuid)"
+)
+
 # Satu baris per tabel biasa/partisi yang punya kolom tenant_id di skema non-sistem.
 AUDIT_SQL = text(
     r"""
@@ -47,6 +55,11 @@ AUDIT_SQL = text(
            ARRAY(
              SELECT p.polname::text FROM pg_policy p
              WHERE p.polrelid = c.oid AND p.polpermissive AND p.polname <> :policy
+               AND NOT (
+                 c.relname = :self_table AND p.polname = :self_policy AND p.polcmd = 'r'
+                 AND p.polroles = '{0}'::oid[] AND p.polwithcheck IS NULL
+                 AND pg_get_expr(p.polqual, p.polrelid) = :self_expected
+               )
              ORDER BY 1
            ) AS other_permissive_policies,
            EXISTS (
@@ -67,7 +80,13 @@ AUDIT_SQL = text(
 
 async def audit_tenant_tables(conn: AsyncConnection) -> tuple[list[str], list[str]]:
     """Kembalikan (tabel yang diperiksa, daftar pelanggaran)."""
-    params = {"policy": POLICY_NAME, "expected": EXPECTED_POLICY_EXPR}
+    params = {
+        "policy": POLICY_NAME,
+        "expected": EXPECTED_POLICY_EXPR,
+        "self_table": SELF_TABLE,
+        "self_policy": SELF_POLICY,
+        "self_expected": EXPECTED_SELF_EXPR,
+    }
     rows = (await conn.execute(AUDIT_SQL, params)).mappings().all()
     checked: list[str] = []
     problems: list[str] = []
@@ -126,6 +145,31 @@ async def test_audit_rejects_policy_that_only_resembles_tenant_predicate(
         ]
 
 
+async def test_audit_only_allows_the_exact_self_membership_policy(
+    admin_engine: AsyncEngine,
+) -> None:
+    """Policy tambahan di `iam_memberships` yang bentuknya berbeda (atau di tabel lain) ditandai."""
+    using = "user_id = NULLIF(current_setting('app.self_user_id', true), '')::uuid"
+    async with admin_engine.connect() as conn:
+        for table in ("self_probe_a", "self_probe_b"):
+            await conn.execute(
+                text(f"CREATE TABLE {table} (id uuid PRIMARY KEY, tenant_id uuid, user_id uuid)")
+            )
+            await conn.execute(text(f"CREATE INDEX ix_{table} ON {table} (tenant_id)"))
+            for statement in tenant_rls_sql(table):
+                await conn.execute(text(statement))
+        # Policy yang sama persis tetapi di tabel selain `iam_memberships` → ditandai.
+        await conn.execute(
+            text(f"CREATE POLICY {SELF_POLICY} ON self_probe_a FOR SELECT USING ({using})")
+        )
+        # Nama benar tetapi cakupan FOR ALL di tabel lain → ditandai juga.
+        await conn.execute(text(f"CREATE POLICY {SELF_POLICY} ON self_probe_b USING ({using})"))
+        _, problems = await audit_tenant_tables(conn)
+        await conn.rollback()
+    for table in ("self_probe_a", "self_probe_b"):
+        assert any(p.startswith(f"public.{table}: policy permissive lain") for p in problems)
+
+
 def _alembic_config(connection: Connection) -> Config:
     # Tanpa file ini: env.py tidak memanggil fileConfig (logging pytest tetap utuh).
     config = Config()
@@ -146,6 +190,24 @@ async def migrated_head(admin_engine: AsyncEngine) -> str | None:
     async with admin_engine.begin() as conn:
         head: str | None = await conn.run_sync(upgrade)
     return head
+
+
+async def test_self_membership_policy_is_exact_after_migrations(
+    admin_engine: AsyncEngine, migrated_head: str | None
+) -> None:
+    async with admin_engine.connect() as conn:
+        rows = (
+            await conn.execute(
+                text(
+                    "SELECT cmd, permissive, roles::text, qual, with_check FROM pg_policies "
+                    "WHERE tablename = :t AND policyname = :p"
+                ),
+                {"t": SELF_TABLE, "p": SELF_POLICY},
+            )
+        ).all()
+    assert [tuple(r) for r in rows] == [
+        ("SELECT", "PERMISSIVE", "{public}", EXPECTED_SELF_EXPR, None)
+    ]
 
 
 async def test_every_tenant_table_after_migrations_is_protected(

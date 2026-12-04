@@ -23,7 +23,9 @@ from app.core.security.tokens import AccessTokenCodec
 from app.framework.errors import preferred_language
 from app.modules.auth.errors import CsrfHeaderMissing, MfaSetupRequired, Unauthenticated
 from app.modules.auth.mfa_service import MfaService
+from app.modules.auth.ports import TenantAccessPort, get_tenant_access
 from app.modules.auth.schemas import (
+    AccessTokenResponse,
     LoginRequest,
     MfaActivateRequest,
     MfaActivateResponse,
@@ -38,6 +40,8 @@ from app.modules.auth.schemas import (
     PasswordResetRequest,
     RefreshRequest,
     SessionOut,
+    SwitchTenantRequest,
+    TenantOut,
     TokenResponse,
     UserOut,
 )
@@ -60,8 +64,9 @@ def get_auth_service(
     codec: Annotated[AccessTokenCodec, Depends(get_access_token_codec)],
     settings: Annotated[Settings, Depends(get_settings)],
     cipher: Annotated[FieldCipher, Depends(get_field_cipher)],
+    tenant_access: Annotated[TenantAccessPort | None, Depends(get_tenant_access)],
 ) -> MfaService:
-    return MfaService(session, codec, settings, cipher)
+    return MfaService(session, codec, settings, cipher, tenant_access=tenant_access)
 
 
 Service = Annotated[MfaService, Depends(get_auth_service)]
@@ -174,7 +179,11 @@ async def login(
     settings: Annotated[Settings, Depends(get_settings)],
 ) -> TokenResponse | MfaChallengeResponse:
     issued = await service.login(
-        body.email, body.password.get_secret_value(), meta, client=body.client
+        body.email,
+        body.password.get_secret_value(),
+        meta,
+        client=body.client,
+        tenant_id=body.tenant_id,
     )
     if isinstance(issued, MfaChallengeIssued):
         response.headers["Cache-Control"] = "no-store"
@@ -221,6 +230,27 @@ async def logout(
 @router.get("/me", response_model=UserOut, dependencies=[Depends(authenticated_only)])
 async def me(principal: SetupPrincipal, service: Service) -> UserOut:
     return UserOut.model_validate(await service.current_user(principal))
+
+
+@router.post(
+    "/switch-tenant", response_model=AccessTokenResponse, dependencies=[Depends(authenticated_only)]
+)
+async def switch_tenant(
+    body: SwitchTenantRequest, principal: CurrentPrincipal, response: Response,
+    service: Service, meta: Meta,
+) -> AccessTokenResponse:  # fmt: skip
+    """Pindah tenant aktif sesi: cek keanggotaan aktif lalu terbitkan access token ber-`tid`."""
+    token, expires_in = await service.switch_tenant(principal, body.tenant_id, meta)
+    response.headers["Cache-Control"] = "no-store"
+    return AccessTokenResponse(access_token=token, expires_in=expires_in)
+
+
+@router.get("/tenants", response_model=list[TenantOut], dependencies=[Depends(authenticated_only)])
+async def list_tenants(principal: CurrentPrincipal, service: Service) -> list[TenantOut]:
+    """Tenant (keanggotaan aktif) milik user sendiri; tidak butuh tenant aktif."""
+    return [
+        TenantOut(tenant_id=t.tenant_id, name=t.name) for t in await service.list_tenants(principal)
+    ]
 
 
 @router.get(

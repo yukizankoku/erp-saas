@@ -20,6 +20,7 @@ from app.framework.attachments.router import router as attachments_router
 from app.framework.errors import register_record_error_handlers
 from app.modules import registry as _permission_registry  # noqa: F401  # sebelum router/route
 from app.modules.auth.controllers import router as auth_router
+from app.modules.iam.tenant_access import IamTenantAccess
 from app.modules.org.attachments import register_attachment_access
 
 logger = logging.getLogger(__name__)
@@ -50,6 +51,8 @@ def create_app() -> FastAPI:
     register_record_error_handlers(app)
     warn_unsafe_backends(settings)
     register_attachment_access()
+    # Titik rakit: `auth` memakai port keanggotaan yang diimplementasikan `iam` (ADR 0008 §1).
+    app.state.tenant_access = IamTenantAccess()
     app.include_router(auth_router, prefix=settings.api_prefix)
     app.include_router(attachments_router, prefix=settings.api_prefix)
     app.include_router(internal_router, prefix="/api")  # /api/internal/* (bukan versi publik)

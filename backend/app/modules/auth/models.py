@@ -85,6 +85,11 @@ class AuthSession(Base):
     ip_address: Mapped[str | None] = mapped_column(String(45))
     # True = sesi lahir dari login yang lolos faktor kedua (klaim `amr` mencakup "otp").
     mfa_verified: Mapped[bool] = mapped_column(Boolean, server_default=text("false"))
+    # Tenant aktif sesi (penunjuk klaim `tid`; ADR 0008 §4). Bukan `tenant_id`: tabel ini global.
+    # Keanggotaan dicek ulang saat token diterbitkan; tidak lagi member → di-NULL-kan (fail-closed).
+    active_tenant_id: Mapped[UUID | None] = mapped_column(
+        ForeignKey("tenants.id", ondelete="SET NULL")
+    )
 
 
 class RefreshToken(Base):
@@ -194,6 +199,8 @@ class MfaChallenge(Base):
     ip_address: Mapped[str | None] = mapped_column(String(45))
     user_agent: Mapped[str] = mapped_column(String(500), server_default=text("''"))
     attempts: Mapped[int] = mapped_column(Integer, server_default=text("0"))
+    # Tenant yang diminta saat login (ADR 0008 §4); keanggotaan dicek ulang saat token diterbitkan.
+    requested_tenant_id: Mapped[UUID | None] = mapped_column(Uuid)
     created_at: Mapped[datetime] = _now_column()
     expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     used_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
