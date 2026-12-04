@@ -34,6 +34,16 @@ dinamis (modul aktif ∩ permission user) dan modul bisa diaktifkan per tenant/c
    `app.modules.<key>` dari modul non-core wajib memakai `require_module(<key>)` dengan urutan benar (aktif
    otomatis begitu rute pertama modul non-core ada). Permission baru: `core.modules.view`, `core.modules.configure`.
 
+**Penguatan (security round 1):** (a) *Fail-closed tanpa company*: `require_permission` default
+`company="optional"`, sehingga `require_module` memakai `strict_unscoped` — tanpa `X-Company-Id`, modul yang
+dinonaktifkan di company mana pun pada tenant dianggap nonaktif (404); rute yang butuh modul tsb tanpa
+company harus memilih company. (b) *Penutupan dependensi saat baca*: modul yang dependensinya tak efektif
+aktif pada tenant/company itu ikut nonaktif (transitif). (c) `set_enabled` mewajibkan argumen `permissions`
+memuat `core.modules.configure` dan memeriksa `company_id` terhadap `DataScope` konteks (defense in depth;
+controller tetap memakai `require_permission` di bagian B). (d) Kepemilikan rute di meta-test: paket
+`app.modules.<key>.` ATAU tag rute `module:<key>` — router modul non-core yang dipasang dari luar paketnya
+wajib diberi tag tersebut.
+
 ## Konsekuensi
 Menambah modul = satu `manifest.py` + satu baris di `MANIFESTS`. Baris `tenant_modules` untuk key yang sudah tak
 terdaftar diabaikan. Konvensi: `manifest.key` = nama paket `app.modules.<key>`.

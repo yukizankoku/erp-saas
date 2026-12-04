@@ -120,7 +120,9 @@ async def set_(
     factory: Factory, tenant: UUID, key: str, enabled: bool, company: UUID | None = None
 ) -> None:
     async with scope(factory, tenant) as s:
-        await ModuleService(s, REG).set_enabled(key, enabled, company)
+        await ModuleService(s, REG).set_enabled(
+            key, enabled, company, permissions={"core.modules.configure"}
+        )
 
 
 async def enabled(factory: Factory, tenant: UUID, company: UUID | None = None) -> frozenset[str]:
@@ -234,8 +236,8 @@ async def test_guarded_endpoint_returns_404_when_disabled(
         await set_(factory, t, "crm", False, c1)
         state["company"] = c1
         assert (await client.get("/crm/leads")).status_code == 404  # nonaktif di company
-        state["company"] = None
-        assert (await client.get("/crm/leads")).status_code == 200
+        state["company"] = None  # tanpa company + ada disable company → fail-closed
+        assert (await client.get("/crm/leads")).status_code == 404
         state["tenant"] = None  # tanpa konteks tenant → fail-closed
         assert (await client.get("/crm/leads")).status_code == 404
 
@@ -263,3 +265,58 @@ async def test_tenant_isolation_rls_and_audit(admin_engine: AsyncEngine, factory
             )
         ).scalar_one()
     assert rows == 2  # create + update tercatat otomatis
+
+
+async def test_dependency_closure_when_reading(admin_engine: AsyncEngine, factory: Factory) -> None:
+    t, c1, c2 = await make_tenant(admin_engine, factory)
+    await set_(factory, t, "sales", True)
+    await set_(factory, t, "pos", True)
+    # company c1 menonaktifkan sales lewat baris langsung (pos tetap tercatat aktif di c1)
+    async with scope(factory, t) as s:
+        svc = ModuleService(s, REG)
+        await svc.set_enabled("pos", False, c1, permissions={"core.modules.configure"})
+        await svc.set_enabled("sales", False, c1, permissions={"core.modules.configure"})
+    assert await enabled(factory, t, c1) == {"base"}
+    assert await enabled(factory, t, c2) == {"base", "sales", "pos"}
+    # baris pos aktif tetapi sales mati di c1 (data yang tak konsisten): pos tetap ikut mati
+    async with scope(factory, t) as s:
+        rows = await ModuleService(s, REG).rows.all_rows()
+        pos_c1 = next(r for r in rows if r.module_key == "pos" and r.company_id == c1)
+        await ModuleService(s, REG).rows.update(
+            pos_c1.id, {"enabled": True}, expected_version=pos_c1.version
+        )
+    assert await enabled(factory, t, c1) == {"base"}
+
+
+async def test_service_requires_configure_permission_and_company_scope(
+    admin_engine: AsyncEngine, factory: Factory
+) -> None:
+    from app.core.tenancy.scope import DataScope
+    from app.framework.errors import CompanyAccessDenied, PermissionDenied
+
+    t, c1, c2 = await make_tenant(admin_engine, factory)
+    async with scope(factory, t, commit=False) as s:
+        with pytest.raises(PermissionDenied):
+            await ModuleService(s, REG).set_enabled("crm", True, permissions={"core.modules.view"})
+    async with factory() as s:
+        only_c1 = DataScope.from_rows([(c1, None, None)], scope_all=False)
+        with tenant_context(t, user_id=uuid7(), scope=only_c1):
+            svc = ModuleService(s, REG)
+            await svc.set_enabled("crm", True, permissions={"core.modules.configure"})
+            with pytest.raises(CompanyAccessDenied):
+                await svc.set_enabled("crm", False, c2, permissions={"core.modules.configure"})
+            await s.commit()
+
+
+async def test_guard_without_company_denies_when_any_company_disabled(
+    admin_engine: AsyncEngine, factory: Factory
+) -> None:
+    t, c1, _ = await make_tenant(admin_engine, factory)
+    await set_(factory, t, "crm", True)
+    async with scope(factory, t, commit=False) as s:
+        assert "crm" in await ModuleService(s, REG).enabled_modules(None, strict_unscoped=True)
+    await set_(factory, t, "crm", False, c1)
+    async with scope(factory, t, commit=False) as s:
+        svc = ModuleService(s, REG)
+        assert "crm" not in await svc.enabled_modules(None, strict_unscoped=True)
+        assert "crm" in await svc.enabled_modules(None)  # pembacaan non-guard tak berubah

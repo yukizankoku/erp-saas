@@ -1,6 +1,8 @@
 """`require_module("key")`: dependency penjaga route modul non-core (ADR 0012 §4).
 
 Fail-closed: modul nonaktif, key tak terdaftar di tenant, atau konteks tenant belum ada → 404.
+Tanpa company terpilih (`X-Company-Id` kosong) modul yang dinonaktifkan di company mana pun pada
+tenant juga 404 (fail-closed; ADR 0012 §4).
 Pasang SETELAH `require_permission(...)` pada parameter endpoint (permission-lah yang menetapkan
 konteks tenant/company); dependency tingkat router berjalan lebih dulu dan akan selalu 404.
 """
@@ -33,7 +35,9 @@ def require_module(
         ctx = get_context()
         if ctx is None:
             raise ModuleDisabled()
-        if key not in await ModuleService(session, registry).enabled_modules(ctx.company_id):
+        if key not in await ModuleService(session, registry).enabled_modules(
+            ctx.company_id, strict_unscoped=True
+        ):
             raise ModuleDisabled()
 
     setattr(dependency, MODULE_ATTR, key)

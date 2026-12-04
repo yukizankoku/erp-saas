@@ -13,8 +13,9 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.modules.manifest import MenuItem
 from app.core.modules.registry import ModuleRegistry
-from app.core.tenancy.context import require_tenant_id
+from app.core.tenancy.context import get_context, require_tenant_id
 from app.core.tenancy.session import ensure_tenant_bound
+from app.framework.errors import CompanyAccessDenied, PermissionDenied
 from app.framework.repository import TenantRepository
 from app.modules.enablement.errors import (
     ModuleCoreImmutable,
@@ -24,6 +25,7 @@ from app.modules.enablement.errors import (
     ModuleUnknown,
 )
 from app.modules.enablement.models import TenantModule
+from app.modules.enablement.permissions import MODULES_CONFIGURE
 
 
 @dataclass(frozen=True, slots=True)
@@ -38,9 +40,18 @@ class MenuNode:
 
 
 def resolve_enabled(
-    registry: ModuleRegistry, rows: Iterable[TenantModule], company_id: UUID | None
+    registry: ModuleRegistry,
+    rows: Iterable[TenantModule],
+    company_id: UUID | None,
+    *,
+    strict_unscoped: bool = False,
 ) -> frozenset[str]:
-    """Aturan resolusi murni (tanpa I/O): core + tenant aktif - company menonaktifkan."""
+    """Aturan resolusi murni (tanpa I/O): core + tenant aktif - company menonaktifkan.
+
+    Hasil ditutup transitif atas dependensi: modul yang dependensinya tak aktif ikut nonaktif.
+    `strict_unscoped` (fail-closed, dipakai penjaga rute): tanpa company terpilih, modul yang
+    dinonaktifkan di company mana pun pada tenant dianggap nonaktif.
+    """
     enabled = set(registry.core_keys())
     company_off: set[str] = set()
     known = registry.keys()
@@ -50,9 +61,21 @@ def resolve_enabled(
         if row.company_id is None:
             if row.enabled:
                 enabled.add(row.module_key)
-        elif company_id is not None and row.company_id == company_id and not row.enabled:
+        elif not row.enabled and (
+            row.company_id == company_id if company_id is not None else strict_unscoped
+        ):
             company_off.add(row.module_key)
-    return frozenset(enabled - company_off)
+    result = enabled - company_off
+    changed = True
+    while changed:  # penutupan dependensi (graf asiklik; berhenti saat stabil)
+        dropped = {
+            k
+            for k in result
+            if (m := registry.get(k)) is not None and not set(m.depends_on) <= result
+        }
+        result -= dropped
+        changed = bool(dropped)
+    return frozenset(result)
 
 
 class ModuleRepository(TenantRepository[TenantModule]):
@@ -74,13 +97,35 @@ class ModuleService:
         self.registry = registry
         self.rows = ModuleRepository(session)
 
-    async def enabled_modules(self, company_id: UUID | None = None) -> frozenset[str]:
-        return resolve_enabled(self.registry, await self.rows.all_rows(), company_id)
+    async def enabled_modules(
+        self, company_id: UUID | None = None, *, strict_unscoped: bool = False
+    ) -> frozenset[str]:
+        rows = await self.rows.all_rows()
+        return resolve_enabled(self.registry, rows, company_id, strict_unscoped=strict_unscoped)
 
     async def set_enabled(
-        self, module_key: str, enabled: bool, company_id: UUID | None = None
+        self,
+        module_key: str,
+        enabled: bool,
+        company_id: UUID | None = None,
+        *,
+        permissions: Collection[str],
     ) -> TenantModule | None:
-        """Aktif/nonaktifkan modul (audit otomatis lewat BaseRecord). Permission di controller."""
+        """Aktif/nonaktifkan modul (audit otomatis lewat BaseRecord).
+
+        `permissions` = permission pemanggil; wajib memuat `core.modules.configure` (defense in
+        depth selain controller). `company_id` dicek terhadap `DataScope` konteks bila ada.
+        """
+        if MODULES_CONFIGURE not in permissions:
+            raise PermissionDenied()
+        ctx = get_context()
+        if (
+            company_id is not None
+            and ctx is not None
+            and ctx.scope is not None
+            and not ctx.scope.can_access_company(company_id)
+        ):
+            raise CompanyAccessDenied()
         manifest = self.registry.get(module_key)
         if manifest is None:
             raise ModuleUnknown()

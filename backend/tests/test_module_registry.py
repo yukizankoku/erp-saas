@@ -130,13 +130,28 @@ def _module_prefix(manifest: ModuleManifest) -> str:
     return f"app.modules.{manifest.key}."
 
 
+MODULE_TAG_PREFIX = "module:"
+
+
 def non_core_route_violations(app: FastAPI, reg: ModuleRegistry) -> list[str]:
-    """Rute yang endpoint-nya milik modul non-core tetapi tanpa `require_module(<modul itu>)`."""
+    """Rute milik modul non-core tanpa `require_module(<modul itu>)`.
+
+    Kepemilikan: endpoint di paket `app.modules.<key>.` ATAU tag rute `module:<key>` (wajib dipakai
+    bila router modul non-core dipasang dari luar paketnya). Konvensi: ADR 0012 §4.
+    """
     problems = []
     for route in api_routes(app):
         endpoint_module = getattr(route.original_route.endpoint, "__module__", "")
+        by_tag = {
+            t.removeprefix(MODULE_TAG_PREFIX) for t in (route.tags or ()) if isinstance(t, str)
+        }
         owner = next(
-            (m for m in reg.manifests() if endpoint_module.startswith(_module_prefix(m))), None
+            (
+                m
+                for m in reg.manifests()
+                if endpoint_module.startswith(_module_prefix(m)) or m.key in by_tag
+            ),
+            None,
         )
         if owner is None or owner.core:
             continue
@@ -149,8 +164,12 @@ def non_core_route_violations(app: FastAPI, reg: ModuleRegistry) -> list[str]:
         # urutan: require_module harus setelah require_permission (yang menetapkan konteks)
         from app.core.iam.markers import ACCESS_ATTR
 
-        first_access = next(i for i, d in enumerate(deps) if getattr(d.call, ACCESS_ATTR, None))
-        if keys.index(owner.key) < first_access:
+        first_access = next(
+            (i for i, d in enumerate(deps) if getattr(d.call, ACCESS_ATTR, None)), None
+        )
+        if first_access is None:
+            problems.append(f"{label}: tanpa penanda akses (require_permission)")
+        elif keys.index(owner.key) < first_access:
             problems.append(f"{label}: require_module sebelum require_permission")
     return problems
 
@@ -188,6 +207,22 @@ def test_meta_test_detects_unguarded_and_misordered_routes(
     assert non_core_route_violations(app, reg) == [
         "/bare (tests): tanpa require_module('tests')",
         "/misordered (tests): require_module sebelum require_permission",
+    ]
+
+
+def test_meta_test_detects_route_registered_outside_package_via_tag(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    reg = ModuleRegistry([mf("tests", core=False)], is_view_permission=view_ok)
+    app = FastAPI()
+    perm = require_permission("org.company.view")
+
+    @app.get("/elsewhere", tags=["module:tests"])
+    async def elsewhere(_a: None = Depends(perm)) -> None: ...
+
+    # endpoint di paket `tests.*` bukan `app.modules.tests.*`: hanya tag yang menandainya
+    assert non_core_route_violations(app, reg) == [
+        "/elsewhere (tests): tanpa require_module('tests')"
     ]
 
 
