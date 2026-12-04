@@ -2,7 +2,7 @@
 
 > Diperbarui setiap checkpoint oleh PM Agent. Maks. 150 baris; ganti isi lama, jangan menumpuk riwayat.
 
-**Diperbarui:** 2026-12-05 05:58 WIB (run 2026-12-05T0511, Sabtu — kuota tak terbaca, mode normal)
+**Diperbarui:** 2026-12-05 06:15 WIB (run 2026-12-05T0511, Sabtu — kuota tak terbaca, mode normal)
 **Fase aktif:** 1 — Platform Inti · **Mode:** active
 **Batas pemakaian:** berhenti bila mingguan ≥ 65% Sen–Jum; Sab–Min WIB s.d. 100% (keputusan PO 25 Nov). Terakhir: mingguan 6% (30 Nov 20:42 WIB).
 
@@ -74,9 +74,13 @@
   migrasi `0010`), pola `{COMPANY}{BRANCH}{YYYY}{YY}{MM}{DD}{SEQ:n}`, reset per zona waktu branch/company, counter
   `FOR UPDATE` dalam transaksi pemanggil (rollback tak menghabiskan nomor), kunci seri (TOCTOU), kode org divalidasi,
   nomor ≤ 64 char. ADR 0011. Security PASS-WITH-NITS (2 putaran). Belum ada route HTTP. #15 ditutup.
+- #8 P1-07 registry modul **bagian A** (PR #79, merged 5 Des `933965e`): `ModuleManifest` + `manifest.py` per modul,
+  validasi startup (dependensi/siklus/permission menu), `tenant_modules` (migrasi `0011`, company hanya menonaktifkan,
+  closure dependensi), `menu_for`, `require_module` (404 fail-closed; tanpa company → disable company mana pun = 404),
+  `set_enabled` wajib `core.modules.configure` + DataScope (fail-closed). ADR 0012. Security PASS-WITH-NITS (2 putaran).
+  #8 tetap terbuka untuk bagian B (endpoint menu/konfigurasi, `menu_for` strict, paket → modul).
 
 ## Dalam review / menunggu
-- **#8 P1-07 registry modul bagian A** (branch `feat/8-registry-modul`, migrasi `0011` down `0010`) — dikerjakan run 0511.
 - #73 selesai: PR #75 **merged** 5 Des (bucket throttle `mfa-pw` untuk semua re-auth password MFA, activate 1 jatah,
   meta-test rute: set rute tanpa principal app-wide = allowlist persis — rute publik baru wajib ditambah ke allowlist).
   Nit diterima: 429 vs 403 saat `mfa-fail` terkunci. PR #74 sudah di-merge develop (576 test hijau).
@@ -84,14 +88,13 @@
   aktivasi MFA bawa `tid` (cek ulang keanggotaan; menutup #72 item 1), `GET /auth/tenants` via policy RLS
   `self_membership_select` + GUC `app.self_user_id` (addendum ADR 0008 §4). Migrasi `0008` (down `0006`). Port
   `TenantAccessPort` (auth tidak impor iam). Security PASS-WITH-NITS→PASS (2 putaran). Develop (#77) sudah di-merge ke
-  branch ini; rantai `0006 → 0008 → 0009 → 0010` (develop di-merge lagi, 697 test lokal hijau). Setelah merge: migrasi Neon 0006→head.
+  branch ini; rantai `0006 → 0008 → 0009 → 0010 → 0011` (develop di-merge lagi, 719 test lokal hijau). Setelah merge: migrasi Neon 0006→head.
 
 ## Berikutnya (urutan)
 1. Tindak lanjut PR #74 (keputusan PO; CI hijau).
 2. **#3 bagian B2** (API CRUD company/branch/warehouse + `X-Company-Id` di list + `CompanySettingsPatch`; ditumpuk di
-   atas PR #74). Bagian B1 (tenant di token) = PR #74. Rincian lama: **#3 bagian B** (klaim `tid` saat login + `POST /auth/switch-tenant`; ADR 0008 §4; terbuka: cara user melihat daftar
-   tenant-nya saat login karena RLS). Catatan: `AuthService._access_token` harus membawa `tid` dari sesi agar token
-   yang diterbitkan ulang saat aktivasi MFA tidak kehilangan tenant (juga refresh — #72 item 1).
+   atas PR #74), lalu bagian B #9 (API audit) & #8 (endpoint menu/konfigurasi modul) — semua butuh PR #74.
+   Tanpa #74: kandidat #11 P1-10 soft delete/Recycle Bin (dependensi P1-08 bagian A sudah ada), #14, #16.
 3. #65 P1-05b (undangan, profil, API role/scope). Catatan: `create_membership(role_ids=...)` belum memakai guard
    eskalasi — undangan dengan role wajib memanggil `_guard_within_actor`; nit terbuka: non-Owner bisa menangguhkan /
    mengubah scope Owner yang bukan Owner terakhir (tanyakan PO). P1-05 membuka #7/#8/#9/#14.
