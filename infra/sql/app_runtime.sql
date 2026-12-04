@@ -81,6 +81,10 @@ BEGIN
   IF to_regclass('public.number_series') IS NOT NULL THEN
     REVOKE DELETE, TRUNCATE ON public.number_series, public.number_series_counters FROM app_runtime;
   END IF;
+  -- Aktivasi modul (migrasi 0011, ADR 0012): tanpa DELETE (soft delete).
+  IF to_regclass('public.tenant_modules') IS NOT NULL THEN
+    REVOKE DELETE, TRUNCATE ON public.tenant_modules FROM app_runtime;
+  END IF;
   -- Audit trail (migrasi 0009, ADR 0010): append-only — induk hanya SELECT + INSERT; partisi (termasuk
   -- DEFAULT dan yang dibuat helper kelak) tanpa hak apa pun, akses hanya lewat induk.
   IF to_regclass('public.audit_log') IS NOT NULL THEN
@@ -134,6 +138,10 @@ BEGIN
      OR COALESCE(has_table_privilege('app_runtime', to_regclass('public.number_series_counters'),
                                      'DELETE, TRUNCATE'), false) THEN
     RAISE EXCEPTION 'app_runtime can still DELETE/TRUNCATE number_series tables';
+  END IF;
+  IF COALESCE(has_table_privilege('app_runtime', to_regclass('public.tenant_modules'),
+                                  'DELETE, TRUNCATE'), false) THEN
+    RAISE EXCEPTION 'app_runtime can still DELETE/TRUNCATE public.tenant_modules';
   END IF;
   IF COALESCE(has_table_privilege('app_runtime', to_regclass('public.audit_log'),
                                   'UPDATE, DELETE, TRUNCATE, REFERENCES, TRIGGER'), false) THEN
