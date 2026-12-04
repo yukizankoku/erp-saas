@@ -1,0 +1,49 @@
+name: email-outbox-dispatch
+
+# Penjadwal pengirim email outbox (issue #67, runbook docs/runbooks/email.md).
+# Memanggil `POST /api/internal/email-outbox/dispatch` dengan Bearer OUTBOX_DISPATCH_SECRET.
+# Aktif hanya bila variabel repo OUTBOX_DISPATCH_ENABLED == 'true' (sebelum itu job dilewati, tidak gagal).
+# Butuh: secret repo OUTBOX_DISPATCH_SECRET, variabel repo OUTBOX_DISPATCH_URL (URL penuh endpoint, https).
+# Catatan: `schedule` hanya berjalan dari default branch (main); GitHub dapat menunda run terjadwal beberapa menit.
+
+on:
+  schedule:
+    - cron: "*/5 * * * *"
+  workflow_dispatch:
+
+concurrency:
+  group: email-outbox-dispatch
+  cancel-in-progress: false
+
+permissions: {}
+
+jobs:
+  dispatch:
+    if: vars.OUTBOX_DISPATCH_ENABLED == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - name: Panggil endpoint dispatch
+        env:
+          DISPATCH_URL: ${{ vars.OUTBOX_DISPATCH_URL }}
+          DISPATCH_SECRET: ${{ secrets.OUTBOX_DISPATCH_SECRET }}
+        run: |
+          set -euo pipefail
+          case "${DISPATCH_URL:-}" in
+            https://*/api/internal/email-outbox/dispatch) ;;
+            *) echo "::error::OUTBOX_DISPATCH_URL kosong/tidak valid (harus https://<host>/api/internal/email-outbox/dispatch)"; exit 1 ;;
+          esac
+          if [ "${#DISPATCH_SECRET}" -lt 32 ]; then
+            echo "::error::Secret OUTBOX_DISPATCH_SECRET belum diset atau < 32 karakter"; exit 1
+          fi
+          # Header lewat stdin agar secret tidak muncul di argumen proses.
+          printf 'Authorization: Bearer %s\n' "$DISPATCH_SECRET" > "$RUNNER_TEMP/auth.hdr"
+          code=$(curl -sS -o "$RUNNER_TEMP/resp.json" -w '%{http_code}' --max-time 60 --retry 2 --retry-delay 5 \
+            -X POST -H @"$RUNNER_TEMP/auth.hdr" "$DISPATCH_URL")
+          rm -f "$RUNNER_TEMP/auth.hdr"
+          echo "HTTP $code"
+          if [ "$code" != "200" ]; then
+            echo "::error::Dispatch gagal (HTTP $code)"; exit 1
+          fi
+          # Respons hanya hitungan: {"claimed","sent","retried","dead","expired"}.
+          head -c 300 "$RUNNER_TEMP/resp.json"; echo

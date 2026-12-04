@@ -65,6 +65,39 @@ _MESSAGES: dict[str, dict[str, tuple[str, str]]] = {
             "This code is already used by another record. Use another code.",
         ),
     },
+    "attachment.parent_forbidden": {
+        "id": ("Akses ditolak", "Anda tidak berhak mengelola lampiran pada data ini."),
+        "en": ("Access denied", "You are not allowed to manage attachments on this record."),
+    },
+    "attachment.too_large": {
+        "id": ("Berkas terlalu besar", "Ukuran berkas melebihi batas per berkas."),
+        "en": ("File too large", "The file exceeds the per-file size limit."),
+    },
+    "attachment.quota_exceeded": {
+        "id": ("Kuota penyimpanan penuh", "Kuota penyimpanan lampiran tenant telah terlampaui."),
+        "en": ("Storage quota exceeded", "The tenant attachment storage quota has been exceeded."),
+    },
+    "attachment.type_not_allowed": {
+        "id": ("Jenis berkas tidak diizinkan", "Isi berkas bukan jenis yang diizinkan."),
+        "en": ("File type not allowed", "The file content is not an allowed type."),
+    },
+    "attachment.rejected": {
+        "id": (
+            "Lampiran ditolak",
+            "Berkas ditolak dan telah dihapus. Unggah ulang berkas yang valid.",
+        ),
+        "en": ("Attachment rejected", "The file was rejected and removed. Upload a valid file."),
+    },
+    "attachment.not_pending": {
+        "id": (
+            "Lampiran belum diunggah",
+            "Berkas belum ada di penyimpanan atau unggahan kedaluwarsa.",
+        ),
+        "en": (
+            "Attachment not uploaded",
+            "The file is not in storage yet or the upload has expired.",
+        ),
+    },
     "request.invalid": {
         "id": ("Permintaan tidak valid", "Periksa kembali isian yang dikirim."),
         "en": ("Invalid request", "Check the submitted fields."),

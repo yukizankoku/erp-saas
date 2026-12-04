@@ -1,0 +1,220 @@
+"""Service lampiran (CORE-ATT-01..04): upload bertahap, deteksi tipe, kuota, unduh aman.
+
+Alur: `request_upload` (cek induk + batas + kuota → baris `pending` + signed PUT) → klien PUT
+langsung ke storage → `confirm_upload` (baca objek, deteksi magic bytes, cek ukuran, sha256 →
+`ready`, isi disalin ke kunci final tanpa URL PUT; gagal → objek dihapus + `rejected`) →
+`download_url` (signed GET, selalu attachment).
+
+Service tidak commit, kecuali penolakan di `confirm_upload`: status `rejected` di-commit sebelum
+error dilempar (rollback pemanggil akan membatalkannya, sedangkan objek sudah terhapus).
+"""
+
+import hashlib
+from dataclasses import dataclass
+from datetime import UTC, datetime, timedelta
+from uuid import UUID
+
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.core.config import Settings
+from app.core.ids import uuid7
+from app.core.ports.storage import ObjectStorage, PresignedUrl, tenant_key
+from app.core.tenancy.context import current_user_id
+from app.framework.attachments.access import ParentAccessRegistry, parent_access
+from app.framework.attachments.errors import (
+    AttachmentRejected,
+    FileTooLarge,
+    NotPending,
+    ParentForbidden,
+    QuotaExceeded,
+    TypeNotAllowed,
+)
+from app.framework.attachments.filetype import (
+    ALLOWED_TYPES,
+    content_disposition,
+    detect_content_type,
+    sanitize_filename,
+)
+from app.framework.attachments.models import (
+    STATUS_PENDING,
+    STATUS_READY,
+    STATUS_REJECTED,
+    Attachment,
+)
+from app.framework.attachments.repository import AttachmentRepository
+from app.framework.errors import RecordNotFound
+from app.framework.repository import Page
+
+# Klien selalu mengunggah sebagai biner opak; tipe sebenarnya ditentukan server saat konfirmasi.
+UPLOAD_CONTENT_TYPE = "application/octet-stream"
+
+
+@dataclass(frozen=True, slots=True)
+class UploadTicket:
+    attachment: Attachment
+    upload: PresignedUrl
+
+
+@dataclass(frozen=True, slots=True)
+class DownloadLink:
+    url: PresignedUrl
+    filename: str
+
+
+class AttachmentService:
+    def __init__(
+        self,
+        session: AsyncSession,
+        storage: ObjectStorage,
+        settings: Settings,
+        registry: ParentAccessRegistry = parent_access,
+    ) -> None:
+        self.session = session
+        self.storage = storage
+        self.settings = settings
+        self.registry = registry
+        self.attachments = AttachmentRepository(session)
+
+    async def request_upload(
+        self, parent_model: str, parent_id: UUID, filename: str, size_bytes: int
+    ) -> UploadTicket:
+        user_id = current_user_id()
+        if user_id is None:
+            raise ParentForbidden()
+        await self.registry.check(self.session, parent_model, parent_id, "write")
+        if size_bytes <= 0 or size_bytes > self.settings.attachment_max_bytes:
+            raise FileTooLarge()
+        used = await self.attachments.used_bytes(
+            pending_ttl_seconds=self.settings.attachment_pending_ttl_seconds
+        )
+        if used + size_bytes > self.settings.attachment_tenant_quota_bytes:
+            raise QuotaExceeded()
+        attachment_id = uuid7()
+        # Kunci unggahan sementara; setelah lolos validasi isi disalin ke kunci final yang tak
+        # pernah punya URL PUT (signed PUT masih valid s.d. TTL → bisa menimpa objek).
+        key = _upload_key(attachment_id)
+        attachment = await self.attachments.create(
+            {
+                "id": attachment_id,
+                "parent_model": parent_model,
+                "parent_id": parent_id,
+                "storage_key": key,
+                "filename": sanitize_filename(filename),
+                "size_bytes": size_bytes,
+                "uploaded_by": user_id,
+                "status": STATUS_PENDING,
+            }
+        )
+        upload = await self.storage.presigned_upload_url(
+            key,
+            UPLOAD_CONTENT_TYPE,
+            size_bytes,  # URL hanya valid untuk ukuran yang dideklarasikan
+            self.settings.attachment_upload_url_ttl_seconds,
+        )
+        return UploadTicket(attachment, upload)
+
+    async def confirm_upload(self, attachment_id: UUID) -> Attachment:
+        attachment = await self.attachments.get_for_update(attachment_id)  # serial per baris
+        if attachment is None:
+            raise RecordNotFound()
+        await self.registry.check(
+            self.session, attachment.parent_model, attachment.parent_id, "write"
+        )
+        if attachment.status == STATUS_READY:
+            return attachment  # idempoten
+        if attachment.status == STATUS_REJECTED:
+            raise AttachmentRejected()
+        age = datetime.now(UTC) - attachment.created_at
+        if age > timedelta(seconds=self.settings.attachment_pending_ttl_seconds):
+            await self._reject(attachment, "expired")
+            raise NotPending()
+        if not await self.storage.exists(attachment.storage_key):
+            raise NotPending()
+        try:
+            data = await self.storage.get(attachment.storage_key)
+        except FileNotFoundError:
+            raise NotPending() from None
+        if len(data) > self.settings.attachment_max_bytes:
+            await self._reject(attachment, "too_large")
+            raise FileTooLarge()
+        if len(data) != attachment.size_bytes:
+            await self._reject(attachment, "size_mismatch")
+            raise AttachmentRejected()
+        content_type = detect_content_type(data)
+        if content_type is None or content_type not in ALLOWED_TYPES:
+            await self._reject(attachment, "type_not_allowed")
+            raise TypeNotAllowed()
+        # Byte yang tervalidasi ditulis ke kunci final (immutable bagi klien); kunci unggahan
+        # dihapus. Re-PUT lewat URL unggahan yang belum kedaluwarsa tak menyentuh objek final.
+        final_key = _final_key(attachment.id)
+        await self.storage.put(final_key, data, content_type)
+        await self.storage.delete(attachment.storage_key)
+        attachment.storage_key = final_key
+        attachment.content_type = content_type
+        attachment.sha256 = hashlib.sha256(data).hexdigest()
+        attachment.status = STATUS_READY
+        await self.session.flush()
+        return attachment
+
+    async def download_url(self, attachment_id: UUID) -> DownloadLink:
+        attachment = await self._get(attachment_id)
+        if attachment.status != STATUS_READY:
+            raise RecordNotFound()
+        await self.registry.check(
+            self.session, attachment.parent_model, attachment.parent_id, "read"
+        )
+        # Disposition `attachment` SELALU + tipe opak + nosniff: tak ada rendering inline,
+        # sekalipun isi lolos deteksi (HTML/SVG tak pernah lolos; ini sabuk pengaman kedua).
+        url = await self.storage.presigned_download_url(
+            attachment.storage_key,
+            self.settings.attachment_download_url_ttl_seconds,
+            response_headers={
+                "Content-Disposition": content_disposition(attachment.filename),
+                "Content-Type": "application/octet-stream",
+                "X-Content-Type-Options": "nosniff",
+            },
+        )
+        return DownloadLink(url, attachment.filename)
+
+    async def list_for_parent(
+        self, parent_model: str, parent_id: UUID, *, page: int = 1, page_size: int = 50
+    ) -> Page[Attachment]:
+        await self.registry.check(self.session, parent_model, parent_id, "read")
+        return await self.attachments.list_for_parent(
+            parent_model, parent_id, page=page, page_size=page_size
+        )
+
+    async def _get(self, attachment_id: UUID) -> Attachment:
+        attachment = await self.attachments.get(attachment_id)
+        if attachment is None:  # tak ada / tenant lain / induknya soft-deleted → sama
+            raise RecordNotFound()
+        return attachment
+
+    async def _reject(self, attachment: Attachment, reason: str) -> None:
+        await self.storage.delete(attachment.storage_key)
+        attachment.status = STATUS_REJECTED
+        attachment.reject_reason = reason
+        await self.session.commit()
+
+
+def _upload_key(attachment_id: UUID) -> str:
+    return tenant_key("attachments", f"{attachment_id}.upload")
+
+
+def _final_key(attachment_id: UUID) -> str:
+    return tenant_key("attachments", str(attachment_id))
+
+
+async def soft_delete_for_parent(
+    session: AsyncSession, parent_model: str, parent_id: UUID, *, batch_id: UUID | None = None
+) -> UUID:
+    """Dipanggil service induk saat soft delete (P1-10): lampiran ikut tersembunyi, satu batch."""
+    return await AttachmentRepository(session).soft_delete_for_parent(
+        parent_model, parent_id, batch_id=batch_id
+    )
+
+
+async def restore_for_parent(
+    session: AsyncSession, parent_model: str, parent_id: UUID, batch_id: UUID
+) -> None:
+    await AttachmentRepository(session).restore_for_parent(parent_model, parent_id, batch_id)

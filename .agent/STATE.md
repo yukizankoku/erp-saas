@@ -2,7 +2,7 @@
 
 > Diperbarui setiap checkpoint oleh PM Agent. Maks. 150 baris; ganti isi lama, jangan menumpuk riwayat.
 
-**Diperbarui:** 2026-12-02 00:50 WIB (run 2026-12-02T0009, mode hemat)
+**Diperbarui:** 2026-12-04 00:35 WIB (run 2026-12-04T0009, mode hemat — kuota tak terbaca)
 **Fase aktif:** 1 — Platform Inti · **Mode:** active
 **Batas pemakaian:** berhenti bila mingguan ≥ 65% Sen–Jum; Sab–Min WIB s.d. 100% (keputusan PO 25 Nov). Terakhir: mingguan 6% (30 Nov 20:42 WIB).
 
@@ -46,16 +46,32 @@
   `POST /api/internal/email-outbox/dispatch` (Bearer `OUTBOX_DISPATCH_SECRET`), token di-scrub, recipient
   disamarkan setelah 30 hari. Security PASS-WITH-NITS putaran 2. #59 ditutup.
 
+- #67 P1-09d penjadwal email outbox (PR #68): workflow `email-outbox-dispatch.yml` (cron */5, nonaktif sampai variabel
+  repo `OUTBOX_DISPATCH_ENABLED=true`) + runbook email. #67 ditutup.
+
+- #12 P1-11 Lampiran record (PR #69, merged 4 Des): tabel `attachments` (RLS, migrasi `0007` down_revision `0004` →
+  **rebase head Alembic setelah #63/#64 merged**), signed PUT ke `<id>.upload` → magic bytes → kunci final; unduh
+  selalu attachment+nosniff; kuota tenant; registry akses induk deny-by-default (TODO `require_permission` setelah #64).
+  ADR 0009. Security PASS-WITH-NITS putaran 2. Follow-up (buat issue): GC objek yatim/pending, stat/HEAD di port, kuota saat restore.
+
 ## Sedang ditinjau PO
-- (tidak ada PR terbuka)
+- PR #63 [P1-04] MFA TOTP (#5) — `needs-po`: perubahan auth/enkripsi + secret baru `FIELD_ENCRYPTION_KEYS`
+  (AES-256-GCM, dev key hanya local/test). Migrasi `0005`, ADR 0007, dep `cryptography`. Security putaran 1 (A)
+  1 MED+5 LOW diperbaiki; putaran 2 (B) PASS-WITH-NITS (nit di badan PR → buat issue follow-up setelah merge).
+  Request setup/activate kini wajib `password` (UI di #20).
+- PR #64 [P1-05] RBAC bagian A (#6) — `needs-po` (model permission): ADR 0008, migrasi `0006` (down_revision `0004`,
+  **rebase ke `0005` setelah #63 merged**), membership/role/permission/scope + `require_permission`, klaim `tid`,
+  10 template role via `provision_tenant`, meta-test route. Security putaran 1 (A) 1 MED+4 LOW diperbaiki; putaran 2 (B)
+  PASS-WITH-NITS. Pertanyaan PO: batasi `assign_roles` ke subset izin aktor? (rekomendasi: ya). Bagian B → #65.
 
 ## Berikutnya (urutan)
-0. Catatan pemilihan: backlog `status:ready` yang dependensinya terpenuhi habis setelah #47; #18 menunggu P1-02 (#3).
+0. Setelah PR #63/#64 merged: rebase migrasi `0006` ke `0005` dan `0007` (lampiran) ke `0006`; lalu **#3 bagian B** (klaim `tid` saat login + ganti
+   tenant; ADR 0008 sudah menetapkan `auth_sessions.active_tenant_id` & `POST /auth/switch-tenant`; terbuka: cara user
+   melihat daftar tenant-nya saat login karena RLS) → #65 P1-05b. P1-05 membuka #7/#8/#9/#14.
 1. #3 bagian B (API org): model tenant/company sudah diputuskan PO (lihat Keputusan PO). Prasyarat: tabel keanggotaan
    user–tenant (CORE-IAM-01) + perluasan auth (klaim tenant, endpoint ganti tenant) → ADR baru, `security` wajib.
-2. Setelah #61 merged: buat issue workflow GitHub Actions terjadwal untuk `POST /api/internal/email-outbox/dispatch`
-   (Vercel Cron memakai GET); migrasi `0004` ke Neon + `db-provision-roles`.
-3. Follow-up auth (buat issue): MFA TOTP (wajib admin), peringatan login perangkat baru, pemangkasan `auth_throttles`,
+2. Migrasi `0004` ke Neon + `db-provision-roles` (butuh approve PO). Penjadwal dispatch → PR #68.
+3. Follow-up auth (buat issue): peringatan login perangkat baru, pemangkasan `auth_throttles`,
    undangan user.
 4. #18 P1-17 i18n/zona waktu/mata uang (menunggu #3) → #19 P1-18 design system.
 
@@ -73,6 +89,12 @@
 - #59: domain pengirim terverifikasi di Resend; set di Vercel `RESEND_API_KEY` (Sensitive), `MAIL_FROM`,
   `MAILER_BACKEND=resend`, dan **secret baru `OUTBOX_DISPATCH_SECRET`** (≥32 karakter acak; perlu persetujuan PO).
   Setujui run `db-migrate` untuk `0004`. Tanpa secret dispatch, staging/prod memberi warning `outbox`.
+- PR #63 (MFA): tinjau & merge; set `FIELD_ENCRYPTION_KEYS` di Vercel (preview/staging/production) — secret baru.
+- **CI Actions tidak terpicu** untuk commit terakhir PR #63 (7787895, perbaikan requirements.txt) dan PR #64 (a8dee0f):
+  0 workflow run (cek 3 Des 18:30); hanya Vercel. Agent dilarang close/reopen/commit kosong → PO: close+reopen PR
+  #63 & #64 (atau push commit) agar `backend`/`security`/`neon-smoke` berjalan sebelum merge.
+- Aktifkan penjadwal outbox setelah #68 sampai `main`: secret Actions `OUTBOX_DISPATCH_SECRET`, variabel
+  `OUTBOX_DISPATCH_URL`, `OUTBOX_DISPATCH_ENABLED=true` (docs/runbooks/email.md).
 - Hapus branch `ccr-ff5000a3-rn225e` (proxy agent menolak hapus branch). Proteksi branch `main`.
 
 ## Catatan teknis

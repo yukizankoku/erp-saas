@@ -11,7 +11,7 @@ Grants `app_runtime` (dilewati bila role belum ada): SELECT, INSERT, UPDATE saja
 ulang DELETE/TRUNCATE karena `GRANT ... ON ALL TABLES` di sana memberi DML penuh.
 
 Revision ID: 0005
-Revises: 0004
+Revises: 0007 (semula 0004; disambung setelah 0007 lampiran merged lebih dulu ke develop)
 Create Date: 2026-12-02 09:00:00.000000
 """
 
@@ -21,7 +21,7 @@ import sqlalchemy as sa
 from alembic import op
 
 revision: str = "0005"
-down_revision: str | None = "0004"
+down_revision: str | None = "0007"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
