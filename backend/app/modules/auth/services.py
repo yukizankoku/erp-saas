@@ -56,11 +56,13 @@ from app.modules.auth.errors import (
 )
 from app.modules.auth.models import (
     AuthSession,
+    MfaChallenge,
     PasswordReset,
     RefreshToken,
     SecurityEvent,
     Throttle,
     User,
+    UserMfa,
 )
 
 # Rate limit jendela tetap: (maks. permintaan, panjang jendela detik) per kunci.
@@ -77,6 +79,10 @@ LOCKOUT_MAX_SECONDS = 900
 # Kegagalan yang lebih lama dari ini tidak lagi dihitung "beruntun".
 FAILURE_MEMORY = timedelta(hours=24)
 
+# Tantangan login MFA (ADR 0007): umur, jatah salah per tantangan.
+MFA_CHALLENGE_TTL_SECONDS = 300
+MFA_CHALLENGE_MAX_ATTEMPTS = 5
+
 _MAX_LOGIN_PASSWORD_CHARS = 1024  # di atas ini langsung gagal tanpa hashing (anti DoS)
 
 
@@ -90,6 +96,9 @@ class RequestMeta:
 class Principal:
     user_id: UUID
     session_id: UUID
+    # True = MFA wajib tetapi belum didaftarkan (klaim `mfa_setup`): endpoint lain harus menolak.
+    mfa_setup_required: bool = False
+    amr: tuple[str, ...] = ("pwd",)
 
 
 @dataclass(frozen=True, slots=True)
@@ -100,6 +109,24 @@ class IssuedTokens:
     refresh_expires_at: datetime
     user: User
     session_id: UUID
+    client: str = "web"
+
+
+@dataclass(frozen=True, slots=True)
+class MfaChallengeIssued:
+    """Hasil login saat MFA aktif: belum ada sesi/token, hanya tantangan."""
+
+    token: str
+    expires_in: int
+
+
+def mfa_required_for(user: User) -> bool:
+    """Apakah user wajib memakai MFA. Saat ini hanya membaca `users.mfa_required`.
+
+    TODO(P1-05): tambahkan wajib-MFA berbasis role (admin) dan kebijakan seluruh tenant di sini;
+    semua pemanggil (login, refresh, guard) sudah lewat fungsi ini.
+    """
+    return bool(user.mfa_required)
 
 
 def normalize_email(email: str) -> str:
@@ -172,17 +199,21 @@ class AuthService:
 
     # ------------------------------------------------------------------ login & token
 
-    async def login(self, email: str, password: str, meta: RequestMeta) -> IssuedTokens:
+    async def login(
+        self, email: str, password: str, meta: RequestMeta, client: str = "web"
+    ) -> IssuedTokens | MfaChallengeIssued:
         # Rate limit IP sebelum memesan slot Argon2: satu IP tidak bisa memenuhi slot sendirian.
         await self._enforce_rate("login-ip", ip_rate_key(meta.ip_address), LOGIN_PER_IP, _now())
         try:
             with hashing_slot():
-                return await self._login(email, password, meta)
+                return await self._login(email, password, meta, client)
         except HasherBusy:
             await self.session.commit()  # hit rate limit tetap tersimpan
             raise TooManyAttempts(1) from None
 
-    async def _login(self, email: str, password: str, meta: RequestMeta) -> IssuedTokens:
+    async def _login(
+        self, email: str, password: str, meta: RequestMeta, client: str
+    ) -> IssuedTokens | MfaChallengeIssued:
         now = _now()
         email = normalize_email(email)
         # Transaksi 1 (pendek, tanpa Argon2): klaim percobaan secara pesimis.
@@ -237,6 +268,23 @@ class AuthService:
             user.password_hash = new_hash
         user.last_login_at = now
         user.updated_at = now
+        if await self._mfa_enabled(user.id):
+            # Faktor kedua wajib: tanpa sesi & token sampai `POST /auth/mfa/verify` lolos.
+            token = new_opaque_token()
+            self.session.add(
+                MfaChallenge(
+                    user_id=user.id,
+                    token_hash=hash_token(token),
+                    client=client,
+                    ip_address=meta.ip_address,
+                    user_agent=meta.user_agent[:500],
+                    created_at=now,
+                    expires_at=now + timedelta(seconds=MFA_CHALLENGE_TTL_SECONDS),
+                )
+            )
+            self._log("login.mfa_challenge", meta, user_id=user.id)
+            await self.session.commit()
+            return MfaChallengeIssued(token=token, expires_in=MFA_CHALLENGE_TTL_SECONDS)
         auth_session = AuthSession(
             user_id=user.id,
             created_at=now,
@@ -244,13 +292,14 @@ class AuthService:
             expires_at=now + timedelta(days=self.settings.auth_session_max_days),
             user_agent=meta.user_agent[:500],
             ip_address=meta.ip_address,
+            mfa_verified=False,
         )
         self.session.add(auth_session)
         await self.session.flush()
         refresh, refresh_expires = self._new_refresh_token(auth_session, now)
         self._log("login.succeeded", meta, user_id=user.id, session_id=auth_session.id)
         await self.session.commit()
-        return self._issue(user, auth_session.id, refresh, refresh_expires, now)
+        return self._issue(user, auth_session, refresh, refresh_expires, now, mfa_enabled=False)
 
     async def refresh(self, token: str, meta: RequestMeta) -> IssuedTokens:
         now = _now()
@@ -293,12 +342,20 @@ class AuthService:
             await self.session.commit()
             raise Unauthenticated()
 
+        mfa_enabled = await self._mfa_enabled(user.id)
+        if mfa_enabled and not auth_session.mfa_verified:
+            # Sesi tanpa faktor kedua padahal MFA kini aktif (mis. login bersamaan dengan aktivasi).
+            self._revoke(auth_session, "mfa_changed", now)
+            await self.session.commit()
+            raise Unauthenticated()
         row.used_at = now
         auth_session.last_used_at = now
         auth_session.ip_address = meta.ip_address
         refresh, refresh_expires = self._new_refresh_token(auth_session, now)
         await self.session.commit()
-        return self._issue(user, auth_session.id, refresh, refresh_expires, now)
+        return self._issue(
+            user, auth_session, refresh, refresh_expires, now, mfa_enabled=mfa_enabled
+        )
 
     async def authenticate(self, access_token: str) -> Principal:
         """Verifikasi access token + sesi masih aktif + user aktif (pencabutan berlaku langsung)."""
@@ -307,20 +364,33 @@ class AuthService:
         except InvalidAccessToken:
             raise Unauthenticated() from None
         now = _now()
-        found = await self.session.scalar(
-            select(AuthSession.id)
+        found = await self.session.execute(
+            select(AuthSession.id, UserMfa.enabled_at, User)
             .join(User, User.id == AuthSession.user_id)
+            .outerjoin(UserMfa, UserMfa.user_id == User.id)
             .where(
                 AuthSession.id == claims.session_id,
                 AuthSession.user_id == claims.user_id,
                 AuthSession.revoked_at.is_(None),
                 AuthSession.expires_at > now,
                 User.is_active.is_(True),
+                # MFA aktif → hanya sesi yang lolos faktor kedua (menutup sesi yang lahir
+                # bersamaan dengan aktivasi MFA).
+                or_(AuthSession.mfa_verified.is_(True), UserMfa.enabled_at.is_(None)),
             )
         )
-        if found is None:
+        row = found.first()
+        if row is None:
             raise Unauthenticated()
-        return Principal(user_id=claims.user_id, session_id=claims.session_id)
+        # Status wajib-daftar diturunkan dari DB (bukan klaim JWT): `mfa_required` yang baru
+        # dinyalakan berlaku seketika, klaim basi setelah MFA aktif tidak mengunci user.
+        mfa_setup = mfa_required_for(row[2]) and row[1] is None
+        return Principal(
+            user_id=claims.user_id,
+            session_id=claims.session_id,
+            mfa_setup_required=mfa_setup,
+            amr=claims.amr,
+        )
 
     async def logout(self, principal: Principal, meta: RequestMeta) -> None:
         auth_session = await self.session.get(
@@ -506,21 +576,42 @@ class AuthService:
 
     # ------------------------------------------------------------------ internal
 
+    async def _mfa_enabled(self, user_id: UUID) -> bool:
+        enabled_at = await self.session.scalar(
+            select(UserMfa.enabled_at).where(UserMfa.user_id == user_id)
+        )
+        return enabled_at is not None
+
     def _issue(
         self,
         user: User,
-        session_id: UUID,
+        auth_session: AuthSession,
         refresh: str,
         refresh_expires: datetime,
         now: datetime,
+        *,
+        mfa_enabled: bool,
+        client: str = "web",
     ) -> IssuedTokens:
         return IssuedTokens(
-            access_token=self.codec.issue(user.id, session_id, now=now),
+            access_token=self._access_token(user, auth_session, mfa_enabled=mfa_enabled, now=now),
             expires_in=self.codec.ttl_seconds,
             refresh_token=refresh,
             refresh_expires_at=refresh_expires,
             user=user,
-            session_id=session_id,
+            session_id=auth_session.id,
+            client=client,
+        )
+
+    def _access_token(
+        self, user: User, auth_session: AuthSession, *, mfa_enabled: bool, now: datetime
+    ) -> str:
+        return self.codec.issue(
+            user.id,
+            auth_session.id,
+            now=now,
+            amr=("pwd", "otp") if auth_session.mfa_verified else ("pwd",),
+            mfa_setup=mfa_required_for(user) and not mfa_enabled,
         )
 
     def _new_refresh_token(self, auth_session: AuthSession, now: datetime) -> tuple[str, datetime]:
@@ -640,11 +731,14 @@ class AuthService:
 
 
 async def purge_expired_auth_rows(session: AsyncSession, *, now: datetime | None = None) -> None:
-    """Pemangkasan berkala (cron, role owner): throttle basi. Token/sesi disimpan untuk audit."""
+    """Pemangkasan berkala (cron, role owner): throttle & tantangan MFA basi. Sesi disimpan."""
     moment = now or _now()
     await session.execute(
         delete(Throttle).where(
             Throttle.updated_at < moment - FAILURE_MEMORY,
             func.coalesce(Throttle.locked_until, moment) <= moment,
         )
+    )
+    await session.execute(
+        delete(MfaChallenge).where(MfaChallenge.expires_at < moment - timedelta(days=1))
     )

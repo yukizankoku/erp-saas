@@ -86,6 +86,9 @@ class Settings(BaseSettings):
     auth_refresh_token_ttl_days: int = Field(default=14, ge=1, le=30)
     auth_session_max_days: int = Field(default=30, ge=1, le=90)  # umur absolut satu sesi login
     auth_password_reset_ttl_minutes: int = Field(default=30, ge=5, le=60)
+    # MFA TOTP (ADR 0007). Kunci enkripsi field `kid1:base64(32 byte),kid0:...` (pertama = aktif).
+    # Wajib valid di staging/production (gagal tertutup); kosong di lokal/test = kunci dev publik.
+    field_encryption_keys: SecretStr | None = None
     # Header IP klien yang ditulis ulang oleh proxy tepercaya (mis. `x-real-ip` di Vercel).
     # Kosong = alamat koneksi langsung. Jangan isi dengan header yang bisa dikirim klien apa adanya.
     client_ip_header: str | None = None

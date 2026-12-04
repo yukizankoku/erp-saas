@@ -75,6 +75,11 @@ BEGIN
   IF to_regclass('public.attachments') IS NOT NULL THEN
     REVOKE DELETE, TRUNCATE ON public.attachments FROM app_runtime;
   END IF;
+  -- MFA TOTP (migrasi 0005, ADR 0007): SELECT/INSERT/UPDATE saja (kode pemulihan hanya diberi used_at).
+  IF to_regclass('public.user_mfa') IS NOT NULL THEN
+    REVOKE DELETE, TRUNCATE ON public.user_mfa, public.mfa_recovery_codes,
+      public.mfa_challenges FROM app_runtime;
+  END IF;
 END
 $$;
 
@@ -118,6 +123,14 @@ BEGIN
      OR COALESCE(has_table_privilege('app_runtime', to_regclass('public.auth_password_resets'),
                                      'DELETE, TRUNCATE'), false) THEN
     RAISE EXCEPTION 'app_runtime can still DELETE/TRUNCATE auth tables';
+  END IF;
+  IF COALESCE(has_table_privilege('app_runtime', to_regclass('public.user_mfa'),
+                                  'DELETE, TRUNCATE'), false)
+     OR COALESCE(has_table_privilege('app_runtime', to_regclass('public.mfa_recovery_codes'),
+                                     'DELETE, TRUNCATE'), false)
+     OR COALESCE(has_table_privilege('app_runtime', to_regclass('public.mfa_challenges'),
+                                     'DELETE, TRUNCATE'), false) THEN
+    RAISE EXCEPTION 'app_runtime can still DELETE/TRUNCATE MFA tables';
   END IF;
 END
 $$;

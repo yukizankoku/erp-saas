@@ -30,6 +30,10 @@ class AccessClaims:
     user_id: UUID
     session_id: UUID
     expires_at: datetime
+    # Metode autentikasi (RFC 8176): ["pwd"] atau ["pwd", "otp"]; token lama tanpa klaim = ["pwd"].
+    amr: tuple[str, ...] = ("pwd",)
+    # True = MFA wajib tetapi belum didaftarkan: hanya endpoint pendaftaran MFA yang boleh dipakai.
+    mfa_setup: bool = False
 
 
 class AccessTokenCodec:
@@ -40,16 +44,27 @@ class AccessTokenCodec:
         self._key = secret or secrets.token_urlsafe(48)
         self.ttl_seconds = ttl_seconds
 
-    def issue(self, user_id: UUID, session_id: UUID, *, now: datetime | None = None) -> str:
+    def issue(
+        self,
+        user_id: UUID,
+        session_id: UUID,
+        *,
+        now: datetime | None = None,
+        amr: tuple[str, ...] = ("pwd",),
+        mfa_setup: bool = False,
+    ) -> str:
         issued = now or datetime.now(UTC)
-        payload = {
+        payload: dict[str, object] = {
             "sub": str(user_id),
             "sid": str(session_id),
             "typ": ACCESS_TOKEN_TYPE,
             "aud": AUDIENCE,
             "iat": int(issued.timestamp()),
             "exp": int((issued + timedelta(seconds=self.ttl_seconds)).timestamp()),
+            "amr": list(amr),
         }
+        if mfa_setup:
+            payload["mfa_setup"] = True
         return jwt.encode(payload, self._key, algorithm=ALGORITHM)
 
     def decode(self, token: str) -> AccessClaims:
@@ -63,10 +78,15 @@ class AccessTokenCodec:
             )
             if payload["typ"] != ACCESS_TOKEN_TYPE:
                 raise InvalidAccessToken()
+            amr = payload.get("amr", ["pwd"])
+            if not isinstance(amr, list) or not all(isinstance(a, str) for a in amr):
+                raise InvalidAccessToken()
             return AccessClaims(
                 user_id=UUID(payload["sub"]),
                 session_id=UUID(payload["sid"]),
                 expires_at=datetime.fromtimestamp(payload["exp"], UTC),
+                amr=tuple(amr),
+                mfa_setup=payload.get("mfa_setup") is True,
             )
         except (jwt.PyJWTError, ValueError, TypeError, KeyError) as exc:
             raise InvalidAccessToken() from exc

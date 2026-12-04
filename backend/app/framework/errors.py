@@ -9,6 +9,8 @@ from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 
+from app.core.security.field_crypto import FieldCryptoUnavailable
+
 PROBLEM_JSON = "application/problem+json"
 DEFAULT_LANGUAGE = "id"
 _SUPPORTED_LANGUAGES = ("id", "en")
@@ -137,6 +139,57 @@ _MESSAGES: dict[str, dict[str, tuple[str, str]]] = {
     "auth.csrf_header_missing": {
         "id": ("Permintaan ditolak", "Header pengaman permintaan tidak ditemukan."),
         "en": ("Request rejected", "The request protection header is missing."),
+    },
+    "auth.mfa_setup_required": {
+        "id": (
+            "Aktifkan autentikasi dua faktor",
+            "Akun Anda wajib memakai autentikasi dua faktor. Selesaikan pendaftaran dulu.",
+        ),
+        "en": (
+            "Set up two-factor authentication",
+            "Your account requires two-factor authentication. Complete the setup first.",
+        ),
+    },
+    "auth.mfa_invalid_challenge": {
+        "id": (
+            "Verifikasi tidak valid",
+            "Sesi verifikasi tidak valid atau sudah berakhir. Masuk kembali.",
+        ),
+        "en": (
+            "Invalid verification",
+            "The verification session is invalid or has ended. Sign in again.",
+        ),
+    },
+    "auth.mfa_invalid_code": {
+        "id": ("Kode salah", "Kode verifikasi salah atau sudah tidak berlaku."),
+        "en": ("Incorrect code", "The verification code is incorrect or no longer valid."),
+    },
+    "auth.mfa_reauth_failed": {
+        "id": ("Verifikasi ulang gagal", "Kata sandi atau kode verifikasi salah."),
+        "en": ("Re-authentication failed", "The password or verification code is incorrect."),
+    },
+    "auth.mfa_already_enabled": {
+        "id": ("Sudah aktif", "Autentikasi dua faktor sudah aktif."),
+        "en": ("Already enabled", "Two-factor authentication is already enabled."),
+    },
+    "auth.mfa_not_enabled": {
+        "id": ("Belum aktif", "Autentikasi dua faktor belum aktif."),
+        "en": ("Not enabled", "Two-factor authentication is not enabled."),
+    },
+    "auth.mfa_setup_not_started": {
+        "id": (
+            "Pendaftaran belum dimulai",
+            "Mulai pendaftaran autentikasi dua faktor terlebih dahulu.",
+        ),
+        "en": ("Setup not started", "Start the two-factor authentication setup first."),
+    },
+    "auth.mfa_required_by_policy": {
+        "id": ("Tidak dapat dinonaktifkan", "Autentikasi dua faktor diwajibkan untuk akun ini."),
+        "en": ("Cannot be disabled", "Two-factor authentication is required for this account."),
+    },
+    "security.crypto_unavailable": {
+        "id": ("Layanan tidak tersedia", "Fitur ini sementara tidak tersedia. Hubungi admin."),
+        "en": ("Service unavailable", "This feature is temporarily unavailable. Contact an admin."),
     },
     "org.in_use": {
         "id": (
@@ -287,7 +340,19 @@ async def _validation_error_handler(request: Request, exc: Exception) -> JSONRes
     )
 
 
+class CryptoUnavailable(ProblemError):
+    """Kunci enkripsi field tidak dikonfigurasi/tidak valid (gagal tertutup, tanpa rincian)."""
+
+    code = "security.crypto_unavailable"
+    status_code = 503
+
+
+async def _crypto_unavailable_handler(request: Request, exc: Exception) -> JSONResponse:
+    return problem_response(CryptoUnavailable(CryptoUnavailable.code), request)
+
+
 def register_record_error_handlers(app: FastAPI) -> None:
+    app.add_exception_handler(FieldCryptoUnavailable, _crypto_unavailable_handler)
     app.add_exception_handler(RequestValidationError, _validation_error_handler)
     app.add_exception_handler(RecordNotFound, _record_error_handler)
     app.add_exception_handler(VersionConflict, _record_error_handler)

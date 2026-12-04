@@ -400,7 +400,15 @@ def env_settings(monkeypatch: pytest.MonkeyPatch) -> Iterator[Any]:
 @pytest.mark.parametrize("env", ["staging", "production"])
 def test_unsafe_reasons_in_guarded_envs(env: str) -> None:
     reasons = unsafe_reasons(_settings(environment=env, storage_signing_secret="s" * 32))
-    assert set(reasons) == {"storage", "mailer", "jobqueue", "realtime", "auth", "outbox"}
+    assert set(reasons) == {
+        "storage",
+        "mailer",
+        "jobqueue",
+        "realtime",
+        "auth",
+        "outbox",
+        "field_crypto",
+    }
     assert "OUTBOX_DISPATCH_SECRET" in reasons["outbox"]
     good = _settings(environment=env, outbox_dispatch_secret="x" * 32)
     assert "outbox" not in unsafe_reasons(good)
@@ -410,6 +418,8 @@ def test_unsafe_reasons_in_guarded_envs(env: str) -> None:
     assert "jobqueue" not in pg
     short = unsafe_reasons(_settings(environment=env, storage_backend="x", mailer_backend="smtp"))
     assert "STORAGE_SIGNING_SECRET" in short["storage"]
+    good_keys = _settings(environment=env, field_encryption_keys="k1:" + "A" * 43 + "=")
+    assert "field_crypto" not in unsafe_reasons(good_keys)
     assert unsafe_reasons(_settings(environment="test")) == {}
 
 
@@ -435,5 +445,5 @@ def test_create_app_boots_in_production_and_only_warns(
     env_settings("production", STORAGE_SIGNING_SECRET="topsecret-" + "x" * 30)
     caplog.set_level("WARNING", logger="app.core.ports.providers")
     assert create_app() is not None
-    assert len([r for r in caplog.records if "unsafe" in r.getMessage()]) == 6
+    assert len([r for r in caplog.records if "unsafe" in r.getMessage()]) == 7
     assert "topsecret" not in caplog.text
