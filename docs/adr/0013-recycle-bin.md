@@ -35,6 +35,19 @@ bentrok, dan hapus permanen hanya lewat jalur terkontrol (retensi, permission te
 7. **Permission:** modul `recycle` (core) — `core.recycle.view`, `.restore`, `.purge` terpisah; template Admin
    mengecualikan `*.*.purge` (ADR 0008), Owner menerima semua.
 
+## Perbaikan review keamanan (PR #80)
+- **Opt-in:** hanya model dengan `__recyclable__ = True` yang dapat di-list/restore/purge; lainnya = `recycle.entity_unknown`
+  (identik dengan tak ada). Model IAM, enablement, auth, penomoran **tidak** recyclable (restore lewat bin akan melewati guard
+  IAM: self, owner, last-owner, within-actor) — meta-test menjaganya. Kini opt-in: `Company`, `Branch`, `Warehouse`.
+- **Otorisasi per entitas:** `RecycleBinService(session, permissions=<AccessContext.permissions>)` (kosong = ditolak). view =
+  `core.recycle.view` + view entitas; restore/purge = `core.recycle.restore|purge` + delete entitas. Kode entitas dari
+  `__recycle_permissions__` atau konvensi `<modul>.<tabel>.<aksi>` bila terdaftar; tak terpetakan = ditolak (fail-closed).
+  Modul non-core harus aktif (`ModuleService`). Mode global melewati entitas tanpa izin. `purge_expired` hanya untuk
+  `RecycleBinService.system(...)` (job).
+- **Purge:** `ensure_deletable` dicek ulang; anak di luar scope menahan purge (`PurgeBlocked`). **Restore:** induk harus aktif
+  dan dalam scope (pesan sama untuk terhapus/di luar scope); pemetaan FK komposit hanya pada kolom yang merujuk `id` induk.
+- **Retensi job:** payload hanya dapat memperpanjang (`max(payload, setelan)`).
+
 ## Konsekuensi
 - Anak harus dideklarasikan eksplisit di model induk; modul bisnis baru wajib mengisi `__recycle_children__`,
   `__posted_statuses__`, `__purge_exempt__` sesuai domain.

@@ -18,7 +18,7 @@ DELETE fisik lewat ORM (`session.delete`) → baris audit `purge` (listener `aft
 """
 
 import logging
-from collections.abc import Iterable, Sequence
+from collections.abc import Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from typing import Any
@@ -29,11 +29,13 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from sqlalchemy.orm.exc import StaleDataError
 
+from app.core.iam.registry import registry
 from app.core.ports.jobs import JobQueue, job_handlers
 from app.core.tenancy.context import current_user_id, get_context, require_tenant_id
 from app.core.tenancy.session import ensure_tenant_bound
 from app.framework.audit.recorder import PURGE_INFO_KEY
 from app.framework.errors import (
+    PermissionDenied,
     ProblemError,
     PurgeBlocked,
     PurgeExempt,
@@ -73,10 +75,24 @@ def record_models() -> dict[str, type[BaseRecord]]:
     return found
 
 
+def recyclable_models() -> dict[str, type[BaseRecord]]:
+    """Hanya model yang opt-in `__recyclable__ = True` (default tidak: IAM/enablement/auth dst.)."""
+    return {n: m for n, m in record_models().items() if getattr(m, "__recyclable__", False)}
+
+
 def get_model(entity_type: str) -> type[BaseRecord]:
-    model = record_models().get(entity_type)
+    """Model Recycle Bin; tak terdaftar ≡ tak recyclable (`recycle.entity_unknown`)."""
+    model = recyclable_models().get(entity_type)
     if model is None:
         raise RecycleEntityUnknown()
+    return model
+
+
+def _any_model(table: str) -> type[BaseRecord]:
+    """Pencarian internal (anak terdeklarasi / induk FK), tanpa syarat recyclable."""
+    model = record_models().get(table)
+    if model is None:
+        raise ValueError(f"unknown record table: {table}")
     return model
 
 
@@ -110,7 +126,7 @@ def recycle_children(model: type[BaseRecord]) -> list[tuple[type[BaseRecord], st
     parent_table = sa.inspect(model).local_table.name
     out: list[tuple[type[BaseRecord], str]] = []
     for name in names:
-        child = get_model(name)
+        child = _any_model(name)
         columns = _fk_columns(child, parent_table)
         if columns is None:
             raise ValueError(f"{name} has no foreign key to {parent_table}")
@@ -128,7 +144,9 @@ def _parents(model: type[BaseRecord]) -> list[tuple[type[BaseRecord], str]]:
         if parent is None:
             continue
         for element in constraint.elements:
-            if element.parent.name != "tenant_id":
+            # Hanya pasangan yang merujuk kolom `id` induk (FK komposit `company_id, branch_id`
+            # → `branches.company_id, branches.id`: `company_id` bukan id cabang).
+            if element.column.name == "id" and element.parent.name != "tenant_id":
                 out.append((parent, mapper.get_property_by_column(element.parent).key))
     return out
 
@@ -230,12 +248,76 @@ class PurgeSummary:
 
 
 class RecycleBinService:
-    def __init__(self, session: AsyncSession, *, retention_days: int = 30) -> None:
+    def __init__(
+        self,
+        session: AsyncSession,
+        *,
+        permissions: Collection[str] = (),
+        retention_days: int = 30,
+        system: bool = False,
+    ) -> None:
+        """`permissions` = permission pemanggil dari `AccessContext` (jangan literal); kosong =
+        ditolak semua (fail-closed). `system=True` hanya untuk job/platform (lihat `.system`)."""
         if retention_days < 1:
             raise ValueError("retention_days must be >= 1")
         self.session = session
         self.retention = timedelta(days=retention_days)
+        self._permissions = frozenset(permissions)
+        self._system = system
         self._privileges: dict[str, bool] = {}
+
+    @classmethod
+    def system(cls, session: AsyncSession, *, retention_days: int = 30) -> "RecycleBinService":
+        """Tanpa pemeriksaan permission/modul (job purge, test); jangan dari input request."""
+        return cls(session, retention_days=retention_days, system=True)
+
+    # -------------------------------------------------------------- otorisasi per entitas
+
+    @staticmethod
+    def entity_permission(model: type[BaseRecord], action: str) -> str | None:
+        """Kode permission entitas: `__recycle_permissions__[action]`, atau konvensi
+        `<modul>.<tabel>.<aksi>` bila terdaftar; selain itu None (fail-closed)."""
+        declared: Mapping[str, str] = getattr(model, "__recycle_permissions__", {})
+        code = declared.get(action)
+        if code is None:
+            module = module_of(model)
+            code = f"{module}.{model.__tablename__}.{action}" if module else None  # type: ignore[attr-defined]
+        return code if code is not None and registry.is_registered(code) else None
+
+    def _allowed(self, model: type[BaseRecord], recycle_action: str, entity_action: str) -> bool:
+        if self._system:
+            return True
+        entity = self.entity_permission(model, entity_action)
+        return (
+            f"core.recycle.{recycle_action}" in self._permissions
+            and entity is not None
+            and entity in self._permissions
+        )
+
+    async def _module_enabled(self, model: type[BaseRecord]) -> bool:
+        """Modul non-core pemilik model harus aktif (ADR 0012); core/tanpa modul selalu lolos."""
+        from app.modules.enablement.service import ModuleService  # lokal: hindari impor melingkar
+        from app.modules.registry import module_registry
+
+        key = module_of(model)
+        manifest = module_registry.get(key) if key else None
+        if manifest is None or manifest.core:
+            return True
+        ctx = get_context()
+        enabled = await ModuleService(self.session, module_registry).enabled_modules(
+            ctx.company_id if ctx else None, strict_unscoped=True
+        )
+        return key in enabled
+
+    async def _authorize(
+        self, model: type[BaseRecord], recycle_action: str, entity_action: str
+    ) -> None:
+        if self._system:
+            return
+        if not self._allowed(model, recycle_action, entity_action):
+            raise PermissionDenied()
+        if not await self._module_enabled(model):
+            raise RecycleEntityUnknown()
 
     # -------------------------------------------------------------- baca
 
@@ -293,16 +375,21 @@ class RecycleBinService:
         if not 1 <= page_size <= MAX_PAGE_SIZE:
             raise ValueError(f"page_size must be between 1 and {MAX_PAGE_SIZE}")
         await ensure_tenant_bound(self.session)
-        models = record_models()
+        models = recyclable_models()
         if entity_type is not None:
             models = {entity_type: get_model(entity_type)}
+            await self._authorize(models[entity_type], "view", "view")
         horizon = page * page_size + 1
         rows: list[tuple[datetime, UUID, str, BaseRecord]] = []
         for name, model in sorted(models.items()):
             if module is not None and module_of(model) != module:
                 continue
-            if entity_type is None and not await self._has_privilege(model, "SELECT"):
-                continue  # global: lewati tabel yang tak terbaca role aplikasi
+            if entity_type is None and (
+                not self._allowed(model, "view", "view")
+                or not await self._module_enabled(model)
+                or not await self._has_privilege(model, "SELECT")
+            ):
+                continue  # global: lewati yang tak berizin / modul nonaktif / tak terbaca
             stmt = self._deleted_select(model)
             if query:
                 cols = getattr(model, "__recycle_search__", ())
@@ -339,6 +426,7 @@ class RecycleBinService:
     async def restore(self, entity_type: str, id: UUID) -> RestoreOutcome:
         """Pulihkan satu record + anak sebatch. Gagal → error domain, tak ada perubahan tersisa."""
         model = get_model(entity_type)
+        await self._authorize(model, "restore", "delete")
         restored: list[tuple[str, UUID]] = []
         try:
             async with self.session.begin_nested():  # savepoint: gagal = semua batal
@@ -379,12 +467,16 @@ class RecycleBinService:
             parent_id = getattr(record, fk_attr)
             if parent_id is None:
                 continue
-            stmt = sa.select(parent_model.id).where(
-                parent_model.id == parent_id,
-                parent_model.tenant_id == require_tenant_id(),
-                parent_model.deleted_at.is_not(None),
+            # Induk wajib aktif DAN dalam scope; terhapus / di luar scope / tak ada → pesan sama.
+            stmt = _scoped(
+                parent_model,
+                sa.select(parent_model.id).where(
+                    parent_model.id == parent_id,
+                    parent_model.tenant_id == require_tenant_id(),
+                    parent_model.deleted_at.is_(None),
+                ),
             )
-            if (await self.session.scalar(stmt)) is not None:
+            if (await self.session.scalar(stmt)) is None:
                 raise RestoreParentDeleted()
 
     async def _restore_tree(
@@ -431,6 +523,7 @@ class RecycleBinService:
     async def purge(self, entity_type: str, id: UUID) -> PurgeSummary:
         """Hapus permanen satu record terhapus (+ anak terhapusnya). Tercatat sebagai `purge`."""
         model = get_model(entity_type)
+        await self._authorize(model, "purge", "delete")
         return await self._purge_one(model, id, cutoff=None)
 
     async def purge_many(self, items: Sequence[tuple[str, UUID]]) -> list[tuple[str, UUID, str]]:
@@ -465,6 +558,7 @@ class RecycleBinService:
         model = type(record)
         if getattr(model, "__purge_exempt__", False):
             raise PurgeExempt()
+        ensure_deletable(record)  # dokumen terposting tak boleh hilang walau terlanjur di bin
         if not await self._has_delete_privilege(model):
             raise PurgeUnsupported()
         for child_model, fk_attr in recycle_children(model):
@@ -472,9 +566,21 @@ class RecycleBinService:
                 getattr(child_model, fk_attr) == record.id,
                 child_model.tenant_id == require_tenant_id(),
             )
-            for child in (await self.session.scalars(stmt)).all():
-                # Anak aktif / belum lewat retensi menahan purge induk (FK tak boleh yatim).
-                if child.deleted_at is None or (cutoff is not None and child.deleted_at > cutoff):
+            children = (await self.session.scalars(stmt)).all()
+            visible = set(
+                (
+                    await self.session.scalars(
+                        _scoped(child_model, stmt.with_only_columns(child_model.id))
+                    )
+                ).all()
+            )
+            for child in children:
+                # Anak aktif / di luar scope / belum lewat retensi menahan purge induk.
+                if (
+                    child.deleted_at is None
+                    or child.id not in visible
+                    or (cutoff is not None and child.deleted_at > cutoff)
+                ):
                     raise PurgeBlocked()
                 await self._purge_tree(child, cutoff, summary)
         self.session.info.setdefault(PURGE_INFO_KEY, set()).add(record)
@@ -487,10 +593,12 @@ class RecycleBinService:
         self, *, now: datetime | None = None, limit_per_model: int = 200
     ) -> PurgeSummary:
         """Purge record terhapus yang melewati retensi (untuk job). Yang tak bisa dilewati."""
+        if not self._system:
+            raise PermissionDenied()  # hanya job/kode platform
         await ensure_tenant_bound(self.session)
         cutoff = (now or datetime.now(UTC)) - self.retention
         total = PurgeSummary()
-        for name, model in sorted(record_models().items()):
+        for name, model in sorted(recyclable_models().items()):
             if getattr(model, "__purge_exempt__", False) or not await self._has_delete_privilege(
                 model
             ):
@@ -549,9 +657,12 @@ async def run_purge_job(
     now: datetime | None = None,
 ) -> PurgeSummary:
     """Isi handler job: dijalankan runner dalam `tenant_context` tenant job; satu transaksi."""
-    retention = int(payload.get("retention_days") or default_retention_days)
+    # Payload hanya boleh memperpanjang retensi, tak boleh memperpendek di bawah setelan.
+    retention = max(int(payload.get("retention_days") or 0), default_retention_days)
     async with session_factory() as session:
-        summary = await RecycleBinService(session, retention_days=retention).purge_expired(now=now)
+        summary = await RecycleBinService.system(session, retention_days=retention).purge_expired(
+            now=now
+        )
         await session.commit()
     return summary
 
@@ -580,4 +691,5 @@ __all__ = [
     "is_posted",
     "mark_deleted",
     "record_models",
+    "recyclable_models",
 ]

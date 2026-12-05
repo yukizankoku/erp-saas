@@ -2,6 +2,7 @@
 
 from datetime import date
 from decimal import Decimal
+from typing import ClassVar
 from uuid import UUID
 
 from sqlalchemy import Date, Index, MetaData, Numeric, String, text
@@ -80,6 +81,7 @@ class RecycleDoc(BaseRecord, IntegrationBase):
     """Induk Recycle Bin: kode unik parsial, status terposting, anak `RecycleLine`."""
 
     __tablename__ = "rls_test_recycle_docs"
+    __recyclable__ = True
     __table_args__ = (
         Index(
             "uq_rls_test_recycle_docs_tenant_id_code",
@@ -90,6 +92,10 @@ class RecycleDoc(BaseRecord, IntegrationBase):
         ),
     )
     __recycle_children__ = ("rls_test_recycle_lines",)
+    __recycle_permissions__: ClassVar[dict[str, str]] = {
+        "view": "org.company.view",
+        "delete": "org.company.delete",
+    }
     __recycle_search__ = ("code", "title")
     __posted_statuses__ = frozenset({"posted"})
 
@@ -100,6 +106,7 @@ class RecycleDoc(BaseRecord, IntegrationBase):
 
 class RecycleLine(BaseRecord, IntegrationBase):
     __tablename__ = "rls_test_recycle_lines"
+    __recyclable__ = True
     __table_args__ = (
         tenant_fk("rls_test_recycle_docs", "doc_id", ondelete="RESTRICT"),
         Index("ix_rls_test_recycle_lines_tenant_id_doc_id", "tenant_id", "doc_id"),
@@ -113,6 +120,7 @@ class LegalDoc(BaseRecord, IntegrationBase):
     """Dikecualikan dari purge (retensi legal)."""
 
     __tablename__ = "rls_test_legal_docs"
+    __recyclable__ = True
     __table_args__ = (Index("ix_rls_test_legal_docs_tenant_id_name", "tenant_id", "name"),)
     __purge_exempt__ = True
 
@@ -123,6 +131,7 @@ class LockedNote(BaseRecord, IntegrationBase):
     """Tabel tanpa hak DELETE bagi role aplikasi (seperti `attachments`): purge ditolak."""
 
     __tablename__ = "rls_test_locked_notes"
+    __recyclable__ = True
     __table_args__ = (Index("ix_rls_test_locked_notes_tenant_id_name", "tenant_id", "name"),)
 
     name: Mapped[str] = mapped_column(String(100))
