@@ -221,3 +221,9 @@ dengan tenant / `switch-tenant` (#3B, §4).
 - **Membership sebagai tabel global tanpa RLS**: memudahkan login lintas tenant, tetapi data member tenant terbuka bagi
   bug query; dipertahankan ber-RLS.
 - **Kolom `tenant_id` di `security_events`**: bentrok dengan meta-test RLS untuk tabel global.
+
+## Addendum (#72): kunci baca permission aktor
+- `_guard_within_actor` menghitung permission aktor lewat query `FOR SHARE` (`with_for_update(read=True)`) atas baris
+  `iam_memberships` dan `iam_membership_roles` aktor, di transaksi yang sama dengan penulisan role/penugasan.
+- Pencabutan role/membership aktor secara bersamaan (UPDATE) menunggu transaksi guard selesai, sehingga tidak ada
+  jendela TOCTOU; biayanya hanya kunci baca singkat (tidak memblokir pembaca lain).

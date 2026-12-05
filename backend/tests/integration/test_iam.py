@@ -12,7 +12,7 @@ from uuid import UUID
 import httpx
 import pytest
 from fastapi import APIRouter, Depends
-from sqlalchemy import text
+from sqlalchemy import event, text
 from sqlalchemy.exc import DBAPIError, IntegrityError
 from sqlalchemy.ext.asyncio import (
     AsyncEngine,
@@ -854,3 +854,52 @@ async def test_scoped_write_requires_every_dimension(
                  "name": "Q"}
             )  # fmt: skip
         await session.rollback()
+
+
+# ------------------------------------------------------------------ TOCTOU guard aktor (#72)
+async def test_actor_guard_reads_permissions_with_for_share(
+    factory: Factory, world: World, admin_engine: AsyncEngine
+) -> None:
+    """Query permission aktor memakai FOR SHARE (membership & penugasan role), di bawah RLS."""
+    actor, _, _, _ = await add_member(admin_engine, world.tenant_id, permissions=[VIEW])
+    statements: list[str] = []
+
+    def capture(conn: Any, cursor: Any, statement: str, *args: Any) -> None:
+        statements.append(statement)
+
+    async with app_session(factory, world.tenant_id) as session:
+        await session.connection()
+        event.listen(session.sync_session.get_bind(), "before_cursor_execute", capture)
+        try:
+            await services._guard_within_actor(session, actor, [VIEW])
+        finally:
+            event.remove(session.sync_session.get_bind(), "before_cursor_execute", capture)
+        await session.rollback()
+    locking = [s for s in statements if "FOR SHARE" in s]
+    assert len(locking) == 1
+    assert "iam_memberships" in locking[0] and "iam_membership_roles" in locking[0]
+
+
+async def test_actor_guard_blocks_concurrent_revocation_until_transaction_ends(
+    factory: Factory, world: World, admin_engine: AsyncEngine
+) -> None:
+    """Selama guard berjalan, pencabutan membership aktor menunggu (tidak menyelip di jendela)."""
+    actor, _, member_id, _ = await add_member(admin_engine, world.tenant_id, permissions=[VIEW])
+    async with app_session(factory, world.tenant_id) as guard_session:
+        await services._guard_within_actor(guard_session, actor, [VIEW])
+        async with tenant_session(admin_engine, world.tenant_id) as other:
+            await other.execute(text("SET LOCAL lock_timeout = '300ms'"))
+            await other.connection()
+            with pytest.raises(DBAPIError, match="lock timeout"):
+                await other.execute(
+                    text("UPDATE iam_memberships SET status = 'inactive' WHERE id = :id"),
+                    {"id": member_id},
+                )
+            await other.rollback()
+        await guard_session.rollback()
+        async with tenant_session(admin_engine, world.tenant_id) as other:  # lock sudah lepas
+            await other.execute(
+                text("UPDATE iam_memberships SET status = 'inactive' WHERE id = :id"),
+                {"id": member_id},
+            )
+            await other.rollback()

@@ -180,7 +180,11 @@ def _guard_not_self(membership: Membership, actor_id: UUID | None) -> None:
 
 
 async def _actor_permissions(session: AsyncSession, actor_id: UUID) -> tuple[bool, set[str]]:
-    """(Owner?, gabungan permission) dari role aktif aktor di tenant aktif."""
+    """(Owner?, gabungan permission) dari role aktif aktor di tenant aktif.
+
+    Baris membership & penugasan role aktor dikunci `FOR SHARE` (sampai transaksi berakhir):
+    pencabutan bersamaan (UPDATE) menunggu transaksi ini, sehingga permission yang dihitung tidak
+    basi saat dipakai memberi hak (TOCTOU, ADR 0008 §9)."""
     await ensure_tenant_bound(session)
     stmt = (
         sa.select(Role.permissions, Role.grants_all)
@@ -193,6 +197,7 @@ async def _actor_permissions(session: AsyncSession, actor_id: UUID) -> tuple[boo
             MembershipRole.deleted_at.is_(None),
             Role.deleted_at.is_(None),
         )
+        .with_for_update(read=True, of=(Membership, MembershipRole))
     )
     rows = (await session.execute(stmt)).all()
     held: set[str] = set()
