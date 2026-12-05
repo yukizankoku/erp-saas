@@ -5,8 +5,8 @@ import { App } from "./App";
 import { APP_NAME } from "./config";
 
 describe("App", () => {
-  it("menampilkan nama aplikasi dari konfigurasi", () => {
+  it("menampilkan nama aplikasi dari konfigurasi", async () => {
     render(<App />);
-    expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent(APP_NAME);
+    expect(await screen.findByRole("heading", { level: 1 })).toHaveTextContent(APP_NAME);
   });
 });
