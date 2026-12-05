@@ -4,6 +4,8 @@ on:
   pull_request:
     paths:
       - "web/**"
+      - "backend/**"
+      - "scripts/export_openapi.py"
       - "packages/**"
       - "package.json"
       - "pnpm-lock.yaml"
@@ -14,6 +16,8 @@ on:
     branches: [main]
     paths:
       - "web/**"
+      - "backend/**"
+      - "scripts/export_openapi.py"
       - "packages/**"
       - "package.json"
       - "pnpm-lock.yaml"
@@ -40,7 +44,15 @@ jobs:
         with:
           node-version: 22
           cache: pnpm
+      - uses: astral-sh/setup-uv@v6
+        with:
+          enable-cache: true
       - run: pnpm install --frozen-lockfile
+      - name: Klien API sinkron dengan OpenAPI backend
+        run: |
+          pnpm --filter @erp/api-client generate
+          git diff --exit-code packages/api-client \
+            || { echo "::error::OpenAPI berubah. Jalankan: pnpm --filter @erp/api-client generate lalu commit"; exit 1; }
       - name: Lint & type-check
         run: pnpm -r lint
       - name: Test
