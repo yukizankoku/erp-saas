@@ -764,7 +764,11 @@ class AuthService:
 
 def throttle_retention() -> timedelta:
     """Umur minimum (sejak aktivitas terakhir) sebelum baris throttle layak dipangkas."""
+    from app.modules.auth.mfa_service import MFA_MANAGE_PER_IP, MFA_VERIFY_PER_IP  # siklus impor
+
     windows = (
+        MFA_VERIFY_PER_IP[1],
+        MFA_MANAGE_PER_IP[1],
         LOGIN_PER_IP[1],
         REFRESH_PER_IP[1],
         RESET_REQUEST_PER_IP[1],

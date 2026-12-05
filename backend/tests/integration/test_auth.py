@@ -836,7 +836,10 @@ async def test_locked_account_stays_locked_after_prune(
 
 
 async def test_dispatch_endpoint_runs_prune_job(
-    client: httpx.AsyncClient, admin_engine: AsyncEngine, monkeypatch: pytest.MonkeyPatch
+    client: httpx.AsyncClient,
+    factory: Factory,
+    admin_engine: AsyncEngine,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     from app.core.config import get_settings
 
@@ -844,10 +847,45 @@ async def test_dispatch_endpoint_runs_prune_job(
     monkeypatch.setenv("OUTBOX_DISPATCH_SECRET", secret)
     get_settings.cache_clear()
     old = await _seed_throttle(admin_engine, "via-endpoint", age=timedelta(days=3))
-    monkeypatch.setattr("app.modules.auth.jobs.get_engine", lambda: admin_engine)
-    response = await client.post(
-        "/api/internal/email-outbox/dispatch", headers={"Authorization": f"Bearer {secret}"}
-    )
+    # Sesi runtime (role aplikasi uji, grants persis migrasi), bukan owner.
+    monkeypatch.setattr("app.modules.auth.jobs.get_prune_sessions", lambda: factory)
+    monkeypatch.setattr("app.modules.auth.jobs._last_run", None)
+    url = "/api/internal/email-outbox/dispatch"
+    response = await client.post(url, headers={"Authorization": f"Bearer {secret}"})
     assert response.status_code == 200
     assert not await _exists(admin_engine, old)
+
+    # Panggilan berikutnya dalam interval tidak memangkas lagi (batasi biaya).
+    again = await _seed_throttle(admin_engine, "within-interval", age=timedelta(days=3))
+    await client.post(url, headers={"Authorization": f"Bearer {secret}"})
+    assert await _exists(admin_engine, again)
+    monkeypatch.setattr("app.modules.auth.jobs._last_run", None)
+    await client.post(url, headers={"Authorization": f"Bearer {secret}"})
+    assert not await _exists(admin_engine, again)
     get_settings.cache_clear()
+
+
+def test_maintenance_jobs_are_registered() -> None:
+    from app.core.internal_api import MAINTENANCE_JOBS
+    from app.core.ports.jobs import job_handlers
+
+    create_app()  # memuat controllers -> mendaftarkan job
+    for name in MAINTENANCE_JOBS:
+        job_handlers.get(name)  # KeyError bila hilang
+
+
+def test_retention_covers_every_window_and_failure_memory() -> None:
+    from datetime import timedelta as td
+
+    from app.modules.auth import mfa_service
+
+    windows = [
+        getattr(m, n)[1]
+        for m in (services, mfa_service)
+        for n in dir(m)
+        if n.endswith(("_PER_IP", "_PER_EMAIL")) and isinstance(getattr(m, n), tuple)
+    ]
+    assert len(windows) >= 7
+    retention = services.throttle_retention()
+    assert retention >= services.FAILURE_MEMORY
+    assert all(retention >= td(seconds=w) for w in windows)
