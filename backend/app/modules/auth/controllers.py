@@ -21,6 +21,7 @@ from app.core.ports.providers import get_access_token_codec, get_field_cipher
 from app.core.security.field_crypto import FieldCipher
 from app.core.security.tokens import AccessTokenCodec
 from app.framework.errors import preferred_language
+from app.modules.auth import jobs as _jobs  # noqa: F401  (mendaftarkan job auth.*)
 from app.modules.auth.errors import CsrfHeaderMissing, MfaSetupRequired, Unauthenticated
 from app.modules.auth.mfa_service import MfaService
 from app.modules.auth.schemas import (
