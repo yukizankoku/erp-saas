@@ -59,6 +59,14 @@ class PresignedUrl:
     headers: dict[str, str] = field(default_factory=dict)
 
 
+@dataclass(frozen=True, slots=True)
+class ObjectStat:
+    """Metadata objek tanpa mengunduh isinya (setara HEAD)."""
+
+    size: int
+    content_type: str
+
+
 @runtime_checkable
 class ObjectStorage(Protocol):
     async def put(self, key: str, data: bytes, content_type: str) -> None: ...
@@ -68,6 +76,10 @@ class ObjectStorage(Protocol):
     async def delete(self, key: str) -> None: ...
 
     async def exists(self, key: str) -> bool: ...
+
+    async def stat(self, key: str) -> ObjectStat | None:
+        """Ukuran byte + content type tanpa mengunduh isi; `None` bila objek tidak ada."""
+        ...
 
     async def presigned_upload_url(
         self, key: str, content_type: str, max_bytes: int, expires_in: int
