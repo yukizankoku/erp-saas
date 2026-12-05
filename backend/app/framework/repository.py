@@ -27,7 +27,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm.exc import StaleDataError
 
 from app.core.ids import uuid7
-from app.core.tenancy.context import current_user_id, get_context, require_tenant_id
+from app.core.tenancy.context import get_context, require_tenant_id
 from app.core.tenancy.session import ensure_tenant_bound
 from app.framework.audit import recorder as _audit_recorder  # noqa: F401  # after_flush listener
 from app.framework.errors import (
@@ -38,6 +38,7 @@ from app.framework.errors import (
     VersionConflict,
 )
 from app.framework.record import SYSTEM_COLUMNS, BaseRecord
+from app.framework.recycle import collect_cascade, ensure_deletable, mark_deleted
 from app.framework.scope import active_company_criteria, row_in_scope, scope_criteria
 
 DEFAULT_PAGE_SIZE = 50
@@ -159,12 +160,19 @@ class TenantRepository[T: BaseRecord]:
     async def soft_delete(
         self, id: UUID, *, expected_version: int, batch_id: UUID | None = None
     ) -> UUID:
-        """Tandai terhapus; kembalikan `delete_batch_id` (untuk restore massal, PRD §7.0)."""
+        """Tandai terhapus; kembalikan `delete_batch_id` (untuk restore massal, PRD §7.0).
+
+        Record terposting ditolak (`RecordPostedLocked`, 422). Anak di `__recycle_children__` ikut
+        ditandai dengan batch yang sama (`framework.recycle`); batch ini dipakai restore berantai.
+        """
         record = await self._get_for_write(id, expected_version)
+        ensure_deletable(record)
+        children = await collect_cascade(self.session, record)  # tolak sebelum mengubah apa pun
         batch = batch_id or uuid7()
-        record.deleted_at = datetime.now(UTC)
-        record.deleted_by = current_user_id()
-        record.delete_batch_id = batch
+        now = datetime.now(UTC)
+        mark_deleted(record, batch, at=now)
+        for child in children:
+            mark_deleted(child, batch, at=now)
         await self._flush()  # version ikut naik → perubahan terlihat oleh sinkron (§6.6)
         return batch
 
