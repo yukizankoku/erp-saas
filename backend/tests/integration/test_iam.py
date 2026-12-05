@@ -880,26 +880,88 @@ async def test_actor_guard_reads_permissions_with_for_share(
     assert "iam_memberships" in locking[0] and "iam_membership_roles" in locking[0]
 
 
+@pytest.mark.parametrize(
+    "revocation",
+    [
+        "UPDATE iam_memberships SET status = 'inactive' WHERE id = :m",
+        "UPDATE iam_membership_roles SET deleted_at = now() WHERE membership_id = :m",
+        "UPDATE iam_roles SET permissions = '{}' WHERE id = :r",
+        "UPDATE iam_roles SET deleted_at = now() WHERE id = :r",
+    ],
+)
 async def test_actor_guard_blocks_concurrent_revocation_until_transaction_ends(
-    factory: Factory, world: World, admin_engine: AsyncEngine
+    revocation: str, factory: Factory, world: World, admin_engine: AsyncEngine
 ) -> None:
-    """Selama guard berjalan, pencabutan membership aktor menunggu (tidak menyelip di jendela)."""
-    actor, _, member_id, _ = await add_member(admin_engine, world.tenant_id, permissions=[VIEW])
+    """Selama guard berjalan, pencabutan membership/penugasan/role aktor menunggu."""
+    actor, _, member_id, role_id = await add_member(
+        admin_engine, world.tenant_id, permissions=[VIEW]
+    )
+    params = {"m": member_id, "r": role_id}
     async with app_session(factory, world.tenant_id) as guard_session:
         await services._guard_within_actor(guard_session, actor, [VIEW])
         async with tenant_session(admin_engine, world.tenant_id) as other:
             await other.execute(text("SET LOCAL lock_timeout = '300ms'"))
-            await other.connection()
             with pytest.raises(DBAPIError, match="lock timeout"):
-                await other.execute(
-                    text("UPDATE iam_memberships SET status = 'inactive' WHERE id = :id"),
-                    {"id": member_id},
-                )
+                await other.execute(text(revocation), params)
             await other.rollback()
         await guard_session.rollback()
         async with tenant_session(admin_engine, world.tenant_id) as other:  # lock sudah lepas
-            await other.execute(
-                text("UPDATE iam_memberships SET status = 'inactive' WHERE id = :id"),
-                {"id": member_id},
-            )
+            await other.execute(text(revocation), params)
             await other.rollback()
+
+
+async def test_two_actors_editing_same_role_do_not_deadlock(
+    factory: Factory, world: World, admin_engine: AsyncEngine
+) -> None:
+    """Target dikunci FOR UPDATE sebelum guard: dua aktor pemegang role R tidak deadlock (40P01)."""
+    branch_view = "org.branch.view"
+    perms = [VIEW, EXPORT, branch_view]
+    a, _, a_member, a_role = await add_member(admin_engine, world.tenant_id, permissions=perms)
+    b, _, b_member, b_role = await add_member(admin_engine, world.tenant_id, permissions=perms)
+    shared = (await add_member(admin_engine, world.tenant_id, permissions=[VIEW]))[3]
+    assert shared is not None
+    async with tenant_session(admin_engine, world.tenant_id) as session:
+        for member, own in ((a_member, a_role), (b_member, b_role)):  # + role bersama
+            assert own is not None
+            await services.assign_roles(
+                session, actor_id=None, membership_id=member, role_ids=[own, shared]
+            )
+        await session.commit()
+
+    async def edit(actor: UUID, codes: list[str]) -> None:
+        async with app_session(factory, world.tenant_id) as session:
+            await services.set_role_permissions(
+                session, actor_id=actor, role_id=shared, permissions=codes
+            )
+            await asyncio.sleep(0.2)  # tahan lock supaya yang lain benar-benar bersaing
+            await session.commit()
+
+    await asyncio.gather(edit(a, [VIEW, EXPORT]), edit(b, [VIEW, branch_view]))
+
+
+async def test_deadlock_and_lock_timeout_map_to_409() -> None:
+    from fastapi import FastAPI
+    from sqlalchemy.exc import OperationalError
+
+    from app.framework.errors import register_record_error_handlers
+
+    class Orig(Exception):
+        def __init__(self, sqlstate: str) -> None:
+            self.sqlstate = sqlstate
+
+    app = FastAPI()
+    register_record_error_handlers(app)
+
+    @app.get("/deadlock")
+    async def deadlock() -> None:
+        raise OperationalError("x", {}, Orig("40P01"))  # type: ignore[arg-type]
+
+    @app.get("/timeout")
+    async def timeout() -> None:
+        raise OperationalError("x", {}, Orig("55P03"))  # type: ignore[arg-type]
+
+    transport = httpx.ASGITransport(app=app)
+    async with httpx.AsyncClient(transport=transport, base_url="http://t") as c:
+        for path in ("/deadlock", "/timeout"):
+            r = await c.get(path)
+            assert r.status_code == 409 and r.json()["code"] == "record.version_conflict"

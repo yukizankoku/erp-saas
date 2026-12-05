@@ -82,7 +82,9 @@ def route_markers(route: RouteContext) -> list[tuple[str, str | None]]:
 
 # Rute yang boleh memakai `SetupPrincipal`/`get_principal_allow_setup` langsung (tanpa 403
 # `auth.mfa_setup_required`): hanya akun/MFA bagi user wajib-MFA yang belum mendaftar (ADR 0007).
-# Tambah hanya dengan alasan tertulis & review keamanan.
+# Tambah hanya dengan alasan tertulis & review keamanan. Batasan: hanya dependency yang terdaftar
+# lewat `Depends`/`Annotated` yang terdeteksi; dependency kustom yang memanggil `authenticate()`
+# atau `get_principal_allow_setup` secara imperatif (tanpa `Depends`) tidak terlihat meta-test ini.
 SETUP_PRINCIPAL_ALLOWLIST: dict[tuple[str, str], str] = {
     ("POST", "/api/v1/auth/logout"): "keluar sesi",
     ("GET", "/api/v1/auth/me"): "profil akun sendiri",

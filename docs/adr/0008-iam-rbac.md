@@ -224,6 +224,11 @@ dengan tenant / `switch-tenant` (#3B, §4).
 
 ## Addendum (#72): kunci baca permission aktor
 - `_guard_within_actor` menghitung permission aktor lewat query `FOR SHARE` (`with_for_update(read=True)`) atas baris
-  `iam_memberships` dan `iam_membership_roles` aktor, di transaksi yang sama dengan penulisan role/penugasan.
-- Pencabutan role/membership aktor secara bersamaan (UPDATE) menunggu transaksi guard selesai, sehingga tidak ada
-  jendela TOCTOU; biayanya hanya kunci baca singkat (tidak memblokir pembaca lain).
+  `iam_memberships`, `iam_membership_roles`, dan `iam_roles` milik aktor, di transaksi yang sama dengan penulisan.
+  Ini mempersempit jendela TOCTOU (pencabutan bersamaan menunggu), bukan menjaminnya mutlak: perubahan di luar
+  jalur service, atau setelah transaksi guard commit, tidak tercakup.
+- Urutan lock: target dulu (`FOR UPDATE` baris role di `set_role_permissions`, membership di `assign_roles`),
+  baru baris aktor `FOR SHARE`. Dua aktor yang mengedit role yang sama tidak lagi deadlock; silang antar-aktor
+  (A mengubah B sambil B mengubah A) masih dapat deadlock.
+- Deadlock/lock timeout (SQLSTATE 40P01/55P03) dipetakan handler global ke 409 `record.version_conflict`
+  (dapat diulang klien), bukan 500.
