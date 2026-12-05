@@ -31,10 +31,7 @@
   pemilihan via env, key allowlist + kepemilikan tenant, signed URL kanonik; produksi menolak adapter dev saat dipakai. ADR 0005.
 - #4 P1-03 Autentikasi (PR #55, merged PO 1 Des): Argon2id, JWT ≤15 mnt + cek sesi, refresh berotasi + deteksi reuse,
   lockout pesimis, rate limit `auth_throttles`, sesi/perangkat, reset password, `security_events`. ADR 0006. #4 ditutup.
-- Neon produksi dimigrasi 1 Des (workflow `db-migrate`, disetujui PO): revisi kosong → `0003` (0001–0003 sekaligus),
-  `alembic check` bersih, `app_runtime` diprovisioning ulang & login terverifikasi (direct+pooled). Cadangan:
-  branch Neon `pre-migrate-20261201-0303-8d5f6b4` (kedaluwarsa 8 Des). Vercel: `AUTH_TOKEN_SECRET` &
-  `CLIENT_IP_HEADER` sudah diset PO.
+- Neon produksi dimigrasi 1 Des (0001–0003) dan 4 Des (s.d. `0006`), keduanya disetujui PO; cadangan `pre-migrate-*`.
 
 - #47 P1-01f celah lapis 1 ORM (PR #58, security PASS-WITH-NITS putaran 2): DML bersarang/CTE & Core `Table` DML
   ditolak, tanda tenant `(tenant_id, identity key)` untuk UPDATE/DELETE unit-of-work, INSERT ber-subquery BaseRecord
@@ -88,9 +85,6 @@
   override company, nilai kanonik JSONB, 422 per field, visibilitas per role, GIN `jsonb_path_ops` (tak dipakai di bawah
   RLS — LEAKPROOF sengaja TIDAK dipasang, ADR 0014 §6). Migrasi `0013` down `0011` → sambung ulang ke `0012` setelah
   PR #80 merged. Security PASS-WITH-NITS (2 putaran), `test` hijau, `smoke` gagal (Neon branch limit).
-- #73 selesai: PR #75 **merged** 5 Des (bucket throttle `mfa-pw` untuk semua re-auth password MFA, activate 1 jatah,
-  meta-test rute: set rute tanpa principal app-wide = allowlist persis — rute publik baru wajib ditambah ke allowlist).
-  Nit diterima: 429 vs 403 saat `mfa-fail` terkunci. PR #74 sudah di-merge develop (576 test hijau).
 - **PR #74** (#3 bagian B1, `needs-po`): tenant di access token — login `tenant_id`, `POST /auth/switch-tenant`, refresh &
   aktivasi MFA bawa `tid` (cek ulang keanggotaan; menutup #72 item 1), `GET /auth/tenants` via policy RLS
   `self_membership_select` + GUC `app.self_user_id` (addendum ADR 0008 §4). Migrasi `0008` (down `0006`). Port
