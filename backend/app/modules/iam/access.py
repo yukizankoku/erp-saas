@@ -61,6 +61,13 @@ _GRANT_SQL = text(
                AND mr.deleted_at IS NULL AND r.deleted_at IS NULL
            ), false) AS grants_all,
            COALESCE((
+             SELECT array_agg(DISTINCT r.id)
+             FROM iam_membership_roles mr
+             JOIN iam_roles r ON r.tenant_id = mr.tenant_id AND r.id = mr.role_id
+             WHERE mr.tenant_id = m.tenant_id AND mr.membership_id = m.id
+               AND mr.deleted_at IS NULL AND r.deleted_at IS NULL
+           ), ARRAY[]::uuid[]) AS role_ids,
+           COALESCE((
              SELECT array_agg(DISTINCT p)
              FROM iam_membership_roles mr
              JOIN iam_roles r ON r.tenant_id = mr.tenant_id AND r.id = mr.role_id
@@ -93,6 +100,9 @@ class AccessContext:
     company_id: UUID | None
     permissions: frozenset[str]
     scope: DataScope
+    # Role aktif member (visibilitas field kustom, ADR 0014 §7); Owner (`grants_all`) melihat semua.
+    role_ids: frozenset[UUID] = frozenset()
+    grants_all: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -102,6 +112,8 @@ class _Grant:
     membership_id: UUID
     permissions: frozenset[str]
     scope: DataScope
+    role_ids: frozenset[UUID] = frozenset()
+    grants_all: bool = False
 
 
 async def _load_grant(request: Request, session: AsyncSession, principal: Principal) -> _Grant:
@@ -134,7 +146,15 @@ async def _load_grant(request: Request, session: AsyncSession, principal: Princi
         ((UUID(c), UUID(b) if b else None, UUID(w) if w else None) for c, b, w in row["scopes"]),
         scope_all=row["scope_all"],
     )
-    grant = _Grant(principal.user_id, tenant_id, row["membership_id"], permissions, scope)
+    grant = _Grant(
+        principal.user_id,
+        tenant_id,
+        row["membership_id"],
+        permissions,
+        scope,
+        frozenset(row["role_ids"]),
+        bool(row["grants_all"]),
+    )
     setattr(request.state, _GRANT_STATE, grant)
     return grant
 
@@ -195,6 +215,8 @@ def require_permission(
                 company_id=company_id,
                 permissions=grant.permissions,
                 scope=grant.scope,
+                role_ids=grant.role_ids,
+                grants_all=grant.grants_all,
             )
 
     # Generator async: berjalan di task yang sama dengan endpoint (contextvar tersedia).

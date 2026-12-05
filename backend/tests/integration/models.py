@@ -19,6 +19,7 @@ class IntegrationBase(DeclarativeBase):
 
 class Item(BaseRecord, IntegrationBase):
     __tablename__ = "rls_test_items"
+    __custom_fields_model__ = "test.item"  # hanya agar repository menerima isian (ADR 0014 §8)
     __table_args__ = (
         Index("ix_rls_test_items_tenant_id_name", "tenant_id", "name"),
         Index(
@@ -58,6 +59,7 @@ class AuditProbe(BaseRecord, IntegrationBase):
     """Model uji audit: kolom sensitif, `status`, kolom dikecualikan & diredaksi per model."""
 
     __tablename__ = "rls_test_audit_probes"
+    __custom_fields_model__ = "test.audit_probe"
     __table_args__ = (Index("ix_rls_test_audit_probes_tenant_id_name", "tenant_id", "name"),)
     __audit_exclude__ = frozenset({"internal_note"})
     __audit_redact__ = frozenset({"memo"})

@@ -32,7 +32,7 @@ def build(*manifests: ModuleManifest, ok: Callable[[str], bool] = view_ok) -> Mo
 
 def test_real_manifests_load_and_order_dependencies_first() -> None:
     order = module_registry.topological_order()
-    assert set(order) == {"auth", "org", "iam", "audit", "numbering", "enablement"}
+    assert set(order) == {"auth", "org", "iam", "audit", "numbering", "enablement", "fields"}
     assert order.index("auth") < order.index("iam") and order.index("org") < order.index(
         "numbering"
     )
