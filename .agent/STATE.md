@@ -1,5 +1,4 @@
 # STATE — status terkini proyek
-
 > Diperbarui setiap checkpoint oleh PM Agent. Maks. 150 baris; ganti isi lama, jangan menumpuk riwayat.
 
 **Diperbarui:** 2026-12-06 00:25 WIB (run 2026-12-06T0008, Minggu — kuota tak terbaca, mode normal)
@@ -7,11 +6,8 @@
 **Batas pemakaian:** berhenti bila mingguan ≥ 65% Sen–Jum; Sab–Min WIB s.d. 100% (keputusan PO 25 Nov). Terakhir: mingguan 6% (30 Nov 20:42 WIB).
 
 ## Selesai
-- Fase 0 lengkap (PRD v0.3, monorepo, CI, agent ops, ADR 0001–0003, runner + jadwal).
-- #2 P1-01 Fondasi data (PR #33): UUIDv7, konteks tenant per transaksi (aman savepoint), RLS FORCE fail-closed (produksi: role `app_runtime`),
-  BaseRecord + TenantRepository, 409 record.conflict (#35), URL migrasi hanya dari env proses. ADR 0004. 115 test.
-- Neon tersambung (PR #30/#31: `DATABASE_URL` pooled, `_UNPOOLED` direct, `neon-smoke` ok); Vercel preview (PR #32, sin1).
-- #34 role `app_runtime` dibuat di Neon produksi (PR #39) + `APP_DATABASE_URL` mengalahkan URL integrasi (PR #40).
+- Fase 0 lengkap (PRD v0.3, monorepo, CI, agent ops, ADR 0001–0003). #2 P1-01 fondasi data (PR #33, ADR 0004): UUIDv7, tenant per transaksi, RLS FORCE fail-closed, BaseRecord, 409 conflict.
+- Neon (PR #30/#31, pooled/direct, `neon-smoke`), Vercel preview (PR #32), role `app_runtime` produksi (#34, PR #39/#40: `APP_DATABASE_URL` menang).
 - #36 P1-01d filter tenant ORM (PR #44, keputusan PO Opsi B): kriteria tenant otomatis, identity map, deny-by-default
   tulis + CI `scripts/check_orm_banned_apis.py` (DML di CTE, `make_transient_to_detached`, `merge(load=False)`). Sisa → #47.
 - #37 P1-01e FK komposit (PR #48): UNIQUE (tenant_id, id) otomatis, `tenant_fk()`, 23503 → 422 `record.reference_invalid`
@@ -127,7 +123,6 @@ Migrasi Neon berikutnya: push `origin/develop` ke `ops/db-migrate` (fast-forward
 - Tenant/company aktif (#3 B): **tenant dikunci di access token** (dipilih saat login / endpoint ganti tenant → token
   baru, cek keanggotaan); **company aktif lewat header `X-Company-Id`** divalidasi ke hak akses user tiap request.
 - Penyedia email production: **Resend** → #59.
-- Routine tanpa `get_session`/`list_events`: Sab–Min normal, Sen–Jum **mode hemat** (PLAYBOOK A1.4).
 - `db-production` Required reviewers aktif.
 
 ## Menunggu PO
@@ -150,7 +145,6 @@ Migrasi Neon berikutnya: push `origin/develop` ke `ops/db-migrate` (fast-forward
 - TypeScript dikunci 6.x; proxy menolak hapus branch (lock via commit fast-forward, ADR 0002); runner persisten (ADR 0003).
 
 ## Operasi agent (30 Nov 2026)
+- Routine tanpa `get_session`/`list_events` → kuota tak terbaca: Sab–Min normal, Sen–Jum mode hemat (PLAYBOOK A1.4).
 - Run memakai **routine UI sesi baru** (lihat `.agent/ROUTINES.md`): "ERP · Work run malam" (00:07 & 18:07),
   "ERP · Work run siang akhir pekan" (Sab–Min 05:07/10:07/15:07), "ERP · Laporan harian" (04:47). Uji laporan OK (#54).
-- Sesi routine hanya mendapat sebagian tool `claude-code-remote` (tanpa `get_session`/`list_events`) → kuota mingguan
-  tak terbaca; ikuti fallback PLAYBOOK A1.4.
