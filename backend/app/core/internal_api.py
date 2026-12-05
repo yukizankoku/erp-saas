@@ -7,6 +7,7 @@
 
 import hashlib
 import hmac
+import logging
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, Header, HTTPException, status
@@ -17,10 +18,15 @@ from app.core.config import Settings, get_settings
 from app.core.db import get_engine
 from app.core.email_outbox import OutboxDispatcher
 from app.core.iam.markers import INTERNAL_SECRET, mark
+from app.core.ports.jobs import job_handlers
 from app.core.ports.mailer import Mailer
 from app.core.ports.providers import get_mailer
 
 MIN_SECRET_LENGTH = 32
+# Job pemeliharaan global (tanpa tenant) yang ikut dijalankan pemicu terjadwal yang sama.
+MAINTENANCE_JOBS = ("auth.prune_throttles",)
+
+logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/internal", tags=["internal"], include_in_schema=False)
 
@@ -59,6 +65,15 @@ def require_dispatch_secret(
 mark(require_dispatch_secret, INTERNAL_SECRET)  # penanda akses rute (ADR 0008 §5)
 
 
+async def run_maintenance_jobs() -> None:
+    """Best-effort: kegagalan pemeliharaan tidak boleh menggagalkan dispatch email."""
+    for name in MAINTENANCE_JOBS:
+        try:
+            await job_handlers.get(name)({})
+        except Exception:
+            logger.exception("maintenance job failed: %s", name)
+
+
 @router.post(
     "/email-outbox/dispatch",
     response_model=DispatchOut,
@@ -70,6 +85,7 @@ async def dispatch_email_outbox(
     mailer: Annotated[Mailer, Depends(get_mailer)],
 ) -> DispatchOut:
     result = await OutboxDispatcher(sessions, mailer, settings).dispatch()
+    await run_maintenance_jobs()
     return DispatchOut(
         claimed=result.claimed,
         sent=result.sent,

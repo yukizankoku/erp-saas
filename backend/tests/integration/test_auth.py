@@ -9,6 +9,7 @@ import asyncio
 import random
 import re
 from collections.abc import AsyncIterator, Iterator
+from datetime import timedelta
 from importlib.util import module_from_spec, spec_from_file_location
 from pathlib import Path
 from typing import Any
@@ -747,3 +748,144 @@ async def test_provisioning_script_keeps_auth_grants_minimal(
             await conn.execute(text(block))
         assert {t: await privileges(conn, t) for t in _AUTH_TABLES} == expected
         await conn.rollback()
+
+
+# --- #88: pemangkasan auth_throttles ---------------------------------------------------------
+
+
+async def _seed_throttle(
+    admin: AsyncEngine, tag: str, *, age: timedelta, locked: timedelta | None = None
+) -> bytes:
+    bucket = services._bucket("prune-test", tag)
+    async with admin.begin() as conn:
+        await conn.execute(
+            text(
+                "INSERT INTO auth_throttles (bucket, count, window_start, locked_until, updated_at)"
+                " VALUES (:b, 7, now() - CAST(:age AS interval),"
+                " now() + CAST(:lock AS interval), now() - CAST(:age AS interval))"
+            ),
+            {"b": bucket, "age": age, "lock": locked},
+        )
+    return bucket
+
+
+async def _exists(admin: AsyncEngine, bucket: bytes) -> bool:
+    async with admin.connect() as conn:
+        row = await conn.execute(
+            text("SELECT 1 FROM auth_throttles WHERE bucket = :b"), {"b": bucket}
+        )
+        return row.first() is not None
+
+
+async def _prune(factory: Factory, **kw: Any) -> int:
+    async with factory() as session, session.begin():
+        return await services.prune_auth_throttles(session, **kw)
+
+
+async def test_prune_removes_only_fully_expired_rows(
+    factory: Factory, admin_engine: AsyncEngine
+) -> None:
+    async with admin_engine.begin() as conn:
+        await conn.execute(text("DELETE FROM auth_throttles"))
+    old = await _seed_throttle(admin_engine, "old", age=timedelta(days=3))
+    old_lock = await _seed_throttle(
+        admin_engine, "old-lock", age=timedelta(days=3), locked=timedelta(days=-2)
+    )
+    recent = await _seed_throttle(admin_engine, "recent", age=timedelta(hours=2))
+    margin = await _seed_throttle(admin_engine, "margin", age=timedelta(hours=24, minutes=30))
+    locked = await _seed_throttle(
+        admin_engine, "locked", age=timedelta(days=3), locked=timedelta(minutes=10)
+    )
+    unlocked = await _seed_throttle(
+        admin_engine, "unlocked", age=timedelta(days=3), locked=timedelta(minutes=-10)
+    )
+    assert await _prune(factory, batch_size=1000) == 2
+    assert not await _exists(admin_engine, old)
+    assert not await _exists(admin_engine, old_lock)
+    for kept in (recent, margin, locked, unlocked):
+        assert await _exists(admin_engine, kept)
+    assert await _prune(factory, batch_size=1000) == 0  # idempoten
+
+
+async def test_prune_is_batched(factory: Factory, admin_engine: AsyncEngine) -> None:
+    async with admin_engine.begin() as conn:
+        await conn.execute(text("DELETE FROM auth_throttles"))
+    for i in range(5):
+        await _seed_throttle(admin_engine, f"b{i}", age=timedelta(days=3))
+    assert [await _prune(factory, batch_size=2) for _ in range(4)] == [2, 2, 1, 0]
+    with pytest.raises(ValueError):
+        await _prune(factory, batch_size=0)
+
+
+async def test_locked_account_stays_locked_after_prune(
+    client: httpx.AsyncClient, factory: Factory, admin_engine: AsyncEngine
+) -> None:
+    email = await _new_user(factory)
+    for _ in range(5):
+        assert (await _login(client, email, "password salah 123")).status_code == 401
+    # Aktivitas lama tetapi lockout masih berlaku: tidak boleh terpangkas.
+    async with admin_engine.begin() as conn:
+        await conn.execute(
+            text(
+                "UPDATE auth_throttles SET updated_at = now() - interval '3 days', "
+                "window_start = now() - interval '3 days' WHERE locked_until > now()"
+            )
+        )
+    await _prune(factory, batch_size=1000)
+    assert (await _login(client, email)).status_code == 429  # password benar pun ditolak
+
+
+async def test_dispatch_endpoint_runs_prune_job(
+    client: httpx.AsyncClient,
+    factory: Factory,
+    admin_engine: AsyncEngine,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from app.core.config import get_settings
+
+    secret = "p" * 40
+    monkeypatch.setenv("OUTBOX_DISPATCH_SECRET", secret)
+    get_settings.cache_clear()
+    old = await _seed_throttle(admin_engine, "via-endpoint", age=timedelta(days=3))
+    # Sesi runtime (role aplikasi uji, grants persis migrasi), bukan owner.
+    monkeypatch.setattr("app.modules.auth.jobs.get_prune_sessions", lambda: factory)
+    monkeypatch.setattr("app.modules.auth.jobs._last_run", None)
+    url = "/api/internal/email-outbox/dispatch"
+    response = await client.post(url, headers={"Authorization": f"Bearer {secret}"})
+    assert response.status_code == 200
+    assert not await _exists(admin_engine, old)
+
+    # Panggilan berikutnya dalam interval tidak memangkas lagi (batasi biaya).
+    again = await _seed_throttle(admin_engine, "within-interval", age=timedelta(days=3))
+    await client.post(url, headers={"Authorization": f"Bearer {secret}"})
+    assert await _exists(admin_engine, again)
+    monkeypatch.setattr("app.modules.auth.jobs._last_run", None)
+    await client.post(url, headers={"Authorization": f"Bearer {secret}"})
+    assert not await _exists(admin_engine, again)
+    get_settings.cache_clear()
+
+
+def test_maintenance_jobs_are_registered() -> None:
+    from app.core.internal_api import MAINTENANCE_JOBS
+    from app.core.ports.jobs import job_handlers
+
+    create_app()  # memuat controllers -> mendaftarkan job
+    for name in MAINTENANCE_JOBS:
+        job_handlers.get(name)  # KeyError bila hilang
+
+
+def test_retention_covers_every_window_and_failure_memory() -> None:
+    from datetime import timedelta as td
+
+    from app.modules.auth import mfa_service
+
+    windows = [
+        getattr(m, n)[1]
+        for m in (services, mfa_service)
+        for n in dir(m)
+        if n.endswith(("_PER_IP", "_PER_EMAIL")) and isinstance(getattr(m, n), tuple)
+    ]
+    assert len(windows) >= 7
+    retention = services.throttle_retention()
+    assert retention >= services.FAILURE_MEMORY
+    assert all(retention >= td(seconds=w) for w in windows)

@@ -18,7 +18,7 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 from uuid import UUID
 
-from sqlalchemy import case, delete, func, or_, select, update
+from sqlalchemy import case, delete, or_, select, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -80,6 +80,10 @@ LOCKOUT_BASE_SECONDS = 30
 LOCKOUT_MAX_SECONDS = 900
 # Kegagalan yang lebih lama dari ini tidak lagi dihitung "beruntun".
 FAILURE_MEMORY = timedelta(hours=24)
+# Baris throttle baru boleh dipangkas setelah semua ingatannya lewat + margin aman: ingatan
+# terpanjang = FAILURE_MEMORY (kegagalan login), jendela rate limit terpanjang, atau lockout maks.
+THROTTLE_PRUNE_MARGIN = timedelta(hours=1)
+DEFAULT_PRUNE_BATCH = 500
 
 # Tantangan login MFA (ADR 0007): umur, jatah salah per tantangan.
 MFA_CHALLENGE_TTL_SECONDS = 300
@@ -758,15 +762,64 @@ class AuthService:
             raise TooManyAttempts(_seconds_until(window_end, now))
 
 
+def throttle_retention() -> timedelta:
+    """Umur minimum (sejak aktivitas terakhir) sebelum baris throttle layak dipangkas."""
+    from app.modules.auth.mfa_service import MFA_MANAGE_PER_IP, MFA_VERIFY_PER_IP  # siklus impor
+
+    windows = (
+        MFA_VERIFY_PER_IP[1],
+        MFA_MANAGE_PER_IP[1],
+        LOGIN_PER_IP[1],
+        REFRESH_PER_IP[1],
+        RESET_REQUEST_PER_IP[1],
+        RESET_REQUEST_PER_EMAIL[1],
+        RESET_CONFIRM_PER_IP[1],
+    )
+    longest = max(
+        FAILURE_MEMORY, timedelta(seconds=max(windows)), timedelta(seconds=LOCKOUT_MAX_SECONDS)
+    )
+    return longest + THROTTLE_PRUNE_MARGIN
+
+
+async def prune_auth_throttles(
+    session: AsyncSession, now: datetime | None = None, batch_size: int = DEFAULT_PRUNE_BATCH
+) -> int:
+    """Hapus paling banyak `batch_size` baris `auth_throttles` yang sudah kedaluwarsa sepenuhnya.
+
+    Kedaluwarsa = aktivitas terakhir (`updated_at`) DAN awal jendela lebih tua dari
+    `throttle_retention()` (>= ingatan terpanjang + margin) DAN tidak ada lockout yang masih
+    berlaku maupun baru lewat < margin. Baris yang dipangkas setara dengan baris yang akan direset
+    oleh logika klaim/jendela, jadi lockout tidak dapat dilepas lebih awal. Idempoten; baris yang
+    sedang dikunci transaksi lain dilewati (SKIP LOCKED). Pemanggil yang melakukan commit.
+    """
+    if batch_size < 1:
+        raise ValueError("batch_size must be >= 1")
+    moment = now or _now()
+    cutoff = moment - throttle_retention()
+    victims = (
+        select(Throttle.bucket)
+        .where(
+            Throttle.updated_at < cutoff,
+            Throttle.window_start < cutoff,
+            or_(
+                Throttle.locked_until.is_(None),
+                Throttle.locked_until < moment - THROTTLE_PRUNE_MARGIN,
+            ),
+        )
+        .limit(batch_size)
+        .with_for_update(skip_locked=True)
+    )
+    result = await session.execute(
+        delete(Throttle).where(Throttle.bucket.in_(victims)).returning(Throttle.bucket)
+    )
+    return len(result.fetchall())
+
+
 async def purge_expired_auth_rows(session: AsyncSession, *, now: datetime | None = None) -> None:
     """Pemangkasan berkala (cron, role owner): throttle & tantangan MFA basi. Sesi disimpan."""
     moment = now or _now()
-    await session.execute(
-        delete(Throttle).where(
-            Throttle.updated_at < moment - FAILURE_MEMORY,
-            func.coalesce(Throttle.locked_until, moment) <= moment,
-        )
-    )
+    while await prune_auth_throttles(session, moment, DEFAULT_PRUNE_BATCH) == DEFAULT_PRUNE_BATCH:
+        pass
     await session.execute(
         delete(MfaChallenge).where(MfaChallenge.expires_at < moment - timedelta(days=1))
     )
