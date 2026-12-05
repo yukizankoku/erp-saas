@@ -2,25 +2,20 @@
 
 > Diperbarui setiap checkpoint oleh PM Agent. Maks. 150 baris; ganti isi lama, jangan menumpuk riwayat.
 
-**Diperbarui:** 2026-12-05 15:22 WIB (run 2026-12-05T1508, Sabtu — kuota tak terbaca, mode normal)
+**Diperbarui:** 2026-12-05 18:25 WIB (run 2026-12-05T1808, Sabtu — kuota tak terbaca, mode normal)
 **Fase aktif:** 1 — Platform Inti · **Mode:** active
 **Batas pemakaian:** berhenti bila mingguan ≥ 65% Sen–Jum; Sab–Min WIB s.d. 100% (keputusan PO 25 Nov). Terakhir: mingguan 6% (30 Nov 20:42 WIB).
 
 ## Selesai
 - Fase 0 lengkap (PRD v0.3, monorepo, CI, agent ops, ADR 0001–0003, runner + jadwal).
-- #2 P1-01 Fondasi data (PR #33): UUIDv7, konteks tenant per transaksi (aman savepoint), RLS FORCE fail-closed,
-  BaseRecord + TenantRepository, 409 record.conflict, URL migrasi hanya dari env proses. ADR 0004. 115 test.
-- #35 bentrok id → 409 (ikut PR #33).
-- Neon: `neon init` + `neon deploy` OK; backend tersambung (PR #30) — `DATABASE_URL` pooled / `DATABASE_URL_UNPOOLED` direct.
-- Vercel: preview deploy hijau (PR #32): web statis + FastAPI di `/api/*`, region sin1.
-- Neon end-to-end terbukti lewat `neon-smoke` (PR #31): migrasi + /health/db ok.
+- #2 P1-01 Fondasi data (PR #33): UUIDv7, konteks tenant per transaksi (aman savepoint), RLS FORCE fail-closed (produksi: role `app_runtime`),
+  BaseRecord + TenantRepository, 409 record.conflict (#35), URL migrasi hanya dari env proses. ADR 0004. 115 test.
+- Neon tersambung (PR #30/#31: `DATABASE_URL` pooled, `_UNPOOLED` direct, `neon-smoke` ok); Vercel preview (PR #32, sin1).
 - #34 role `app_runtime` dibuat di Neon produksi (PR #39) + `APP_DATABASE_URL` mengalahkan URL integrasi (PR #40).
-- `neon-smoke` post-job cleanup diperbaiki (PR #43). #2 ditutup.
 - #36 P1-01d filter tenant ORM (PR #44, keputusan PO Opsi B): kriteria tenant otomatis, identity map, deny-by-default
   tulis + CI `scripts/check_orm_banned_apis.py` (DML di CTE, `make_transient_to_detached`, `merge(load=False)`). Sisa → #47.
 - #37 P1-01e FK komposit (PR #48): UNIQUE (tenant_id, id) otomatis, `tenant_fk()`, 23503 → 422 `record.reference_invalid`
   tanpa oracle, meta-test FK. ADR 0004 §4a/§7a.
-- RLS produksi aktif: Vercel memakai `APP_DATABASE_URL` role `app_runtime` (PO, 28 Nov).
 - #3 bagian A (PR #49): migrasi pertama `0001` — tenants (global, `app_runtime` SELECT saja), companies/branches/
   warehouses (BaseRecord + RLS, FK komposit, gudang–cabang satu company via FK 3 kolom), service + validasi.
   `infra/sql/app_runtime.sql` kini menjaga tenants read-only saat dijalankan ulang.
@@ -31,7 +26,6 @@
   pemilihan via env, key allowlist + kepemilikan tenant, signed URL kanonik; produksi menolak adapter dev saat dipakai. ADR 0005.
 - #4 P1-03 Autentikasi (PR #55, merged PO 1 Des): Argon2id, JWT ≤15 mnt + cek sesi, refresh berotasi + deteksi reuse,
   lockout pesimis, rate limit `auth_throttles`, sesi/perangkat, reset password, `security_events`. ADR 0006. #4 ditutup.
-- Neon produksi dimigrasi 1 Des (0001–0003) dan 4 Des (s.d. `0006`), keduanya disetujui PO; cadangan `pre-migrate-*`.
 - #47 P1-01f celah lapis 1 ORM (PR #58, security PASS-WITH-NITS putaran 2): DML bersarang/CTE & Core `Table` DML
   ditolak, tanda tenant `(tenant_id, identity key)` untuk UPDATE/DELETE unit-of-work, INSERT ber-subquery BaseRecord
   ditolak, transaksi tanpa konteks tak bisa dipakai 2 tenant. Larangan CI tetap. Nit tersisa (komentar PR #58):
@@ -40,7 +34,6 @@
   (global, tanpa DELETE untuk `app_runtime`), dispatcher SKIP LOCKED + lease, endpoint
   `POST /api/internal/email-outbox/dispatch` (Bearer `OUTBOX_DISPATCH_SECRET`), token di-scrub, recipient
   disamarkan setelah 30 hari. Security PASS-WITH-NITS putaran 2. #59 ditutup.
-- #67 penjadwal email outbox (PR #68, nonaktif s.d. `OUTBOX_DISPATCH_ENABLED=true`) + runbook email. #67 ditutup.
 - #12 P1-11 Lampiran record (PR #69, merged 4 Des): tabel `attachments` (RLS, migrasi `0007` down_revision `0004`;
   `0005`/`0006` disambung setelahnya), signed PUT ke `<id>.upload` → magic bytes → kunci final; unduh
   selalu attachment+nosniff; kuota tenant; registry akses induk deny-by-default (`require_permission` → #71).
@@ -67,15 +60,23 @@
 - #7 P1-06 harness isolasi (PR #81, merged 5 Des `0c4bbf5`): setiap (METHOD, path) wajib `IsolationSpec` atau
   pengecualian berjustifikasi (`backend/tests/isolation/specs.py`); runner 401/403/kontrol 2xx/404 lintas tenant, serangan
   pada seed terpisah. Rute bisnis baru WAJIB menambah spec. Helper `principal_headers` disesuaikan saat PR #74 merged.
-
 - #72 item (3)+(5) (PR #83, merged 5 Des `08f0f19`): guard eskalasi mengunci FOR SHARE membership, membership_role,
   role aktor; target dikunci FOR UPDATE lebih dulu; 40P01/55P03 → 409 `record.version_conflict` (handler global);
   meta-test `SETUP_PRINCIPAL_ALLOWLIST` (5 route). ADR 0008 addendum. Security PASS-WITH-NITS (2 putaran). Sisa #72: (1)→#74, (2)(6)→#71, (4) PO+#65.
 - #18 P1-17 **bagian A** (PR #84, merged 5 Des `f5f1a91`): `packages/i18n` (`@erp/i18n`: t(), resolveLocale, Intl,
   businessDate, roundMoney), backend `core/money.py` + `core/business_date.py`, `scripts/check_i18n_keys.py` di CI
   backend. #18 terbuka untuk bagian B (mata uang & kurs = migrasi, preferensi bahasa, sambungan transaksi).
+- #19 P1-18 design system & app shell (PR #85, merged 5 Des `2ca3673`): `packages/ui` (`@erp/ui`: token CSS, terang/gelap,
+  Nyaman/Kompak, Button/Input/Select native/Dialog/Table/Tabs/Toast/Badge — Radix MIT), app shell `web/` (sidebar ciut/cari/
+  favorit, top bar company/branch dummy, breadcrumb, command palette Ctrl/⌘+K), router history buatan sendiri + lazy per
+  modul, katalog `/_catalog`, `docs/design/` + screenshot. Menu statis `STATIC_MENU` = bentuk `MenuNode` (ganti API di #8B).
+  Bundle awal ~98 KB gzip. CI `web` kini `pnpm -r lint/test`. #19 ditutup.
 
 ## Dalam review / menunggu
+- **PR #86** (#20 bagian A): `scripts/export_openapi.py` + `@erp/api-client` (openapi-typescript/openapi-fetch MIT, token di
+  memori, refresh single-flight, `ApiError` RFC 9457 → `errors.<code>` i18n), CI web cek client up-to-date (generate +
+  `git diff --exit-code`). Tidak sensitif → merge bila CI hijau. Bagian B (halaman login/MFA/reset/sesi + `refresh` nyata)
+  menunggu PR #74. **Setiap PR yang mengubah API backend kini wajib `pnpm --filter @erp/api-client generate`.**
 - **PR #80** (#11 Recycle Bin, `needs-po`): `__recyclable__` opt-in (org Company/Branch/Warehouse), izin per entitas,
   migrasi `0012` (down `0011`, CHECK audit + aksi `purge`), ADR 0013. Security PASS-WITH-NITS (2 putaran), `test` hijau.
   **Terblokir:** `smoke` gagal — Neon `branches limit exceeded` (10/10; usang: `preview/feat/59-…`, `preview/agent/lock`).
@@ -101,11 +102,10 @@
    mengubah scope Owner yang bukan Owner terakhir (tanyakan PO). P1-05 membuka #7/#8/#9/#14.
 4. #71 lampiran → `require_permission` (setelah #3B). Follow-up auth (buat issue): peringatan login perangkat
    baru, pemangkasan `auth_throttles`.
-5. #18 bagian B → #19 P1-18 design system (bergantung i18n web — bagian A sudah ada).
+5. #18 bagian B; #20 bagian B (setelah #74); #21 P1-20 halaman list/form dari metadata (cek dependensi #14/PR #82).
 Migrasi Neon berikutnya: push `origin/develop` ke `ops/db-migrate` (fast-forward) → PO approve.
 
 ## Keputusan PO (4 Des 2026, chat)
-- "KERJAKAN SEKARANG": selesaikan konflik #63/#64 (selesai di run 2026-12-04T1134).
 - #64: **larangan eskalasi — ya** (aktor non-Owner hanya memberi permission yang ia pegang).
 - `FIELD_ENCRYPTION_KEYS` sudah diset di Vercel.
 - Email production (Resend, #59 setup, penjadwal outbox): **HOLD** — jangan diminta/diingatkan sampai PO membuka lagi.
@@ -122,7 +122,7 @@ Migrasi Neon berikutnya: push `origin/develop` ke `ops/db-migrate` (fast-forward
   baru, cek keanggotaan); **company aktif lewat header `X-Company-Id`** divalidasi ke hak akses user tiap request.
 - Penyedia email production: **Resend** → #59.
 - Routine tanpa `get_session`/`list_events`: Sab–Min normal, Sen–Jum **mode hemat** (PLAYBOOK A1.4).
-- #34 & #24 ditutup (selesai). `db-production` Required reviewers aktif (terbukti run `db-migrate` menunggu approve).
+- `db-production` Required reviewers aktif.
 
 ## Menunggu PO
 - PR #80 & #82: kuota branch Neon penuh (opsi A/B/C di komentar PR; rekomendasi A: hapus branch preview usang).
