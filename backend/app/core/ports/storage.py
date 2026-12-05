@@ -78,7 +78,9 @@ class ObjectStorage(Protocol):
     async def exists(self, key: str) -> bool: ...
 
     async def stat(self, key: str) -> ObjectStat | None:
-        """Ukuran byte + content type tanpa mengunduh isi; `None` bila objek tidak ada."""
+        """Ukuran byte + content type tanpa mengunduh isi; `None` bila objek tidak ada.
+
+        Adapter S3 wajib memakai HEAD (bukan GET) dan memanggil `assert_tenant_owned(key)`."""
         ...
 
     async def presigned_upload_url(

@@ -5,6 +5,7 @@ Job tenant `attachments.gc_pending` (dijalankan runner dalam `tenant_context`):
   `<id>.upload`. Tanpa DELETE baris (`app_runtime` tak punya hak itu).
 - `rejected` dalam jendela retensi → pastikan objek upload/final terhapus (retry bila penghapusan
   sebelumnya gagal; `delete` idempoten).
+Status `rejected` di-commit lebih dulu, baru objek dihapus di luar transaksi.
 Batch terbatas (`BATCH_SIZE` x `MAX_BATCHES` per run); baris dikunci `FOR UPDATE SKIP LOCKED`
 sehingga GC paralel/konfirmasi bersamaan tak saling timpa. Kegagalan hapus objek per baris dicatat
 dan tidak menggagalkan batch; baris tetap `rejected` sehingga dicoba lagi di run berikutnya.
@@ -62,7 +63,8 @@ async def _purge(storage: ObjectStorage, attachment_id: UUID) -> bool:
             await storage.delete(key)
         except Exception:
             ok = False
-            logger.warning("attachment gc: object delete failed", extra={"id": str(attachment_id)})
+            # Pesan tanpa key/tenant; detail pengecualian lewat exc_info.
+            logger.warning("attachment gc: object delete failed", exc_info=True)
     return ok
 
 
@@ -102,10 +104,14 @@ async def gc_pending_attachments(
             for row in rows:
                 row.status = STATUS_REJECTED
                 row.reject_reason = "expired"
-                if not await _purge(storage, row.id):
-                    failures += 1
-            expired += len(rows)
-        if len(rows) < batch_size:
+            expired_ids = [row.id for row in rows]
+        # Status `rejected` sudah commit; objek dihapus di luar transaksi (lock baris dilepas).
+        # Kegagalan hapus dicoba ulang oleh tahap 2 di run berikutnya.
+        for attachment_id in expired_ids:
+            if not await _purge(storage, attachment_id):
+                failures += 1
+        expired += len(expired_ids)
+        if len(expired_ids) < batch_size:
             break
 
     # Tahap 2: rejected dalam retensi -> pastikan objek terhapus (keyset by id).
