@@ -42,8 +42,8 @@ jobs:
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       - name: Lint & type-check
-        run: pnpm --filter web lint
+        run: pnpm -r lint
       - name: Test
-        run: pnpm --filter web test
+        run: pnpm -r test
       - name: Build + anggaran bundle (≤ 200 KB gzip)
         run: pnpm --filter web build
