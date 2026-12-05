@@ -32,31 +32,25 @@
 - #4 P1-03 Autentikasi (PR #55, merged PO 1 Des): Argon2id, JWT ≤15 mnt + cek sesi, refresh berotasi + deteksi reuse,
   lockout pesimis, rate limit `auth_throttles`, sesi/perangkat, reset password, `security_events`. ADR 0006. #4 ditutup.
 - Neon produksi dimigrasi 1 Des (0001–0003) dan 4 Des (s.d. `0006`), keduanya disetujui PO; cadangan `pre-migrate-*`.
-
 - #47 P1-01f celah lapis 1 ORM (PR #58, security PASS-WITH-NITS putaran 2): DML bersarang/CTE & Core `Table` DML
   ditolak, tanda tenant `(tenant_id, identity key)` untuk UPDATE/DELETE unit-of-work, INSERT ber-subquery BaseRecord
   ditolak, transaksi tanpa konteks tak bisa dipakai 2 tenant. Larangan CI tetap. Nit tersisa (komentar PR #58):
   `set_committed_value` pada PK, `from_statement` dengan `tenant_id` palsu — ditutup RLS. #47 ditutup.
-
 - #59 P1-09c outbox email global + adapter Resend (PR #61, menggantikan #60): migrasi `0004` `email_outbox`
   (global, tanpa DELETE untuk `app_runtime`), dispatcher SKIP LOCKED + lease, endpoint
   `POST /api/internal/email-outbox/dispatch` (Bearer `OUTBOX_DISPATCH_SECRET`), token di-scrub, recipient
   disamarkan setelah 30 hari. Security PASS-WITH-NITS putaran 2. #59 ditutup.
-
 - #67 P1-09d penjadwal email outbox (PR #68): workflow `email-outbox-dispatch.yml` (cron */5, nonaktif sampai variabel
   repo `OUTBOX_DISPATCH_ENABLED=true`) + runbook email. #67 ditutup.
-
 - #12 P1-11 Lampiran record (PR #69, merged 4 Des): tabel `attachments` (RLS, migrasi `0007` down_revision `0004`;
   `0005`/`0006` disambung setelahnya), signed PUT ke `<id>.upload` → magic bytes → kunci final; unduh
   selalu attachment+nosniff; kuota tenant; registry akses induk deny-by-default (`require_permission` → #71).
   ADR 0009. Security PASS-WITH-NITS putaran 2. Follow-up → #71 (integrasi RBAC + GC objek yatim, stat/HEAD, kuota restore).
-
 - #5 P1-04 MFA TOTP (PR #63) dan #6 P1-05 RBAC bagian A (PR #64): **merged PO 4 Des** (merge commit `106ff2d`, `648f68e`).
   #5 & #6 ditutup; bagian B → #65. `FIELD_ENCRYPTION_KEYS` sudah diset PO di Vercel.
 - **Neon produksi dimigrasi 4 Des** (run `db-migrate` 47271882135, disetujui PO): `0003` → `0004 → 0007 → 0005 → 0006`
   (head), `alembic check` bersih, `app_runtime` diprovisioning ulang & login terverifikasi (direct+pooled). Cadangan:
   branch Neon `pre-migrate-20261204-0610-648f68e` (kedaluwarsa 11 Des).
-
 - #9 P1-08 audit trail **bagian A** (PR #77, merged 5 Des `806fc91`): `audit_log` partisi bulanan 2026-12..2028-12
   + DEFAULT, RLS FORCE di induk & tiap partisi, `app_runtime` hanya SELECT/INSERT induk (tanpa hak di partisi),
   pencatatan otomatis `after_flush` (diff field), redaksi field sensitif (`__audit_redact__`), `logout` diaudit,
@@ -71,7 +65,6 @@
   closure dependensi), `menu_for`, `require_module` (404 fail-closed; tanpa company → disable company mana pun = 404),
   `set_enabled` wajib `core.modules.configure` + DataScope (fail-closed). ADR 0012. Security PASS-WITH-NITS (2 putaran).
   #8 tetap terbuka untuk bagian B (endpoint menu/konfigurasi, `menu_for` strict, paket → modul).
-
 - #7 P1-06 harness isolasi (PR #81, merged 5 Des `0c4bbf5`): setiap (METHOD, path) wajib `IsolationSpec` atau
   pengecualian berjustifikasi (`backend/tests/isolation/specs.py`); runner 401/403/kontrol 2xx/404 lintas tenant, serangan
   pada seed terpisah. Rute bisnis baru WAJIB menambah spec. Helper `principal_headers` disesuaikan saat PR #74 merged.
@@ -126,7 +119,7 @@ Migrasi Neon berikutnya: push `origin/develop` ke `ops/db-migrate` (fast-forward
 
 ## Menunggu PO
 - PR #80 & #82: kuota branch Neon penuh (opsi A/B/C di komentar PR; rekomendasi A: hapus branch preview usang).
-- Tidak ada lainnya yang mendesak. Opsional: isi check wajib di ruleset `main` (mis. `security`).
+- Opsional: isi check wajib di ruleset `main` (mis. `security`).
 - HOLD (jangan diingatkan): Resend — domain, `RESEND_API_KEY`, `MAIL_FROM`, `MAILER_BACKEND=resend`,
   `OUTBOX_DISPATCH_SECRET`; penjadwal outbox (secret/variabel Actions setelah #68 sampai `main`).
 
