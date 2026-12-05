@@ -2,7 +2,7 @@
 
 > Diperbarui setiap checkpoint oleh PM Agent. Maks. 150 baris; ganti isi lama, jangan menumpuk riwayat.
 
-**Diperbarui:** 2026-12-05 18:25 WIB (run 2026-12-05T1808, Sabtu — kuota tak terbaca, mode normal)
+**Diperbarui:** 2026-12-06 00:25 WIB (run 2026-12-06T0008, Minggu — kuota tak terbaca, mode normal)
 **Fase aktif:** 1 — Platform Inti · **Mode:** active
 **Batas pemakaian:** berhenti bila mingguan ≥ 65% Sen–Jum; Sab–Min WIB s.d. 100% (keputusan PO 25 Nov). Terakhir: mingguan 6% (30 Nov 20:42 WIB).
 
@@ -73,6 +73,12 @@
   Bundle awal ~98 KB gzip. CI `web` kini `pnpm -r lint/test`. #19 ditutup.
 
 ## Dalam review / menunggu
+- **PR #89** (#87 P1-11c, pecahan #71): `ObjectStorage.stat` (confirm menolak oversize tanpa `get`), job `attachments.gc_pending`
+  (pending > TTL → `rejected`/`expired`, commit dulu lalu hapus objek; `rejected` ≤ 7 hari dihapus ulang), `enqueue_gc_for_active_tenants`
+  (belum dipanggil penjadwal — butuh worker/cron). Tanpa migrasi. Security PASS-WITH-NITS (2 putaran). Merge setelah CI hijau.
+- **PR #90** (#88 P1-03b): `prune_auth_throttles` (retensi 25 jam, lockout lewat > 1 jam, SKIP LOCKED, advisory lock, timeout 5s,
+  maks 1×/15 mnt per proses), dipicu best-effort dari `POST /api/internal/email-outbox/dispatch`. Security PASS (2 putaran).
+  Kandidat migrasi berikutnya: index `auth_throttles(updated_at)`.
 - **PR #86 merged** (`f676a18`, #20 bagian A; #20 terbuka, label ready): `scripts/export_openapi.py` + `@erp/api-client` (openapi-typescript/openapi-fetch MIT, token di
   memori, refresh single-flight, `ApiError` RFC 9457 → `errors.<code>` i18n), CI web cek client up-to-date (generate +
   `git diff --exit-code`). Bagian B (halaman login/MFA/reset/sesi + `refresh` nyata)
@@ -96,7 +102,7 @@
 2. **#3 bagian B2** (API CRUD company/branch/warehouse + `X-Company-Id` di list + `CompanySettingsPatch`; ditumpuk di
    atas PR #74), lalu bagian B #9 (API audit) & #8 (endpoint menu/konfigurasi modul) — semua butuh PR #74.
    Tanpa #74: #18 bagian B, #17 notifikasi — keduanya butuh migrasi → `smoke` terblokir selama kuota branch Neon penuh
-   (10/10, dicek 5 Des 15:10). Run 2026-12-05T1508 sengaja tidak menumpuk PR migrasi baru.
+   (10/10, dicek ulang 6 Des 00:10 via API Neon: masih 10/10). Run 2026-12-05T1508 sengaja tidak menumpuk PR migrasi baru.
 3. #65 P1-05b (undangan, profil, API role/scope). Catatan: `create_membership(role_ids=...)` belum memakai guard
    eskalasi — undangan dengan role wajib memanggil `_guard_within_actor`; nit terbuka: non-Owner bisa menangguhkan /
    mengubah scope Owner yang bukan Owner terakhir (tanyakan PO). P1-05 membuka #7/#8/#9/#14.
