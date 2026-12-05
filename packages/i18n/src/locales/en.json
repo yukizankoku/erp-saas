@@ -1,0 +1,6 @@
+{
+  "app.welcome": "Welcome to {name}",
+  "app.skeleton": "Application skeleton (Phase 0). Modules will appear here from Phase 1.",
+  "common.save": "Save",
+  "common.cancel": "Cancel"
+}

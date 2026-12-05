@@ -1,0 +1,6 @@
+{
+  "app.welcome": "Selamat datang di {name}",
+  "app.skeleton": "Kerangka aplikasi (Fase 0). Modul akan muncul di sini mulai Fase 1.",
+  "common.save": "Simpan",
+  "common.cancel": "Batal"
+}
