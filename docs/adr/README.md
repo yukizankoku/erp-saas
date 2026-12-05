@@ -17,3 +17,4 @@ ADR tidak diedit setelah diterima — keputusan baru yang menggantikan ditulis s
 | 0010 | Audit trail append-only (bagian A) | Diusulkan |
 | 0011 | Penomoran dokumen | Diusulkan |
 | 0012 | Registry modul (manifest) & menu dinamis | Diusulkan |
+| 0014 | Dynamic fields (field kustom per tenant/company) | Diusulkan |

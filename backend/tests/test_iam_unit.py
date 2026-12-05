@@ -72,6 +72,8 @@ def test_global_registry_has_part_a_permissions() -> None:
         "core.numbering.configure",
         "core.modules.view",
         "core.modules.configure",
+        "core.fields.view",
+        "core.fields.configure",
     }
     assert registry.codes() == org | iam | extra
 

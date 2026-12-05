@@ -16,6 +16,7 @@ from app.core.ids import uuid7
 from app.core.tenancy.context import TenantContextMissing, tenant_context
 from app.core.tenancy.rls import tenant_rls_sql
 from app.core.tenancy.session import SESSION_INFO_KEY, TenantRebindError, ensure_tenant_bound
+from app.framework.custom_fields.validated import ValidatedCustomFields
 from app.framework.errors import RecordNotFound, VersionConflict
 from app.framework.repository import TenantRepository
 from app.main import create_app
@@ -484,7 +485,12 @@ async def test_update_bumps_version_and_rejects_stale_version(
         repo = ItemRepository(session)
         with tenant_context(tenant, user_id=editor):
             updated = await repo.update(
-                item.id, {"name": "renamed", "custom_fields": {"color": "red"}}, expected_version=1
+                item.id,
+                {
+                    "name": "renamed",
+                    "custom_fields": ValidatedCustomFields.trusted({"color": "red"}),
+                },
+                expected_version=1,
             )
             assert updated.version == 2
             await session.commit()
