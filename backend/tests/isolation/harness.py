@@ -29,7 +29,7 @@ from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 
 from app.core.iam.markers import AUTHENTICATED, INTERNAL_SECRET, PERMISSION, PUBLIC
 from tests.integration.iam_helpers import World, add_member, tenant_headers
-from tests.test_route_access_meta import api_routes, route_markers
+from tests.test_route_access_meta import _fail_closed, api_routes, route_markers
 
 RouteKey = tuple[str, str]  # (METHOD, path ber-prefix, mis. ("GET", "/api/v1/org/companies/{id}"))
 
@@ -51,6 +51,8 @@ class Call:
     json: Any = None
     params: dict[str, Any] | None = None
     headers: dict[str, str] = field(default_factory=dict)  # mis. X-Company-Id
+    # Id data tenant A pada respons (mode "empty": kontrol A wajib memuatnya, B tidak boleh).
+    ids: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -66,11 +68,16 @@ class SeedEnv:
 
 @dataclass(frozen=True, slots=True)
 class IsolationSpec:
-    """Cara menguji satu rute: `seed` membuat data di tenant A dan mengembalikan `Call`-nya."""
+    """Cara menguji satu rute: `seed` membuat data di tenant A dan mengembalikan `Call`-nya.
+
+    `seed` WAJIB membuat data BARU setiap dipanggil (runner memanggilnya terpisah untuk serangan
+    tenant B dan kontrol member A, agar rute mutasi/hapus tidak membuat hasil B hijau palsu).
+    Rute selain GET wajib menyertakan `intact` (data A tetap utuh setelah serangan B).
+    """
 
     seed: Callable[[SeedEnv], Awaitable[Call]] | None = None
     mode: Mode = Mode.TENANT
-    # Perilaku tenant B pada data A: "not_found" = 404; "empty" = 200 tanpa data A;
+    # Perilaku tenant B pada data A: "not_found" = 404; "empty" = 200 tanpa data A (id/total);
     # "denied" = 403/404 (mis. header company milik A ditolak sebelum lookup).
     cross_tenant: Literal["not_found", "empty", "denied"] = "not_found"
     extra_permissions: tuple[str, ...] = ()  # permission lain yang dibutuhkan handler
@@ -85,15 +92,15 @@ def route_kind(markers: list[tuple[str, str | None]]) -> str | None:
     return markers[0][0] if len(markers) == 1 else None
 
 
-def inventory(app: FastAPI) -> dict[RouteKey, tuple[str | None, str | None]]:
-    """(METHOD, path) → (jenis penanda, kode permission) untuk semua rute efektif."""
-    result: dict[RouteKey, tuple[str | None, str | None]] = {}
+def inventory(app: FastAPI) -> dict[RouteKey, tuple[str | None, str | None, bool]]:
+    """(METHOD, path) → (jenis penanda, kode permission, fail-closed?) untuk semua rute."""
+    result: dict[RouteKey, tuple[str | None, str | None, bool]] = {}
     for route in api_routes(app):
         markers = route_markers(route)
         kind = route_kind(markers)
         code = markers[0][1] if kind == PERMISSION else None
         for method in sorted((route.methods or set()) - {"HEAD", "OPTIONS"}):
-            result[(method, route.path or "")] = (kind, code)
+            result[(method, route.path or "")] = (kind, code, _fail_closed(route))
     return result
 
 
@@ -106,7 +113,7 @@ def isolation_gaps(
     routes = inventory(app)
     problems: list[str] = []
     for key in sorted(routes):
-        kind, _ = routes[key]
+        kind, _, closed = routes[key]
         label = f"{key[0]} {key[1]}"
         exempt, spec = key in exemptions, key in specs
         if exempt and spec:
@@ -117,7 +124,7 @@ def isolation_gaps(
             if not exemptions[key].strip():
                 problems.append(f"{label}: pengecualian tanpa justifikasi")
         elif spec:
-            problems.extend(_spec_problems(label, kind, specs[key]))
+            problems.extend(_spec_problems(label, kind, closed, key[0], specs[key]))
         else:
             problems.append(f"{label}: tanpa spesifikasi isolasi (tambah ke SPECS atau EXEMPT)")
     for key in sorted((set(specs) | set(exemptions)) - set(routes)):
@@ -125,13 +132,17 @@ def isolation_gaps(
     return problems
 
 
-def _spec_problems(label: str, kind: str | None, spec: IsolationSpec) -> list[str]:
+def _spec_problems(
+    label: str, kind: str | None, closed: bool, method: str, spec: IsolationSpec
+) -> list[str]:
     if spec.mode is Mode.TENANT:
         found = [] if kind == PERMISSION else [f"{label}: mode tenant wajib rute `permission`"]
         if spec.seed is None:
             found.append(f"{label}: spesifikasi tenant tanpa seed")
+        if method != "GET" and spec.intact is None:
+            found.append(f"{label}: rute {method} wajib `intact` (data A utuh setelah serangan B)")
         return found
-    if kind is not None:  # DENY_ALL hanya untuk rute fail-closed (tanpa penanda)
+    if kind is not None or not closed:  # DENY_ALL hanya untuk rute placeholder fail-closed
         return [f"{label}: mode deny_all hanya untuk rute placeholder fail-closed"]
     return []
 
@@ -175,12 +186,36 @@ async def _send(env: IsoEnv, call: Call, headers: dict[str, str]) -> httpx.Respo
     )
 
 
-def _empty(response: httpx.Response, seeded: httpx.Response) -> bool:
-    """Respons B kosong: tidak memuat data yang dilihat A pada kontrol."""
-    body = response.json()
+def _body(response: httpx.Response) -> Any:
+    try:
+        return response.json()
+    except ValueError:
+        return _NOT_JSON
+
+
+_NOT_JSON = object()
+
+
+def _check_empty(
+    cross: httpx.Response, control: httpx.Response, ids: tuple[str, ...], attacked: tuple[str, ...]
+) -> str | None:
+    """Pesan kegagalan mode "empty" (None = lolos): kontrol A berisi id A; B tanpa id A/total."""
+    if not ids:
+        return "spesifikasi mode empty wajib `Call.ids` (id data tenant A)"
+    if _body(control) is _NOT_JSON or any(i not in control.text for i in ids):
+        return f"kontrol A tidak memuat id seed: {control.text[:120]}"
+    body = _body(cross)
+    if cross.status_code != 200 or body is _NOT_JSON:
+        return f"{cross.status_code} {cross.text[:120]} (wajib 200 JSON)"
+    if any(i in cross.text for i in (*ids, *attacked)):
+        return "respons B memuat id data tenant A"
+    # Tenant B punya datanya sendiri: yang dilarang hanya data A (id, atau total/count yang
+    # menghitung baris A, yakni tidak sama dengan jumlah item yang dikembalikan).
     if isinstance(body, dict) and isinstance(body.get("items"), list):
-        return body["items"] == []
-    return body in ([], {}, None)
+        for key in ("total", "count"):
+            if key in body and body[key] != len(body["items"]):
+                return f"{key} B = {body[key]} tidak cocok dengan {len(body['items'])} item"
+    return None
 
 
 async def run_isolation(
@@ -207,6 +242,8 @@ async def run_isolation(
     assert permission is not None
     needed = sorted({permission, *spec.extra_permissions})
 
+    # Serangan (tanpa token, tanpa permission, tenant B, token palsu) berjalan SEBELUM kontrol A
+    # pada data segar; kontrol A memakai seed baru agar mutasi kontrol tak memengaruhi serangan.
     status = (await _send(env, call, {})).status_code
     if status != 401:
         failures.append(f"tanpa token → {status} (wajib 401)")
@@ -216,27 +253,33 @@ async def run_isolation(
     if status != 403:
         failures.append(f"member A tanpa permission → {status} (wajib 403)")
 
+    member_b = await principal_headers(env, world_b.tenant_id, needed)
+    cross = await _send(env, call, member_b)
+
+    forged = await principal_headers(env, world_b.tenant_id, needed, token_tenant=world_a.tenant_id)
+    forged_resp = await _send(env, call, forged)
+    if forged_resp.status_code not in (401, 403):
+        failures.append(
+            f"member B dengan token tenant A → {forged_resp.status_code} (wajib 401/403)"
+        )
+
+    if spec.intact is not None and not await spec.intact(seed_env):
+        failures.append("data tenant A berubah akibat panggilan tenant B")
+
+    # Kontrol pada seed segar: tanpa sukses 2xx, hijau "404 lintas tenant" bisa palsu.
+    control_call = await spec.seed(seed_env)
     member_a = await principal_headers(env, world_a.tenant_id, needed)
-    control = await _send(env, call, member_a)
+    control = await _send(env, control_call, member_a)
     if not 200 <= control.status_code < 300:
-        # Tanpa kontrol sukses, hijau "404 lintas tenant" bisa palsu (seed/URL salah).
         failures.append(f"kontrol member A → {control.status_code} (wajib 2xx): {control.text}")
         return failures
 
-    member_b = await principal_headers(env, world_b.tenant_id, needed)
-    cross = await _send(env, call, member_b)
     if spec.cross_tenant == "not_found" and cross.status_code != 404:
         failures.append(f"tenant B → data A: {cross.status_code} (wajib 404)")
     elif spec.cross_tenant == "denied" and cross.status_code not in (403, 404):
         failures.append(f"tenant B → data A: {cross.status_code} (wajib 403/404)")
-    elif spec.cross_tenant == "empty" and not (cross.status_code == 200 and _empty(cross, control)):
-        failures.append(f"tenant B → data A: {cross.status_code} {cross.text[:120]} (wajib kosong)")
-
-    forged = await principal_headers(env, world_b.tenant_id, needed, token_tenant=world_a.tenant_id)
-    status = (await _send(env, call, forged)).status_code
-    if status != 403:
-        failures.append(f"member B dengan token tenant A → {status} (wajib 403)")
-
-    if spec.intact is not None and not await spec.intact(seed_env):
-        failures.append("data tenant A berubah akibat panggilan tenant B")
+    elif spec.cross_tenant == "empty":
+        message = _check_empty(cross, control, control_call.ids, call.ids)
+        if message:
+            failures.append(f"tenant B → data A: {message}")
     return failures
