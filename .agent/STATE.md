@@ -2,7 +2,7 @@
 
 > Diperbarui setiap checkpoint oleh PM Agent. Maks. 150 baris; ganti isi lama, jangan menumpuk riwayat.
 
-**Diperbarui:** 2026-12-05 06:15 WIB (run 2026-12-05T0511, Sabtu — kuota tak terbaca, mode normal)
+**Diperbarui:** 2026-12-05 10:35 WIB (run 2026-12-05T1007, Sabtu — kuota tak terbaca, mode normal)
 **Fase aktif:** 1 — Platform Inti · **Mode:** active
 **Batas pemakaian:** berhenti bila mingguan ≥ 65% Sen–Jum; Sab–Min WIB s.d. 100% (keputusan PO 25 Nov). Terakhir: mingguan 6% (30 Nov 20:42 WIB).
 
@@ -80,7 +80,15 @@
   `set_enabled` wajib `core.modules.configure` + DataScope (fail-closed). ADR 0012. Security PASS-WITH-NITS (2 putaran).
   #8 tetap terbuka untuk bagian B (endpoint menu/konfigurasi, `menu_for` strict, paket → modul).
 
+- #7 P1-06 harness isolasi (PR #81, merged 5 Des `0c4bbf5`): setiap (METHOD, path) wajib `IsolationSpec` atau
+  pengecualian berjustifikasi (`backend/tests/isolation/specs.py`); runner 401/403/kontrol 2xx/404 lintas tenant, serangan
+  pada seed terpisah. Rute bisnis baru WAJIB menambah spec. Helper `principal_headers` disesuaikan saat PR #74 merged.
+
 ## Dalam review / menunggu
+- **PR #80** (#11 Recycle Bin, `needs-po`): `__recyclable__` opt-in (org Company/Branch/Warehouse), izin per entitas,
+  migrasi `0012` (down `0011`, CHECK audit + aksi `purge`), ADR 0013. Security PASS-WITH-NITS (2 putaran), `test` hijau.
+  **Terblokir:** `smoke` gagal — Neon `branches limit exceeded` (10/10; usang: `preview/feat/59-…`, `preview/agent/lock`).
+  Setelah PO membebaskan branch → re-run `smoke` → merge. Belum ada route HTTP.
 - #73 selesai: PR #75 **merged** 5 Des (bucket throttle `mfa-pw` untuk semua re-auth password MFA, activate 1 jatah,
   meta-test rute: set rute tanpa principal app-wide = allowlist persis — rute publik baru wajib ditambah ke allowlist).
   Nit diterima: 429 vs 403 saat `mfa-fail` terkunci. PR #74 sudah di-merge develop (576 test hijau).
@@ -124,7 +132,8 @@ Migrasi Neon berikutnya: push `origin/develop` ke `ops/db-migrate` (fast-forward
 - #34 & #24 ditutup (selesai). `db-production` Required reviewers aktif (terbukti run `db-migrate` menunggu approve).
 
 ## Menunggu PO
-- Tidak ada yang mendesak. Opsional: isi check wajib di ruleset `main` (mis. `security`).
+- PR #80: kuota branch Neon penuh (opsi A/B/C di komentar PR; rekomendasi A: hapus branch preview usang).
+- Tidak ada lainnya yang mendesak. Opsional: isi check wajib di ruleset `main` (mis. `security`).
 - HOLD (jangan diingatkan): Resend — domain, `RESEND_API_KEY`, `MAIL_FROM`, `MAILER_BACKEND=resend`,
   `OUTBOX_DISPATCH_SECRET`; penjadwal outbox (secret/variabel Actions setelah #68 sampai `main`).
 
