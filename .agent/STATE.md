@@ -75,9 +75,9 @@
   `auth_throttles(updated_at)`.
 
 ## Dalam review / menunggu
-- **PR #92** (#21 bagian A, frontend saja): `web/src/records/` — `ModelMeta`/`ListDataSource`, `ListView` (paginasi server,
+- **PR #92 merged** (#21 bagian A, frontend saja; #21 terbuka, label ready): `web/src/records/` — `ModelMeta`/`ListDataSource`, `ListView` (paginasi server,
   virtualisasi, cari/filter/kolom, aksi massal) & `FormView` (tab, validasi inline, alur + konfirmasi, autosave draft), demo
-  `/_records` 10k baris. Lint/test/build lokal hijau. Merge bila CI hijau. Bagian B: metadata dari backend, lookup referensi,
+  `/_records` 10k baris. CI hijau, squash-merged. Bagian B: metadata dari backend, lookup referensi,
   saved view/group by, panel samping nyata, Recycle Bin UI (butuh #74/#80/#82).
 - **PR #86 merged** (`f676a18`, #20 bagian A; #20 terbuka, label ready): `scripts/export_openapi.py` + `@erp/api-client` (openapi-typescript/openapi-fetch MIT, token di
   memori, refresh single-flight, `ApiError` RFC 9457 → `errors.<code>` i18n), CI web cek client up-to-date (generate +
