@@ -74,3 +74,71 @@ class AuditProbe(BaseRecord, IntegrationBase):
 
 class AuditProbeRepository(TenantRepository[AuditProbe]):
     model = AuditProbe
+
+
+class RecycleDoc(BaseRecord, IntegrationBase):
+    """Induk Recycle Bin: kode unik parsial, status terposting, anak `RecycleLine`."""
+
+    __tablename__ = "rls_test_recycle_docs"
+    __table_args__ = (
+        Index(
+            "uq_rls_test_recycle_docs_tenant_id_code",
+            "tenant_id",
+            "code",
+            unique=True,
+            postgresql_where=text("deleted_at IS NULL"),
+        ),
+    )
+    __recycle_children__ = ("rls_test_recycle_lines",)
+    __recycle_search__ = ("code", "title")
+    __posted_statuses__ = frozenset({"posted"})
+
+    code: Mapped[str] = mapped_column(String(50))
+    title: Mapped[str] = mapped_column(String(100), server_default=text("''"))
+    status: Mapped[str] = mapped_column(String(20), server_default=text("'draft'"))
+
+
+class RecycleLine(BaseRecord, IntegrationBase):
+    __tablename__ = "rls_test_recycle_lines"
+    __table_args__ = (
+        tenant_fk("rls_test_recycle_docs", "doc_id", ondelete="RESTRICT"),
+        Index("ix_rls_test_recycle_lines_tenant_id_doc_id", "tenant_id", "doc_id"),
+    )
+
+    doc_id: Mapped[UUID] = tenant_fk_column()
+    label: Mapped[str] = mapped_column(String(100))
+
+
+class LegalDoc(BaseRecord, IntegrationBase):
+    """Dikecualikan dari purge (retensi legal)."""
+
+    __tablename__ = "rls_test_legal_docs"
+    __table_args__ = (Index("ix_rls_test_legal_docs_tenant_id_name", "tenant_id", "name"),)
+    __purge_exempt__ = True
+
+    name: Mapped[str] = mapped_column(String(100))
+
+
+class LockedNote(BaseRecord, IntegrationBase):
+    """Tabel tanpa hak DELETE bagi role aplikasi (seperti `attachments`): purge ditolak."""
+
+    __tablename__ = "rls_test_locked_notes"
+    __table_args__ = (Index("ix_rls_test_locked_notes_tenant_id_name", "tenant_id", "name"),)
+
+    name: Mapped[str] = mapped_column(String(100))
+
+
+class RecycleDocRepository(TenantRepository[RecycleDoc]):
+    model = RecycleDoc
+
+
+class RecycleLineRepository(TenantRepository[RecycleLine]):
+    model = RecycleLine
+
+
+class LegalDocRepository(TenantRepository[LegalDoc]):
+    model = LegalDoc
+
+
+class LockedNoteRepository(TenantRepository[LockedNote]):
+    model = LockedNote

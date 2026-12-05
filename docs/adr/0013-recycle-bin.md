@@ -1,0 +1,49 @@
+# 0013 — Soft delete berantai, Recycle Bin, restore & purge
+
+**Status:** Diusulkan (5 Des 2026) · **Rujukan:** issue #11, PRD §7.7 CORE-REC-01..06, ADR 0004, ADR 0008, ADR 0010
+
+## Konteks
+Hapus record bisnis harus dapat dipulihkan (termasuk anak yang ikut terhapus), tidak merusak data saat restore
+bentrok, dan hapus permanen hanya lewat jalur terkontrol (retensi, permission terpisah, tercatat di audit).
+
+## Keputusan
+1. **Delete = soft delete** (`TenantRepository.soft_delete`): kolom `deleted_at/deleted_by/delete_batch_id` dari
+   `BaseRecord`. Model mendeklarasikan anak yang ikut terhapus lewat `__recycle_children__ = ("tabel_anak",)`
+   (kolom FK dicari dari `tenant_fk` anak); semua anak aktif (rekursif) memakai `delete_batch_id` yang sama.
+2. **Terposting tak bisa dihapus (REC-06):** `__posted_statuses__` (+ `__posted_column__`, default `status`) atau
+   metode `is_posted()`; hapus induk/anak terposting → `RecordPostedLocked` (422, `record.posted_locked`) sebelum
+   apa pun diubah. **Dikecualikan dari purge:** `__purge_exempt__ = True` → `PurgeExempt` (422, `recycle.purge_exempt`);
+   anak yang dikecualikan juga menahan purge induknya.
+3. **Layanan** `RecycleBinService` (`app/framework/recycle.py`, tidak commit): `list_deleted` (per model atau global;
+   filter modul, teks `__recycle_search__`, penghapus, rentang waktu, batch; terbaru dulu; model tanpa hak SELECT
+   dilewati di mode global), `restore`/`restore_many`, `purge`/`purge_many`, `purge_expired`.
+4. **Restore berantai & konflik:** restore induk memulihkan anak dengan `delete_batch_id` yang sama (anak yang dihapus
+   terpisah tetap di bin). Tiap restore berjalan dalam **savepoint**; unique parsial (`WHERE deleted_at IS NULL`)
+   dicek DB → `RestoreConflict` (409, `recycle.restore_conflict`); memulihkan anak saat induk masih terhapus →
+   `RestoreParentDeleted` (409, `recycle.parent_deleted`). Gagal = seluruh perubahan record itu batal. `restore_many`
+   atomik per item dan melaporkan kode error per item. Tenant lain / di luar scope / belum terhapus = 404.
+5. **Purge = DELETE fisik lewat ORM** (`session.delete`), anak terhapus dulu lalu induk. Hanya untuk tabel yang
+   mengizinkan DELETE bagi `app_runtime` (dicek runtime `has_table_privilege`; mis. `attachments`, `number_series`,
+   `tenant_modules`, `users` ditolak: `PurgeUnsupported`, 422). Tidak ada GRANT baru. Anak aktif / belum lewat retensi /
+   FK lain menahan purge (`PurgeBlocked`, 409; savepoint). **Audit:** aksi baru `purge` (migrasi `0012` mengganti CHECK
+   `ck_audit_log_action`; recorder menandai instance lewat `session.info[PURGE_INFO_KEY]`); delete/restore memakai
+   aksi otomatis yang sudah ada.
+6. **Retensi & job:** `Settings.recycle_retention_days` (default 30, env `RECYCLE_RETENTION_DAYS`), dapat ditimpa per job
+   (`payload.retention_days`). Handler `recycle.purge_expired` (`job_handlers`) memanggil `purge_expired` untuk tenant
+   konteks job; `enqueue_purge_job(queue)` lewat port `JobQueue` (kunci idempotensi per hari UTC). Penjadwal harian
+   per tenant (yang memanggil enqueue) menyusul bersama job runner terjadwal.
+7. **Permission:** modul `recycle` (core) — `core.recycle.view`, `.restore`, `.purge` terpisah; template Admin
+   mengecualikan `*.*.purge` (ADR 0008), Owner menerima semua.
+
+## Konsekuensi
+- Anak harus dideklarasikan eksplisit di model induk; modul bisnis baru wajib mengisi `__recycle_children__`,
+  `__posted_statuses__`, `__purge_exempt__` sesuai domain.
+- Listing global menggabung hasil per model di memori (cukup untuk bin; keyset lintas model ditunda).
+- Rollback downgrade `0012` memasang CHECK lama `NOT VALID` (baris `purge` yang ada tetap; RLS FORCE & append-only).
+- Ditunda: endpoint HTTP Recycle Bin (`require_permission` per route), penjadwal harian, retensi per tenant (tabel
+  pengaturan tenant belum ada), REC-07 (versi sebelumnya, P2).
+
+## Alternatif
+- Cascade otomatis dari semua FK: menghapus anak yang seharusnya memblokir (`RecordInUse`) → ditolak, eksplisit dipilih.
+- GRANT DELETE ke semua tabel agar purge universal: melemahkan append-only/soft-delete-only tabel sensitif → ditolak.
+- Purge tanpa aksi audit khusus (`delete`): tak membedakan soft delete dan hapus permanen → ditolak.
