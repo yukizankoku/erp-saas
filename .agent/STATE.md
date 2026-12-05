@@ -2,7 +2,7 @@
 
 > Diperbarui setiap checkpoint oleh PM Agent. Maks. 150 baris; ganti isi lama, jangan menumpuk riwayat.
 
-**Diperbarui:** 2026-12-05 11:05 WIB (run 2026-12-05T1007, Sabtu — kuota tak terbaca, mode normal)
+**Diperbarui:** 2026-12-05 15:22 WIB (run 2026-12-05T1508, Sabtu — kuota tak terbaca, mode normal)
 **Fase aktif:** 1 — Platform Inti · **Mode:** active
 **Batas pemakaian:** berhenti bila mingguan ≥ 65% Sen–Jum; Sab–Min WIB s.d. 100% (keputusan PO 25 Nov). Terakhir: mingguan 6% (30 Nov 20:42 WIB).
 
@@ -69,6 +69,14 @@
   pengecualian berjustifikasi (`backend/tests/isolation/specs.py`); runner 401/403/kontrol 2xx/404 lintas tenant, serangan
   pada seed terpisah. Rute bisnis baru WAJIB menambah spec. Helper `principal_headers` disesuaikan saat PR #74 merged.
 
+- #72 item (3)+(5) (PR #83, merged 5 Des `08f0f19`): guard eskalasi mengunci FOR SHARE membership, membership_role,
+  role aktor; target dikunci FOR UPDATE lebih dulu; 40P01/55P03 → 409 `record.version_conflict` (handler global);
+  meta-test `SETUP_PRINCIPAL_ALLOWLIST` (5 route). ADR 0008 addendum. Security FAIL → PASS-WITH-NITS (2 putaran).
+  #72 tetap terbuka: (1) di #74, (2)+(6) di #71, (4) keputusan PO bersama #65.
+- #18 P1-17 **bagian A** (PR #84, merged 5 Des `f5f1a91`): `packages/i18n` (`@erp/i18n`: t(), resolveLocale, Intl,
+  businessDate, roundMoney), backend `core/money.py` + `core/business_date.py`, `scripts/check_i18n_keys.py` di CI
+  backend. #18 tetap terbuka untuk bagian B (master mata uang & kurs = migrasi, preferensi bahasa user, sambungan ke transaksi).
+
 ## Dalam review / menunggu
 - **PR #80** (#11 Recycle Bin, `needs-po`): `__recyclable__` opt-in (org Company/Branch/Warehouse), izin per entitas,
   migrasi `0012` (down `0011`, CHECK audit + aksi `purge`), ADR 0013. Security PASS-WITH-NITS (2 putaran), `test` hijau.
@@ -88,13 +96,14 @@
 1. Tindak lanjut PR #74 (keputusan PO; CI hijau).
 2. **#3 bagian B2** (API CRUD company/branch/warehouse + `X-Company-Id` di list + `CompanySettingsPatch`; ditumpuk di
    atas PR #74), lalu bagian B #9 (API audit) & #8 (endpoint menu/konfigurasi modul) — semua butuh PR #74.
-   Tanpa #74: kandidat #11 P1-10 soft delete/Recycle Bin (dependensi P1-08 bagian A sudah ada), #14, #16.
+   Tanpa #74: #18 bagian B, #17 notifikasi — keduanya butuh migrasi → `smoke` terblokir selama kuota branch Neon penuh
+   (10/10, dicek 5 Des 15:10). Run 2026-12-05T1508 sengaja tidak menumpuk PR migrasi baru.
 3. #65 P1-05b (undangan, profil, API role/scope). Catatan: `create_membership(role_ids=...)` belum memakai guard
    eskalasi — undangan dengan role wajib memanggil `_guard_within_actor`; nit terbuka: non-Owner bisa menangguhkan /
    mengubah scope Owner yang bukan Owner terakhir (tanyakan PO). P1-05 membuka #7/#8/#9/#14.
 4. #71 lampiran → `require_permission` (setelah #3B). Follow-up auth (buat issue): peringatan login perangkat
    baru, pemangkasan `auth_throttles`.
-5. #18 P1-17 i18n/zona waktu/mata uang (menunggu #3) → #19 P1-18 design system.
+5. #18 bagian B → #19 P1-18 design system (bergantung i18n web — bagian A sudah ada).
 Migrasi Neon berikutnya: push `origin/develop` ke `ops/db-migrate` (fast-forward) → PO approve.
 
 ## Keputusan PO (4 Des 2026, chat)
