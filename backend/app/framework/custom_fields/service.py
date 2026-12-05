@@ -25,6 +25,7 @@ from app.framework.custom_fields.errors import (
     FieldIssue,
     KeyReserved,
     LimitExceeded,
+    NotFilterable,
     TypeMismatch,
 )
 from app.framework.custom_fields.field_types import (
@@ -51,6 +52,7 @@ from app.framework.errors import (
     ScopeDenied,
 )
 from app.framework.repository import UNIQUE_VIOLATION, TenantRepository
+from app.framework.scope import scope_columns
 
 FIELDS_VIEW = "core.fields.view"
 FIELDS_CONFIGURE = "core.fields.configure"
@@ -109,6 +111,33 @@ class DefinitionUpdate(BaseModel):
 class DefinitionRepository(TenantRepository[CustomFieldDefinition]):
     model = CustomFieldDefinition
 
+    def select(self) -> sa.Select[CustomFieldDefinition]:
+        """Definisi tenant + definisi company dalam scope actor (di luar scope = tak ada)."""
+        stmt = super().select()
+        ctx = get_context()
+        if ctx is not None and ctx.scope is not None and not ctx.scope.all:
+            stmt = stmt.where(
+                sa.or_(
+                    CustomFieldDefinition.company_id.is_(None),
+                    CustomFieldDefinition.company_id.in_(ctx.scope.visible_companies),
+                )
+            )
+        return stmt
+
+    async def company_overrides(
+        self, model_key: str, field_keys: Collection[str]
+    ) -> list[CustomFieldDefinition]:
+        """Semua override company (aktif atau tidak) untuk key tertentu, tanpa filter scope."""
+        await ensure_tenant_bound(self.session)
+        stmt = sa.select(CustomFieldDefinition).where(
+            CustomFieldDefinition.tenant_id == require_tenant_id(),
+            CustomFieldDefinition.deleted_at.is_(None),
+            CustomFieldDefinition.model_key == model_key,
+            CustomFieldDefinition.field_key.in_(list(field_keys)),
+            CustomFieldDefinition.company_id.is_not(None),
+        )
+        return list((await self.session.scalars(stmt)).all())
+
     async def for_model(
         self, model_key: str, company_id: UUID | None
     ) -> list[CustomFieldDefinition]:
@@ -141,7 +170,8 @@ class DefinitionRepository(TenantRepository[CustomFieldDefinition]):
             (await self.session.scalars(stmt.execution_options(populate_existing=True))).all()
         )
 
-    async def count_active(self, model_key: str) -> int:
+    async def count_active(self, model_key: str, company_id: UUID | None) -> int:
+        """Definisi aktif pada satu level: tenant (`company_id` None) atau satu company."""
         await ensure_tenant_bound(self.session)
         stmt = (
             sa.select(sa.func.count())
@@ -149,6 +179,9 @@ class DefinitionRepository(TenantRepository[CustomFieldDefinition]):
             .where(
                 CustomFieldDefinition.tenant_id == require_tenant_id(),
                 CustomFieldDefinition.model_key == model_key,
+                CustomFieldDefinition.company_id.is_(None)
+                if company_id is None
+                else CustomFieldDefinition.company_id == company_id,
                 CustomFieldDefinition.deleted_at.is_(None),
                 CustomFieldDefinition.active.is_(True),
             )
@@ -329,7 +362,7 @@ class CustomFieldService:
             ):
                 if old.field_type != data.field_type:
                     raise KeyReserved()
-        if data.active and await self.definitions.count_active(data.model_key) >= (
+        if data.active and await self.definitions.count_active(data.model_key, data.company_id) >= (
             MAX_DEFINITIONS_PER_MODEL
         ):
             raise LimitExceeded()
@@ -366,9 +399,11 @@ class CustomFieldService:
         expected_version: int,
         permissions: Collection[str],
     ) -> CustomFieldDefinition:
+        if FIELDS_CONFIGURE not in permissions:
+            raise PermissionDenied()
         row = await self.definitions.get(definition_id)
         if row is None:
-            raise RecordNotFound()
+            raise RecordNotFound()  # termasuk definisi company di luar scope
         self._authorize(permissions, row.company_id)
         patch = data.model_dump(exclude_unset=True)
         merged = {
@@ -412,7 +447,8 @@ class CustomFieldService:
         if (
             merged["active"]
             and not row.active
-            and await self.definitions.count_active(row.model_key) >= MAX_DEFINITIONS_PER_MODEL
+            and await self.definitions.count_active(row.model_key, row.company_id)
+            >= MAX_DEFINITIONS_PER_MODEL
         ):
             raise LimitExceeded()
         values = {**self._values(spec), "active": merged["active"]}
@@ -426,6 +462,8 @@ class CustomFieldService:
         self, definition_id: UUID, *, expected_version: int, permissions: Collection[str]
     ) -> UUID:
         """Soft delete: nilai di JSONB tetap, key dicadangkan (ADR 0014 §11)."""
+        if FIELDS_CONFIGURE not in permissions:
+            raise PermissionDenied()
         row = await self.definitions.get(definition_id)
         if row is None:
             raise RecordNotFound()
@@ -524,7 +562,12 @@ class CustomFieldService:
                         final[key] = normalize_value(spec, spec.default_value)
                     except ValueIssue:
                         continue  # default usang (opsi dihapus): lewati, required memutuskan
-        for key, bad_ref in await self._invalid_refs(specs, refs, model_key, company_id, record_id):
+        entry = customizable.require(model_key)
+        own_company = scope_columns(entry.model).get("company") == "id"  # mis. org.company
+        owner = record_id if own_company else (company_id if entry.has_company else None)
+        for key, bad_ref in await self._invalid_refs(
+            specs, refs, model_key, owner, own_company or owner is not None, record_id
+        ):
             issues.append(FieldIssue(key, bad_ref))
             bad.add(key)
             final.pop(key, None)
@@ -555,14 +598,16 @@ class CustomFieldService:
         repo = entry.repository(self.session)
         stmt = repo.select().where(entry.model.id.in_([UUID(i) for i in ids]))
         rows = (await self.session.scalars(stmt)).all()
-        return {str(r.id): getattr(r, "company_id", None) for r in rows}
+        column = scope_columns(entry.model).get("company")
+        return {str(r.id): getattr(r, column) if column else None for r in rows}
 
     async def _invalid_refs(
         self,
         specs: Mapping[str, FieldSpec],
         refs: Mapping[str, str],
         model_key: str,
-        company_id: UUID | None,
+        owner: UUID | None,
+        enforce_company: bool,
         record_id: UUID | None,
     ) -> list[tuple[str, str]]:
         bad: list[tuple[str, str]] = []
@@ -577,11 +622,11 @@ class CustomFieldService:
         for target, keys in by_target.items():
             found = await self._visible_targets(target, {refs[k] for k in keys})
             for key in keys:
-                owner = None if found is None else found.get(refs[key], False)
+                target_owner = None if found is None else found.get(refs[key], False)
                 if (
                     found is None
-                    or owner is False
-                    or (company_id is not None and owner is not None and owner != company_id)
+                    or target_owner is False
+                    or (enforce_company and target_owner is not None and target_owner != owner)
                 ):
                     bad.append((key, "reference_invalid"))
         if files:
@@ -631,4 +676,12 @@ class CustomFieldService:
     ) -> sa.ColumnElement[bool]:
         entry = customizable.require(model_key)
         specs = await self.effective_fields(model_key, company_id)
+        if company_id is None and entry.has_company and filters:
+            # Tanpa company terpilih hanya definisi tenant yang berlaku; override company yang
+            # menonaktifkan/menyembunyikan/menutup filter key itu → ditolak (bukan oracle).
+            rows = await self.definitions.company_overrides(model_key, {f[0] for f in filters})
+            for row in rows:
+                spec = _spec(row)
+                if not (row.active and row.filterable and is_visible(spec, access)):
+                    raise NotFilterable()
         return custom_filter_criteria(entry.model, specs, access, filters)

@@ -27,7 +27,6 @@ from sqlalchemy.sql.expression import ClauseElement, Executable
 from app.core.ids import uuid7
 from app.core.tenancy.context import tenant_context
 from app.core.tenancy.scope import DataScope
-from app.core.tenancy.session import ensure_tenant_bound
 from app.framework.attachments.models import STATUS_READY, Attachment
 from app.framework.custom_fields.errors import (
     CustomFieldsInvalid,
@@ -458,34 +457,18 @@ async def test_filter_uses_gin_index_and_returns_matches(
             {"t": t},
         )
         await conn.execute(text("ANALYZE companies"))
+    # Di bawah RLS GIN tidak dipakai (`@>` bukan leakproof, ADR 0014 §6); indeks dibuktikan di
+    # owner/superuser yang melewati RLS, dengan kriteria filter yang sama persis.
     async with scope(factory, t, commit=False) as s:
         crit = await CustomFieldService(s).filter_criteria(
-            "org.company", None, [("color", "eq", "red")], PLAIN
+            "org.company", None, [("color", "eq", "c5")], PLAIN
         )
-        repo = type("R", (TenantRepository,), {"model": Company})(s)
-        stmt = repo.select().where(crit)
-        await ensure_tenant_bound(s)
-        await s.execute(text("SET LOCAL enable_seqscan = off"))
-        plan = "\n".join(row[0] for row in (await s.execute(Explain(stmt))).all())
-        assert "Bitmap Index Scan on ix_companies_custom_fields" in plan, plan
-    # Kontrol negatif: tanpa LEAKPROOF pada `@>` planner (di bawah RLS) tak boleh memakai GIN.
-    async with admin_engine.connect() as conn:
-        tx = await conn.begin()
-        await conn.execute(
-            text("ALTER FUNCTION pg_catalog.jsonb_contains(jsonb, jsonb) NOT LEAKPROOF")
-        )
-        await conn.execute(text("SET LOCAL ROLE " + APP_TEST_ROLE))
-        await conn.execute(text("SELECT set_config('app.tenant_id', :t, true)"), {"t": str(t)})
-        await conn.execute(text("SET LOCAL enable_seqscan = off"))
-        rows = await conn.execute(
-            text(
-                "EXPLAIN SELECT id FROM companies WHERE tenant_id = :t "
-                "AND custom_fields @> CAST(:d AS jsonb)"
-            ),
-            {"t": t, "d": '{"color": "c5"}'},
-        )
-        assert "ix_companies_custom_fields" not in "\n".join(r[0] for r in rows)
-        await tx.rollback()
+    async with AsyncSession(admin_engine) as admin, admin.begin():
+        with tenant_context(t):
+            stmt = sa.select(Company.id).where(Company.tenant_id == t, crit)
+            await admin.execute(text("SET LOCAL enable_seqscan = off"))
+            plan = "\n".join(row[0] for row in (await admin.execute(Explain(stmt))).all())
+    assert "Bitmap Index Scan on ix_companies_custom_fields" in plan, plan
     async with admin_engine.begin() as conn:
         await conn.execute(
             text("DELETE FROM companies WHERE tenant_id = :t AND code LIKE 'X%'"), {"t": t}
@@ -887,3 +870,111 @@ async def test_relation_requires_same_company_for_company_scoped_records(
                 access=ADMIN,
             )
         assert exc.value.errors == ({"loc": ["custom_fields", "pic"], "code": "reference_invalid"},)
+
+
+async def test_filter_without_company_respects_company_overrides(
+    factory: Factory, admin_engine: AsyncEngine
+) -> None:
+    t = await new_tenant(admin_engine)
+    c1 = await new_company(factory, t, "C1")
+    mk = {"model_key": "org.branch"}
+    await define(factory, t, "zone", "text", **mk, filterable=True)
+    await define(factory, t, "open", "text", **mk, filterable=True)
+    async with scope(factory, t, commit=False) as s:  # belum ada override: boleh
+        await CustomFieldService(s).filter_criteria(
+            "org.branch", None, [("zone", "eq", "a")], PLAIN
+        )
+    await define(factory, t, "zone", "text", **mk, company_id=c1, filterable=False)
+    async with scope(factory, t, commit=False) as s:
+        svc = CustomFieldService(s)
+        with pytest.raises(NotFilterable):  # override company menutup filter key itu
+            await svc.filter_criteria("org.branch", None, [("zone", "eq", "a")], PLAIN)
+        await svc.filter_criteria("org.branch", None, [("open", "eq", "a")], PLAIN)
+        with pytest.raises(NotFilterable):
+            await svc.filter_criteria("org.branch", c1, [("zone", "eq", "a")], PLAIN)
+
+
+async def test_definition_reads_and_writes_respect_company_scope(
+    factory: Factory, admin_engine: AsyncEngine
+) -> None:
+    t = await new_tenant(admin_engine)
+    c1, c2 = await new_company(factory, t, "C1"), await new_company(factory, t, "C2")
+    mk = {"model_key": "org.branch"}
+    d_t = await define(factory, t, "k", "text", **mk)
+    d1 = await define(factory, t, "k", "text", **mk, company_id=c1)
+    d2 = await define(factory, t, "k", "text", **mk, company_id=c2, label={"id": "RAHASIA"})
+    narrow = DataScope.from_rows([(c1, None, None)])
+    async with scope(factory, t, data_scope=narrow) as s:
+        svc = CustomFieldService(s)
+        assert (await svc.get_definition(d1, permissions=CONFIGURE)).id == d1
+        assert (await svc.get_definition(d_t, permissions=CONFIGURE)).id == d_t
+        with pytest.raises(RecordNotFound):
+            await svc.get_definition(d2, permissions=CONFIGURE)
+        with pytest.raises(RecordNotFound):  # identik dengan id yang tidak ada
+            await svc.update_definition(
+                d2, DefinitionUpdate(sort_order=1), expected_version=1, permissions=CONFIGURE
+            )
+        with pytest.raises(RecordNotFound):
+            await svc.delete_definition(d2, expected_version=1, permissions=CONFIGURE)
+        with pytest.raises(PermissionDenied):  # izin dicek sebelum keberadaan
+            await svc.delete_definition(uuid7(), expected_version=1, permissions=set())
+        eff = await svc.effective_fields("org.branch", c2)
+        assert eff["k"].label != {"id": "RAHASIA"}  # override company luar scope tak termuat
+
+
+async def test_definition_quota_is_per_level(factory: Factory, admin_engine: AsyncEngine) -> None:
+    t = await new_tenant(admin_engine)
+    c1, c2 = await new_company(factory, t, "C1"), await new_company(factory, t, "C2")
+
+    async def fill(company: UUID | None, prefix: str, n: int) -> None:
+        async with scope(factory, t) as s:
+            for i in range(n):
+                await CustomFieldService(s).create_definition(
+                    DefinitionCreate(
+                        model_key="org.branch",
+                        field_key=f"{prefix}{i}",
+                        field_type="boolean",
+                        label={"id": "x"},
+                        company_id=company,
+                    ),
+                    permissions=CONFIGURE,
+                )
+
+    await fill(c1, "a", MAX_DEFINITIONS_PER_MODEL)  # company 1 penuh
+    await fill(c2, "b", 1)  # company 2 tak terdampak
+    await fill(None, "t", 1)  # level tenant terpisah
+    with pytest.raises(LimitExceeded):
+        await fill(c1, "z", 1)
+
+
+async def test_company_relation_must_be_own_company(
+    factory: Factory, admin_engine: AsyncEngine
+) -> None:
+    t = await new_tenant(admin_engine)
+    ca, cb = await new_company(factory, t, "A"), await new_company(factory, t, "B")
+    await define(factory, t, "parent", "relation", config={"target_model": "org.company"})
+    assert await write_company(factory, t, ca, {"parent": str(ca)}) == {"parent": str(ca)}
+    assert await expect_invalid(factory, t, ca, {"parent": str(cb)}) == {
+        "parent": "reference_invalid"
+    }
+
+
+async def test_filter_values_are_length_bounded(
+    factory: Factory, admin_engine: AsyncEngine
+) -> None:
+    t = await new_tenant(admin_engine)
+    await define(factory, t, "txt", "text", filterable=True)
+    await define(
+        factory,
+        t,
+        "ch",
+        "choice",
+        filterable=True,
+        config={"options": [{"value": "a", "label": {"id": "A"}}]},
+    )
+    async with scope(factory, t, commit=False) as s:
+        svc = CustomFieldService(s)
+        for key, big in (("txt", "x" * 4001), ("ch", "a" * 65)):
+            with pytest.raises(CustomFieldsInvalid):
+                await svc.filter_criteria("org.company", None, [(key, "eq", big)], PLAIN)
+        await svc.filter_criteria("org.company", None, [("txt", "eq", "x" * 4000)], PLAIN)

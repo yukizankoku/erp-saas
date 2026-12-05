@@ -29,7 +29,7 @@ difilter dengan indeks. Risiko: kebocoran lintas tenant, relasi sebagai oracle k
    config, posisi, visibilitas, filterable) tetapi `field_type` dan `target_model` wajib sama (`custom_field.type_mismatch`
    409) — satu key JSONB selalu satu tipe dalam tenant, sehingga filter/indeks konsisten. Model tanpa kolom
    `company_id` hanya menerima definisi tenant. Definisi company harus dalam scope tulis admin (`row_in_scope`).
-   Batas: ≤ 100 definisi aktif per `(tenant, model_key)` (tenant + semua company); dicek di bawah
+   Batas: ≤ 100 definisi aktif per level — tenant dan tiap company dihitung terpisah — per `model_key`; dicek di bawah
    `pg_advisory_xact_lock(tenant, model_key)` bersama cek override.
 4. **Representasi nilai JSONB** (selalu dinormalisasi service; bentuk kanonik = syarat filter `@>` §6):
    `text` string (trim, `max_length` ≤ 4000, default 255; tanpa regex bebas — ReDoS; `min_length` saja) ·
@@ -56,17 +56,19 @@ difilter dengan indeks. Risiko: kebocoran lintas tenant, relasi sebagai oracle k
    `{"k": ["a"]}`); nilai filter dinormalisasi dengan aturan §4 agar cocok bentuk kanonik (batas/opsi tidak
    dicek, supaya nilai lama tetap dapat dicari). `eq` ditolak untuk `multi_choice` (pakai `contains`). Filter rentang (`gt/lt/between`)
    dan teks parsial **ditunda** (tak terindeks oleh `jsonb_path_ops`). Flag `filterable` = kontrol eksposur API/UI, bukan
-   pembuatan indeks. Test EXPLAIN (sebagai role aplikasi di bawah RLS, tabel ±3000 baris + ANALYZE) harus memuat
-   `Bitmap Index Scan on ix_companies_custom_fields`.
-   **Temuan implementasi (PostgreSQL 16 dan 17):** di tabel ber-RLS planner hanya boleh memakai kondisi indeks yang
-   *leakproof* (kuenya dievaluasi sebelum policy). `jsonb_contains` (operator `@>`) bawaan **bukan** leakproof, jadi
-   tanpa langkah tambahan GIN tidak pernah dipakai role aplikasi (planner memakai indeks tenant lalu menyaring `@>`;
-   terbukti dengan `EXPLAIN` di bawah `app_rls_test`, juga dengan semua indeks tenant dibuang). Migrasi 0013 karena itu
-   menjalankan `ALTER FUNCTION pg_catalog.jsonb_contains(jsonb, jsonb) LEAKPROOF` **bila role migrasi superuser**
-   (fungsi hanya membandingkan dua nilai dan tak pernah melempar error dari isi data; berlaku per database;
-   downgrade mengembalikan ke bawaan). Pada Postgres terkelola tanpa superuser (Neon) langkah dilewati dengan NOTICE:
-   hasil filter tetap benar, hanya tanpa GIN — **keputusan PM/PO**: minta hak itu ke penyedia atau terima penyaringan
-   setelah indeks tenant sampai ada kebutuhan skala. Test menyertakan kontrol negatif (tanpa LEAKPROOF, GIN tak dipakai).
+   pembuatan indeks. Test EXPLAIN membuktikan indeks pada koneksi owner/superuser (melewati RLS, `enable_seqscan = off`)
+   untuk kriteria filter yang sama, memuat `Bitmap Index Scan on ix_companies_custom_fields`; test terpisah (role
+   aplikasi di bawah RLS) membuktikan hasil filter tepat dan ter-scope tenant.
+   **Temuan implementasi (PostgreSQL 16/17):** di tabel ber-RLS planner hanya boleh memakai kondisi indeks yang
+   *leakproof* (kuenya dievaluasi sebelum policy). `jsonb_contains` (`@>`) **bukan** leakproof, jadi di bawah RLS GIN
+   tidak dipakai role aplikasi: planner memakai indeks tenant lalu menyaring `@>`. Ini **diterima**: tabel org
+   (company/branch/warehouse) kecil per tenant. Migrasi tidak mengubah sifat fungsi bawaan. Opsi masa depan untuk model
+   besar: (a) bootstrap superuser `ALTER FUNCTION pg_catalog.jsonb_contains(jsonb, jsonb) LEAKPROOF` (butuh penerimaan
+   risiko PO; tak tersedia di Postgres terkelola tanpa superuser), atau (b) kolom tergenerate/tabel proyeksi dengan
+   operator leakproof (mis. `texteq`) dan indeks btree.
+   **Filter tanpa company terpilih** hanya memakai definisi tenant; bila ada override company yang menonaktifkan,
+   menyembunyikan, atau menutup `filterable` untuk key itu, filter ditolak `custom_field.not_filterable` (tanpa oracle).
+   Nilai filter dibatasi: text ≤ 4000 karakter, choice ≤ 64.
 7. **Visibilitas per role:** `visible_role_ids` NULL = semua; selain itu irisan dengan role member (Owner `grants_all`
    melihat semua). `AccessContext` mendapat `role_ids: frozenset[UUID]` dan `grants_all: bool` (diisi query grant yang sudah ada;
    framework hanya bergantung pada protocol `FieldAudience`, bukan `AccessContext`).
@@ -77,7 +79,7 @@ difilter dengan indeks. Risiko: kebocoran lintas tenant, relasi sebagai oracle k
 8. **Penjaga tulis:** `TenantRepository._check_values` menerima `custom_fields` hanya bertipe `ValidatedCustomFields`
    (mapping beku hasil `prepare_write`) dan hanya untuk model terdaftar; dict mentah → `ValueError` (bug kode).
 9. **Relasi:** `config.target_model` wajib key terdaftar di registry §1. Nilai dimuat batch lewat repository target
-   (tenant + `scope_criteria` + `deleted_at IS NULL`); bila record dan target sama-sama punya `company_id`, harus sama.
+   (tenant + `scope_criteria` + `deleted_at IS NULL`); bila record dan target sama-sama punya company, harus sama (company sebuah `org.company` adalah id-nya sendiri, jadi company A tak dapat merelasikan company B; saat create, target ber-company ditolak).
    Tak ada / tenant lain / di luar scope / terhapus → `reference_invalid` identik (tanpa oracle). Tanpa FK DB
    (polimorfik, seperti lampiran) → relasi bisa menggantung setelah target dihapus; serialisasi mengembalikan
    `null` untuk target yang tak terlihat actor.
@@ -131,6 +133,7 @@ float untuk desimal/uang (ditolak: presisi); GIN `jsonb_ops` default (lebih besa
 - Service org: `create/update(..., custom_fields=None, access=None)`; tanpa `access` penulisan sistem tidak boleh
   membawa `custom_fields` (`ValueError`) dan default/required tidak diterapkan. `org.company` tak punya `company_id`,
   jadi hanya definisi tenant.
+- Definisi company di luar scope actor tak terlihat (get/list/update/delete → `record.not_found`; izin dicek lebih dulu).
 - Definisi company dengan `active=False` menonaktifkan key itu untuk company tersebut (override).
 
 ## Rencana implementasi (backend)

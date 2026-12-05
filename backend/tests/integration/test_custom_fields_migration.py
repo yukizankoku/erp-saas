@@ -11,12 +11,6 @@ from tests.integration.test_audit_migration import ROLE, _config, _exists, clean
 GIN_TABLES = ("companies", "branches", "warehouses")
 
 
-async def _leakproof(conn: Any) -> bool:
-    return bool(
-        await conn.scalar(text("SELECT proleakproof FROM pg_proc WHERE proname = 'jsonb_contains'"))
-    )
-
-
 async def test_up_down_up_rls_grants_and_gin(clean_db: AsyncEngine) -> None:  # noqa: F811
     def run(connection: Connection, fn: Any, *args: Any) -> None:
         fn(_config(connection), *args)
@@ -53,7 +47,6 @@ async def test_up_down_up_rls_grants_and_gin(clean_db: AsyncEngine) -> None:  # 
             )
             assert definition is not None
             assert "USING gin (custom_fields jsonb_path_ops)" in definition
-        assert await _leakproof(conn)  # role migrasi uji = superuser
     async with clean_db.begin() as conn:
         await conn.run_sync(run, command.downgrade, "0011")
         assert not await _exists(
@@ -63,7 +56,6 @@ async def test_up_down_up_rls_grants_and_gin(clean_db: AsyncEngine) -> None:  # 
             text("SELECT count(*) FROM pg_indexes WHERE indexname LIKE 'ix\\_%\\_custom\\_fields'")
         )
         assert left == 0
-        assert not await _leakproof(conn)  # kembali ke bawaan PostgreSQL
     async with clean_db.begin() as conn:
         await conn.run_sync(run, command.upgrade, "head")
         assert await _exists(

@@ -50,28 +50,6 @@ END
 $$
 """
 
-# RLS + indeks GIN (ADR 0014 §6, temuan implementasi): operator `@>` (`jsonb_contains`) tidak
-# LEAKPROOF, sehingga di tabel ber-RLS planner tidak boleh memakainya sebagai kondisi indeks —
-# GIN tak pernah dipakai oleh role aplikasi. Menandai fungsi itu LEAKPROOF (aman: hanya
-# membandingkan dua nilai, tak pernah melempar error dari isi data) butuh superuser, jadi dilakukan
-# bila role migrasi superuser; selain itu dilewati (filter tetap benar, hanya memakai indeks tenant
-# lalu menyaring). Hanya memengaruhi database ini (pg_proc per database).
-LEAKPROOF_SQL = """
-DO $$
-BEGIN
-  IF EXISTS (SELECT FROM pg_roles WHERE rolname = current_user AND rolsuper) THEN
-    ALTER FUNCTION pg_catalog.jsonb_contains(jsonb, jsonb) LEAKPROOF;
-  ELSE
-    RAISE NOTICE 'jsonb_contains not marked LEAKPROOF (superuser required): '
-      'custom field filters will not use the GIN indexes under RLS';
-  END IF;
-END
-$$
-"""
-NOT_LEAKPROOF_SQL = LEAKPROOF_SQL.replace("LEAKPROOF;", "NOT LEAKPROOF;").replace(
-    "not marked LEAKPROOF", "left unchanged"
-)
-
 
 def upgrade() -> None:
     op.create_table(
@@ -172,11 +150,9 @@ def upgrade() -> None:
             postgresql_using="gin",
             postgresql_ops={"custom_fields": "jsonb_path_ops"},
         )
-    op.execute(LEAKPROOF_SQL)
 
 
 def downgrade() -> None:
-    op.execute(NOT_LEAKPROOF_SQL)
     for table in reversed(CUSTOMIZABLE_TABLES):
         op.drop_index(
             f"ix_{table}_custom_fields",

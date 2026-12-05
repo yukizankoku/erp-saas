@@ -295,6 +295,8 @@ def normalize_value(spec: FieldSpec, raw: Any, *, for_filter: bool = False) -> A
         if not isinstance(raw, str):
             raise ValueIssue("type")
         text = raw.strip()
+        if for_filter and len(text) > MAX_TEXT_LENGTH:
+            raise ValueIssue("max_length")
         if not for_filter:
             if len(text) < cfg.get("min_length", 0):
                 raise ValueIssue("min_length")
@@ -341,7 +343,9 @@ def normalize_value(spec: FieldSpec, raw: Any, *, for_filter: bool = False) -> A
     if t == "choice":
         if not isinstance(raw, str):
             raise ValueIssue("type")
-        if not for_filter and raw not in {o["value"] for o in cfg["options"]}:
+        if (for_filter and len(raw) > 64) or (
+            not for_filter and raw not in {o["value"] for o in cfg["options"]}
+        ):
             raise ValueIssue("choice")
         return raw
     if t == "multi_choice":
