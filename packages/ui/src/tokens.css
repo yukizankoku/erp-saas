@@ -1,0 +1,109 @@
+/* Token desain @erp/ui (PRD §11). Terang = default; gelap via [data-theme="dark"];
+   kepadatan via [data-density="compact"] di elemen root. Kontras teks ≥ 4.5:1 (WCAG 2.2 AA). */
+:root {
+  --font-sans: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  --font-mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  --text-base: 0.875rem;
+  --radius-sm: 0.25rem;
+  --radius-md: 0.5rem;
+  --radius-lg: 0.75rem;
+
+  /* Kepadatan: Nyaman (default) */
+  --ctl-h: 2.5rem;
+  --cell-py: 0.75rem;
+  --cell-px: 0.75rem;
+  --gap: 1rem;
+
+  --c-bg: #f8fafc;
+  --c-surface: #ffffff;
+  --c-surface-2: #f1f5f9;
+  --c-fg: #0f172a;
+  --c-muted: #475569;
+  --c-border: #cbd5e1;
+  --c-primary: #1d4ed8;
+  --c-primary-hover: #1e40af;
+  --c-primary-fg: #ffffff;
+  --c-focus: #1d4ed8;
+  --c-danger: #b91c1c;
+  --c-danger-bg: #fee2e2;
+  --c-success: #166534;
+  --c-success-bg: #dcfce7;
+  --c-warning: #92400e;
+  --c-warning-bg: #fef3c7;
+  --c-info: #1e40af;
+  --c-info-bg: #dbeafe;
+  --c-neutral-bg: #e2e8f0;
+  --shadow-md: 0 4px 12px rgb(15 23 42 / 0.12);
+  --shadow-lg: 0 12px 32px rgb(15 23 42 / 0.2);
+  color-scheme: light;
+}
+
+:root[data-theme="dark"] {
+  --c-bg: #0b1120;
+  --c-surface: #111827;
+  --c-surface-2: #1e293b;
+  --c-fg: #f1f5f9;
+  --c-muted: #a3b1c6;
+  --c-border: #334155;
+  --c-primary: #60a5fa;
+  --c-primary-hover: #93c5fd;
+  --c-primary-fg: #0b1120;
+  --c-focus: #93c5fd;
+  --c-danger: #fca5a5;
+  --c-danger-bg: #450a0a;
+  --c-success: #86efac;
+  --c-success-bg: #052e16;
+  --c-warning: #fcd34d;
+  --c-warning-bg: #451a03;
+  --c-info: #93c5fd;
+  --c-info-bg: #172554;
+  --c-neutral-bg: #1e293b;
+  --shadow-md: 0 4px 12px rgb(0 0 0 / 0.5);
+  --shadow-lg: 0 12px 32px rgb(0 0 0 / 0.6);
+  color-scheme: dark;
+}
+
+:root[data-density="compact"] {
+  --ctl-h: 2rem;
+  --cell-py: 0.25rem;
+  --cell-px: 0.5rem;
+  --gap: 0.5rem;
+}
+
+/* Tema Tailwind 4: utilitas bg-surface, text-fg, border-border, h-ctl, dst. */
+@theme inline {
+  --font-sans: var(--font-sans);
+  --font-mono: var(--font-mono);
+  --color-bg: var(--c-bg);
+  --color-surface: var(--c-surface);
+  --color-surface-2: var(--c-surface-2);
+  --color-fg: var(--c-fg);
+  --color-muted: var(--c-muted);
+  --color-border: var(--c-border);
+  --color-primary: var(--c-primary);
+  --color-primary-hover: var(--c-primary-hover);
+  --color-primary-fg: var(--c-primary-fg);
+  --color-focus: var(--c-focus);
+  --color-danger: var(--c-danger);
+  --color-danger-bg: var(--c-danger-bg);
+  --color-success: var(--c-success);
+  --color-success-bg: var(--c-success-bg);
+  --color-warning: var(--c-warning);
+  --color-warning-bg: var(--c-warning-bg);
+  --color-info: var(--c-info);
+  --color-info-bg: var(--c-info-bg);
+  --color-neutral-bg: var(--c-neutral-bg);
+  --radius-sm: var(--radius-sm);
+  --radius-md: var(--radius-md);
+  --radius-lg: var(--radius-lg);
+  --shadow-md: var(--shadow-md);
+  --shadow-lg: var(--shadow-lg);
+  --height-ctl: var(--ctl-h);
+  --spacing-cell-y: var(--cell-py);
+  --spacing-cell-x: var(--cell-px);
+}
+
+@layer base {
+  body { background: var(--c-bg); color: var(--c-fg); font-family: var(--font-sans); font-size: var(--text-base); }
+  :focus-visible { outline: 2px solid var(--c-focus); outline-offset: 2px; }
+}
