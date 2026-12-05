@@ -1,6 +1,7 @@
 """Meta-test deklarasi akses rute (ADR 0008 §7): setiap rute wajib tepat satu penanda akses."""
 
 from collections.abc import Iterator
+from typing import Annotated
 
 import pytest
 from fastapi import APIRouter, Depends, FastAPI, WebSocket
@@ -19,6 +20,7 @@ from app.framework.attachments import router as attachments_router
 from app.framework.attachments.errors import ParentForbidden
 from app.main import create_app
 from app.modules.auth.controllers import get_current_principal, get_principal_allow_setup
+from app.modules.auth.services import Principal
 from app.modules.iam.access import authenticated_only, require_permission
 
 
@@ -78,11 +80,51 @@ def route_markers(route: RouteContext) -> list[tuple[str, str | None]]:
     return found
 
 
+# Rute yang boleh memakai `SetupPrincipal`/`get_principal_allow_setup` langsung (tanpa 403
+# `auth.mfa_setup_required`): hanya akun/MFA bagi user wajib-MFA yang belum mendaftar (ADR 0007).
+# Tambah hanya dengan alasan tertulis & review keamanan. Batasan: hanya dependency yang terdaftar
+# lewat `Depends`/`Annotated` yang terdeteksi; dependency kustom yang memanggil `authenticate()`
+# atau `get_principal_allow_setup` secara imperatif (tanpa `Depends`) tidak terlihat meta-test ini.
+SETUP_PRINCIPAL_ALLOWLIST: dict[tuple[str, str], str] = {
+    ("POST", "/api/v1/auth/logout"): "keluar sesi",
+    ("GET", "/api/v1/auth/me"): "profil akun sendiri",
+    ("GET", "/api/v1/auth/mfa/status"): "status MFA sendiri",
+    ("POST", "/api/v1/auth/mfa/totp/setup"): "pendaftaran MFA",
+    ("POST", "/api/v1/auth/mfa/totp/activate"): "aktivasi MFA",
+}
+
+
+def _walk_outside_current_principal(dependant: Dependant) -> Iterator[Dependant]:
+    """Seperti `_walk`, tetapi tidak menelusuri ke dalam `get_current_principal` (yang memang
+    membungkus `get_principal_allow_setup` lalu menolak user yang belum mendaftar MFA)."""
+    for dep in dependant.dependencies:
+        yield dep
+        if dep.call is not get_current_principal:
+            yield from _walk_outside_current_principal(dep)
+
+
 def _uses_principal(route: RouteContext) -> bool:
-    # `SetupPrincipal` (pendaftaran MFA, ADR 0007) juga mengautentikasi;
-    # `CurrentPrincipal` membungkusnya.
-    authenticators = (get_current_principal, get_principal_allow_setup)
-    return any(dep.call in authenticators for dep in _walk(route.dependant))
+    return any(dep.call is get_current_principal for dep in _walk(route.dependant)) or (
+        _uses_setup_principal(route)
+    )
+
+
+def _uses_setup_principal(route: RouteContext) -> bool:
+    return any(
+        dep.call is get_principal_allow_setup
+        for dep in _walk_outside_current_principal(route.dependant)
+    )
+
+
+def setup_principal_violations(app: FastAPI) -> list[str]:
+    """Rute di luar allowlist yang memakai `SetupPrincipal` langsung (melewati gerbang MFA)."""
+    return [
+        f"{method} {rc.path}: SetupPrincipal di luar SETUP_PRINCIPAL_ALLOWLIST"
+        for rc in api_routes(app)
+        if _uses_setup_principal(rc)
+        for method in sorted(rc.methods or ())
+        if (method, rc.path or "") not in SETUP_PRINCIPAL_ALLOWLIST
+    ]
 
 
 def access_violations(app: FastAPI) -> list[str]:
@@ -108,6 +150,33 @@ def test_every_app_route_declares_exactly_one_access_marker() -> None:
     assert len(api_routes(app)) >= 10  # auth, health, internal
     assert access_violations(app) == []
     assert undeclared_non_api_routes(app) == []  # tanpa WebSocket/Mount/add_route liar
+
+
+def test_setup_principal_only_on_allowlisted_routes() -> None:
+    app = create_app()
+    assert setup_principal_violations(app) == []
+    used = {
+        (m, rc.path)
+        for rc in api_routes(app)
+        if _uses_setup_principal(rc)
+        for m in rc.methods or ()
+    }
+    assert used == set(SETUP_PRINCIPAL_ALLOWLIST)  # allowlist tidak boleh basi
+
+
+def test_meta_test_flags_setup_principal_outside_allowlist() -> None:
+    app = FastAPI()
+
+    @app.get("/sneaky", dependencies=[Depends(authenticated_only)])
+    async def sneaky(_: Annotated[Principal, Depends(get_principal_allow_setup)]) -> None: ...
+
+    @app.get("/gated", dependencies=[Depends(authenticated_only)])
+    async def gated(_: Annotated[Principal, Depends(get_current_principal)]) -> None: ...
+
+    assert setup_principal_violations(app) == [
+        "GET /sneaky: SetupPrincipal di luar SETUP_PRINCIPAL_ALLOWLIST"
+    ]
+    assert access_violations(app) == []
 
 
 def test_meta_test_detects_unmarked_and_double_marked_routes() -> None:

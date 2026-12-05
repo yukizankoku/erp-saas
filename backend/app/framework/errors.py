@@ -8,6 +8,7 @@ ke paket i18n bersama saat P1-17 tersedia.
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
+from sqlalchemy.exc import DBAPIError
 
 from app.core.security.field_crypto import FieldCryptoUnavailable
 
@@ -484,7 +485,19 @@ async def _crypto_unavailable_handler(request: Request, exc: Exception) -> JSONR
     return problem_response(CryptoUnavailable(CryptoUnavailable.code), request)
 
 
+TRANSIENT_LOCK_SQLSTATES = frozenset({"40P01", "55P03"})  # deadlock_detected, lock_not_available
+
+
+async def _lock_conflict_handler(request: Request, exc: Exception) -> JSONResponse:
+    """Deadlock/lock timeout (mis. guard IAM) → 409 yang dapat diulang, bukan 500."""
+    assert isinstance(exc, DBAPIError)
+    if getattr(exc.orig, "sqlstate", None) in TRANSIENT_LOCK_SQLSTATES:
+        return problem_response(VersionConflict(VersionConflict.code), request)
+    raise exc
+
+
 def register_record_error_handlers(app: FastAPI) -> None:
+    app.add_exception_handler(DBAPIError, _lock_conflict_handler)
     app.add_exception_handler(FieldCryptoUnavailable, _crypto_unavailable_handler)
     app.add_exception_handler(RequestValidationError, _validation_error_handler)
     app.add_exception_handler(RecordNotFound, _record_error_handler)
