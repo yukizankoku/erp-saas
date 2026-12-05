@@ -40,8 +40,7 @@
   (global, tanpa DELETE untuk `app_runtime`), dispatcher SKIP LOCKED + lease, endpoint
   `POST /api/internal/email-outbox/dispatch` (Bearer `OUTBOX_DISPATCH_SECRET`), token di-scrub, recipient
   disamarkan setelah 30 hari. Security PASS-WITH-NITS putaran 2. #59 ditutup.
-- #67 P1-09d penjadwal email outbox (PR #68): workflow `email-outbox-dispatch.yml` (cron */5, nonaktif sampai variabel
-  repo `OUTBOX_DISPATCH_ENABLED=true`) + runbook email. #67 ditutup.
+- #67 penjadwal email outbox (PR #68, nonaktif s.d. `OUTBOX_DISPATCH_ENABLED=true`) + runbook email. #67 ditutup.
 - #12 P1-11 Lampiran record (PR #69, merged 4 Des): tabel `attachments` (RLS, migrasi `0007` down_revision `0004`;
   `0005`/`0006` disambung setelahnya), signed PUT ke `<id>.upload` → magic bytes → kunci final; unduh
   selalu attachment+nosniff; kuota tenant; registry akses induk deny-by-default (`require_permission` → #71).
@@ -71,11 +70,10 @@
 
 - #72 item (3)+(5) (PR #83, merged 5 Des `08f0f19`): guard eskalasi mengunci FOR SHARE membership, membership_role,
   role aktor; target dikunci FOR UPDATE lebih dulu; 40P01/55P03 → 409 `record.version_conflict` (handler global);
-  meta-test `SETUP_PRINCIPAL_ALLOWLIST` (5 route). ADR 0008 addendum. Security FAIL → PASS-WITH-NITS (2 putaran).
-  #72 tetap terbuka: (1) di #74, (2)+(6) di #71, (4) keputusan PO bersama #65.
+  meta-test `SETUP_PRINCIPAL_ALLOWLIST` (5 route). ADR 0008 addendum. Security PASS-WITH-NITS (2 putaran). Sisa #72: (1)→#74, (2)(6)→#71, (4) PO+#65.
 - #18 P1-17 **bagian A** (PR #84, merged 5 Des `f5f1a91`): `packages/i18n` (`@erp/i18n`: t(), resolveLocale, Intl,
   businessDate, roundMoney), backend `core/money.py` + `core/business_date.py`, `scripts/check_i18n_keys.py` di CI
-  backend. #18 tetap terbuka untuk bagian B (master mata uang & kurs = migrasi, preferensi bahasa user, sambungan ke transaksi).
+  backend. #18 terbuka untuk bagian B (mata uang & kurs = migrasi, preferensi bahasa, sambungan transaksi).
 
 ## Dalam review / menunggu
 - **PR #80** (#11 Recycle Bin, `needs-po`): `__recyclable__` opt-in (org Company/Branch/Warehouse), izin per entitas,
@@ -133,8 +131,6 @@ Migrasi Neon berikutnya: push `origin/develop` ke `ops/db-migrate` (fast-forward
   `OUTBOX_DISPATCH_SECRET`; penjadwal outbox (secret/variabel Actions setelah #68 sampai `main`).
 
 ## Catatan teknis
-- Hemat kuota: kerjakan tugas di sesi dengan riwayat pendek (runner); sesi panjang yang bangun setelah jeda
-  membaca ulang seluruh konteks (±2% kuota mingguan per bangun).
 - Sub-agent berbagi folder kerja dengan PM → PM memakai `git worktree` untuk kerja paralel; stage file eksplisit.
 - Sesi agent cloud tidak bisa TCP ke Postgres Neon (hanya HTTPS); uji Neon lewat GitHub Actions (`neon-smoke`).
   Migrasi produksi: push commit ke `ops/db-migrate` → PO approve environment `db-production` (runbook neon.md).
@@ -151,4 +147,4 @@ Migrasi Neon berikutnya: push `origin/develop` ke `ops/db-migrate` (fast-forward
 - Run memakai **routine UI sesi baru** (lihat `.agent/ROUTINES.md`): "ERP · Work run malam" (00:07 & 18:07),
   "ERP · Work run siang akhir pekan" (Sab–Min 05:07/10:07/15:07), "ERP · Laporan harian" (04:47). Uji laporan OK (#54).
 - Sesi routine hanya mendapat sebagian tool `claude-code-remote` (tanpa `get_session`/`list_events`) → kuota mingguan
-  tak terbaca; ikuti fallback PLAYBOOK A1.4 (run 1 Des 00:07 NO-GO karena ini, sebelum fallback ada).
+  tak terbaca; ikuti fallback PLAYBOOK A1.4.
