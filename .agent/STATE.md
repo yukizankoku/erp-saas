@@ -71,14 +71,14 @@
   favorit, top bar company/branch dummy, breadcrumb, command palette Ctrl/⌘+K), router history buatan sendiri + lazy per
   modul, katalog `/_catalog`, `docs/design/` + screenshot. Menu statis `STATIC_MENU` = bentuk `MenuNode` (ganti API di #8B).
   Bundle awal ~98 KB gzip. CI `web` kini `pnpm -r lint/test`. #19 ditutup.
+- #87 P1-11c (PR #89, merged 6 Des `8b6f5f2`): `ObjectStorage.stat` (confirm menolak oversize tanpa `get`; adapter S3 kelak wajib HEAD +
+  `assert_tenant_owned`, pesan error tanpa key), job `attachments.gc_pending` (pending > TTL → `rejected`/`expired`, commit dulu lalu hapus
+  objek; `rejected` ≤ 7 hari dihapus ulang), `enqueue_gc_for_active_tenants` **belum dipanggil penjadwal** (perlu worker/cron). Security PWN 2 putaran.
+- #88 P1-03b (PR #90, merged 6 Des `8128daa`): `prune_auth_throttles` (retensi 25 jam, lockout lewat > 1 jam, SKIP LOCKED, advisory lock,
+  timeout 5s, ≤ 1×/15 mnt per proses) dipicu best-effort dari `POST /api/internal/email-outbox/dispatch`. Security PASS. Kandidat migrasi: index
+  `auth_throttles(updated_at)`.
 
 ## Dalam review / menunggu
-- **PR #89** (#87 P1-11c, pecahan #71): `ObjectStorage.stat` (confirm menolak oversize tanpa `get`), job `attachments.gc_pending`
-  (pending > TTL → `rejected`/`expired`, commit dulu lalu hapus objek; `rejected` ≤ 7 hari dihapus ulang), `enqueue_gc_for_active_tenants`
-  (belum dipanggil penjadwal — butuh worker/cron). Tanpa migrasi. Security PASS-WITH-NITS (2 putaran). Merge setelah CI hijau.
-- **PR #90** (#88 P1-03b): `prune_auth_throttles` (retensi 25 jam, lockout lewat > 1 jam, SKIP LOCKED, advisory lock, timeout 5s,
-  maks 1×/15 mnt per proses), dipicu best-effort dari `POST /api/internal/email-outbox/dispatch`. Security PASS (2 putaran).
-  Kandidat migrasi berikutnya: index `auth_throttles(updated_at)`.
 - **PR #86 merged** (`f676a18`, #20 bagian A; #20 terbuka, label ready): `scripts/export_openapi.py` + `@erp/api-client` (openapi-typescript/openapi-fetch MIT, token di
   memori, refresh single-flight, `ApiError` RFC 9457 → `errors.<code>` i18n), CI web cek client up-to-date (generate +
   `git diff --exit-code`). Bagian B (halaman login/MFA/reset/sesi + `refresh` nyata)
@@ -106,8 +106,8 @@
 3. #65 P1-05b (undangan, profil, API role/scope). Catatan: `create_membership(role_ids=...)` belum memakai guard
    eskalasi — undangan dengan role wajib memanggil `_guard_within_actor`; nit terbuka: non-Owner bisa menangguhkan /
    mengubah scope Owner yang bukan Owner terakhir (tanyakan PO). P1-05 membuka #7/#8/#9/#14.
-4. #71 lampiran → `require_permission` (setelah #3B). Follow-up auth (buat issue): peringatan login perangkat
-   baru, pemangkasan `auth_throttles`.
+4. #71 lampiran → `require_permission` (setelah #3B; GC/stat sudah via #87). Follow-up auth (buat issue): peringatan login perangkat baru.
+   Penjadwal GC lampiran (worker/cron per tenant) — kemungkinan butuh secret/variabel baru → gerbang PO.
 5. #18 bagian B; #20 bagian B (setelah #74); #21 P1-20 halaman list/form dari metadata (cek dependensi #14/PR #82).
 Migrasi Neon berikutnya: push `origin/develop` ke `ops/db-migrate` (fast-forward) → PO approve.
 
