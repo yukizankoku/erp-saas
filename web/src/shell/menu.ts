@@ -38,6 +38,7 @@ export const STATIC_MENU: MenuNode[] = [
   group("settings", "gear", 90, [
     leaf("settings.users", "settings", "gear", 10, "/settings/users"),
     leaf("catalog", "settings", "gear", 90, "/_catalog"),
+    leaf("records", "settings", "gear", 91, "/_records"),
   ]),
 ];
 

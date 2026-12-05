@@ -11,6 +11,7 @@ const modules: Record<string, LazyExoticComponent<ComponentType>> = {
   accounting: lazy(() => import("./modules/accounting")),
   settings: lazy(() => import("./modules/settings")),
   _catalog: lazy(() => import("./pages/Catalog")),
+  _records: lazy(() => import("./pages/Records")),
 };
 const Home = lazy(() => import("./pages/Home"));
 
