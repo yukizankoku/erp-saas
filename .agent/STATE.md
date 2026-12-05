@@ -73,9 +73,9 @@
   Bundle awal ~98 KB gzip. CI `web` kini `pnpm -r lint/test`. #19 ditutup.
 
 ## Dalam review / menunggu
-- **PR #86** (#20 bagian A): `scripts/export_openapi.py` + `@erp/api-client` (openapi-typescript/openapi-fetch MIT, token di
+- **PR #86 merged** (`f676a18`, #20 bagian A; #20 terbuka, label ready): `scripts/export_openapi.py` + `@erp/api-client` (openapi-typescript/openapi-fetch MIT, token di
   memori, refresh single-flight, `ApiError` RFC 9457 → `errors.<code>` i18n), CI web cek client up-to-date (generate +
-  `git diff --exit-code`). Tidak sensitif → merge bila CI hijau. Bagian B (halaman login/MFA/reset/sesi + `refresh` nyata)
+  `git diff --exit-code`). Bagian B (halaman login/MFA/reset/sesi + `refresh` nyata)
   menunggu PR #74. **Setiap PR yang mengubah API backend kini wajib `pnpm --filter @erp/api-client generate`.**
 - **PR #80** (#11 Recycle Bin, `needs-po`): `__recyclable__` opt-in (org Company/Branch/Warehouse), izin per entitas,
   migrasi `0012` (down `0011`, CHECK audit + aksi `purge`), ADR 0013. Security PASS-WITH-NITS (2 putaran), `test` hijau.
