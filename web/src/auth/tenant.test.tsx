@@ -1,0 +1,149 @@
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { beforeEach, describe, expect, it } from "vitest";
+
+import { App } from "../App";
+import { buildLoginBody } from "./AuthProvider";
+import { jsonResponse, mockApi, problem, TOKEN } from "./test-utils";
+import { tenantIdFromToken } from "./tenantStore";
+
+const REFRESH = "POST /api/v1/auth/refresh";
+const LOGIN = "POST /api/v1/auth/login";
+const TENANTS = "GET /api/v1/auth/tenants";
+const SWITCH = "POST /api/v1/auth/switch-tenant";
+const T1 = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
+const T2 = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
+const LIST = [
+  { tenant_id: T1, name: "PT Satu" },
+  { tenant_id: T2, name: "PT Dua" },
+];
+const jwt = (claims: object) => `h.${btoa(JSON.stringify(claims))}.s`;
+const noSession = { [REFRESH]: () => problem(401, "auth.unauthenticated") };
+const type = async (label: string, value: string) => fireEvent.change(await screen.findByLabelText(label), { target: { value } });
+const go = (path: string) => window.history.replaceState(null, "", path);
+async function signIn() {
+  await type("Email", "a@example.com");
+  await type("Kata sandi", "rahasia-banget-1");
+  fireEvent.click(screen.getByRole("button", { name: "Masuk" }));
+}
+
+beforeEach(() => {
+  go("/login");
+  localStorage.clear();
+  sessionStorage.clear();
+});
+
+describe("tenant di login", () => {
+  it("buildLoginBody menyertakan tenant_id hanya bila ada", () => {
+    expect(buildLoginBody("a@b.c", "x")).toEqual({ email: "a@b.c", password: "x", client: "web" });
+    expect(buildLoginBody("a@b.c", "x", T1)).toEqual({ email: "a@b.c", password: "x", client: "web", tenant_id: T1 });
+  });
+
+  it("tenantIdFromToken membaca tid dan aman untuk token rusak", () => {
+    expect(tenantIdFromToken(jwt({ tid: T1 }))).toBe(T1);
+    expect(tenantIdFromToken("access-1")).toBeNull();
+    expect(tenantIdFromToken("a.%%%.c")).toBeNull();
+  });
+
+  it("satu tenant: dipilih otomatis lewat switch-tenant, tanpa pemilih", async () => {
+    const fetchFn = mockApi({
+      ...noSession,
+      [LOGIN]: () => jsonResponse(200, TOKEN),
+      [TENANTS]: () => jsonResponse(200, [LIST[0]]),
+      [SWITCH]: () => jsonResponse(200, { access_token: "access-t1", token_type: "bearer", expires_in: 900 }),
+    });
+    render(<App fetchFn={fetchFn} />);
+    await signIn();
+    expect(await screen.findByRole("heading", { level: 1, name: /Selamat datang/ })).toBeInTheDocument();
+    expect(fetchFn.calls.find((c) => c.key === SWITCH)!.body).toEqual({ tenant_id: T1 });
+    expect(screen.queryByRole("heading", { name: "Pilih tenant" })).not.toBeInTheDocument();
+  });
+
+  it(">1 tenant: pemilih muncul, memilih memanggil switch-tenant, token disimpan di memori saja", async () => {
+    localStorage.setItem("erp.lastTenantId", T2);
+    const fetchFn = mockApi({
+      ...noSession,
+      [LOGIN]: () => jsonResponse(200, TOKEN),
+      [TENANTS]: () => jsonResponse(200, LIST),
+      [SWITCH]: () => jsonResponse(200, { access_token: "access-t2", token_type: "bearer", expires_in: 900 }),
+    });
+    go("/login?next=%2Faccount%2Fsessions");
+    render(<App fetchFn={fetchFn} />);
+    await signIn();
+    expect(await screen.findByRole("heading", { name: "Pilih tenant" })).toBeInTheDocument();
+    expect(screen.getByRole("radio", { name: "PT Dua" })).toBeChecked(); // tenant terakhir dipra-pilih
+    fireEvent.click(screen.getByRole("radio", { name: "PT Satu" }));
+    fireEvent.click(screen.getByRole("button", { name: "Lanjut" }));
+    await waitFor(() => expect(window.location.pathname).toBe("/account/sessions"));
+    expect(fetchFn.calls.find((c) => c.key === SWITCH)!.body).toEqual({ tenant_id: T1 });
+    expect(localStorage.getItem("erp.lastTenantId")).toBe(T1);
+    expect(JSON.stringify({ ...localStorage, ...sessionStorage })).not.toContain("access-");
+  });
+
+  it("login -> MFA -> pemilih tenant", async () => {
+    const fetchFn = mockApi({
+      ...noSession,
+      [LOGIN]: () => jsonResponse(200, { mfa_required: true, mfa_token: "mfa-xyz", expires_in: 300 }),
+      "POST /api/v1/auth/mfa/verify": () => jsonResponse(200, TOKEN),
+      [TENANTS]: () => jsonResponse(200, LIST),
+    });
+    render(<App fetchFn={fetchFn} />);
+    await signIn();
+    fireEvent.change(await screen.findByLabelText("Kode verifikasi"), { target: { value: "123456" } });
+    fireEvent.click(screen.getByRole("button", { name: "Verifikasi" }));
+    expect(await screen.findByRole("heading", { name: "Pilih tenant" })).toBeInTheDocument();
+  });
+
+  it("halaman aplikasi tanpa tenant terpilih dialihkan ke pemilih (sesi dipulihkan)", async () => {
+    go("/sales");
+    const fetchFn = mockApi({ [REFRESH]: () => jsonResponse(200, TOKEN), [TENANTS]: () => jsonResponse(200, LIST) });
+    render(<App fetchFn={fetchFn} />);
+    expect(await screen.findByRole("heading", { name: "Pilih tenant" })).toBeInTheDocument();
+    expect(window.location.search).toBe("?next=%2Fsales");
+  });
+});
+
+describe("ganti tenant dari top bar", () => {
+  const session = (switchHandler: () => Response | Promise<Response>) =>
+    mockApi({
+      [REFRESH]: () => jsonResponse(200, { ...TOKEN, access_token: jwt({ tid: T1 }) }),
+      [TENANTS]: () => jsonResponse(200, LIST),
+      [SWITCH]: switchHandler,
+      "GET /api/v1/auth/sessions": () => jsonResponse(200, []),
+    });
+
+  it("menampilkan tenant aktif; ganti memakai token baru, mengosongkan state & kembali ke beranda", async () => {
+    go("/account/sessions");
+    const fetchFn = session(() => jsonResponse(200, { access_token: "access-t2", token_type: "bearer", expires_in: 900 }));
+    render(<App fetchFn={fetchFn} />);
+    const select = (await screen.findByLabelText("Ganti tenant")) as HTMLSelectElement;
+    expect(select.value).toBe(T1);
+    await screen.findByRole("heading", { name: "Sesi perangkat" });
+    fireEvent.change(select, { target: { value: T2 } });
+    expect(await screen.findByRole("heading", { level: 1, name: /Selamat datang/ })).toBeInTheDocument();
+    expect(window.location.pathname).toBe("/");
+    expect(screen.queryByRole("heading", { name: "Sesi perangkat" })).not.toBeInTheDocument();
+    expect((screen.getByLabelText("Ganti tenant") as HTMLSelectElement).value).toBe(T2);
+    expect(fetchFn.calls.find((c) => c.key === SWITCH)!.body).toEqual({ tenant_id: T2 });
+    expect(localStorage.getItem("erp.lastTenantId")).toBe(T2);
+    expect(JSON.stringify({ ...localStorage, ...sessionStorage })).not.toContain("access-t2");
+    // permintaan berikutnya memakai token baru
+    window.history.pushState(null, "", "/account/sessions");
+    window.dispatchEvent(new PopStateEvent("popstate"));
+    await screen.findByRole("heading", { name: "Sesi perangkat" });
+    const last = fetchFn.calls.filter((c) => c.key === "GET /api/v1/auth/sessions").at(-1)!;
+    expect(last.auth).toBe("Bearer access-t2");
+  });
+
+  it("gagal ganti: pesan netral, tenant & halaman tetap", async () => {
+    go("/account/sessions");
+    const fetchFn = session(() => problem(403, "tenant.access_denied"));
+    render(<App fetchFn={fetchFn} />);
+    const select = (await screen.findByLabelText("Ganti tenant")) as HTMLSelectElement;
+    await screen.findByRole("heading", { name: "Sesi perangkat" });
+    fireEvent.change(select, { target: { value: T2 } });
+    expect(await screen.findByText("Anda tidak memiliki akses ke tenant ini.")).toBeInTheDocument();
+    expect(window.location.pathname).toBe("/account/sessions");
+    expect((screen.getByLabelText("Ganti tenant") as HTMLSelectElement).value).toBe(T1);
+    expect(localStorage.getItem("erp.lastTenantId")).toBeNull();
+  });
+});

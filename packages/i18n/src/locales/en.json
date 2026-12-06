@@ -234,5 +234,13 @@
   "auth.sessions.confirm_logout_title": "Sign out of this device?",
   "auth.sessions.confirm_logout_body": "You will be signed out of your account on this device.",
   "auth.sessions.confirm_cancel": "Cancel",
-  "auth.sessions.confirm_ok": "Yes, continue"
+  "auth.sessions.confirm_ok": "Yes, continue",
+  "tenant.picker.title": "Select a tenant",
+  "tenant.picker.intro": "Your account belongs to more than one tenant. Choose the one to open.",
+  "tenant.picker.legend": "Tenant",
+  "tenant.picker.submit": "Continue",
+  "tenant.picker.none": "Your account is not linked to any tenant. Contact your administrator.",
+  "tenant.active": "Active tenant",
+  "tenant.switch": "Switch tenant",
+  "tenant.switching": "Switching tenant…"
 }

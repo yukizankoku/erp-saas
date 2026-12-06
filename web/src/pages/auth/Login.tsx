@@ -28,7 +28,8 @@ export default function Login() {
     setError(null);
     try {
       const result = await login(email, password);
-      navigate(result === "mfa" ? `/mfa${next === "/" ? "" : `?next=${encodeURIComponent(next)}`}` : next, { replace: true });
+      const q = next === "/" ? "" : `?next=${encodeURIComponent(next)}`;
+      navigate(result === "mfa" ? `/mfa${q}` : result === "tenant" ? `/select-tenant${q}` : next, { replace: true });
     } catch (err) {
       setError(errorMessage(err));
       setPassword("");

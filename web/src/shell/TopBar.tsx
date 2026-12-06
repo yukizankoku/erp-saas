@@ -5,9 +5,10 @@ import type { Locale } from "@erp/i18n";
 import { useState } from "react";
 
 import { useOptionalAuth } from "../auth/AuthProvider";
+import { useErrorMessage } from "../auth/errors";
 import { useI18n } from "../i18n-context";
 import { Icon } from "./icons";
-import { Link } from "../router";
+import { Link, useRouter } from "../router";
 import { Popover } from "./Popover";
 
 /** Data dummy sampai API tenant/company tersedia. */
@@ -47,6 +48,26 @@ const isMac = typeof navigator !== "undefined" && /Mac|iPhone|iPad/.test(navigat
 export function TopBar({ prefs, onOpenMenu, onOpenPalette }: Props) {
   const { t, locale, setLocale } = useI18n();
   const auth = useOptionalAuth();
+  const { navigate } = useRouter();
+  const [tenantError, setTenantError] = useState<string | null>(null);
+  const [switching, setSwitching] = useState(false);
+  const errorMessage = useErrorMessage();
+  const tenants = auth?.tenants ?? [];
+  const activeTenant = tenants.find((x) => x.tenant_id === auth?.activeTenantId);
+
+  async function changeTenant(id: string) {
+    if (!auth || id === auth.activeTenantId) return;
+    setSwitching(true);
+    setTenantError(null);
+    try {
+      await auth.switchTenant(id);
+      navigate("/", { replace: true });
+    } catch (err) {
+      setTenantError(errorMessage(err));
+    } finally {
+      setSwitching(false);
+    }
+  }
   const [companyId, setCompanyId] = useState(DEMO_COMPANIES[0]!.id);
   const company = DEMO_COMPANIES.find((c) => c.id === companyId) ?? DEMO_COMPANIES[0]!;
   const [branch, setBranch] = useState(company.branches[0]!);
@@ -58,6 +79,24 @@ export function TopBar({ prefs, onOpenMenu, onOpenPalette }: Props) {
       </button>
 
       <div className="flex min-w-0 items-center gap-2">
+        {tenants.length > 0 ? (
+          <div className="flex min-w-0 flex-col">
+            {tenants.length > 1 ? (
+              <>
+              <label className="sr-only" htmlFor="tenant-switch">{t("tenant.switch")}</label>
+              <Select id="tenant-switch" value={auth?.activeTenantId ?? ""} disabled={switching} className="min-w-0 max-w-40 truncate md:max-w-56" onChange={(e) => void changeTenant(e.target.value)}>
+                {activeTenant ? null : <option value="" disabled>{t("tenant.switch")}</option>}
+                {tenants.map((x) => (
+                  <option key={x.tenant_id} value={x.tenant_id}>{x.name}</option>
+                ))}
+              </Select>
+              </>
+            ) : (
+              <span className="max-w-40 truncate font-medium md:max-w-56" title={t("tenant.active")}>{tenants[0]!.name}</span>
+            )}
+            {tenantError ? <span role="alert" className="text-sm text-danger">{tenantError}</span> : null}
+          </div>
+        ) : null}
         <label className="sr-only" htmlFor="company-switch">{t("shell.company")}</label>
         <Select
           id="company-switch"
