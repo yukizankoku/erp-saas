@@ -22,7 +22,7 @@ export function mockApi(handlers: Record<string, Handler>) {
     const key = `${req.method} ${new URL(req.url).pathname}`;
     const text = await req.clone().text();
     calls.push({ key, body: text ? JSON.parse(text) : null, auth: req.headers.get("authorization") });
-    const h = handlers[key];
+    const h = handlers[key] ?? (key === "GET /api/v1/auth/tenants" ? () => jsonResponse(200, []) : undefined);
     return h ? h(req) : jsonResponse(404, { code: "not_found" }, "application/problem+json");
   });
   return Object.assign(fn as unknown as typeof fetch, { calls });

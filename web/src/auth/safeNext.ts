@@ -13,7 +13,7 @@ export function safeNext(raw: string | null | undefined, fallback = "/"): string
   try {
     const origin = window.location.origin;
     const u = new URL(raw, origin);
-    if (u.origin !== origin || isAuthPath(u.pathname)) return fallback;
+    if (u.origin !== origin || isAuthPath(u.pathname) || u.pathname === "/select-tenant") return fallback;
     const out = u.pathname + u.search + u.hash;
     // Segmen titik (`/.//x`, `/%2e//x`, `/a/..//x`) dinormalisasi URL menjadi `//x` (protocol-relative):
     // periksa ulang hasil akhir, bukan hanya input mentah.

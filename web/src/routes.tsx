@@ -19,6 +19,7 @@ const authPages: Record<string, LazyExoticComponent<ComponentType>> = {
   "/forgot-password": lazy(() => import("./pages/auth/ForgotPassword")),
   "/reset-password": lazy(() => import("./pages/auth/ResetPassword")),
 };
+const SelectTenant = lazy(() => import("./pages/auth/SelectTenant"));
 const Sessions = lazy(() => import("./pages/auth/Sessions"));
 const Home = lazy(() => import("./pages/Home"));
 
@@ -28,6 +29,7 @@ export const isOpenDevRoute = (path: string): boolean => path.split("/")[1] === 
 export function renderRoute(path: string): ReactElement {
   const Auth = authPages[path];
   if (Auth) return <Auth />;
+  if (path === "/select-tenant") return <SelectTenant />;
   if (path === "/account/sessions") return <Sessions />;
   const seg = path.split("/")[1] ?? "";
   const Page = path === "/" ? Home : (modules[seg] ?? NotFound);

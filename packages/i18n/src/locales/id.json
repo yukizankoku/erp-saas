@@ -234,5 +234,17 @@
   "auth.sessions.confirm_logout_title": "Keluar dari perangkat ini?",
   "auth.sessions.confirm_logout_body": "Anda akan keluar dari akun di perangkat ini.",
   "auth.sessions.confirm_cancel": "Batal",
-  "auth.sessions.confirm_ok": "Ya, lanjutkan"
+  "auth.sessions.confirm_ok": "Ya, lanjutkan",
+  "tenant.picker.title": "Pilih tenant",
+  "tenant.picker.intro": "Akun Anda terdaftar di lebih dari satu tenant. Pilih tenant yang ingin dibuka.",
+  "tenant.picker.legend": "Tenant",
+  "tenant.picker.submit": "Lanjut",
+  "tenant.picker.none": "Akun Anda belum terhubung ke tenant mana pun. Hubungi administrator.",
+  "tenant.active": "Tenant aktif",
+  "tenant.switch": "Ganti tenant",
+  "tenant.switching": "Mengganti tenant…",
+  "tenant.changed_notice": "Tenant aktif berubah. Tampilan dimuat ulang dari beranda.",
+  "tenant.notice_dismiss": "Tutup",
+  "tenant.load_failed": "Daftar tenant tidak dapat dimuat. Coba lagi.",
+  "tenant.retry": "Coba lagi"
 }

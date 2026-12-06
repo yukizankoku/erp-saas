@@ -1,3 +1,4 @@
+import { Button } from "@erp/ui";
 import { Suspense, useEffect } from "react";
 
 import { AuthProvider, useAuth } from "./auth/AuthProvider";
@@ -20,33 +21,51 @@ function Routes() {
 /** Penjaga rute: halaman auth tanpa shell; halaman aplikasi butuh sesi, jika tidak → login (+ `next`). */
 function Gate() {
   const { path, search, navigate } = useRouter();
-  const { status } = useAuth();
+  const { status, tenantResolved, tenantSelectionRequired, tenantLoadFailed, retryTenants, logout, tenantEpoch } = useAuth();
   const { t } = useI18n();
   const authPage = isAuthPath(path);
   const open = isOpenDevRoute(path);
 
   const redirectToLogin = !authPage && !open && status === "anonymous";
-  const redirectHome = authPage && status === "authenticated" && path !== "/reset-password" && path !== "/forgot-password";
   const next = safeNext(new URLSearchParams(search).get("next"));
+  const pickerPage = path === "/select-tenant";
+  const mustPick = status === "authenticated" && tenantSelectionRequired;
+  const redirectToPicker = mustPick && !pickerPage && path !== "/reset-password" && path !== "/forgot-password";
+  // Pemilih hanya bermakna saat memang perlu memilih; selain itu kembali ke tujuan.
+  const leavePicker = pickerPage && status === "authenticated" && tenantResolved && !tenantSelectionRequired;
+  const redirectHome = authPage && status === "authenticated" && !mustPick && path !== "/reset-password" && path !== "/forgot-password";
 
   useEffect(() => {
     if (redirectToLogin) navigate(loginUrl(path + search), { replace: true });
-    else if (redirectHome) navigate(next, { replace: true });
-  }, [redirectToLogin, redirectHome, navigate, path, search, next]);
+    else if (redirectToPicker) navigate(`/select-tenant${path + search === "/" ? "" : `?next=${encodeURIComponent(safeNext(path + search))}`}`, { replace: true });
+    else if (redirectHome || leavePicker) navigate(next, { replace: true });
+  }, [redirectToLogin, redirectToPicker, redirectHome, leavePicker, navigate, path, search, next]);
 
   if (authPage) return <Routes />;
+  if (pickerPage) return status === "authenticated" && mustPick ? <Routes /> : <p role="status" className="p-4 text-muted">{t("page.loading")}</p>;
   if (open) {
     return (
-      <AppShell>
+      <AppShell key={tenantEpoch}>
         <Routes />
       </AppShell>
     );
   }
-  if (status !== "authenticated") {
+  if (status === "authenticated" && tenantLoadFailed) {
+    return (
+      <div role="alert" className="p-4">
+        <p className="mb-3">{t("tenant.load_failed")}</p>
+        <div className="flex gap-3">
+          <Button variant="primary" onClick={() => void retryTenants()}>{t("tenant.retry")}</Button>
+          <Button onClick={() => void logout()}>{t("auth.logout")}</Button>
+        </div>
+      </div>
+    );
+  }
+  if (status !== "authenticated" || !tenantResolved || mustPick) {
     return <p role="status" className="p-4 text-muted">{t("page.loading")}</p>;
   }
   return (
-    <AppShell>
+    <AppShell key={tenantEpoch}>
       <Routes />
     </AppShell>
   );

@@ -33,8 +33,8 @@ export default function Mfa() {
     setBusy(true);
     setError(null);
     try {
-      await verifyMfa(recovery ? { recoveryCode: value.trim() } : { code: value.trim() });
-      navigate(next, { replace: true });
+      const result = await verifyMfa(recovery ? { recoveryCode: value.trim() } : { code: value.trim() });
+      navigate(result === "tenant" ? `/select-tenant${next === "/" ? "" : `?next=${encodeURIComponent(next)}`}` : next, { replace: true });
     } catch (err) {
       if (err instanceof ApiError && err.code === "auth.mfa_invalid_challenge") cancelMfa();
       setError(errorMessage(err));
