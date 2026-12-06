@@ -24,6 +24,7 @@ from app.modules.auth.controllers import client_ip
 from app.modules.auth.controllers import router as auth_router
 from app.modules.iam.tenant_access import IamTenantAccess
 from app.modules.org.attachments import register_attachment_access
+from app.modules.org.controllers import router as org_router
 from app.modules.registry import (
     module_registry,
 )  # memuat+validasi manifest (fail fast); sebelum route
@@ -65,6 +66,7 @@ def create_app() -> FastAPI:
     app.state.tenant_access = IamTenantAccess()
     app.include_router(auth_router, prefix=settings.api_prefix)
     app.include_router(attachments_router, prefix=settings.api_prefix)
+    app.include_router(org_router, prefix=settings.api_prefix)
     app.include_router(internal_router, prefix="/api")  # /api/internal/* (bukan versi publik)
 
     @app.get(

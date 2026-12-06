@@ -111,6 +111,14 @@ class BranchService:
             raise RecordNotFound()
         return branch
 
+    async def list(
+        self, *, page: int = 1, page_size: int = 50, company_id: UUID | None = None
+    ) -> Page[Branch]:
+        """Tanpa `company_id`: semua yang terlihat (company aktif & scope membatasi otomatis)."""
+        if company_id is not None:
+            return await self.branches.list_by_company(company_id, page=page, page_size=page_size)
+        return await self.branches.list(page=page, page_size=page_size)
+
     async def list_by_company(
         self, company_id: UUID, *, page: int = 1, page_size: int = 50
     ) -> Page[Branch]:
@@ -164,6 +172,14 @@ class WarehouseService:
         if warehouse is None:
             raise RecordNotFound()
         return warehouse
+
+    async def list(
+        self, *, page: int = 1, page_size: int = 50, company_id: UUID | None = None
+    ) -> Page[Warehouse]:
+        """Tanpa `company_id`: semua yang terlihat (company aktif & scope membatasi otomatis)."""
+        if company_id is not None:
+            return await self.warehouses.list_by_company(company_id, page=page, page_size=page_size)
+        return await self.warehouses.list(page=page, page_size=page_size)
 
     async def list_by_company(
         self, company_id: UUID, *, page: int = 1, page_size: int = 50

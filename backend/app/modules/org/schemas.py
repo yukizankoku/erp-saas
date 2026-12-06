@@ -1,5 +1,6 @@
 """Schema Pydantic modul org (dipakai controller di bagian B) + validator murni."""
 
+import json
 import re
 from datetime import datetime
 from functools import lru_cache
@@ -145,6 +146,25 @@ class WarehouseUpdate(_Update):
     name: str | None = Field(default=None, min_length=1, max_length=200)
 
 
+_SETTINGS_MAX_KEYS = 50
+_SETTINGS_MAX_BYTES = 16 * 1024
+
+
+class CompanySettingsPatch(BaseModel):
+    """Patch pengaturan company (CORE-ORG-05): merge dangkal; kunci level atas menimpa."""
+
+    settings: dict[str, Any] = Field(max_length=_SETTINGS_MAX_KEYS)
+
+    @field_validator("settings")
+    @classmethod
+    def _bounded(cls, v: dict[str, Any]) -> dict[str, Any]:
+        if any(not 1 <= len(k) <= 64 for k in v):
+            raise ValueError("settings keys must be 1-64 characters")
+        if len(json.dumps(v, ensure_ascii=False).encode()) > _SETTINGS_MAX_BYTES:
+            raise ValueError("settings patch is too large")
+        return v
+
+
 class _Read(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
@@ -180,3 +200,23 @@ class WarehouseRead(_Read):
     branch_id: UUID | None
     code: str
     name: str
+
+
+class _PageOut(BaseModel):
+    """Halaman hasil list (tanpa COUNT(*); `has_more` menandai halaman berikutnya)."""
+
+    page: int
+    page_size: int
+    has_more: bool
+
+
+class CompanyPage(_PageOut):
+    items: list[CompanyRead]
+
+
+class BranchPage(_PageOut):
+    items: list[BranchRead]
+
+
+class WarehousePage(_PageOut):
+    items: list[WarehouseRead]

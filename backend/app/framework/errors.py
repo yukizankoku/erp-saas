@@ -56,6 +56,16 @@ _MESSAGES: dict[str, dict[str, tuple[str, str]]] = {
             "The referenced record was not found. Check the fields that refer to other records.",
         ),
     },
+    "record.precondition_required": {
+        "id": (
+            "Versi data wajib dikirim",
+            "Kirim header If-Match berisi versi data yang Anda lihat (mis. If-Match: 3).",
+        ),
+        "en": (
+            "Record version required",
+            "Send an If-Match header with the record version you saw (e.g. If-Match: 3).",
+        ),
+    },
     "org.code_conflict": {
         "id": (
             "Kode sudah dipakai",
@@ -345,6 +355,13 @@ class RecordReferenceInvalid(RecordError):
 
     code = "record.reference_invalid"
     status_code = 422
+
+
+class PreconditionRequired(RecordError):
+    """Update tanpa `If-Match` (versi) yang valid; optimistic locking wajib (ADR 0004)."""
+
+    code = "record.precondition_required"
+    status_code = 428
 
 
 class CodeConflict(RecordError):
