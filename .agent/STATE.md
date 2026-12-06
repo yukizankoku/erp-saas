@@ -71,8 +71,6 @@
   all-or-nothing/skip-errors, file error. Dep `openpyxl`, `defusedxml`. ADR 0015. Tanpa migrasi/route. Security FAIL→
   PASS-WITH-NITS (2 putaran). `test` hijau; **terblokir:** `pyproject.toml` memicu `smoke` → Neon branch limit. Bagian B (route, job,
   lampiran, dynamic fields, IsolationSpec) tetap di #13.
-- PR #93/#95 merged (#20 B1 + polish: halaman auth, notice sesi, konfirmasi cabut sesi). "Cabut semua sesi lain" butuh endpoint backend.
-- PR #92 (#21 A, `web/src/records/`) & #86 (#20 A, `@erp/api-client`; API berubah → wajib `generate`) merged. #21 B butuh #74/#80/#82.
 - **PR #80** (#11 Recycle Bin, `needs-po`): `__recyclable__` opt-in (org Company/Branch/Warehouse), izin per entitas,
   migrasi `0012` (down `0011`, CHECK audit + aksi `purge`), ADR 0013. Security PASS-WITH-NITS (2 putaran), `test` hijau.
   **Terblokir:** `smoke` gagal — Neon `branches limit exceeded` (10/10; usang: `preview/feat/59-…`, `preview/agent/lock`).
@@ -104,7 +102,6 @@
 1. Tindak lanjut PR #74 → #96/#97 (keputusan PO; semua terblokir `smoke`/Neon 10/10).
 2. #8 bagian B (endpoint menu/konfigurasi modul; #9 B1 = PR #98) — bisa ditumpuk di atas #74/#97 seperti #96/#97.
    Tanpa #74: #18 bagian B, #17 notifikasi — keduanya butuh migrasi → `smoke` terblokir selama kuota branch Neon penuh
-   (10/10, dicek ulang 6 Des 05:15 via API Neon: masih 10/10). Run 2026-12-05T1508 sengaja tidak menumpuk PR migrasi baru.
 3. #65 P1-05b (undangan, profil, API role/scope). Catatan: `create_membership(role_ids=...)` belum memakai guard
    eskalasi — undangan dengan role wajib memanggil `_guard_within_actor`; nit terbuka: non-Owner bisa menangguhkan /
    mengubah scope Owner yang bukan Owner terakhir (tanyakan PO). P1-05 membuka #7/#8/#9/#14.
@@ -118,7 +115,6 @@ Migrasi Neon berikutnya: push `origin/develop` ke `ops/db-migrate` (fast-forward
 - `FIELD_ENCRYPTION_KEYS` sudah diset di Vercel.
 - Email production (Resend, #59 setup, penjadwal outbox): **HOLD** — jangan diminta/diingatkan sampai PO membuka lagi.
 - Migrasi Neon produksi `0003 → 0006`: dijalankan & disetujui PO (selesai).
-- Ruleset `main` aktif; `required_status_checks` masih tanpa check.
 - Repo sengaja **public**: Vercel Hobby memblokir deploy repo private bila author commit bukan pemilik akun (commit
   agent = "Claude"). Menyimpang dari Keputusan #7 PRD (Private) → ditinjau ulang bersama Keputusan #4 (Vercel Pro /
   VPS) sebelum trial publik; PRD diubah lewat PR hanya bila PO memutuskan.
@@ -147,7 +143,6 @@ Migrasi Neon berikutnya: push `origin/develop` ke `ops/db-migrate` (fast-forward
   (merge develop ke branch), bukan close/reopen.
 - CI `backend`: uji migrasi naik/turun memakai DB bersih `erp_migrate` (data test berisi user ber-MFA membuat
   downgrade `0005` menolak, sesuai ADR 0007). Uji lokal juga di DB bersih.
-- TypeScript 6.x; proxy menolak hapus branch (lock via commit, ADR 0002); runner persisten (ADR 0003). Opsional PO: check wajib ruleset `main`.
 
 ## Operasi agent (30 Nov 2026)
 - Routine tanpa `get_session`/`list_events` → kuota tak terbaca: Sab–Min normal, Sen–Jum mode hemat (PLAYBOOK A1.4).
