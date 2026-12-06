@@ -738,6 +738,9 @@ export interface components {
         /**
          * CompanySettingsPatch
          * @description Patch pengaturan company (CORE-ORG-05): merge dangkal; kunci level atas menimpa.
+         *
+         *     PERINGATAN: settings dibaca semua pemegang `org.company.view` dan tidak dienkripsi; JANGAN
+         *     menyimpan rahasia/kredensial (API key, password, token) di sini.
          */
         CompanySettingsPatch: {
             /** Settings */
@@ -1880,8 +1883,8 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
-                "If-Match"?: string | null;
                 "X-Company-Id"?: string | null;
+                "If-Match"?: string | null;
             };
             path: {
                 branch_id: string;
@@ -2020,8 +2023,8 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
-                "If-Match"?: string | null;
                 "X-Company-Id"?: string | null;
+                "If-Match"?: string | null;
             };
             path: {
                 company_id: string;
@@ -2058,8 +2061,8 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
-                "If-Match"?: string | null;
                 "X-Company-Id"?: string | null;
+                "If-Match"?: string | null;
             };
             path: {
                 company_id: string;
@@ -2199,8 +2202,8 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
-                "If-Match"?: string | null;
                 "X-Company-Id"?: string | null;
+                "If-Match"?: string | null;
             };
             path: {
                 warehouse_id: string;

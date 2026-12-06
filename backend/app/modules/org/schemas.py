@@ -56,8 +56,20 @@ def validate_currency(value: str) -> str:
     return code
 
 
-class _Validated(BaseModel):
-    model_config = ConfigDict(str_strip_whitespace=True)
+class _Strict(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+
+class _Validated(_Strict):
+    model_config = ConfigDict(str_strip_whitespace=True, extra="forbid")
+
+    @model_validator(mode="after")
+    def _clean_text(self) -> Self:
+        for name in self.model_fields_set:
+            value = getattr(self, name)
+            if isinstance(value, str):
+                _check_text(value)
+        return self
 
     @field_validator("npwp", check_fields=False)
     @classmethod
@@ -148,21 +160,68 @@ class WarehouseUpdate(_Update):
 
 _SETTINGS_MAX_KEYS = 50
 _SETTINGS_MAX_BYTES = 16 * 1024
+_SETTINGS_MAX_DEPTH = 5
 
 
-class CompanySettingsPatch(BaseModel):
-    """Patch pengaturan company (CORE-ORG-05): merge dangkal; kunci level atas menimpa."""
+def _check_text(value: str) -> None:
+    """Tolak NUL dan surrogate tak berpasangan (ditolak PostgreSQL → 500 bila lolos)."""
+    if "\x00" in value:
+        raise ValueError("NUL character is not allowed")
+    try:
+        value.encode("utf-8")
+    except UnicodeEncodeError:
+        raise ValueError("invalid unicode text") from None
 
-    settings: dict[str, Any] = Field(max_length=_SETTINGS_MAX_KEYS)
+
+def _walk_settings(value: Any, depth: int) -> None:
+    if depth > _SETTINGS_MAX_DEPTH:
+        raise ValueError(f"settings nested deeper than {_SETTINGS_MAX_DEPTH} levels")
+    if isinstance(value, str):
+        _check_text(value)
+    elif isinstance(value, dict):
+        for k, v in value.items():
+            if not isinstance(k, str):
+                raise ValueError("settings keys must be strings")
+            _check_text(k)
+            _walk_settings(v, depth + 1)
+    elif isinstance(value, list):
+        for v in value:
+            _walk_settings(v, depth + 1)
+
+
+def validate_settings(value: dict[str, Any]) -> dict[str, Any]:
+    """Batas pengaturan company; dipakai untuk patch DAN hasil gabungan (service).
+
+    Kedalaman <= 5 level (dict teratas = 1), <= 50 kunci level atas, <= 16KB JSON, tanpa
+    NaN/Infinity, NUL, atau surrogate tak berpasangan.
+    """
+    if len(value) > _SETTINGS_MAX_KEYS:
+        raise ValueError(f"settings has more than {_SETTINGS_MAX_KEYS} keys")
+    if any(not 1 <= len(k) <= 64 for k in value):
+        raise ValueError("settings keys must be 1-64 characters")
+    _walk_settings(value, 1)
+    try:
+        size = len(json.dumps(value, allow_nan=False).encode())
+    except ValueError:
+        raise ValueError("settings must be finite JSON (no NaN/Infinity)") from None
+    if size > _SETTINGS_MAX_BYTES:
+        raise ValueError("settings is too large")
+    return value
+
+
+class CompanySettingsPatch(_Strict):
+    """Patch pengaturan company (CORE-ORG-05): merge dangkal; kunci level atas menimpa.
+
+    PERINGATAN: settings dibaca semua pemegang `org.company.view` dan tidak dienkripsi; JANGAN
+    menyimpan rahasia/kredensial (API key, password, token) di sini.
+    """
+
+    settings: dict[str, Any]
 
     @field_validator("settings")
     @classmethod
     def _bounded(cls, v: dict[str, Any]) -> dict[str, Any]:
-        if any(not 1 <= len(k) <= 64 for k in v):
-            raise ValueError("settings keys must be 1-64 characters")
-        if len(json.dumps(v, ensure_ascii=False).encode()) > _SETTINGS_MAX_BYTES:
-            raise ValueError("settings patch is too large")
-        return v
+        return validate_settings(v)
 
 
 class _Read(BaseModel):

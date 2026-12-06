@@ -25,6 +25,7 @@ from uuid import UUID
 
 import httpx
 from fastapi import FastAPI
+from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 
 from app.core.iam.markers import AUTHENTICATED, INTERNAL_SECRET, PERMISSION, PUBLIC
@@ -88,6 +89,8 @@ class IsolationSpec:
     extra_permissions: tuple[str, ...] = ()  # permission lain yang dibutuhkan handler
     # Opsional: setelah serangan lintas-tenant, data A harus tetap utuh (rute mutasi).
     intact: Callable[[SeedEnv], Awaitable[bool]] | None = None
+    # Mode "own_tenant": tabel tempat baris hasil POST (id di respons) wajib mendarat di tenant B.
+    own_table: str | None = None
     # Kebocoran yang sudah diketahui: test dijalankan `xfail(strict=True)` dengan alasan ini.
     xfail: str | None = None
 
@@ -223,6 +226,25 @@ def _check_empty(
     return None
 
 
+async def _check_own_tenant(
+    env: IsoEnv, spec: IsolationSpec, cross: httpx.Response, world_b: World
+) -> list[str]:
+    if spec.own_table is None:
+        return ["spesifikasi own_tenant wajib `own_table`"]
+    body = _body(cross)
+    row_id = body.get("id") if isinstance(body, dict) else None
+    if row_id is None:
+        return ["respons own_tenant tanpa `id`"]
+    async with env.admin.connect() as conn:
+        owner = await conn.scalar(
+            text(f"SELECT tenant_id FROM {spec.own_table} WHERE id = :i"),  # noqa: S608
+            {"i": UUID(str(row_id))},
+        )
+    if owner != world_b.tenant_id:
+        return [f"baris hasil POST tidak mendarat di tenant B (tenant_id={owner})"]
+    return []
+
+
 async def run_isolation(
     env: IsoEnv,
     spec: IsolationSpec,
@@ -287,6 +309,8 @@ async def run_isolation(
         failures.append(f"tenant B → data A: {cross.status_code} (wajib 422)")
     elif spec.cross_tenant == "own_tenant" and cross.status_code not in (200, 201):
         failures.append(f"tenant B → tenant sendiri: {cross.status_code} (wajib 2xx)")
+    elif spec.cross_tenant == "own_tenant":
+        failures.extend(await _check_own_tenant(env, spec, cross, world_b))
     elif spec.cross_tenant == "empty":
         message = _check_empty(cross, control, control_call.ids, call.ids)
         if message:

@@ -5,6 +5,7 @@ Isolasi lintas-tenant per rute juga diuji harness (`tests/isolation/specs.py`); 
 fungsional endpoint.
 """
 
+import json
 from typing import Any
 
 import httpx
@@ -94,7 +95,7 @@ async def test_company_crud_etag_and_settings(
     assert s2.json()["settings"] == {"a": 1, "b": 2} and s2.json()["version"] == 4
     # settings tidak bisa diubah lewat PATCH company biasa
     extra = await client.patch(url, json={"settings": {"z": 1}}, headers={**h, "If-Match": "4"})
-    assert extra.json()["settings"] == {"a": 1, "b": 2}
+    assert extra.status_code == 422  # extra="forbid"
 
 
 async def test_settings_needs_configure_permission(
@@ -315,3 +316,129 @@ async def test_scope_limits_reads_and_writes(
     # company aktif di luar scope ditolak
     out = await client.get(f"{API}/branches", headers={**h, "X-Company-Id": str(world.company_y)})
     assert (out.status_code, _code(out)) == (403, "company.access_denied")
+
+
+async def test_settings_limits_depth_merged_nan_nul(
+    app: Any, client: httpx.AsyncClient, admin_engine: AsyncEngine, world: World
+) -> None:
+    h = await _hdr(app, client, admin_engine, world)
+    url = f"{API}/companies/{world.company_x}"
+
+    async def patch(content: str, version: int) -> httpx.Response:
+        return await client.patch(
+            f"{url}/settings",
+            content=content,
+            headers={**h, "If-Match": str(version), "Content-Type": "application/json"},
+        )
+
+    deep: Any = 1
+    for _ in range(5):  # dict teratas + 5 level = 6 > 5
+        deep = {"n": deep}
+    r = await patch(json.dumps({"settings": {"a": deep}}), 1)
+    assert (r.status_code, _code(r)) == (422, "request.invalid")
+    ok = await patch(json.dumps({"settings": {"a": {"b": {"c": {"d": 1}}}}}), 1)  # 5 level
+    assert ok.status_code == 200, ok.text
+    for bad in ('{"settings": {"a": NaN}}', '{"settings": {"a": Infinity}}'):
+        assert (await patch(bad, 2)).status_code == 422
+    for bad in ('{"settings": {"a": "x\\u0000y"}}', '{"settings": {"a\\u0000": 1}}'):
+        assert (await patch(bad, 2)).status_code == 422
+    assert (await patch('{"settings": {"a": "\\ud800"}}', 2)).status_code == 422
+    # batas pada hasil gabungan: 2 patch kecil (<= 50 kunci) yang jika digabung > 50
+    first = await patch(json.dumps({"settings": {f"p{i}": 1 for i in range(30)}}), 2)
+    assert first.status_code == 200, first.text
+    merged = await patch(json.dumps({"settings": {f"q{i}": 1 for i in range(30)}}), 3)
+    assert (merged.status_code, _code(merged)) == (422, "request.invalid")
+    got = await client.get(url, headers=h)  # company tetap bisa dibaca
+    assert got.status_code == 200
+    extra = await client.patch(
+        f"{url}/settings", json={"settings": {}, "x": 1}, headers={**h, "If-Match": "3"}
+    )
+    assert extra.status_code == 422
+
+
+async def test_nul_in_text_fields_and_extra_fields_are_422(
+    app: Any, client: httpx.AsyncClient, admin_engine: AsyncEngine, world: World
+) -> None:
+    h = await _hdr(app, client, admin_engine, world)
+    r = await client.post(
+        f"{API}/companies", json={"code": "N1", "legal_name": "PT\u0000X"}, headers=h
+    )
+    assert r.status_code == 422
+    r = await client.post(
+        f"{API}/branches",
+        json={"company_id": str(world.company_x), "code": "N2", "name": "B", "address": "a\u0000"},
+        headers=h,
+    )
+    assert r.status_code == 422
+    r = await client.post(
+        f"{API}/companies", json={"code": "N3", "legal_name": "X", "tenant_id": "x"}, headers=h
+    )
+    assert r.status_code == 422
+
+
+async def test_page_upper_bound_and_dependency_order(
+    app: Any, client: httpx.AsyncClient, admin_engine: AsyncEngine, world: World
+) -> None:
+    h = await _hdr(app, client, admin_engine, world)
+    r = await client.get(f"{API}/branches", params={"page": 10_001}, headers=h)
+    assert r.status_code == 422
+    r = await client.get(f"{API}/branches", params={"page": 10_000}, headers=h)
+    assert r.status_code == 200 and r.json()["items"] == []
+    # tanpa token → 401 walau If-Match hilang; tanpa permission → 403 walau If-Match hilang
+    assert (await client.patch(f"{API}/branches/{world.branch_a}", json={})).status_code == 401
+    h2 = await _hdr(app, client, admin_engine, world, ["org.branch.view"])
+    r = await client.patch(f"{API}/branches/{world.branch_a}", json={}, headers=h2)
+    assert r.status_code == 403
+
+
+async def test_company_write_requires_full_company_scope(
+    app: Any, client: httpx.AsyncClient, admin_engine: AsyncEngine, world: World
+) -> None:
+    branch_only = await _hdr(
+        app, client, admin_engine, world,
+        scopes=[ScopeSpec(world.company_x, branch_id=world.branch_a)],
+    )  # fmt: skip
+    url = f"{API}/companies/{world.company_x}"
+    p = await client.patch(url, json={"legal_name": "X"}, headers={**branch_only, "If-Match": "1"})
+    assert (p.status_code, _code(p)) == (403, "scope.denied")
+    s = await client.patch(
+        f"{url}/settings", json={"settings": {"a": 1}}, headers={**branch_only, "If-Match": "1"}
+    )
+    assert (s.status_code, _code(s)) == (403, "scope.denied")
+    assert (await client.get(url, headers=branch_only)).json()["version"] == 1
+    full = await _hdr(app, client, admin_engine, world, scopes=[ScopeSpec(world.company_x)])
+    ok = await client.patch(url, json={"legal_name": "OK"}, headers={**full, "If-Match": "1"})
+    assert ok.status_code == 200
+    ok2 = await client.patch(
+        f"{url}/settings", json={"settings": {"a": 1}}, headers={**full, "If-Match": "2"}
+    )
+    assert ok2.status_code == 200
+    # company di luar scope sama sekali → 404 (bukan 403)
+    other = await client.patch(
+        f"{API}/companies/{world.company_y}", json={}, headers={**full, "If-Match": "1"}
+    )
+    assert other.status_code == 404
+
+
+async def test_create_must_match_active_company(
+    app: Any, client: httpx.AsyncClient, admin_engine: AsyncEngine, world: World
+) -> None:
+    h = await _hdr(app, client, admin_engine, world, **{"X-Company-Id": str(world.company_x)})
+    r = await client.post(
+        f"{API}/branches",
+        json={"company_id": str(world.company_y), "code": "MM", "name": "M"},
+        headers=h,
+    )
+    assert (r.status_code, _code(r)) == (422, "request.invalid")
+    r = await client.post(
+        f"{API}/warehouses",
+        json={"company_id": str(world.company_y), "code": "MM", "name": "M"},
+        headers=h,
+    )
+    assert (r.status_code, _code(r)) == (422, "request.invalid")
+    ok = await client.post(
+        f"{API}/branches",
+        json={"company_id": str(world.company_x), "code": "MM", "name": "M"},
+        headers=h,
+    )
+    assert ok.status_code == 201

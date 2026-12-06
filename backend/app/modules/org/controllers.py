@@ -13,7 +13,7 @@ from fastapi import APIRouter, Depends, Header, Query, Response, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.db import get_session
-from app.framework.errors import PreconditionRequired
+from app.framework.errors import InvalidInput, PreconditionRequired
 from app.modules.iam.access import AccessContext, require_permission
 from app.modules.org.schemas import (
     BranchCreate,
@@ -35,7 +35,7 @@ from app.modules.org.services import BranchService, CompanyService, WarehouseSer
 router = APIRouter(prefix="/org", tags=["org"])
 
 Session = Annotated[AsyncSession, Depends(get_session)]
-PageNo = Annotated[int, Query(ge=1)]
+PageNo = Annotated[int, Query(ge=1, le=10_000)]
 PageSize = Annotated[int, Query(ge=1, le=200)]
 
 _IF_MATCH = re.compile(r'(?:W/)?"?(\d{1,9})"?')
@@ -53,6 +53,12 @@ IfMatch = Annotated[int, Depends(_expected_version)]
 
 def _perm(code: str) -> object:
     return Depends(require_permission(code))
+
+
+def _match_active_company(access: AccessContext, company_id: UUID) -> None:
+    """`X-Company-Id` aktif → data baru wajib di company itu (konsisten dengan lookup)."""
+    if access.company_id is not None and access.company_id != company_id:
+        raise InvalidInput()
 
 
 def _etag(response: Response, version: int) -> None:
@@ -106,8 +112,8 @@ async def get_company(
 async def update_company(
     company_id: UUID,
     body: CompanyUpdate,
-    version: IfMatch,
     _: Annotated[AccessContext, _perm("org.company.edit")],
+    version: IfMatch,
     session: Session,
     response: Response,
 ) -> CompanyRead:
@@ -122,8 +128,8 @@ async def update_company(
 async def update_company_settings(
     company_id: UUID,
     body: CompanySettingsPatch,
-    version: IfMatch,
     _: Annotated[AccessContext, _perm("org.company.configure")],
+    version: IfMatch,
     session: Session,
     response: Response,
 ) -> CompanyRead:
@@ -158,10 +164,11 @@ async def list_branches(
 @router.post("/branches", response_model=BranchRead, status_code=status.HTTP_201_CREATED)
 async def create_branch(
     body: BranchCreate,
-    _: Annotated[AccessContext, _perm("org.branch.create")],
+    access: Annotated[AccessContext, _perm("org.branch.create")],
     session: Session,
     response: Response,
 ) -> BranchRead:
+    _match_active_company(access, body.company_id)
     out = BranchRead.model_validate(await BranchService(session).create(body))
     await session.commit()
     _etag(response, out.version)
@@ -184,8 +191,8 @@ async def get_branch(
 async def update_branch(
     branch_id: UUID,
     body: BranchUpdate,
-    version: IfMatch,
     _: Annotated[AccessContext, _perm("org.branch.edit")],
+    version: IfMatch,
     session: Session,
     response: Response,
 ) -> BranchRead:
@@ -219,10 +226,11 @@ async def list_warehouses(
 @router.post("/warehouses", response_model=WarehouseRead, status_code=status.HTTP_201_CREATED)
 async def create_warehouse(
     body: WarehouseCreate,
-    _: Annotated[AccessContext, _perm("org.warehouse.create")],
+    access: Annotated[AccessContext, _perm("org.warehouse.create")],
     session: Session,
     response: Response,
 ) -> WarehouseRead:
+    _match_active_company(access, body.company_id)
     out = WarehouseRead.model_validate(await WarehouseService(session).create(body))
     await session.commit()
     _etag(response, out.version)
@@ -245,8 +253,8 @@ async def get_warehouse(
 async def update_warehouse(
     warehouse_id: UUID,
     body: WarehouseUpdate,
-    version: IfMatch,
     _: Annotated[AccessContext, _perm("org.warehouse.edit")],
+    version: IfMatch,
     session: Session,
     response: Response,
 ) -> WarehouseRead:

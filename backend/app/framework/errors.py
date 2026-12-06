@@ -357,6 +357,13 @@ class RecordReferenceInvalid(RecordError):
     status_code = 422
 
 
+class InvalidInput(RecordError):
+    """Input tak valid yang baru terdeteksi di lapis service/controller (422 `request.invalid`)."""
+
+    code = "request.invalid"
+    status_code = 422
+
+
 class PreconditionRequired(RecordError):
     """Update tanpa `If-Match` (versi) yang valid; optimistic locking wajib (ADR 0004)."""
 

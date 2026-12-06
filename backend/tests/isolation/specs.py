@@ -167,6 +167,7 @@ def _post_spec(
     table: str,
     body: Callable[[SeedEnv, str], dict[str, object]],
     cross: str,
+    own_table: str | None = None,
 ) -> IsolationSpec:
     codes: list[str] = []
 
@@ -175,9 +176,9 @@ def _post_spec(
         return Call("POST", f"{_ORG}/{path}", json=body(env, codes[-1]))
 
     async def intact(env: SeedEnv) -> bool:  # A tidak mendapat baris dari serangan B
-        return await _version(env, table, "code", codes[0]) is None
+        return await _version(env, table, "code", codes[-1]) is None
 
-    return IsolationSpec(seed=seed, intact=intact, cross_tenant=cross)  # type: ignore[arg-type]
+    return IsolationSpec(seed=seed, intact=intact, cross_tenant=cross, own_table=own_table)  # type: ignore[arg-type]
 
 
 SPECS.update(
@@ -185,7 +186,11 @@ SPECS.update(
         ("GET", f"{_ORG}/companies"): _list_spec("companies", _fresh_company),
         ("GET", f"{_ORG}/companies/{{company_id}}"): _get_spec("companies", _fresh_company),
         ("POST", f"{_ORG}/companies"): _post_spec(
-            "companies", "companies", lambda e, c: {"code": c, "legal_name": c}, "own_tenant"
+            "companies",
+            "companies",
+            lambda e, c: {"code": c, "legal_name": c},
+            "own_tenant",
+            "companies",
         ),
         ("PATCH", f"{_ORG}/companies/{{company_id}}"): _patch_spec(
             "companies", "companies", _fresh_company, {"legal_name": "Diubah"}

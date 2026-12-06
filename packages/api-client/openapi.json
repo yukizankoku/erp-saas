@@ -103,6 +103,7 @@
         "type": "object"
       },
       "BranchCreate": {
+        "additionalProperties": false,
         "properties": {
           "address": {
             "default": "",
@@ -242,6 +243,7 @@
         "type": "object"
       },
       "BranchUpdate": {
+        "additionalProperties": false,
         "properties": {
           "address": {
             "anyOf": [
@@ -296,6 +298,7 @@
         "type": "object"
       },
       "CompanyCreate": {
+        "additionalProperties": false,
         "properties": {
           "address": {
             "default": "",
@@ -499,11 +502,11 @@
         "type": "object"
       },
       "CompanySettingsPatch": {
-        "description": "Patch pengaturan company (CORE-ORG-05): merge dangkal; kunci level atas menimpa.",
+        "additionalProperties": false,
+        "description": "Patch pengaturan company (CORE-ORG-05): merge dangkal; kunci level atas menimpa.\n\nPERINGATAN: settings dibaca semua pemegang `org.company.view` dan tidak dienkripsi; JANGAN\nmenyimpan rahasia/kredensial (API key, password, token) di sini.",
         "properties": {
           "settings": {
             "additionalProperties": true,
-            "maxProperties": 50,
             "title": "Settings",
             "type": "object"
           }
@@ -515,6 +518,7 @@
         "type": "object"
       },
       "CompanyUpdate": {
+        "additionalProperties": false,
         "properties": {
           "address": {
             "anyOf": [
@@ -1363,6 +1367,7 @@
         "type": "object"
       },
       "WarehouseCreate": {
+        "additionalProperties": false,
         "properties": {
           "branch_id": {
             "anyOf": [
@@ -1494,6 +1499,7 @@
         "type": "object"
       },
       "WarehouseUpdate": {
+        "additionalProperties": false,
         "properties": {
           "branch_id": {
             "anyOf": [
@@ -2448,6 +2454,7 @@
             "required": false,
             "schema": {
               "default": 1,
+              "maximum": 10000,
               "minimum": 1,
               "title": "Page",
               "type": "integer"
@@ -2655,22 +2662,6 @@
           },
           {
             "in": "header",
-            "name": "If-Match",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "If-Match"
-            }
-          },
-          {
-            "in": "header",
             "name": "X-Company-Id",
             "required": false,
             "schema": {
@@ -2683,6 +2674,22 @@
                 }
               ],
               "title": "X-Company-Id"
+            }
+          },
+          {
+            "in": "header",
+            "name": "If-Match",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "If-Match"
             }
           }
         ],
@@ -2739,6 +2746,7 @@
             "required": false,
             "schema": {
               "default": 1,
+              "maximum": 10000,
               "minimum": 1,
               "title": "Page",
               "type": "integer"
@@ -2946,22 +2954,6 @@
           },
           {
             "in": "header",
-            "name": "If-Match",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "If-Match"
-            }
-          },
-          {
-            "in": "header",
             "name": "X-Company-Id",
             "required": false,
             "schema": {
@@ -2974,6 +2966,22 @@
                 }
               ],
               "title": "X-Company-Id"
+            }
+          },
+          {
+            "in": "header",
+            "name": "If-Match",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "If-Match"
             }
           }
         ],
@@ -3036,22 +3044,6 @@
           },
           {
             "in": "header",
-            "name": "If-Match",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "If-Match"
-            }
-          },
-          {
-            "in": "header",
             "name": "X-Company-Id",
             "required": false,
             "schema": {
@@ -3064,6 +3056,22 @@
                 }
               ],
               "title": "X-Company-Id"
+            }
+          },
+          {
+            "in": "header",
+            "name": "If-Match",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "If-Match"
             }
           }
         ],
@@ -3137,6 +3145,7 @@
             "required": false,
             "schema": {
               "default": 1,
+              "maximum": 10000,
               "minimum": 1,
               "title": "Page",
               "type": "integer"
@@ -3344,22 +3353,6 @@
           },
           {
             "in": "header",
-            "name": "If-Match",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "If-Match"
-            }
-          },
-          {
-            "in": "header",
             "name": "X-Company-Id",
             "required": false,
             "schema": {
@@ -3372,6 +3365,22 @@
                 }
               ],
               "title": "X-Company-Id"
+            }
+          },
+          {
+            "in": "header",
+            "name": "If-Match",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "If-Match"
             }
           }
         ],
