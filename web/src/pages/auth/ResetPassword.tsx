@@ -6,6 +6,7 @@ import { AuthLayout } from "../../auth/AuthLayout";
 import { useAuth } from "../../auth/AuthProvider";
 import { useErrorMessage } from "../../auth/errors";
 import { Field, FormError } from "../../auth/Field";
+import { clearResetToken, takeResetToken } from "../../auth/resetToken";
 import { useI18n } from "../../i18n-context";
 import { Link, useRouter } from "../../router";
 
@@ -14,9 +15,9 @@ export default function ResetPassword() {
   const errorMessage = useErrorMessage();
   const { api } = useAuth();
   const { navigate, path } = useRouter();
-  // Token dibaca sekali ke state (memori), lalu dibuang dari URL & riwayat agar tidak bocor
-  // lewat bookmark, riwayat browser, atau header Referer.
-  const [token] = useState(() => new URLSearchParams(window.location.search).get("token") ?? "");
+  // Token sudah dibuang dari URL sebelum render pertama (main.tsx → captureResetToken); di sini
+  // hanya diambil sekali ke state (memori) dan dikosongkan setelah reset berhasil.
+  const [token, setToken] = useState(takeResetToken);
   const [password, setPassword] = useState("");
   const [repeat, setRepeat] = useState("");
   const [error, setError] = useState<string | null>(null);
@@ -36,6 +37,8 @@ export default function ResetPassword() {
     try {
       await api.POST("/api/v1/auth/password-reset/confirm", { body: { token, new_password: password } });
       setDone(true);
+      setToken("");
+      clearResetToken();
     } catch (err) {
       setError(errorMessage(err));
     } finally {

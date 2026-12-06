@@ -2,6 +2,7 @@ import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it } from "vitest";
 
 import { App } from "../App";
+import { captureResetToken, clearResetToken, takeResetToken } from "./resetToken";
 import { safeNext } from "./safeNext";
 import { jsonResponse, mockApi, problem, TOKEN } from "./test-utils";
 
@@ -122,6 +123,18 @@ describe("sesi", () => {
   });
 });
 
+describe("captureResetToken", () => {
+  it("membuang token dari URL secara sinkron sebelum render", () => {
+    window.history.replaceState(null, "", "/reset-password?token=tok-sync&x=1");
+    captureResetToken();
+    expect(window.location.href).not.toContain("tok-sync");
+    expect(window.location.search).toBe("?x=1");
+    expect(takeResetToken()).toBe("tok-sync");
+    clearResetToken();
+    expect(takeResetToken()).toBe("");
+  });
+});
+
 describe("safeNext (open redirect)", () => {
   it.each([
     ["https://evil.example.com/x", "/"],
@@ -132,6 +145,10 @@ describe("safeNext (open redirect)", () => {
     ["", "/"],
     [null, "/"],
     ["/login", "/"],
+    ["/.//evil.example.com", "/"],
+    ["/..//evil.example.com", "/"],
+    ["/%2e//evil.example.com", "/"],
+    ["/a/..//evil.example.com", "/"],
     ["/sales/orders?x=1#h", "/sales/orders?x=1#h"],
   ])("%s -> %s", (input, expected) => {
     expect(safeNext(input)).toBe(expected);

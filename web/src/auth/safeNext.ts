@@ -14,7 +14,11 @@ export function safeNext(raw: string | null | undefined, fallback = "/"): string
     const origin = window.location.origin;
     const u = new URL(raw, origin);
     if (u.origin !== origin || isAuthPath(u.pathname)) return fallback;
-    return u.pathname + u.search + u.hash;
+    const out = u.pathname + u.search + u.hash;
+    // Segmen titik (`/.//x`, `/%2e//x`, `/a/..//x`) dinormalisasi URL menjadi `//x` (protocol-relative):
+    // periksa ulang hasil akhir, bukan hanya input mentah.
+    if (!out.startsWith("/") || out.startsWith("//") || out.includes("\\")) return fallback;
+    return out;
   } catch {
     return fallback;
   }
