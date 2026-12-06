@@ -29,6 +29,16 @@ EXEMPT: dict[RouteKey, str] = {
     ("POST", f"{A}/mfa/totp/activate"): _AUTH_USER_SCOPED,
     ("POST", f"{A}/mfa/totp/disable"): _AUTH_USER_SCOPED,
     ("POST", f"{A}/mfa/recovery-codes/regenerate"): _AUTH_USER_SCOPED,
+    ("GET", f"{A}/tenants"): (
+        "terautentikasi tanpa tenant; hanya keanggotaan aktif milik `principal.user_id` "
+        "(policy RLS `self_membership_select`); isolasi: test_tenant_token."
+        "test_list_tenants_returns_only_own_active_memberships"
+    ),
+    ("POST", f"{A}/switch-tenant"): (
+        "terautentikasi; tenant tujuan dicek ulang ke keanggotaan aktif user (respons hanya "
+        "token); isolasi: test_tenant_token."
+        "test_switch_tenant_denies_deactivated_member_and_inactive_tenant"
+    ),
     ("POST", "/api/internal/email-outbox/dispatch"): (
         "internal (rahasia bersama, bukan principal pengguna); lintas-tenant by design: "
         "worker outbox, tanpa input tenant dari klien"
