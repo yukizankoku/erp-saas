@@ -1,0 +1,687 @@
+"""`CustomFieldService`: definisi field kustom + validasi/serialisasi nilai (CORE-DYN-01..05).
+
+Service tidak commit (transaksi milik pemanggil). Definisi dimuat sekali per (model, company) per
+sesi (`session.info`) dan dibuang setiap kali definisi berubah di sesi yang sama. Semua query lewat
+`TenantRepository.select()` (tenant + belum dihapus); pengecualian: pencarian key terhapus
+(dicadangkan) memakai `select` dengan filter tenant eksplisit.
+"""
+
+import json
+from collections.abc import Collection, Mapping, Sequence
+from typing import Any
+from uuid import UUID
+
+import sqlalchemy as sa
+from pydantic import BaseModel, ConfigDict
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.core.tenancy.context import get_context, require_tenant_id
+from app.core.tenancy.session import ensure_tenant_bound
+from app.framework.attachments.models import STATUS_READY, Attachment
+from app.framework.custom_fields.errors import (
+    CustomFieldsInvalid,
+    DefinitionInvalid,
+    FieldIssue,
+    KeyReserved,
+    LimitExceeded,
+    NotFilterable,
+    TypeMismatch,
+)
+from app.framework.custom_fields.field_types import (
+    FIELD_KEY_RE,
+    FIELD_TYPES,
+    FieldSpec,
+    ValueIssue,
+    is_empty,
+    normalize_value,
+    validate_config,
+    validate_default,
+    validate_label,
+)
+from app.framework.custom_fields.filters import custom_filter_criteria
+from app.framework.custom_fields.models import CustomFieldDefinition
+from app.framework.custom_fields.registry import customizable
+from app.framework.custom_fields.validated import ValidatedCustomFields
+from app.framework.custom_fields.visibility import FieldAudience, is_editable, is_visible
+from app.framework.errors import (
+    CodeConflict,
+    CompanyAccessDenied,
+    PermissionDenied,
+    RecordNotFound,
+    ScopeDenied,
+)
+from app.framework.repository import UNIQUE_VIOLATION, TenantRepository
+from app.framework.scope import scope_columns
+
+FIELDS_VIEW = "core.fields.view"
+FIELDS_CONFIGURE = "core.fields.configure"
+
+MAX_DEFINITIONS_PER_MODEL = 100
+MAX_SERIALIZED_BYTES = 16 * 1024
+MAX_INCOMING_KEYS = 100
+MAX_ROLE_IDS = 50
+MAX_HELP_LENGTH = 500
+MAX_PLACEMENT_LENGTH = 64
+_CACHE_KEY = "custom_field_specs"
+
+
+class DefinitionCreate(BaseModel):
+    """Input definisi baru; validasi mendalam (config, default, override) ada di service."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    model_key: str
+    field_key: str
+    field_type: str
+    company_id: UUID | None = None
+    label: dict[str, Any]
+    help_text: dict[str, Any] = {}
+    required: bool = False
+    default_value: Any = None
+    config: dict[str, Any] = {}
+    filterable: bool = False
+    tab: str | None = None
+    section: str | None = None
+    sort_order: int = 0
+    visible_role_ids: list[UUID] | None = None
+    editable_role_ids: list[UUID] | None = None
+    active: bool = True
+
+
+class DefinitionUpdate(BaseModel):
+    """Properti yang boleh diubah; `model_key`/`field_key`/`company_id`/`field_type` immutable."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    label: dict[str, Any] | None = None
+    help_text: dict[str, Any] | None = None
+    required: bool | None = None
+    default_value: Any = None
+    config: dict[str, Any] | None = None
+    filterable: bool | None = None
+    tab: str | None = None
+    section: str | None = None
+    sort_order: int | None = None
+    visible_role_ids: list[UUID] | None = None
+    editable_role_ids: list[UUID] | None = None
+    active: bool | None = None
+
+
+class DefinitionRepository(TenantRepository[CustomFieldDefinition]):
+    model = CustomFieldDefinition
+
+    def select(self) -> sa.Select[CustomFieldDefinition]:
+        """Definisi tenant + definisi company dalam scope actor (di luar scope = tak ada)."""
+        stmt = super().select()
+        ctx = get_context()
+        if ctx is not None and ctx.scope is not None and not ctx.scope.all:
+            stmt = stmt.where(
+                sa.or_(
+                    CustomFieldDefinition.company_id.is_(None),
+                    CustomFieldDefinition.company_id.in_(ctx.scope.visible_companies),
+                )
+            )
+        return stmt
+
+    async def company_overrides(
+        self, model_key: str, field_keys: Collection[str]
+    ) -> list[CustomFieldDefinition]:
+        """Semua override company (aktif atau tidak) untuk key tertentu, tanpa filter scope."""
+        await ensure_tenant_bound(self.session)
+        stmt = sa.select(CustomFieldDefinition).where(
+            CustomFieldDefinition.tenant_id == require_tenant_id(),
+            CustomFieldDefinition.deleted_at.is_(None),
+            CustomFieldDefinition.model_key == model_key,
+            CustomFieldDefinition.field_key.in_(list(field_keys)),
+            CustomFieldDefinition.company_id.is_not(None),
+        )
+        return list((await self.session.scalars(stmt)).all())
+
+    async def for_model(
+        self, model_key: str, company_id: UUID | None
+    ) -> list[CustomFieldDefinition]:
+        """Definisi tenant + (bila ada) definisi `company_id`; tenant lebih dulu."""
+        await ensure_tenant_bound(self.session)
+        scope: sa.ColumnElement[bool] = CustomFieldDefinition.company_id.is_(None)
+        if company_id is not None:
+            scope = sa.or_(scope, CustomFieldDefinition.company_id == company_id)
+        stmt = (
+            self.select()
+            .where(CustomFieldDefinition.model_key == model_key, scope)
+            .order_by(CustomFieldDefinition.company_id.is_(None).desc(), CustomFieldDefinition.id)
+            .execution_options(populate_existing=True)
+        )
+        return list((await self.session.scalars(stmt)).all())
+
+    async def same_key(
+        self, model_key: str, field_key: str, *, deleted: bool
+    ) -> list[CustomFieldDefinition]:
+        await ensure_tenant_bound(self.session)
+        stmt = sa.select(CustomFieldDefinition).where(
+            CustomFieldDefinition.tenant_id == require_tenant_id(),
+            CustomFieldDefinition.model_key == model_key,
+            CustomFieldDefinition.field_key == field_key,
+            CustomFieldDefinition.deleted_at.is_not(None)
+            if deleted
+            else CustomFieldDefinition.deleted_at.is_(None),
+        )
+        return list(
+            (await self.session.scalars(stmt.execution_options(populate_existing=True))).all()
+        )
+
+    async def count_active(self, model_key: str, company_id: UUID | None) -> int:
+        """Definisi aktif pada satu level: tenant (`company_id` None) atau satu company."""
+        await ensure_tenant_bound(self.session)
+        stmt = (
+            sa.select(sa.func.count())
+            .select_from(CustomFieldDefinition)
+            .where(
+                CustomFieldDefinition.tenant_id == require_tenant_id(),
+                CustomFieldDefinition.model_key == model_key,
+                CustomFieldDefinition.company_id.is_(None)
+                if company_id is None
+                else CustomFieldDefinition.company_id == company_id,
+                CustomFieldDefinition.deleted_at.is_(None),
+                CustomFieldDefinition.active.is_(True),
+            )
+        )
+        return int(await self.session.scalar(stmt) or 0)
+
+
+def _spec(row: CustomFieldDefinition) -> FieldSpec:
+    def roles(ids: list[UUID] | None) -> frozenset[UUID] | None:
+        return None if ids is None else frozenset(ids)
+
+    return FieldSpec(
+        key=row.field_key,
+        field_type=row.field_type,
+        config=dict(row.config),
+        required=row.required,
+        default_value=row.default_value,
+        filterable=row.filterable,
+        label=dict(row.label),
+        help_text=dict(row.help_text),
+        tab=row.tab,
+        section=row.section,
+        sort_order=row.sort_order,
+        visible_role_ids=roles(row.visible_role_ids),
+        editable_role_ids=roles(row.editable_role_ids),
+        company_id=row.company_id,
+        definition_id=row.id,
+    )
+
+
+def _role_list(ids: Sequence[UUID] | None, what: str) -> list[UUID] | None:
+    if ids is None:
+        return None
+    if len(ids) > MAX_ROLE_IDS:
+        raise DefinitionInvalid(f"{what} has too many roles")
+    return sorted(set(ids))
+
+
+def _short(value: str | None, what: str, limit: int) -> str | None:
+    if value is None:
+        return None
+    value = value.strip()
+    if len(value) > limit:
+        raise DefinitionInvalid(f"{what} is too long")
+    return value or None
+
+
+class CustomFieldService:
+    def __init__(self, session: AsyncSession) -> None:
+        self.session = session
+        self.definitions = DefinitionRepository(session)
+
+    # ------------------------------------------------------------------ definisi (CRUD)
+
+    @staticmethod
+    def _authorize(permissions: Collection[str], company_id: UUID | None) -> None:
+        if FIELDS_CONFIGURE not in permissions:
+            raise PermissionDenied()
+        ctx = get_context()
+        scope = ctx.scope if ctx is not None else None
+        if company_id is None:
+            if scope is None or not scope.all:
+                raise ScopeDenied()  # definisi tenant memengaruhi semua company
+        elif scope is None or not scope.can_access_company(company_id):
+            raise CompanyAccessDenied()
+
+    async def _lock(self, model_key: str) -> None:
+        await ensure_tenant_bound(self.session)
+        await self.session.execute(
+            sa.text("SELECT pg_advisory_xact_lock(hashtextextended(:k, 0))"),
+            {"k": f"custom_field_definitions:{require_tenant_id()}:{model_key}"},
+        )
+
+    def _invalidate(self) -> None:
+        self.session.info.pop(_CACHE_KEY, None)
+
+    def _check_target(self, field_type: str, config: Mapping[str, Any]) -> None:
+        if field_type == "relation" and not customizable.is_registered(config["target_model"]):
+            raise DefinitionInvalid("target_model is not a customizable model")
+
+    def _validated_spec(
+        self,
+        *,
+        key: str,
+        field_type: str,
+        label: dict[str, Any],
+        help_text: dict[str, Any],
+        required: bool,
+        default_value: Any,
+        config: dict[str, Any],
+        filterable: bool,
+        tab: str | None,
+        section: str | None,
+        sort_order: int,
+        visible: list[UUID] | None,
+        editable: list[UUID] | None,
+    ) -> FieldSpec:
+        clean_config = validate_config(field_type, config)
+        self._check_target(field_type, clean_config)
+        if required and field_type == "file":
+            raise DefinitionInvalid("file fields cannot be required")
+        if not -1_000_000 <= sort_order <= 1_000_000:
+            raise DefinitionInvalid("sort_order out of range")
+        spec = FieldSpec(
+            key=key,
+            field_type=field_type,
+            config=clean_config,
+            required=required,
+            default_value=default_value,
+            filterable=filterable,
+            label=validate_label(label, required_id=True, what="label"),
+            help_text=validate_label(help_text, required_id=False, what="help_text"),
+            tab=_short(tab, "tab", MAX_PLACEMENT_LENGTH),
+            section=_short(section, "section", MAX_PLACEMENT_LENGTH),
+            sort_order=sort_order,
+            visible_role_ids=None if visible is None else frozenset(visible),
+            editable_role_ids=None if editable is None else frozenset(editable),
+        )
+        validate_default(spec)  # default harus memenuhi aturan field sendiri
+        return spec
+
+    @staticmethod
+    def _values(spec: FieldSpec) -> dict[str, Any]:
+        default = None if spec.default_value is None else normalize_value(spec, spec.default_value)
+        return {
+            "label": spec.label,
+            "help_text": spec.help_text,
+            "required": spec.required,
+            "default_value": default,
+            "config": spec.config,
+            "filterable": spec.filterable,
+            "tab": spec.tab,
+            "section": spec.section,
+            "sort_order": spec.sort_order,
+            "visible_role_ids": None
+            if spec.visible_role_ids is None
+            else sorted(spec.visible_role_ids),
+            "editable_role_ids": None
+            if spec.editable_role_ids is None
+            else sorted(spec.editable_role_ids),
+        }
+
+    async def create_definition(
+        self, data: DefinitionCreate, *, permissions: Collection[str]
+    ) -> CustomFieldDefinition:
+        self._authorize(permissions, data.company_id)
+        entry = customizable.require(data.model_key)
+        if data.company_id is not None and not entry.has_company:
+            raise DefinitionInvalid("model does not support company definitions")
+        if not FIELD_KEY_RE.fullmatch(data.field_key) or data.field_type not in FIELD_TYPES:
+            raise DefinitionInvalid("invalid field_key or field_type")
+        spec = self._validated_spec(
+            key=data.field_key,
+            field_type=data.field_type,
+            label=data.label,
+            help_text=data.help_text,
+            required=data.required,
+            default_value=data.default_value,
+            config=data.config,
+            filterable=data.filterable,
+            tab=data.tab,
+            section=data.section,
+            sort_order=data.sort_order,
+            visible=_role_list(data.visible_role_ids, "visible_role_ids"),
+            editable=_role_list(data.editable_role_ids, "editable_role_ids"),
+        )
+        await self._lock(data.model_key)
+        active = await self.definitions.same_key(data.model_key, data.field_key, deleted=False)
+        for other in active:
+            if other.field_type != data.field_type or (
+                data.field_type == "relation"
+                and other.config.get("target_model") != spec.config["target_model"]
+            ):
+                raise TypeMismatch()
+        if not active:
+            for old in await self.definitions.same_key(
+                data.model_key, data.field_key, deleted=True
+            ):
+                if old.field_type != data.field_type:
+                    raise KeyReserved()
+        if data.active and await self.definitions.count_active(data.model_key, data.company_id) >= (
+            MAX_DEFINITIONS_PER_MODEL
+        ):
+            raise LimitExceeded()
+        values = {
+            "company_id": data.company_id,
+            "model_key": data.model_key,
+            "field_key": data.field_key,
+            "field_type": data.field_type,
+            "active": data.active,
+            **self._values(spec),
+        }
+        try:
+            record = await self.definitions.create(values)
+        except IntegrityError as exc:
+            if getattr(exc.orig, "sqlstate", None) == UNIQUE_VIOLATION:
+                raise CodeConflict() from exc
+            raise
+        self._invalidate()
+        return record
+
+    async def get_definition(self, definition_id: UUID, *, permissions: Collection[str]) -> Any:
+        if FIELDS_VIEW not in permissions and FIELDS_CONFIGURE not in permissions:
+            raise PermissionDenied()
+        row = await self.definitions.get(definition_id)
+        if row is None:
+            raise RecordNotFound()
+        return row
+
+    async def update_definition(
+        self,
+        definition_id: UUID,
+        data: DefinitionUpdate,
+        *,
+        expected_version: int,
+        permissions: Collection[str],
+    ) -> CustomFieldDefinition:
+        if FIELDS_CONFIGURE not in permissions:
+            raise PermissionDenied()
+        row = await self.definitions.get(definition_id)
+        if row is None:
+            raise RecordNotFound()  # termasuk definisi company di luar scope
+        self._authorize(permissions, row.company_id)
+        patch = data.model_dump(exclude_unset=True)
+        merged = {
+            "label": row.label,
+            "help_text": row.help_text,
+            "required": row.required,
+            "default_value": row.default_value,
+            "config": row.config,
+            "filterable": row.filterable,
+            "tab": row.tab,
+            "section": row.section,
+            "sort_order": row.sort_order,
+            "visible_role_ids": row.visible_role_ids,
+            "editable_role_ids": row.editable_role_ids,
+            "active": row.active,
+            **patch,
+        }
+        if merged["active"] is None or merged["required"] is None or merged["filterable"] is None:
+            raise DefinitionInvalid("null is not allowed here")
+        if "config" in patch and (
+            row.field_type == "relation"
+            and (patch["config"] or {}).get("target_model") != row.config.get("target_model")
+        ):
+            raise DefinitionInvalid("target_model is immutable")
+        spec = self._validated_spec(
+            key=row.field_key,
+            field_type=row.field_type,
+            label=merged["label"],
+            help_text=merged["help_text"] or {},
+            required=merged["required"],
+            default_value=merged["default_value"],
+            config=merged["config"],
+            filterable=merged["filterable"],
+            tab=merged["tab"],
+            section=merged["section"],
+            sort_order=merged["sort_order"] if merged["sort_order"] is not None else 0,
+            visible=_role_list(merged["visible_role_ids"], "visible_role_ids"),
+            editable=_role_list(merged["editable_role_ids"], "editable_role_ids"),
+        )
+        await self._lock(row.model_key)
+        if (
+            merged["active"]
+            and not row.active
+            and await self.definitions.count_active(row.model_key, row.company_id)
+            >= MAX_DEFINITIONS_PER_MODEL
+        ):
+            raise LimitExceeded()
+        values = {**self._values(spec), "active": merged["active"]}
+        updated = await self.definitions.update(
+            definition_id, values, expected_version=expected_version
+        )
+        self._invalidate()
+        return updated
+
+    async def delete_definition(
+        self, definition_id: UUID, *, expected_version: int, permissions: Collection[str]
+    ) -> UUID:
+        """Soft delete: nilai di JSONB tetap, key dicadangkan (ADR 0014 §11)."""
+        if FIELDS_CONFIGURE not in permissions:
+            raise PermissionDenied()
+        row = await self.definitions.get(definition_id)
+        if row is None:
+            raise RecordNotFound()
+        self._authorize(permissions, row.company_id)
+        batch = await self.definitions.soft_delete(definition_id, expected_version=expected_version)
+        self._invalidate()
+        return batch
+
+    # ------------------------------------------------------------------ definisi efektif
+
+    async def effective_fields(
+        self, model_key: str, company_id: UUID | None
+    ) -> dict[str, FieldSpec]:
+        """Definisi aktif efektif: tenant + company; definisi company meng-override key sama."""
+        entry = customizable.require(model_key)
+        company = company_id if entry.has_company else None
+        cache: dict[Any, dict[str, FieldSpec]] = self.session.info.setdefault(_CACHE_KEY, {})
+        cache_key = (require_tenant_id(), model_key, company)
+        if cache_key not in cache:
+            by_key: dict[str, CustomFieldDefinition] = {}
+            for row in await self.definitions.for_model(model_key, company):
+                by_key[row.field_key] = row  # tenant dulu, company menimpa
+            cache[cache_key] = {k: _spec(r) for k, r in sorted(by_key.items()) if r.active}
+        return cache[cache_key]
+
+    async def describe(
+        self, model_key: str, company_id: UUID | None, access: FieldAudience
+    ) -> list[dict[str, Any]]:
+        """Metadata field efektif yang terlihat actor, terurut (tab, section, sort_order, key)."""
+        specs = await self.effective_fields(model_key, company_id)
+        visible = [s for s in specs.values() if is_visible(s, access)]
+        visible.sort(key=lambda s: (s.tab or "", s.section or "", s.sort_order, s.key))
+        return [
+            {
+                "key": s.key,
+                "type": s.field_type,
+                "label": dict(s.label),
+                "help_text": dict(s.help_text),
+                "required": s.required,
+                "default_value": s.default_value,
+                "config": dict(s.config),
+                "filterable": s.filterable,
+                "editable": is_editable(s, access),
+                "tab": s.tab,
+                "section": s.section,
+                "sort_order": s.sort_order,
+            }
+            for s in visible
+        ]
+
+    # ------------------------------------------------------------------ nilai
+
+    async def prepare_write(
+        self,
+        model_key: str,
+        company_id: UUID | None,
+        incoming: Mapping[str, Any],
+        existing: Mapping[str, Any] | None,
+        access: FieldAudience,
+        *,
+        record_id: UUID | None = None,
+    ) -> ValidatedCustomFields:
+        """Validasi tulis → `ValidatedCustomFields` penuh (nilai lama digabung), atau
+        `CustomFieldsInvalid` berisi semua temuan. `existing` None = create (default diterapkan);
+        `record_id` dibutuhkan hanya untuk nilai `file` (lampiran harus milik record ini)."""
+        specs = await self.effective_fields(model_key, company_id)
+        final: dict[str, Any] = dict(existing or {})
+        issues: list[FieldIssue] = []
+        if len(incoming) > MAX_INCOMING_KEYS:
+            raise CustomFieldsInvalid([FieldIssue(None, "too_large")])
+        refs: dict[str, str] = {}  # key → uuid (relation/file) yang perlu dicek ke DB
+        bad: set[str] = set()
+        for key in sorted(incoming):
+            spec = specs.get(key)
+            if spec is None or not is_editable(spec, access):
+                issues.append(FieldIssue(key, "unknown"))  # tanpa oracle: sama untuk semua sebab
+                bad.add(key)
+                continue
+            raw = incoming[key]
+            if raw is None:
+                final.pop(key, None)
+                continue
+            try:
+                value = normalize_value(spec, raw)
+            except ValueIssue as exc:
+                issues.append(FieldIssue(key, exc.code))
+                bad.add(key)
+                continue
+            final[key] = value
+            if spec.field_type in ("relation", "file"):
+                refs[key] = value
+        if existing is None:
+            for key, spec in specs.items():
+                if key not in incoming and spec.default_value is not None:
+                    try:
+                        final[key] = normalize_value(spec, spec.default_value)
+                    except ValueIssue:
+                        continue  # default usang (opsi dihapus): lewati, required memutuskan
+        entry = customizable.require(model_key)
+        own_company = scope_columns(entry.model).get("company") == "id"  # mis. org.company
+        owner = record_id if own_company else (company_id if entry.has_company else None)
+        for key, bad_ref in await self._invalid_refs(
+            specs, refs, model_key, owner, own_company or owner is not None, record_id
+        ):
+            issues.append(FieldIssue(key, bad_ref))
+            bad.add(key)
+            final.pop(key, None)
+        for key, spec in specs.items():
+            if (
+                spec.required
+                and key not in bad
+                and is_editable(spec, access)
+                and is_empty(final.get(key))
+            ):
+                issues.append(FieldIssue(key, "required"))
+        if len(json.dumps(final, separators=(",", ":"), ensure_ascii=False).encode()) > (
+            MAX_SERIALIZED_BYTES
+        ):
+            issues.append(FieldIssue(None, "too_large"))
+        if issues:
+            raise CustomFieldsInvalid(issues)
+        return ValidatedCustomFields.trusted(final)
+
+    async def _visible_targets(
+        self, target_model: str, ids: Collection[str]
+    ) -> dict[str, UUID | None] | None:
+        """id → company_id target yang terlihat actor (tenant + scope + belum dihapus)."""
+        entry = customizable.get(target_model)
+        if entry is None:
+            return None
+        await ensure_tenant_bound(self.session)
+        repo = entry.repository(self.session)
+        stmt = repo.select().where(entry.model.id.in_([UUID(i) for i in ids]))
+        rows = (await self.session.scalars(stmt)).all()
+        column = scope_columns(entry.model).get("company")
+        return {str(r.id): getattr(r, column) if column else None for r in rows}
+
+    async def _invalid_refs(
+        self,
+        specs: Mapping[str, FieldSpec],
+        refs: Mapping[str, str],
+        model_key: str,
+        owner: UUID | None,
+        enforce_company: bool,
+        record_id: UUID | None,
+    ) -> list[tuple[str, str]]:
+        bad: list[tuple[str, str]] = []
+        by_target: dict[str, list[str]] = {}
+        files: dict[str, str] = {}
+        for key, value in refs.items():
+            spec = specs[key]
+            if spec.field_type == "file":
+                files[key] = value
+            else:
+                by_target.setdefault(spec.config["target_model"], []).append(key)
+        for target, keys in by_target.items():
+            found = await self._visible_targets(target, {refs[k] for k in keys})
+            for key in keys:
+                target_owner = None if found is None else found.get(refs[key], False)
+                if (
+                    found is None
+                    or target_owner is False
+                    or (enforce_company and target_owner is not None and target_owner != owner)
+                ):
+                    bad.append((key, "reference_invalid"))
+        if files:
+            ok: set[str] = set()
+            if record_id is not None:
+                await ensure_tenant_bound(self.session)
+                stmt = sa.select(Attachment.id).where(
+                    Attachment.tenant_id == require_tenant_id(),
+                    Attachment.deleted_at.is_(None),
+                    Attachment.status == STATUS_READY,
+                    Attachment.parent_model == model_key,
+                    Attachment.parent_id == record_id,
+                    Attachment.id.in_([UUID(v) for v in files.values()]),
+                )
+                ok = {str(i) for i in (await self.session.scalars(stmt)).all()}
+            bad += [(k, "reference_invalid") for k, v in files.items() if v not in ok]
+        return bad
+
+    async def serialize(
+        self,
+        model_key: str,
+        company_id: UUID | None,
+        stored: Mapping[str, Any],
+        access: FieldAudience,
+    ) -> dict[str, Any]:
+        """Nilai untuk actor: hanya key dengan definisi aktif yang terlihat; relasi ke target yang
+        tak terlihat actor → `None`. Nilai tersembunyi/yatim tidak pernah keluar."""
+        specs = await self.effective_fields(model_key, company_id)
+        out = {k: stored[k] for k in sorted(stored) if k in specs and is_visible(specs[k], access)}
+        by_target: dict[str, list[str]] = {}
+        for key in out:
+            if specs[key].field_type == "relation" and isinstance(out[key], str):
+                by_target.setdefault(specs[key].config["target_model"], []).append(key)
+        for target, keys in by_target.items():
+            found = await self._visible_targets(target, {out[k] for k in keys})
+            for key in keys:
+                if found is None or out[key] not in found:
+                    out[key] = None
+        return out
+
+    async def filter_criteria(
+        self,
+        model_key: str,
+        company_id: UUID | None,
+        filters: Sequence[tuple[str, str, Any]],
+        access: FieldAudience,
+    ) -> sa.ColumnElement[bool]:
+        entry = customizable.require(model_key)
+        specs = await self.effective_fields(model_key, company_id)
+        if company_id is None and entry.has_company and filters:
+            # Tanpa company terpilih hanya definisi tenant yang berlaku; override company yang
+            # menonaktifkan/menyembunyikan/menutup filter key itu → ditolak (bukan oracle).
+            rows = await self.definitions.company_overrides(model_key, {f[0] for f in filters})
+            for row in rows:
+                spec = _spec(row)
+                if not (row.active and row.filterable and is_visible(spec, access)):
+                    raise NotFilterable()
+        return custom_filter_criteria(entry.model, specs, access, filters)

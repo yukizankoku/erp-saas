@@ -30,6 +30,7 @@ from app.core.ids import uuid7
 from app.core.tenancy.context import current_user_id, get_context, require_tenant_id
 from app.core.tenancy.session import ensure_tenant_bound
 from app.framework.audit import recorder as _audit_recorder  # noqa: F401  # after_flush listener
+from app.framework.custom_fields.validated import ValidatedCustomFields
 from app.framework.errors import (
     RecordConflict,
     RecordNotFound,
@@ -44,6 +45,10 @@ DEFAULT_PAGE_SIZE = 50
 MAX_PAGE_SIZE = 200
 UNIQUE_VIOLATION = "23505"
 FOREIGN_KEY_VIOLATION = "23503"
+
+
+def _plain(value: Any) -> Any:
+    return dict(value) if isinstance(value, ValidatedCustomFields) else value
 
 
 @dataclass(frozen=True, slots=True)
@@ -108,7 +113,7 @@ class TenantRepository[T: BaseRecord]:
         self.check_write_scope(lambda attr: values.get(attr))
         record = self.model()
         for key, value in values.items():
-            setattr(record, key, value)
+            setattr(record, key, _plain(value))
         record.tenant_id = tenant_id
         # Flush tulisan tertunda milik pemanggil di luar savepoint: FK error-nya bukan input ini.
         await self.session.flush()
@@ -148,7 +153,7 @@ class TenantRepository[T: BaseRecord]:
             # Savepoint dibuka sebelum atribut diubah (begin_nested mem-flush perubahan tertunda).
             async with self.session.begin_nested():
                 for key, value in values.items():
-                    setattr(record, key, value)
+                    setattr(record, key, _plain(value))
                 await self._flush()
         except RecordReferenceInvalid:
             # Buang perubahan tertunda agar autoflush berikutnya tidak mengulang UPDATE yang gagal.
@@ -232,3 +237,14 @@ class TenantRepository[T: BaseRecord]:
                 raise ValueError(f"system column {key!r} cannot be set through the repository")
             if key not in columns:
                 raise ValueError(f"unknown column {key!r} for {self.model.__name__}")
+        if "custom_fields" in values:
+            self._check_custom_fields(values["custom_fields"])
+
+    def _check_custom_fields(self, value: Any) -> None:
+        """ADR 0014 §8: isian hanya dari `prepare_write` dan hanya untuk model customizable."""
+        customizable = getattr(self.model, "__custom_fields_model__", None) is not None
+        if customizable:
+            if not isinstance(value, ValidatedCustomFields):
+                raise ValueError("custom_fields must come from CustomFieldService.prepare_write")
+        elif value != {}:
+            raise ValueError(f"{self.model.__name__} does not accept custom field values")

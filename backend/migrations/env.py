@@ -23,6 +23,7 @@ from app.core.db import Base, to_async_url
 from app.core.migration_target import describe_target, select_migration_target
 from app.framework.attachments import models as _attachment_models  # noqa: F401
 from app.framework.audit import models as _audit_models  # noqa: F401
+from app.framework.custom_fields import models as _custom_field_models  # noqa: F401
 from app.modules.auth import models as _auth_models  # noqa: F401
 from app.modules.enablement import models as _enablement_models  # noqa: F401
 from app.modules.iam import models as _iam_models  # noqa: F401

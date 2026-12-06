@@ -23,6 +23,7 @@ from app.framework.errors import register_record_error_handlers
 from app.modules.auth.controllers import client_ip
 from app.modules.auth.controllers import router as auth_router
 from app.modules.org.attachments import register_attachment_access
+from app.modules.org.custom_fields import register_custom_fields
 from app.modules.registry import (
     module_registry,
 )  # memuat+validasi manifest (fail fast); sebelum route
@@ -60,6 +61,7 @@ def create_app() -> FastAPI:
     logger.info("modules loaded: %s", ", ".join(module_registry.topological_order()))
     warn_unsafe_backends(settings)
     register_attachment_access()
+    register_custom_fields()
     app.include_router(auth_router, prefix=settings.api_prefix)
     app.include_router(attachments_router, prefix=settings.api_prefix)
     app.include_router(internal_router, prefix="/api")  # /api/internal/* (bukan versi publik)
