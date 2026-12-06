@@ -1,0 +1,35 @@
+import { lazy } from "react";
+import type { ComponentType, LazyExoticComponent, ReactElement } from "react";
+
+import NotFound from "./pages/NotFound";
+
+/** Lazy-load per modul: tiap entri jadi chunk sendiri. Kunci = segmen pertama path. */
+const modules: Record<string, LazyExoticComponent<ComponentType>> = {
+  sales: lazy(() => import("./modules/sales")),
+  purchasing: lazy(() => import("./modules/purchasing")),
+  inventory: lazy(() => import("./modules/inventory")),
+  accounting: lazy(() => import("./modules/accounting")),
+  settings: lazy(() => import("./modules/settings")),
+  _catalog: lazy(() => import("./pages/Catalog")),
+  _records: lazy(() => import("./pages/Records")),
+};
+const authPages: Record<string, LazyExoticComponent<ComponentType>> = {
+  "/login": lazy(() => import("./pages/auth/Login")),
+  "/mfa": lazy(() => import("./pages/auth/Mfa")),
+  "/forgot-password": lazy(() => import("./pages/auth/ForgotPassword")),
+  "/reset-password": lazy(() => import("./pages/auth/ResetPassword")),
+};
+const Sessions = lazy(() => import("./pages/auth/Sessions"));
+const Home = lazy(() => import("./pages/Home"));
+
+/** Halaman dev yang sengaja tidak memerlukan login. */
+export const isOpenDevRoute = (path: string): boolean => path.split("/")[1] === "_catalog" || path.split("/")[1] === "_records";
+
+export function renderRoute(path: string): ReactElement {
+  const Auth = authPages[path];
+  if (Auth) return <Auth />;
+  if (path === "/account/sessions") return <Sessions />;
+  const seg = path.split("/")[1] ?? "";
+  const Page = path === "/" ? Home : (modules[seg] ?? NotFound);
+  return <Page />;
+}

@@ -240,3 +240,14 @@ dengan tenant / `switch-tenant` (#3B, §4).
 - **Membership sebagai tabel global tanpa RLS**: memudahkan login lintas tenant, tetapi data member tenant terbuka bagi
   bug query; dipertahankan ber-RLS.
 - **Kolom `tenant_id` di `security_events`**: bentrok dengan meta-test RLS untuk tabel global.
+
+## Addendum (#72): kunci baca permission aktor
+- `_guard_within_actor` menghitung permission aktor lewat query `FOR SHARE` (`with_for_update(read=True)`) atas baris
+  `iam_memberships`, `iam_membership_roles`, dan `iam_roles` milik aktor, di transaksi yang sama dengan penulisan.
+  Ini mempersempit jendela TOCTOU (pencabutan bersamaan menunggu), bukan menjaminnya mutlak: perubahan di luar
+  jalur service, atau setelah transaksi guard commit, tidak tercakup.
+- Urutan lock: target dulu (`FOR UPDATE` baris role di `set_role_permissions`, membership di `assign_roles`),
+  baru baris aktor `FOR SHARE`. Dua aktor yang mengedit role yang sama tidak lagi deadlock; silang antar-aktor
+  (A mengubah B sambil B mengubah A) masih dapat deadlock.
+- Deadlock/lock timeout (SQLSTATE 40P01/55P03) dipetakan handler global ke 409 `record.version_conflict`
+  (dapat diulang klien), bukan 500.

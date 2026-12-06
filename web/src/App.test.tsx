@@ -1,12 +1,16 @@
 import { render, screen } from "@testing-library/react";
-import { describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it } from "vitest";
 
 import { App } from "./App";
+import { jsonResponse, mockApi, TOKEN } from "./auth/test-utils";
 import { APP_NAME } from "./config";
 
 describe("App", () => {
-  it("menampilkan nama aplikasi dari konfigurasi", () => {
-    render(<App />);
-    expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent(APP_NAME);
+  beforeEach(() => window.history.replaceState(null, "", "/"));
+
+  it("menampilkan nama aplikasi dari konfigurasi saat sesi aktif", async () => {
+    const fetchFn = mockApi({ "POST /api/v1/auth/refresh": () => jsonResponse(200, TOKEN) });
+    render(<App fetchFn={fetchFn} />);
+    expect(await screen.findByRole("heading", { level: 1 })).toHaveTextContent(APP_NAME);
   });
 });

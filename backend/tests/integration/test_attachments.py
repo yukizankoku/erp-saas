@@ -1,8 +1,9 @@
 """Integrasi lampiran pada skema hasil migrasi, lewat role aplikasi (RLS aktif, tanpa DELETE)."""
 
 import asyncio
-from collections.abc import AsyncIterator, Iterator
+from collections.abc import AsyncIterator, Callable, Iterator
 from contextlib import asynccontextmanager
+from datetime import UTC, datetime, timedelta
 from typing import Any
 from uuid import UUID
 
@@ -10,7 +11,7 @@ import httpx
 import pytest
 from alembic import command
 from fastapi import FastAPI
-from sqlalchemy import Connection, text
+from sqlalchemy import Connection, select, text
 from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import (
     AsyncEngine,
@@ -24,8 +25,9 @@ from app.core.adapters.storage import MemoryStorage, UrlSigner
 from app.core.config import Settings, get_settings
 from app.core.db import get_session
 from app.core.ids import uuid7
+from app.core.ports.jobs import job_handlers
 from app.core.ports.providers import get_storage
-from app.core.tenancy.context import tenant_context
+from app.core.tenancy.context import require_tenant_id, tenant_context
 from app.framework.attachments import router as att_router
 from app.framework.attachments.access import ParentAccessRegistry
 from app.framework.attachments.errors import (
@@ -35,6 +37,12 @@ from app.framework.attachments.errors import (
     ParentForbidden,
     QuotaExceeded,
     TypeNotAllowed,
+)
+from app.framework.attachments.gc import JOB_NAME as GC_JOB
+from app.framework.attachments.gc import (
+    GcResult,
+    enqueue_gc_for_active_tenants,
+    gc_pending_attachments,
 )
 from app.framework.attachments.models import Attachment
 from app.framework.attachments.repository import AttachmentRepository
@@ -526,3 +534,150 @@ async def test_router_flow_and_errors(
         assert r.status_code == 413 and r.json()["code"] == "attachment.too_large"
         r = await c.post("/api/v1/attachments/uploads", json={**body, "tenant_id": str(uuid7())})
         assert r.status_code == 422  # field sistem tak diterima dari klien
+
+
+class CountingStorage(MemoryStorage):
+    """Storage palsu yang menghitung `get` penuh dan bisa dipaksa gagal saat `delete`."""
+
+    def __init__(self) -> None:
+        super().__init__(UrlSigner("test-secret-not-real"))
+        self.gets = 0
+        self.fail_delete = False
+
+    async def get(self, key: str) -> bytes:
+        self.gets += 1
+        return await super().get(key)
+
+    async def delete(self, key: str) -> None:
+        if self.fail_delete:
+            raise OSError("boom")
+        await super().delete(key)
+
+
+async def test_confirm_rejects_oversize_and_mismatch_without_full_get(
+    factory: Factory, admin_engine: AsyncEngine, registry: Any
+) -> None:
+    storage = CountingStorage()
+    tenant, user = await new_tenant(admin_engine), uuid7()
+    parent = await make_company(factory, tenant, user)
+    big = await upload(factory, storage, registry, tenant, user, parent, PDF)
+    async with scope(factory, tenant, user) as s:
+        with pytest.raises(FileTooLarge):
+            await svc(s, storage, registry, attachment_max_bytes=50).confirm_upload(big)
+    liar = await upload(factory, storage, registry, tenant, user, parent, declared=10)
+    async with scope(factory, tenant, user) as s:
+        with pytest.raises(AttachmentRejected):
+            await svc(s, storage, registry).confirm_upload(liar)
+    assert storage.gets == 0
+    ok = await upload(factory, storage, registry, tenant, user, parent)
+    async with scope(factory, tenant, user) as s:
+        await svc(s, storage, registry).confirm_upload(ok)
+    assert storage.gets == 1
+
+
+async def _status(factory: Factory, tenant: UUID, att_id: UUID) -> tuple[str, str | None]:
+    async with scope(factory, tenant, uuid7()) as s:
+        row = (await s.scalars(select(Attachment).where(Attachment.id == att_id))).one()
+        return row.status, row.reject_reason
+
+
+def _later(hours: float) -> Callable[[], datetime]:
+    return lambda: datetime.now(UTC) + timedelta(hours=hours)
+
+
+async def test_gc_expires_pending_deletes_object_and_respects_rls(
+    factory: Factory, admin_engine: AsyncEngine, registry: Any
+) -> None:
+    storage = CountingStorage()
+    a, b, user = await new_tenant(admin_engine), await new_tenant(admin_engine), uuid7()
+    pa, pb = await make_company(factory, a, user), await make_company(factory, b, user)
+    old_a = await upload(factory, storage, registry, a, user, pa)
+    old_b = await upload(factory, storage, registry, b, user, pb)
+    ready_a = await upload(factory, storage, registry, a, user, pa)
+    async with scope(factory, a, user) as s:
+        await svc(s, storage, registry).confirm_upload(ready_a)
+    conf = settings()
+    with tenant_context(a):
+        result = await gc_pending_attachments(factory, storage, conf, clock=_later(2))
+        assert result.expired == 1 and result.failures == 0
+        assert not await storage.exists(f"t/{a}/attachments/{old_a}.upload")
+        assert await storage.exists(f"t/{a}/attachments/{ready_a}")  # ready tak disentuh
+    assert await _status(factory, a, old_a) == ("rejected", "expired")
+    assert (await _status(factory, a, ready_a))[0] == "ready"
+    # tenant lain utuh: baris tetap pending dan objek tetap ada
+    assert (await _status(factory, b, old_b))[0] == "pending"
+    with tenant_context(b):
+        assert await storage.exists(f"t/{b}/attachments/{old_b}.upload")
+    # belum lewat TTL -> tidak disentuh
+    fresh = await upload(factory, storage, registry, a, user, pa)
+    with tenant_context(a):
+        assert (await gc_pending_attachments(factory, storage, conf)).expired == 0
+    assert (await _status(factory, a, fresh))[0] == "pending"
+
+
+async def test_gc_is_idempotent_and_survives_delete_failures(
+    factory: Factory, admin_engine: AsyncEngine, registry: Any
+) -> None:
+    storage = CountingStorage()
+    tenant, user = await new_tenant(admin_engine), uuid7()
+    parent = await make_company(factory, tenant, user)
+    ids = [await upload(factory, storage, registry, tenant, user, parent) for _ in range(3)]
+    conf = settings()
+    storage.fail_delete = True
+    with tenant_context(tenant):
+        first = await gc_pending_attachments(factory, storage, conf, clock=_later(2), batch_size=2)
+        assert first.expired == 3 and first.failures >= 3  # batch tak gagal; kegagalan dicatat
+        assert await storage.exists(f"t/{tenant}/attachments/{ids[0]}.upload")
+        storage.fail_delete = False  # run berikutnya mencoba lagi
+        second = await gc_pending_attachments(factory, storage, conf, clock=_later(2))
+        assert second.expired == 0 and second.failures == 0 and second.cleaned == 3
+        for att_id in ids:
+            assert not await storage.exists(f"t/{tenant}/attachments/{att_id}.upload")
+        third = await gc_pending_attachments(factory, storage, conf, clock=_later(2))
+        assert third == GcResult(0, 3, 0)  # idempoten, tanpa error
+        # rejected di luar jendela retensi tak dipindai lagi
+        old = await gc_pending_attachments(factory, storage, conf, clock=_later(24 * 30))
+        assert old == GcResult(0, 0, 0)
+    assert await _status(factory, tenant, ids[0]) == ("rejected", "expired")
+
+
+async def test_confirm_after_gc_is_rejected(
+    factory: Factory, admin_engine: AsyncEngine, registry: Any
+) -> None:
+    storage = CountingStorage()
+    tenant, user = await new_tenant(admin_engine), uuid7()
+    parent = await make_company(factory, tenant, user)
+    att_id = await upload(factory, storage, registry, tenant, user, parent)
+    with tenant_context(tenant):
+        await gc_pending_attachments(factory, storage, settings(), clock=_later(2))
+    async with scope(factory, tenant, user) as s:
+        with pytest.raises(AttachmentRejected):
+            await svc(s, storage, registry).confirm_upload(att_id)
+
+
+class RecordingQueue:
+    def __init__(self) -> None:
+        self.calls: list[tuple[UUID, str, str | None]] = []
+
+    async def enqueue(
+        self,
+        name: str,
+        payload: dict[str, Any],
+        *,
+        run_at: datetime | None = None,
+        max_attempts: int = 5,
+        idempotency_key: str | None = None,
+    ) -> str:
+        self.calls.append((require_tenant_id(), name, idempotency_key))
+        return "job"
+
+
+async def test_gc_job_registered_and_enqueue_per_active_tenant(
+    factory: Factory, admin_engine: AsyncEngine
+) -> None:
+    assert job_handlers.get(GC_JOB) is not None
+    t1, t2 = await new_tenant(admin_engine), await new_tenant(admin_engine)
+    queue = RecordingQueue()
+    count = await enqueue_gc_for_active_tenants(queue, factory, bucket="b1")
+    assert count == len(queue.calls) >= 2
+    assert {(t1, GC_JOB, f"{GC_JOB}:b1"), (t2, GC_JOB, f"{GC_JOB}:b1")} <= set(queue.calls)

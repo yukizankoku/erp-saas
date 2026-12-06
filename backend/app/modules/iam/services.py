@@ -180,7 +180,11 @@ def _guard_not_self(membership: Membership, actor_id: UUID | None) -> None:
 
 
 async def _actor_permissions(session: AsyncSession, actor_id: UUID) -> tuple[bool, set[str]]:
-    """(Owner?, gabungan permission) dari role aktif aktor di tenant aktif."""
+    """(Owner?, gabungan permission) dari role aktif aktor di tenant aktif.
+
+    Baris membership, penugasan role & role aktor dikunci `FOR SHARE` (sampai transaksi berakhir):
+    pencabutan bersamaan (UPDATE) menunggu transaksi ini, sehingga permission yang dihitung tidak
+    basi saat dipakai memberi hak (TOCTOU, ADR 0008 §9)."""
     await ensure_tenant_bound(session)
     stmt = (
         sa.select(Role.permissions, Role.grants_all)
@@ -193,6 +197,7 @@ async def _actor_permissions(session: AsyncSession, actor_id: UUID) -> tuple[boo
             MembershipRole.deleted_at.is_(None),
             Role.deleted_at.is_(None),
         )
+        .with_for_update(read=True, of=(Membership, MembershipRole, Role))
     )
     rows = (await session.execute(stmt)).all()
     held: set[str] = set()
@@ -201,6 +206,15 @@ async def _actor_permissions(session: AsyncSession, actor_id: UUID) -> tuple[boo
             return True, held
         held.update(permissions)
     return False, held
+
+
+async def _lock_target(
+    session: AsyncSession, model: type[Membership] | type[Role], id: UUID
+) -> None:
+    """`FOR UPDATE` baris target SEBELUM guard aktor (urutan lock: target → aktor), agar dua aktor
+    yang mengubah target sama tidak saling menunggu setelah masing-masing memegang `FOR SHARE`."""
+    await ensure_tenant_bound(session)
+    await session.execute(sa.select(model.id).where(model.id == id).with_for_update())
 
 
 async def _guard_within_actor(
@@ -288,6 +302,7 @@ async def set_role_permissions(
     if unknown:
         raise ValueError(f"unregistered permission codes: {unknown}")
     repo = RoleRepository(session)
+    await _lock_target(session, Role, role_id)
     role = await repo.get(role_id)
     if role is None:
         raise RecordNotFound()
@@ -311,6 +326,7 @@ async def assign_roles(
 ) -> None:
     """Ganti seluruh role member dengan `role_ids` (diff ditambah/dilepas). Role yang ditambahkan
     oleh aktor non-Owner harus berisi permission yang dipegang aktor itu sendiri."""
+    await _lock_target(session, Membership, membership_id)
     membership = await MembershipRepository(session).get(membership_id)
     if membership is None:
         raise RecordNotFound()

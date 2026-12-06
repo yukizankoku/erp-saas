@@ -174,3 +174,14 @@ def test_plain_text_markup_regex_linear_time() -> None:
     start = time.monotonic()
     assert detect_content_type(data) == "text/plain"
     assert time.monotonic() - start < 2
+
+
+def test_upload_url_ttl_is_far_below_gc_rejected_retention() -> None:
+    from app.core.config import Settings
+    from app.framework.attachments.gc import REJECTED_RETENTION
+
+    field = Settings.model_fields["attachment_upload_url_ttl_seconds"]
+    limit = next(m.le for m in field.metadata if hasattr(m, "le"))
+    assert limit <= 24 * 3600 <= REJECTED_RETENTION.total_seconds()
+    with pytest.raises(ValueError):
+        Settings(_env_file=None, attachment_upload_url_ttl_seconds=24 * 3600 + 1)  # type: ignore[call-arg]
