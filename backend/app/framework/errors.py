@@ -361,6 +361,13 @@ class RecordInUse(RecordError):
     status_code = 409
 
 
+class InvalidInput(RecordError):
+    """Input tak valid yang baru terdeteksi di lapis service/controller (422 `request.invalid`)."""
+
+    code = "request.invalid"
+    status_code = 422
+
+
 class AccessError(ProblemError):
     """Penolakan otorisasi (ADR 0008 §10)."""
 

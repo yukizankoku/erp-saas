@@ -5,6 +5,13 @@ gagal). Pengecualian hanya untuk rute publik/terautentikasi-tanpa-tenant/interna
 `require_permission` tidak bisa dikecualikan — wajib `IsolationSpec` dengan `seed`.
 """
 
+from uuid import UUID
+
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.core.ids import uuid7
+from app.core.tenancy.context import tenant_context
+from app.framework.audit.recorder import record_event
 from tests.isolation.harness import Call, IsolationSpec, Mode, RouteKey, SeedEnv
 
 A = "/api/v1/auth"
@@ -29,6 +36,16 @@ EXEMPT: dict[RouteKey, str] = {
     ("POST", f"{A}/mfa/totp/activate"): _AUTH_USER_SCOPED,
     ("POST", f"{A}/mfa/totp/disable"): _AUTH_USER_SCOPED,
     ("POST", f"{A}/mfa/recovery-codes/regenerate"): _AUTH_USER_SCOPED,
+    ("GET", f"{A}/tenants"): (
+        "terautentikasi tanpa tenant; hanya keanggotaan aktif milik `principal.user_id` "
+        "(policy RLS `self_membership_select`); isolasi: test_tenant_token."
+        "test_list_tenants_returns_only_own_active_memberships"
+    ),
+    ("POST", f"{A}/switch-tenant"): (
+        "terautentikasi; tenant tujuan dicek ulang ke keanggotaan aktif user (respons hanya "
+        "token); isolasi: test_tenant_token."
+        "test_switch_tenant_denies_deactivated_member_and_inactive_tenant"
+    ),
     ("POST", "/api/internal/email-outbox/dispatch"): (
         "internal (rahasia bersama, bukan principal pengguna); lintas-tenant by design: "
         "worker outbox, tanpa input tenant dari klien"
@@ -46,9 +63,50 @@ def _fail_closed(method: str, url: str, json: object = None) -> IsolationSpec:
     return IsolationSpec(seed=seed, mode=Mode.DENY_ALL)
 
 
+_AUD = "/api/v1/audit"
+
+
+async def _audit_row(env: SeedEnv) -> tuple[UUID, UUID]:
+    """Event audit BARU di tenant A dengan entity_id unik → (entity_id, id baris)."""
+    entity_id = uuid7()
+    async with AsyncSession(env.admin) as session:
+        with tenant_context(env.tenant_id, user_id=env.world.owner_id):
+            row_id = await record_event(
+                session,
+                "print",
+                entity_type="isolation_probe",
+                entity_id=entity_id,
+                company_id=env.world.company_x,
+            )
+        await session.commit()
+    return entity_id, row_id
+
+
+async def _seed_audit_history(env: SeedEnv) -> Call:
+    entity_id, row_id = await _audit_row(env)
+    return Call(
+        "GET", f"{_AUD}/records/isolation_probe/{entity_id}", ids=(str(entity_id), str(row_id))
+    )
+
+
+async def _seed_audit_events(env: SeedEnv) -> Call:
+    entity_id, row_id = await _audit_row(env)
+    return Call(
+        "GET",
+        f"{_AUD}/events",
+        params={"entity_type": "isolation_probe", "entity_id": str(entity_id)},
+        ids=(str(entity_id), str(row_id)),
+    )
+
+
 _ATT = "/api/v1/attachments"
 _ZERO = "00000000-0000-0000-0000-000000000000"
 SPECS: dict[RouteKey, IsolationSpec] = {
+    # Audit (#9 B): read-only; tenant B hanya melihat auditnya sendiri (kosong untuk id A).
+    ("GET", f"{_AUD}/records/{{entity_type}}/{{entity_id}}"): IsolationSpec(
+        seed=_seed_audit_history, cross_tenant="empty"
+    ),
+    ("GET", f"{_AUD}/events"): IsolationSpec(seed=_seed_audit_events, cross_tenant="empty"),
     # Lampiran (#69): `get_tenant_scope` menolak semua sampai RBAC terintegrasi (tindak lanjut
     # #64). Ganti dengan IsolationSpec(mode TENANT) saat `require_permission` dipasang.
     ("POST", f"{_ATT}/uploads"): _fail_closed(

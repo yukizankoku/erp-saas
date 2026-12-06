@@ -70,3 +70,23 @@ tenant-scoped, viewer global, retensi per paket, CORE-AUD-05/06.
 - Trigger DB: tak tahu aktor/IP/request; sulit redaksi → ditolak. `before_flush`: id UUIDv7 belum terisi → ditolak.
 - Tabel audit per modul/per tenant: menduplikasi pola & migrasi → ditolak. Hak partisi + policy saja: hak keliru cukup
   untuk lintas-partisi → dipilih tanpa hak + policy sebagai lapis kedua.
+
+## Addendum bagian B: HTTP API (issue #9)
+- **Endpoint** (read-only, tanpa POST/PUT/PATCH/DELETE; audit append-only), keduanya `require_permission("core.audit.view")`:
+  `GET /api/v1/audit/records/{entity_type}/{entity_id}` (riwayat satu record) dan `GET /api/v1/audit/events` (penampil global;
+  filter `actor_user_id`, `action` berulang, `entity_type`, `entity_id`, `company_id`, `date_from` inklusif, `date_to` eksklusif,
+  `limit` 1..200 default 50, `cursor`). Respons `{items, next_cursor}`; item tanpa `tenant_id`/`details`/`request_id`, `changes`
+  sudah diredaksi saat penulisan. `action` di luar `ACTIONS`, kursor rusak (`InvalidCursor`), dan `date_from >= date_to` → 422
+  `request.invalid`.
+- **Scope company (fail-closed, di `AuditService`, bukan controller):** `visible_company_ids(scope, X-Company-Id)`. Scope `all` →
+  seluruh tenant (termasuk event tanpa `company_id`, mis. auth/logout); selain itu hanya `full_companies` (audit tak punya
+  dimensi cabang/gudang, jadi scope cabang/gudang tidak melihat apa pun). `X-Company-Id` mempersempit ke company itu saja
+  (event tanpa company tidak ikut). Filter `company_id` klien hanya berpotongan dengan batas ini, tidak pernah memperluas.
+  Event tanpa company hanya terlihat bagi scope penuh tenant tanpa company aktif.
+- **Izin:** `core.audit.view` otomatis dimiliki Owner (`grants_all`) dan template Admin (`*.*.*`); template lain tidak (tanpa
+  migrasi data; role yang sudah ada di tenant lama mengikuti pola template, tidak diubah).
+- **Catatan keamanan (review #9B):** `core.audit.view` adalah izin baca **lintas modul**: pemegangnya melihat `changes` entitas
+  modul mana pun serta IP/user agent user lain, jadi hanya untuk peran admin. Tindak lanjut: saring `entity_type` menurut izin
+  view modul terkait. Query tanpa rentang tanggal dapat memindai semua partisi; tindak lanjut: rentang default/maksimum.
+  Validasi input: tanggal dibatasi tahun 1970-9000 (juga di kursor), `entity_type` ≤ 64 karakter `[A-Za-z0-9_.]`, `action`
+  berulang ≤ jumlah `ACTIONS` (di-dedupe); pelanggaran → 422.

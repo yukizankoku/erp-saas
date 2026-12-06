@@ -1,0 +1,255 @@
+# ruff: noqa: F811  # fixture pytest diimpor lalu dipakai sebagai parameter
+"""HTTP API audit read-only (#9 B, ADR 0010 addendum): izin, filter, kursor, scope company."""
+
+from datetime import UTC, datetime, timedelta
+from uuid import UUID
+
+import httpx
+import pytest
+from sqlalchemy import text
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.core.ids import uuid7
+from app.core.tenancy.context import tenant_context
+from app.framework.audit.recorder import record_event
+from app.modules.iam.services import ScopeSpec
+from tests.integration.iam_helpers import World, add_member, tenant_headers
+from tests.integration.test_auth import auth_tables  # noqa: F401
+from tests.integration.test_iam import iam_tables  # noqa: F401
+from tests.integration.test_isolation import env, factory, worlds  # noqa: F401
+from tests.integration.test_org import org_tables  # noqa: F401
+from tests.isolation.harness import IsoEnv, principal_headers
+
+VIEW = "core.audit.view"
+EVENTS = "/api/v1/audit/events"
+
+
+async def _event(
+    env: IsoEnv,
+    world: World,
+    action: str = "print",
+    *,
+    entity_type: str = "probe",
+    entity_id: UUID | None = None,
+    company_id: UUID | None = None,
+    when: datetime | None = None,
+) -> UUID:
+    async with AsyncSession(env.admin) as session:
+        with tenant_context(world.tenant_id, user_id=world.owner_id):
+            row_id = await record_event(
+                session,
+                action,
+                entity_type=entity_type,
+                entity_id=entity_id,
+                company_id=company_id,
+                changes={"password": "s3cret", "name": "x"} if action == "update" else None,
+            )
+            if when is not None:
+                await session.execute(
+                    text("UPDATE audit_log SET occurred_at = :w WHERE id = :i"),
+                    {"w": when, "i": row_id},
+                )
+        await session.commit()
+    return row_id
+
+
+async def _viewer(env: IsoEnv, world: World, **extra: str) -> dict[str, str]:
+    return {**await principal_headers(env, world.tenant_id, [VIEW]), **extra}
+
+
+async def _scoped_viewer(env: IsoEnv, world: World, scopes: list[ScopeSpec]) -> dict[str, str]:
+    user_id, email, *_ = await add_member(
+        env.admin, world.tenant_id, permissions=[VIEW], scopes=scopes
+    )
+    return await tenant_headers(env.app, env.client, user_id, email, world.tenant_id)
+
+
+def _ids(response: httpx.Response) -> list[str]:
+    assert response.status_code == 200, response.text
+    return [i["id"] for i in response.json()["items"]]
+
+
+async def test_requires_auth_and_permission(env: IsoEnv, worlds: tuple[World, World]) -> None:
+    a, _ = worlds
+    ent = uuid7()
+    for url in (EVENTS, f"/api/v1/audit/records/probe/{ent}"):
+        assert (await env.client.get(url)).status_code == 401
+        nobody = await principal_headers(env, a.tenant_id, [])
+        assert (await env.client.get(url, headers=nobody)).status_code == 403
+        assert (await env.client.get(url, headers=await _viewer(env, a))).status_code == 200
+
+
+async def test_history_and_redacted_item_shape(env: IsoEnv, worlds: tuple[World, World]) -> None:
+    a, _ = worlds
+    ent = uuid7()
+    row = await _event(env, a, "update", entity_id=ent, company_id=a.company_x)
+    await _event(env, a, entity_id=uuid7())
+    r = await env.client.get(f"/api/v1/audit/records/probe/{ent}", headers=await _viewer(env, a))
+    assert _ids(r) == [str(row)]
+    item = r.json()["items"][0]
+    assert set(item) == {
+        "id", "occurred_at", "action", "entity_type", "entity_id", "company_id",
+        "actor_user_id", "source", "ip", "user_agent", "changes",
+    }  # fmt: skip
+    assert item["changes"]["password"] == "[redacted]"
+    assert "s3cret" not in r.text and "tenant_id" not in r.text
+
+
+async def test_filters_action_entity_actor_date(env: IsoEnv, worlds: tuple[World, World]) -> None:
+    a, _ = worlds
+    ent = uuid7()
+    now = datetime.now(UTC)
+    old = await _event(
+        env, a, "print", entity_type="f1", entity_id=ent, when=now - timedelta(days=3)
+    )
+    new = await _event(
+        env, a, "export", entity_type="f1", entity_id=ent, when=now - timedelta(days=1)
+    )
+    await _event(env, a, "import", entity_type="f2")
+    h = await _viewer(env, a)
+
+    def get(**p: object) -> object:
+        return env.client.get(EVENTS, headers=h, params={"entity_type": "f1", **p})  # type: ignore[arg-type]
+
+    assert set(_ids(await get(action=["print", "export"]))) == {str(old), str(new)}  # type: ignore[misc]
+    assert _ids(await get(action="export")) == [str(new)]  # type: ignore[misc]
+    assert _ids(await get(entity_id=str(ent), action="print")) == [str(old)]  # type: ignore[misc]
+    cut = (now - timedelta(days=2)).isoformat()
+    assert _ids(await get(date_from=cut)) == [str(new)]  # type: ignore[misc]
+    assert _ids(await get(date_to=cut)) == [str(old)]  # type: ignore[misc]
+    assert _ids(await get(actor_user_id=str(uuid7()))) == []  # type: ignore[misc]
+
+
+async def test_pagination_cursor_walks_all_rows_newest_first(
+    env: IsoEnv,
+    worlds: tuple[World, World],
+) -> None:
+    a, _ = worlds
+    ent = uuid7()
+    made = [await _event(env, a, entity_type="pg", entity_id=ent) for _ in range(5)]
+    h = await _viewer(env, a)
+    seen: list[str] = []
+    cursor: str | None = None
+    for _ in range(5):
+        params: dict[str, object] = {"entity_type": "pg", "limit": 2}
+        if cursor:
+            params["cursor"] = cursor
+        body = (await env.client.get(EVENTS, headers=h, params=params)).json()
+        seen += [i["id"] for i in body["items"]]
+        cursor = body["next_cursor"]
+        if cursor is None:
+            break
+    assert seen == [str(i) for i in reversed(made)]
+
+
+async def test_invalid_input_is_422(env: IsoEnv, worlds: tuple[World, World]) -> None:
+    a, _ = worlds
+    h = await _viewer(env, a)
+    now = datetime.now(UTC)
+    bad: list[dict[str, object]] = [
+        {"cursor": "bukan-kursor"},
+        {"action": "hack"},
+        {"action": ["print", "hack"]},
+        {"limit": 0},
+        {"limit": 201},
+        {"date_from": now.isoformat(), "date_to": now.isoformat()},
+        {"date_from": now.isoformat(), "date_to": (now - timedelta(days=1)).isoformat()},
+    ]
+    for params in bad:
+        r = await env.client.get(EVENTS, headers=h, params=params)
+        assert r.status_code == 422, params
+    r = await env.client.get(f"/api/v1/audit/records/probe/{uuid7()}?cursor=zzz", headers=h)
+    assert r.status_code == 422
+
+
+async def test_cross_tenant_never_leaks(env: IsoEnv, worlds: tuple[World, World]) -> None:
+    a, b = worlds
+    ent = uuid7()
+    row = await _event(env, a, entity_id=ent, company_id=a.company_x)
+    hb = await _viewer(env, b)
+    r = await env.client.get(f"/api/v1/audit/records/probe/{ent}", headers=hb)
+    assert _ids(r) == []
+    assert str(row) not in (await env.client.get(EVENTS, headers=hb)).text
+    r = await env.client.get(EVENTS, headers=hb, params={"company_id": str(a.company_x)})
+    assert _ids(r) == []
+
+
+async def test_company_scope_fail_closed(env: IsoEnv, worlds: tuple[World, World]) -> None:
+    a, _ = worlds
+    et = "sc"
+    x = await _event(env, a, entity_type=et, company_id=a.company_x)
+    y = await _event(env, a, entity_type=et, company_id=a.company_y)
+    none = await _event(env, a, entity_type=et, company_id=None)
+    p = {"entity_type": et}
+
+    full = await _viewer(env, a)
+    assert set(_ids(await env.client.get(EVENTS, headers=full, params=p))) == {
+        str(x), str(y), str(none),
+    }  # fmt: skip
+    active = await _viewer(env, a, **{"X-Company-Id": str(a.company_x)})
+    assert _ids(await env.client.get(EVENTS, headers=active, params=p)) == [str(x)]
+
+    only_x = await _scoped_viewer(env, a, [ScopeSpec(a.company_x)])
+    assert _ids(await env.client.get(EVENTS, headers=only_x, params=p)) == [str(x)]
+    r = await env.client.get(EVENTS, headers=only_x, params={**p, "company_id": str(a.company_y)})
+    assert _ids(r) == []
+    hist = await env.client.get(f"/api/v1/audit/records/{et}/{uuid7()}", headers=only_x)
+    assert _ids(hist) == []
+
+    # Cabang saja: audit tak punya dimensi cabang → fail-closed, tak melihat apa pun.
+    branch_only = await _scoped_viewer(env, a, [ScopeSpec(a.company_x, branch_id=a.branch_a)])
+    assert _ids(await env.client.get(EVENTS, headers=branch_only, params=p)) == []
+
+    # Company aktif di luar scope penuh → ditolak/kosong, tak pernah bocor.
+    r = await env.client.get(EVENTS, headers={**only_x, "X-Company-Id": str(a.company_y)}, params=p)
+    assert r.status_code == 403 or _ids(r) == []
+
+
+@pytest.mark.parametrize("method", ["post", "put", "patch", "delete"])
+async def test_no_write_methods(method: str, env: IsoEnv, worlds: tuple[World, World]) -> None:
+    a, _ = worlds
+    h = await _viewer(env, a)
+    for url in (EVENTS, f"/api/v1/audit/records/probe/{uuid7()}"):
+        r = await env.client.request(method, url, headers=h)
+        assert r.status_code == 405
+
+
+async def test_extreme_dates_nul_entity_type_and_repeated_actions_are_422(
+    env: IsoEnv, worlds: tuple[World, World]
+) -> None:
+    a, _ = worlds
+    h = await _viewer(env, a)
+    bad: list[dict[str, object]] = [
+        {"date_from": "0001-01-01T00:00:00+14:00", "date_to": "9999-12-31T23:59:59-14:00"},
+        {"date_from": "0001-01-01T00:00:00+14:00"},
+        {"date_to": "9999-12-31T23:59:59-14:00"},
+        {"entity_type": "a\x00b"},
+        {"entity_type": "x" * 65},
+        {"entity_type": "a b;"},
+        {"action": ["print"] * 14},
+    ]
+    for params in bad:
+        r = await env.client.get(EVENTS, headers=h, params=params)
+        assert r.status_code == 422, params
+    ok = await env.client.get(EVENTS, headers=h, params={"action": ["print"] * 13})
+    assert ok.status_code == 200
+    from app.modules.audit.services import encode_cursor
+
+    for ts in (datetime(1, 1, 1, tzinfo=UTC), datetime(9999, 1, 1, tzinfo=UTC)):
+        r = await env.client.get(EVENTS, headers=h, params={"cursor": encode_cursor(ts, uuid7())})
+        assert r.status_code == 422
+    for path in ("a%00b", "x" * 65, "a%20b"):
+        r = await env.client.get(f"/api/v1/audit/records/{path}/{uuid7()}", headers=h)
+        assert r.status_code == 422, path
+
+
+async def test_active_company_with_branch_only_scope_is_empty(
+    env: IsoEnv, worlds: tuple[World, World]
+) -> None:
+    a, _ = worlds
+    await _event(env, a, entity_type="bo", company_id=a.company_x)
+    h = await _scoped_viewer(env, a, [ScopeSpec(a.company_x, branch_id=a.branch_a)])
+    r = await env.client.get(
+        EVENTS, headers={**h, "X-Company-Id": str(a.company_x)}, params={"entity_type": "bo"}
+    )
+    assert _ids(r) == []
