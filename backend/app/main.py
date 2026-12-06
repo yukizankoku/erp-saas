@@ -20,6 +20,7 @@ from app.framework.attachments import gc as _attachments_gc  # noqa: F401  (daft
 from app.framework.attachments.router import router as attachments_router
 from app.framework.audit.middleware import AuditContextMiddleware
 from app.framework.errors import register_record_error_handlers
+from app.modules.audit.controllers import router as audit_router
 from app.modules.auth.controllers import client_ip
 from app.modules.auth.controllers import router as auth_router
 from app.modules.iam.tenant_access import IamTenantAccess
@@ -65,6 +66,7 @@ def create_app() -> FastAPI:
     app.state.tenant_access = IamTenantAccess()
     app.include_router(auth_router, prefix=settings.api_prefix)
     app.include_router(attachments_router, prefix=settings.api_prefix)
+    app.include_router(audit_router, prefix=settings.api_prefix)
     app.include_router(internal_router, prefix="/api")  # /api/internal/* (bukan versi publik)
 
     @app.get(

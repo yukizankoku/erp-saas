@@ -1,8 +1,10 @@
-"""`AuditService`: baca & catat audit (ADR 0010 §6). Tanpa route (HTTP API = bagian B).
+"""`AuditService`: baca & catat audit (ADR 0010 §6). HTTP API read-only: `controllers.py`.
 
-Pembaca selalu men-scope tenant konteks (lapis 1) di atas RLS (lapis 2). Pemeriksaan izin
-`core.audit.view` dilakukan lapisan HTTP bagian B. Tidak ada metode ubah/hapus. Pagination keyset
-`(occurred_at, id)` menurun; kursor buram, tak bermakna lintas tenant (filter tenant tetap berlaku).
+Pembaca selalu men-scope tenant konteks (lapis 1) di atas RLS (lapis 2). Izin `core.audit.view`
+diperiksa lapisan HTTP (`require_permission`); batas company (DataScope + `X-Company-Id`) diterapkan
+di sini lewat `visible_company_ids` (fail-closed, ADR 0010 addendum B). Tidak ada metode ubah/hapus.
+Pagination keyset `(occurred_at, id)` menurun;
+kursor buram, tak bermakna lintas tenant (filter tenant tetap berlaku).
 """
 
 import base64
@@ -17,6 +19,7 @@ import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.tenancy.context import tenant_context
+from app.core.tenancy.scope import DataScope
 from app.core.tenancy.session import ensure_tenant_bound
 from app.framework.audit.context import audit_context
 from app.framework.audit.models import ACTIONS, AuditLog
@@ -38,6 +41,9 @@ class AuditFilters:
     entity_type: str | None = None
     entity_id: UUID | None = None
     company_id: UUID | None = None
+    # Batas visibilitas (None = tanpa batas; kosong = tak melihat apa pun). Diisi service dari
+    # DataScope, bukan dari klien. Baris tanpa company_id hanya lolos bila None.
+    company_ids: frozenset[UUID] | None = None
     date_from: datetime | None = None  # inklusif
     date_to: datetime | None = None  # eksklusif
 
@@ -62,6 +68,24 @@ def decode_cursor(cursor: str) -> tuple[datetime, UUID]:
         raise InvalidCursor("invalid audit cursor") from exc
 
 
+def visible_company_ids(scope: DataScope, active_company_id: UUID | None) -> frozenset[UUID] | None:
+    """Company yang boleh dilihat di audit; None = seluruh tenant (termasuk event tanpa company).
+
+    Audit tidak punya dimensi cabang/gudang, jadi scope cabang/gudang fail-closed: hanya company
+    yang diberi akses penuh (`full_companies`). Company aktif (`X-Company-Id`) mempersempit.
+    """
+    allowed: frozenset[UUID] | None = None if scope.all else scope.full_companies
+    if active_company_id is None:
+        return allowed
+    if allowed is None or active_company_id in allowed:
+        return frozenset({active_company_id})
+    return frozenset()
+
+
+def as_utc(value: datetime | None) -> datetime | None:
+    return value.replace(tzinfo=UTC) if value is not None and value.tzinfo is None else value
+
+
 class AuditService:
     def __init__(self, session: AsyncSession) -> None:
         self.session = session
@@ -73,19 +97,32 @@ class AuditService:
         *,
         limit: int = DEFAULT_LIMIT,
         cursor: str | None = None,
+        scope: DataScope | None = None,
+        active_company_id: UUID | None = None,
     ) -> AuditPage:
-        """Riwayat satu record, terbaru dulu."""
+        """Riwayat satu record, terbaru dulu (dibatasi `scope` bila diberikan)."""
         return await self.search(
-            AuditFilters(entity_type=entity_type, entity_id=entity_id), limit=limit, cursor=cursor
+            AuditFilters(entity_type=entity_type, entity_id=entity_id),
+            limit=limit,
+            cursor=cursor,
+            scope=scope,
+            active_company_id=active_company_id,
         )
 
     async def search(
         self, filters: AuditFilters | None = None, *, limit: int = DEFAULT_LIMIT,
-        cursor: str | None = None,
+        cursor: str | None = None, scope: DataScope | None = None,
+        active_company_id: UUID | None = None,
     ) -> AuditPage:  # fmt: skip
         if not 1 <= limit <= MAX_LIMIT:
             raise ValueError(f"limit must be between 1 and {MAX_LIMIT}")
         f = filters or AuditFilters()
+        company_ids = f.company_ids
+        if scope is not None:
+            visible = visible_company_ids(scope, active_company_id)
+            if visible is not None:
+                company_ids = visible if company_ids is None else company_ids & visible
+        date_from, date_to = as_utc(f.date_from), as_utc(f.date_to)
         actions = [f.action] if isinstance(f.action, str) else list(f.action or ())
         unknown = [a for a in actions if a not in ACTIONS]
         if unknown:
@@ -102,10 +139,14 @@ class AuditService:
             stmt = stmt.where(AuditLog.entity_id == f.entity_id)
         if f.company_id is not None:
             stmt = stmt.where(AuditLog.company_id == f.company_id)
-        if f.date_from is not None:  # rentang tanggal juga memangkas partisi
-            stmt = stmt.where(AuditLog.occurred_at >= f.date_from)
-        if f.date_to is not None:
-            stmt = stmt.where(AuditLog.occurred_at < f.date_to)
+        if company_ids is not None:
+            if not company_ids:
+                return AuditPage(items=[], next_cursor=None)
+            stmt = stmt.where(AuditLog.company_id.in_(company_ids))
+        if date_from is not None:  # rentang tanggal juga memangkas partisi
+            stmt = stmt.where(AuditLog.occurred_at >= date_from)
+        if date_to is not None:
+            stmt = stmt.where(AuditLog.occurred_at < date_to)
         if cursor is not None:
             ts, last_id = decode_cursor(cursor)
             stmt = stmt.where(sa.tuple_(AuditLog.occurred_at, AuditLog.id) < sa.tuple_(ts, last_id))
@@ -185,5 +226,7 @@ __all__ = [
     "AuditPage",
     "AuditService",
     "InvalidCursor",
+    "as_utc",
     "record_auth_event",
+    "visible_company_ids",
 ]
