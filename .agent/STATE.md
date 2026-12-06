@@ -80,14 +80,8 @@
   `/account/sessions`; `AuthProvider` refresh nyata (cookie HttpOnly + `X-CSRF-Protection`), token di memori, `safeNext`
   (cek ulang hasil normalisasi), `<meta referrer=origin>`. Security PWN 2 putaran. Sisa #20: pemilih tenant +
   `tenant_id` di `buildLoginBody` (TODO #74); polish: pesan sesi berakhir, konfirmasi cabut sesi, entri menu sesi.
-- **PR #92 merged** (#21 bagian A, frontend saja; #21 terbuka, label ready): `web/src/records/` — `ModelMeta`/`ListDataSource`, `ListView` (paginasi server,
-  virtualisasi, cari/filter/kolom, aksi massal) & `FormView` (tab, validasi inline, alur + konfirmasi, autosave draft), demo
-  `/_records` 10k baris. CI hijau, squash-merged. Bagian B: metadata dari backend, lookup referensi,
-  saved view/group by, panel samping nyata, Recycle Bin UI (butuh #74/#80/#82).
-- **PR #86 merged** (`f676a18`, #20 bagian A; #20 terbuka, label ready): `scripts/export_openapi.py` + `@erp/api-client` (openapi-typescript/openapi-fetch MIT, token di
-  memori, refresh single-flight, `ApiError` RFC 9457 → `errors.<code>` i18n), CI web cek client up-to-date (generate +
-  `git diff --exit-code`). Bagian B (halaman login/MFA/reset/sesi + `refresh` nyata)
-  menunggu PR #74. **Setiap PR yang mengubah API backend kini wajib `pnpm --filter @erp/api-client generate`.**
+- PR #92 (#21 A: `web/src/records/` ListView/FormView) & PR #86 (#20 A: `@erp/api-client`) merged. **PR yang mengubah API
+  backend wajib `pnpm --filter @erp/api-client generate`.** #21 B butuh #74/#80/#82.
 - **PR #80** (#11 Recycle Bin, `needs-po`): `__recyclable__` opt-in (org Company/Branch/Warehouse), izin per entitas,
   migrasi `0012` (down `0011`, CHECK audit + aksi `purge`), ADR 0013. Security PASS-WITH-NITS (2 putaran), `test` hijau.
   **Terblokir:** `smoke` gagal — Neon `branches limit exceeded` (10/10; usang: `preview/feat/59-…`, `preview/agent/lock`).
