@@ -1,7 +1,7 @@
 # STATE — status terkini proyek
 > Diperbarui setiap checkpoint oleh PM Agent. Maks. 150 baris; ganti isi lama, jangan menumpuk riwayat.
 
-**Diperbarui:** 2026-12-06 10:35 WIB (run 2026-12-06T1008, Minggu — kuota tak terbaca, mode normal)
+**Diperbarui:** 2026-12-06 15:35 WIB (run 2026-12-06T1508, Minggu — kuota tak terbaca, mode normal)
 **Fase aktif:** 1 — Platform Inti · **Mode:** active
 **Batas pemakaian:** berhenti bila mingguan ≥ 65% Sen–Jum; Sab–Min WIB s.d. 100% (keputusan PO 25 Nov). Terakhir: mingguan 6% (30 Nov 20:42 WIB).
 
@@ -75,6 +75,14 @@
   `auth_throttles(updated_at)`.
 
 ## Dalam review / menunggu
+- **PR #94** (#13 bagian A, `needs-po`): library `backend/app/framework/imx/` — export CSV/XLSX ter-escape (formula
+  injection, `allowed` wajib/`ALL_COLUMNS`), template XLSX (dropdown, contoh, Petunjuk), reader file tak tepercaya (zip bomb,
+  defusedxml wajib, batas ukuran/baris/kolom/sel), validasi per baris (angka dibatasi anti-DoS), `run_import` dry-run/
+  all-or-nothing/skip-errors, file error. Dep `openpyxl`, `defusedxml`. ADR 0015. Tanpa migrasi/route. Security FAIL→
+  PASS-WITH-NITS (2 putaran). **Terblokir:** `pyproject.toml` memicu `smoke` → Neon branch limit. Bagian B (route, job,
+  lampiran, dynamic fields, IsolationSpec) tetap di #13.
+- **PR #95** (#20 polish, frontend): notice "sesi berakhir" (state memori), Dialog konfirmasi cabut sesi (anti DELETE ganda),
+  entri palet sesi. Security PASS-WITH-NITS (nit diperbaiki). "Cabut semua sesi lain" butuh endpoint backend (belum ada).
 - **PR #93 merged** (`816ad24`, #20 bagian B1, frontend saja; #20 terbuka, label ready): `web/src/auth/` + `web/src/pages/auth/` —
   `/login`, `/mfa`, `/forgot-password` (pesan netral), `/reset-password` (token dibuang dari URL sebelum render, `main.tsx`),
   `/account/sessions`; `AuthProvider` refresh nyata (cookie HttpOnly + `X-CSRF-Protection`), token di memori, `safeNext`
@@ -127,7 +135,7 @@ Migrasi Neon berikutnya: push `origin/develop` ke `ops/db-migrate` (fast-forward
 - `db-production` Required reviewers aktif.
 
 ## Menunggu PO
-- PR #80 & #82: kuota branch Neon penuh (opsi A/B/C di komentar PR; rekomendasi A: hapus branch preview usang).
+- PR #80, #82 & #94: kuota branch Neon penuh (10/10, dicek 6 Des 15:10) (opsi A/B/C di komentar PR; rekomendasi A: hapus branch preview usang).
 - HOLD (jangan diingatkan): Resend — domain, `RESEND_API_KEY`, `MAIL_FROM`, `MAILER_BACKEND=resend`,
   `OUTBOX_DISPATCH_SECRET`; penjadwal outbox (secret/variabel Actions setelah #68 sampai `main`).
 
