@@ -1,7 +1,7 @@
 # STATE — status terkini proyek
 > Diperbarui setiap checkpoint oleh PM Agent. Maks. 150 baris; ganti isi lama, jangan menumpuk riwayat.
 
-**Diperbarui:** 2026-12-06 15:35 WIB (run 2026-12-06T1508, Minggu — kuota tak terbaca, mode normal)
+**Diperbarui:** 2026-12-06 18:35 WIB (run 2026-12-06T1808, Minggu — kuota tak terbaca, mode normal)
 **Fase aktif:** 1 — Platform Inti · **Mode:** active
 **Batas pemakaian:** berhenti bila mingguan ≥ 65% Sen–Jum; Sab–Min WIB s.d. 100% (keputusan PO 25 Nov). Terakhir: mingguan 6% (30 Nov 20:42 WIB).
 
@@ -71,12 +71,7 @@
   all-or-nothing/skip-errors, file error. Dep `openpyxl`, `defusedxml`. ADR 0015. Tanpa migrasi/route. Security FAIL→
   PASS-WITH-NITS (2 putaran). `test` hijau; **terblokir:** `pyproject.toml` memicu `smoke` → Neon branch limit. Bagian B (route, job,
   lampiran, dynamic fields, IsolationSpec) tetap di #13.
-- **PR #95 merged** (`1f5e234`, #20 polish): notice "sesi berakhir" (state memori), Dialog konfirmasi cabut sesi, entri palet.
-  Security PWN. "Cabut semua sesi lain" butuh endpoint backend (belum ada). #20 sisa: pemilih tenant (#74).
-- **PR #93 merged** (`816ad24`, #20 bagian B1, frontend saja; #20 terbuka, label ready): `web/src/auth/` + `web/src/pages/auth/` —
-  `/login`, `/mfa`, `/forgot-password` (pesan netral), `/reset-password` (token dibuang dari URL sebelum render, `main.tsx`),
-  `/account/sessions`; `AuthProvider` refresh nyata (cookie HttpOnly + `X-CSRF-Protection`), token di memori, `safeNext`
-  (cek ulang hasil normalisasi), `<meta referrer=origin>`. Security PWN 2 putaran. Sisa #20: pemilih tenant + `tenant_id` di `buildLoginBody` (TODO #74) + polish kecil (lihat komentar #20).
+- PR #93/#95 merged (#20 B1 + polish: halaman auth, notice sesi, konfirmasi cabut sesi). "Cabut semua sesi lain" butuh endpoint backend.
 - PR #92 (#21 A, `web/src/records/`) & #86 (#20 A, `@erp/api-client`; API berubah → wajib `generate`) merged. #21 B butuh #74/#80/#82.
 - **PR #80** (#11 Recycle Bin, `needs-po`): `__recyclable__` opt-in (org Company/Branch/Warehouse), izin per entitas,
   migrasi `0012` (down `0011`, CHECK audit + aksi `purge`), ADR 0013. Security PASS-WITH-NITS (2 putaran), `test` hijau.
@@ -86,16 +81,22 @@
   override company, nilai kanonik JSONB, 422 per field, visibilitas per role, GIN `jsonb_path_ops` (tak dipakai di bawah
   RLS — LEAKPROOF sengaja TIDAK dipasang, ADR 0014 §6). Migrasi `0013` down `0011` → sambung ulang ke `0012` setelah
   PR #80 merged. Security PASS-WITH-NITS (2 putaran), `test` hijau, `smoke` gagal (Neon branch limit).
-- **PR #74** (#3 bagian B1, `needs-po`): tenant di access token — login `tenant_id`, `POST /auth/switch-tenant`, refresh &
+- **PR #96** (#20 sisa, `needs-po`, **ditumpuk di atas #74**): pemilih tenant (login/MFA/top bar, switch-tenant, remount
+  shell `tenantEpoch`, deteksi `tid` berubah saat refresh + sinkron antar-tab tanpa token). Security PWN 2 putaran. `smoke` gagal (Neon).
+- **PR #97** (#3 B2, `needs-po`, **ditumpuk di atas #74**): API `/api/v1/org` company/cabang/gudang (tanpa delete/migrasi),
+  `If-Match` 428/409, tulis company wajib `full_companies`, batas settings (≤5 level/50 kunci/16KB gabungan), 13 IsolationSpec,
+  harness `reference_invalid`/`own_tenant`. Security FAIL→PWN (2 putaran). Nit: `_require_full_company` lolos bila ctx None.
+  Urutan merge: #74 → #96/#97 (diff ke develop memuat #74 sampai #74 merged).
+- **PR #74** (#3 bagian B1, `needs-po`; develop di-merge lagi 6 Des 18:10 `3321541`, spec isolasi auth/tenants & switch-tenant;
+  `smoke` kini juga gagal Neon limit): tenant di access token — login `tenant_id`, `POST /auth/switch-tenant`, refresh &
   aktivasi MFA bawa `tid` (cek ulang keanggotaan; menutup #72 item 1), `GET /auth/tenants` via policy RLS
   `self_membership_select` + GUC `app.self_user_id` (addendum ADR 0008 §4). Migrasi `0008` (down `0006`). Port
   `TenantAccessPort` (auth tidak impor iam). Security PASS-WITH-NITS→PASS (2 putaran). Develop (#77) sudah di-merge ke
   branch ini; rantai `0006 → 0008 → 0009 → 0010 → 0011` (develop di-merge lagi, 719 test lokal hijau). Setelah merge: migrasi Neon 0006→head.
 
 ## Berikutnya (urutan)
-1. Tindak lanjut PR #74 (keputusan PO; CI hijau).
-2. **#3 bagian B2** (API CRUD company/branch/warehouse + `X-Company-Id` di list + `CompanySettingsPatch`; ditumpuk di
-   atas PR #74), lalu bagian B #9 (API audit) & #8 (endpoint menu/konfigurasi modul) — semua butuh PR #74.
+1. Tindak lanjut PR #74 → #96/#97 (keputusan PO; semua terblokir `smoke`/Neon 10/10).
+2. Bagian B #9 (API audit) & #8 (endpoint menu/konfigurasi modul) — bisa ditumpuk di atas #74/#97 seperti #96/#97.
    Tanpa #74: #18 bagian B, #17 notifikasi — keduanya butuh migrasi → `smoke` terblokir selama kuota branch Neon penuh
    (10/10, dicek ulang 6 Des 05:15 via API Neon: masih 10/10). Run 2026-12-05T1508 sengaja tidak menumpuk PR migrasi baru.
 3. #65 P1-05b (undangan, profil, API role/scope). Catatan: `create_membership(role_ids=...)` belum memakai guard
@@ -125,7 +126,7 @@ Migrasi Neon berikutnya: push `origin/develop` ke `ops/db-migrate` (fast-forward
 - `db-production` Required reviewers aktif.
 
 ## Menunggu PO
-- PR #80, #82 & #94: kuota branch Neon penuh (10/10, dicek 6 Des 15:10) (opsi A/B/C di komentar PR; rekomendasi A: hapus branch preview usang).
+- PR #74, #80, #82, #94, #96, #97: kuota branch Neon penuh (10/10, dicek 6 Des 18:15) (opsi A/B/C di komentar PR; rekomendasi A: hapus branch preview usang).
 - HOLD (jangan diingatkan): Resend — domain, `RESEND_API_KEY`, `MAIL_FROM`, `MAILER_BACKEND=resend`,
   `OUTBOX_DISPATCH_SECRET`; penjadwal outbox (secret/variabel Actions setelah #68 sampai `main`).
 
