@@ -8,6 +8,17 @@ ColumnType = Literal["text", "int", "decimal", "date", "bool", "choice", "ref"]
 COLUMN_TYPES: tuple[str, ...] = ("text", "int", "decimal", "date", "bool", "choice", "ref")
 
 
+class _AllColumns:
+    """Sentinel: tanpa pembatasan kolom (hanya bila pemanggil memang berhak atas semua kolom)."""
+
+    def __repr__(self) -> str:
+        return "ALL_COLUMNS"
+
+
+ALL_COLUMNS = _AllColumns()
+Allowed = Collection[str] | _AllColumns
+
+
 @dataclass(frozen=True)
 class ColumnSpec:
     key: str
@@ -25,6 +36,9 @@ class ColumnSpec:
             raise ValueError(f"unknown column type: {self.type}")
         if self.type == "choice" and not self.choices:
             raise ValueError(f"choice column {self.key!r} needs choices")
+        for choice in self.choices:
+            if not choice or any(ch in choice for ch in '",\r\n') or choice[0] in "=+-@|\t":
+                raise ValueError(f"invalid choice value {choice!r} in {self.key!r}")
 
 
 @dataclass(frozen=True)
@@ -45,9 +59,11 @@ class SheetSpec:
     def column(self, key: str) -> ColumnSpec | None:
         return next((c for c in self.columns if c.key == key), None)
 
-    def restrict(self, allowed: Collection[str]) -> "SheetSpec":
+    def restrict(self, allowed: Allowed) -> "SheetSpec":
         """Sisakan kolom yang diizinkan (field-level security). Gagal tertutup: kunci yang tidak
         ada di `allowed` dibuang; `allowed` kosong → tanpa kolom. Urutan spec dipertahankan."""
+        if isinstance(allowed, _AllColumns):
+            return self
         allowed_set = set(allowed)
         cols = tuple(c for c in self.columns if c.key in allowed_set)
         keys = tuple(k for k in self.import_keys if k in allowed_set)

@@ -14,10 +14,18 @@ from datetime import date, datetime
 from decimal import Decimal
 from typing import Any
 
-import defusedxml  # noqa: F401  # openpyxl memakainya otomatis bila terpasang (anti XXE/billion laughs)
+import openpyxl
 from openpyxl import load_workbook
 
 from app.framework.errors import ImxError
+
+# openpyxl memakai defusedxml otomatis bila terpasang (anti XXE/billion laughs): wajib aktif.
+if not openpyxl.DEFUSEDXML:  # pragma: no cover
+    raise RuntimeError("defusedxml must be installed and active for openpyxl")
+
+# Set-once; batas panjang sel ditegakkan sendiri setelah membaca (tidak diubah per panggilan).
+_CSV_FIELD_HARD_LIMIT = 1_048_576
+csv.field_size_limit(_CSV_FIELD_HARD_LIMIT)
 
 
 @dataclass(frozen=True)
@@ -81,12 +89,15 @@ def _is_blank(values: list[Any]) -> bool:
 def _read_xlsx(data: bytes, limits: ReaderLimits) -> ParsedFile:
     _inspect_zip(data, limits)
     try:
-        wb = load_workbook(io.BytesIO(data), read_only=True, data_only=True)
+        wb = load_workbook(io.BytesIO(data), read_only=True, data_only=True, keep_links=False)
     except Exception as exc:
         raise ImxError("imx.invalid_file") from exc
     try:
         ws = wb["Data"] if "Data" in wb.sheetnames else wb[wb.sheetnames[0]]
-        it: Iterator[tuple[Any, ...]] = ws.iter_rows(values_only=True)
+        declared = ws.max_row
+        if declared is not None and declared > limits.max_rows + 1:
+            raise ImxError("imx.too_many_rows")
+        it: Iterator[tuple[Any, ...]] = ws.iter_rows(max_row=limits.max_rows + 2, values_only=True)
         header: list[str] = []
         rows: list[tuple[int, list[Any]]] = []
         for row_no, raw in enumerate(it, start=1):
@@ -122,7 +133,6 @@ def _read_csv(data: bytes, limits: ReaderLimits) -> ParsedFile:
         raise ImxError("imx.invalid_file")
     first_line = text.split("\n", 1)[0]
     delimiter = ";" if first_line.count(";") > first_line.count(",") else ","
-    csv.field_size_limit(limits.max_field_chars)
     reader = csv.reader(io.StringIO(text, newline=""), delimiter=delimiter)
     header: list[str] = []
     rows: list[tuple[int, list[Any]]] = []
@@ -130,6 +140,8 @@ def _read_csv(data: bytes, limits: ReaderLimits) -> ParsedFile:
         for row_no, raw in enumerate(reader, start=1):
             if len(raw) > limits.max_columns:
                 raise ImxError("imx.invalid_file")
+            if any(len(v) > limits.max_field_chars for v in raw):
+                raise ImxError("imx.field_too_large")
             if row_no == 1:
                 header = [v.strip() for v in raw]
                 continue

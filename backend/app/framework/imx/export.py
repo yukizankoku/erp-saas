@@ -2,7 +2,7 @@
 
 import csv
 import io
-from collections.abc import Collection, Iterable, Mapping, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from datetime import date, datetime
 from decimal import Decimal
 from typing import Any
@@ -11,15 +11,10 @@ from openpyxl import Workbook
 from openpyxl.cell import WriteOnlyCell
 
 from app.framework.imx.escape import safe_cell
-from app.framework.imx.spec import SheetSpec
+from app.framework.imx.spec import Allowed, SheetSpec
 
 XLSX_MIME = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
 CSV_MIME = "text/csv; charset=utf-8"
-
-
-def _columns(spec: SheetSpec, allowed: Collection[str] | None) -> SheetSpec:
-    # `allowed=None` = tanpa pembatasan eksplisit; set kosong tetap berarti tanpa kolom.
-    return spec if allowed is None else spec.restrict(allowed)
 
 
 def _csv_value(value: Any) -> Any:
@@ -29,16 +24,17 @@ def _csv_value(value: Any) -> Any:
         return "true" if value else "false"
     if isinstance(value, datetime | date):
         return value.isoformat()
-    return safe_cell(value)
+    return safe_cell(value)  # tipe lain → str() lalu escape
 
 
 def write_rows_csv(
     spec: SheetSpec,
     rows: Iterable[Mapping[str, Any]],
-    allowed: Collection[str] | None = None,
+    *,
+    allowed: Allowed,
 ) -> bytes:
     """CSV UTF-8 ber-BOM (agar Excel membaca UTF-8). Header = label kolom."""
-    sheet = _columns(spec, allowed)
+    sheet = spec.restrict(allowed)
     buf = io.StringIO(newline="")
     buf.write("﻿")
     writer = csv.writer(buf, lineterminator="\r\n")
@@ -58,20 +54,23 @@ def _xlsx_cell(ws: Any, value: Any) -> Any:
         cell.number_format = "General"
     elif value is None:
         cell.value = None
-    else:
+    elif isinstance(value, bool | int | float | datetime | date):
         cell.value = value
+    else:
+        cell.value = safe_cell(value)
+        cell.data_type = "s"
     return cell
 
 
 def write_rows_xlsx(
     spec: SheetSpec,
     rows: Iterable[Mapping[str, Any]],
-    allowed: Collection[str] | None = None,
     *,
+    allowed: Allowed,
     title: str = "Data",
 ) -> bytes:
     """XLSX streaming (openpyxl write_only). String selalu sel bertipe `s`."""
-    sheet = _columns(spec, allowed)
+    sheet = spec.restrict(allowed)
     wb = Workbook(write_only=True)
     ws = wb.create_sheet(title=title[:31])
     ws.append([_xlsx_cell(ws, c.label) for c in sheet.columns])

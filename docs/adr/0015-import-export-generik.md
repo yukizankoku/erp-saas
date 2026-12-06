@@ -38,3 +38,5 @@ dynamic fields (menunggu #82); spesifikasi isolasi tenant untuk endpoint baru; p
 Pandas (ditolak: berat, evaluasi tipe implisit); menulis `'` hanya untuk CSV (ditolak: XLSX tetap bisa
 menafsirkan string sebagai rumus bila tipe sel tidak eksplisit); memotong baris berlebih (ditolak: kehilangan
 data diam-diam).
+
+**Penguatan (security round 1):** `exists` pada `validate_rows` wajib terscope tenant dan terbatas pada record yang boleh dibaca user (kalau tidak, create-vs-update menjadi oracle keberadaan); angka dibatasi (≤ 38 digit, eksponen ≤ 18); `allowed` wajib eksplisit (`ALL_COLUMNS` bila memang semua) pada ekspor dan pemetaan header; escape memakai NFKC + whitespace unicode + `|`.

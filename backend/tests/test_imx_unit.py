@@ -18,7 +18,7 @@ from app.framework.imx.export import (
 )
 from app.framework.imx.importer import run_import
 from app.framework.imx.reader import ReaderLimits, parse_upload
-from app.framework.imx.spec import ColumnSpec, SheetSpec
+from app.framework.imx.spec import ALL_COLUMNS, ColumnSpec, SheetSpec
 from app.framework.imx.template import build_template
 from app.framework.imx.validate import collect_errors, map_headers, validate_rows
 
@@ -62,14 +62,14 @@ PREFIXES = ["=1+1", "+1", "-1", "@SUM(A1)", "\tx", "\rx", "  =cmd"]
 @pytest.mark.parametrize("value", PREFIXES)
 def test_csv_escapes_formula_prefixes(value):
     spec = SheetSpec("x", (ColumnSpec("a", "A"),))
-    text = _csv_text(write_rows_csv(spec, [{"a": value}]))
+    text = _csv_text(write_rows_csv(spec, [{"a": value}], allowed=ALL_COLUMNS))
     assert "'" + value in text
 
 
 @pytest.mark.parametrize("value", PREFIXES)
 def test_xlsx_escapes_formula_prefixes_as_string(value):
     spec = SheetSpec("x", (ColumnSpec("a", "A"),))
-    wb = load_workbook(io.BytesIO(write_rows_xlsx(spec, [{"a": value}])))
+    wb = load_workbook(io.BytesIO(write_rows_xlsx(spec, [{"a": value}], allowed=ALL_COLUMNS)))
     cell = wb.active["A2"]
     assert cell.data_type == "s"
     # XML menormalkan \r → \n; yang penting awalan `'` ada dan sel bertipe string.
@@ -79,10 +79,10 @@ def test_xlsx_escapes_formula_prefixes_as_string(value):
 def test_negative_numbers_not_escaped():
     spec = SheetSpec("x", (ColumnSpec("n", "N", type="decimal"),))
     rows = [{"n": -5}, {"n": Decimal("-2.5")}]
-    assert "-5" in _csv_text(write_rows_csv(spec, rows)) and "'-5" not in _csv_text(
-        write_rows_csv(spec, rows)
-    )
-    ws = load_workbook(io.BytesIO(write_rows_xlsx(spec, rows))).active
+    assert "-5" in _csv_text(
+        write_rows_csv(spec, rows, allowed=ALL_COLUMNS)
+    ) and "'-5" not in _csv_text(write_rows_csv(spec, rows, allowed=ALL_COLUMNS))
+    ws = load_workbook(io.BytesIO(write_rows_xlsx(spec, rows, allowed=ALL_COLUMNS))).active
     assert ws["A2"].value == -5 and ws["A2"].data_type == "n"
     assert ws["A3"].value == -2.5
 
@@ -368,3 +368,134 @@ def test_all_or_nothing_applies_all_when_clean():
     calls = []
     rep = run_import(_results(False), apply=calls.append)
     assert len(calls) == 2 and rep.applied == 2
+
+
+# --- security round 1 -----------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("text", ["1E+1000000", "1e19", "9" * 40, "1" * 70, "NaN", "Infinity"])
+def test_numeric_dos_rejected(text):
+    _, res = _validate([["A", "n", text, text, None, None, None, None]])
+    assert not res[0].ok
+    assert {c for c, _ in res[0].errors} == {"qty", "price"}
+
+
+def test_sparse_xlsx_declared_rows_rejected_fast():
+    wb = Workbook()
+    ws = wb.active
+    ws["A1"] = "k"
+    ws["A1048576"] = "x"
+    out = io.BytesIO()
+    wb.save(out)
+    with pytest.raises(ImxError) as e:
+        parse_upload(out.getvalue())
+    assert _code(e) == "imx.too_many_rows"
+
+
+def test_blank_rows_count_toward_row_limit():
+    wb = Workbook()
+    ws = wb.active
+    ws.append(["k"])
+    for _ in range(3):
+        ws.append([None])
+    ws.append(["z"])
+    out = io.BytesIO()
+    wb.save(out)
+    with pytest.raises(ImxError) as e:
+        parse_upload(out.getvalue(), limits=ReaderLimits(max_rows=3))
+    assert _code(e) == "imx.too_many_rows"
+
+
+def test_template_cells_never_formulas():
+    spec = SheetSpec(
+        "=evil", (ColumnSpec("a", "=SUM(1)", example="=1+1", help="@x"),), import_keys=()
+    )
+    wb = load_workbook(io.BytesIO(build_template(spec)))
+    for ws in wb.worksheets:
+        for row in ws.iter_rows():
+            for c in row:
+                if isinstance(c.value, str):
+                    assert c.data_type == "s" and not c.value.startswith("=")
+    assert wb["Data"]["A1"].value == "'=SUM(1)"
+
+
+@pytest.mark.parametrize("bad", ['a"b', "a,b", "=x", "", "a\nb"])
+def test_choice_values_validated(bad):
+    with pytest.raises(ValueError):
+        ColumnSpec("c", "C", type="choice", choices=("ok", bad))
+
+
+@pytest.mark.parametrize(
+    "value",
+    ["\ufeff=1", "\u00a0=1", "\n=1", "\u200b+1", "\uff1d1+1", "|cmd", "\u3000@x"],
+)
+def test_escape_unicode_variants(value):
+    from app.framework.imx.escape import escape_formula
+
+    assert escape_formula(value).startswith("'")
+
+
+def test_escape_other_types_str():
+    from uuid import uuid4
+
+    from app.framework.imx.escape import safe_cell
+
+    u = uuid4()
+    assert safe_cell(u) == str(u)
+
+    class Evil:
+        def __str__(self) -> str:
+            return "=1+1"
+
+    assert safe_cell(Evil()) == "'=1+1"
+    spec = SheetSpec("x", (ColumnSpec("a", "A"),))
+    ws = load_workbook(
+        io.BytesIO(write_rows_xlsx(spec, [{"a": Evil()}], allowed=ALL_COLUMNS))
+    ).active
+    assert ws["A2"].data_type == "s" and ws["A2"].value == "'=1+1"
+
+
+def test_allowed_is_required_keyword():
+    with pytest.raises(TypeError):
+        write_rows_csv(SPEC, [])  # type: ignore[call-arg]
+    with pytest.raises(TypeError):
+        write_rows_xlsx(SPEC, [])  # type: ignore[call-arg]
+
+
+def test_map_headers_fls_write_filter():
+    m = map_headers(SPEC, ["Kode", "Nama Produk", "Harga"], allowed={"code", "name"})
+    assert set(m.index_by_key) == {"code", "name"} and m.unmapped_headers == ["Harga"]
+    assert map_headers(SPEC, ["Kode"], allowed=set()).index_by_key == {}
+
+
+def test_xxe_and_billion_laughs_harmless():
+    import openpyxl
+
+    assert openpyxl.DEFUSEDXML
+    laughs = (
+        '<?xml version="1.0"?><!DOCTYPE l [<!ENTITY a "aaaaaaaaaa"><!ENTITY b "&a;&a;&a;&a;&a;">'
+        '<!ENTITY c "&b;&b;&b;&b;&b;">]><worksheet xmlns="http://schemas.openxmlformats.org/'
+        'spreadsheetml/2006/main"><sheetData><row r="1"><c t="inlineStr"><is><t>&c;</t></is></c>'
+        "</row></sheetData></worksheet>"
+    )
+    xxe = laughs.replace('<!ENTITY a "aaaaaaaaaa">', '<!ENTITY a SYSTEM "file:///etc/passwd">')
+    for bomb in (laughs, xxe):
+        src = zipfile.ZipFile(io.BytesIO(_xlsx([["k"], ["v"]])))
+        buf = io.BytesIO()
+        with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
+            for n in src.namelist():
+                z.writestr(n, bomb if n == "xl/worksheets/sheet1.xml" else src.read(n))
+        try:
+            p = parse_upload(buf.getvalue())
+        except ImxError:
+            continue
+        flat = str(p.rows) + str(p.header)
+        assert "root:" not in flat and "aaaaaaaaaaaaaaaaaaaa" not in flat
+
+
+def test_csv_field_size_limit_not_mutated():
+    import csv
+
+    before = csv.field_size_limit()
+    parse_upload(b"k\nv\n", filename="a.csv", limits=ReaderLimits(max_field_chars=5))
+    assert csv.field_size_limit() == before

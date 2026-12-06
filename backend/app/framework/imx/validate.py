@@ -8,7 +8,7 @@ from decimal import Decimal, InvalidOperation
 from typing import Any, Literal
 
 from app.framework.imx.reader import ParsedFile, cell_to_text
-from app.framework.imx.spec import ColumnSpec, SheetSpec
+from app.framework.imx.spec import ALL_COLUMNS, Allowed, ColumnSpec, SheetSpec
 
 # Resolver ref: (kolom, nilai teks) → daftar id yang cocok. 0 = tidak ditemukan, >1 = ambigu.
 RefResolver = Callable[[ColumnSpec, str], Sequence[Any]]
@@ -52,10 +52,15 @@ def map_headers(
     spec: SheetSpec,
     header: Sequence[str],
     override: Mapping[str, str] | None = None,
+    *,
+    allowed: Allowed = ALL_COLUMNS,
 ) -> HeaderMapping:
     """Cocokkan header → kolom. Prioritas: `override` (teks header → kunci kolom), lalu kunci,
     lalu label (tak peka huruf besar/spasi/`_`/tanda `*`). Header tak dikenal (mis. kolom yang
-    tidak boleh ditulis oleh FLS) diabaikan dan dilaporkan di `unmapped_headers`."""
+    tidak boleh ditulis oleh FLS) diabaikan dan dilaporkan di `unmapped_headers`.
+    `allowed` wajib diisi pemanggil dengan kunci yang boleh ditulis; teruskan juga spec yang sudah
+    di-`restrict` ke `validate_rows`."""
+    spec = spec.restrict(allowed)  # FLS tulis: kolom terlarang tidak pernah dipetakan
     by_norm: dict[str, str] = {}
     for col in spec.columns:
         by_norm.setdefault(_norm(col.label), col.key)
@@ -77,24 +82,36 @@ def map_headers(
     return HeaderMapping(index, unmapped, missing)
 
 
+_MAX_NUM_CHARS = 64
+_MAX_DIGITS = 38
+_MAX_EXP = 18
+
+
+def _parse_number(text: str) -> Decimal | None:
+    """Decimal terbatas: panjang teks, digit, dan eksponen dibatasi (anti DoS)."""
+    if len(text) > _MAX_NUM_CHARS:
+        return None
+    try:
+        d = Decimal(text.replace(" ", ""))
+    except InvalidOperation:
+        return None
+    if not d.is_finite() or len(d.as_tuple().digits) > _MAX_DIGITS or abs(d.adjusted()) > _MAX_EXP:
+        return None
+    return d
+
+
 def _convert(col: ColumnSpec, text: str, resolver: RefResolver | None) -> tuple[Any, str | None]:
     t = col.type
     if t == "text":
         return text, None
     if t == "int":
-        try:
-            d = Decimal(text)
-        except InvalidOperation:
-            return None, f"'{text}' bukan bilangan bulat."
-        if not d.is_finite() or d != d.to_integral_value():
+        d = _parse_number(text)
+        if d is None or d != d.to_integral_value():
             return None, f"'{text}' bukan bilangan bulat."
         return int(d), None
     if t == "decimal":
-        try:
-            d = Decimal(text.replace(" ", ""))
-        except InvalidOperation:
-            return None, f"'{text}' bukan angka desimal yang valid."
-        if not d.is_finite():
+        d = _parse_number(text)
+        if d is None:
             return None, f"'{text}' bukan angka desimal yang valid."
         return d, None
     if t == "date":
@@ -136,6 +153,8 @@ def validate_rows(
     resolver: RefResolver | None = None,
     exists: ExistsLookup | None = None,
 ) -> list[RowResult]:
+    """Validasi baris. `exists` WAJIB terscope tenant dan hanya mencakup record yang boleh dibaca
+    user; jika tidak, "update vs create" menjadi oracle keberadaan data."""
     results: list[RowResult] = []
     seen_keys: dict[tuple[Any, ...], int] = {}
     for row_no, raw in parsed.rows:
