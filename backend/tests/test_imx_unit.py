@@ -499,3 +499,10 @@ def test_csv_field_size_limit_not_mutated():
     before = csv.field_size_limit()
     parse_upload(b"k\nv\n", filename="a.csv", limits=ReaderLimits(max_field_chars=5))
     assert csv.field_size_limit() == before
+
+
+def test_parse_number_rejects_underscore_separator() -> None:
+    from app.framework.imx.validate import _parse_number
+
+    assert _parse_number("1_0") is None
+    assert _parse_number("10") == Decimal("10")

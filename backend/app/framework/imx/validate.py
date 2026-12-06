@@ -89,7 +89,7 @@ _MAX_EXP = 18
 
 def _parse_number(text: str) -> Decimal | None:
     """Decimal terbatas: panjang teks, digit, dan eksponen dibatasi (anti DoS)."""
-    if len(text) > _MAX_NUM_CHARS:
+    if len(text) > _MAX_NUM_CHARS or "_" in text:
         return None
     try:
         d = Decimal(text.replace(" ", ""))
