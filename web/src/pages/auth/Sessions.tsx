@@ -1,7 +1,7 @@
 import type { components } from "@erp/api-client";
 import { formatDateTime } from "@erp/i18n";
 import { Badge, Button, Dialog, DialogContent, Table, Td, Th } from "@erp/ui";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 
 import { useAuth } from "../../auth/AuthProvider";
 import { useErrorMessage } from "../../auth/errors";
@@ -18,6 +18,7 @@ export default function Sessions() {
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [confirming, setConfirming] = useState<Session | null>(null);
+  const busy = useRef(false); // cegah DELETE ganda bila konfirmasi diklik dua kali
   const tz = Intl.DateTimeFormat().resolvedOptions().timeZone;
 
   const load = useCallback(async () => {
@@ -36,16 +37,20 @@ export default function Sessions() {
   }, [load]);
 
   async function revoke(s: Session) {
+    if (busy.current) return;
+    busy.current = true;
     setConfirming(null);
     setError(null);
     setNotice(null);
-    if (s.current) return logout(); // mencabut sesi sendiri = keluar
     try {
+      if (s.current) return await logout(); // mencabut sesi sendiri = keluar
       await api.DELETE("/api/v1/auth/sessions/{session_id}", { params: { path: { session_id: s.id } } });
       setNotice(t("auth.sessions.revoked"));
       await load();
     } catch (err) {
       setError(errorMessage(err));
+    } finally {
+      busy.current = false;
     }
   }
 
