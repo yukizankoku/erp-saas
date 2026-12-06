@@ -22,14 +22,8 @@
   pemilihan via env, key allowlist + kepemilikan tenant, signed URL kanonik; produksi menolak adapter dev saat dipakai. ADR 0005.
 - #4 P1-03 Autentikasi (PR #55, merged PO 1 Des): Argon2id, JWT ≤15 mnt + cek sesi, refresh berotasi + deteksi reuse,
   lockout pesimis, rate limit `auth_throttles`, sesi/perangkat, reset password, `security_events`. ADR 0006. #4 ditutup.
-- #47 P1-01f celah lapis 1 ORM (PR #58, security PASS-WITH-NITS putaran 2): DML bersarang/CTE & Core `Table` DML
-  ditolak, tanda tenant `(tenant_id, identity key)` untuk UPDATE/DELETE unit-of-work, INSERT ber-subquery BaseRecord
-  ditolak, transaksi tanpa konteks tak bisa dipakai 2 tenant. Larangan CI tetap. Nit tersisa (komentar PR #58):
-  `set_committed_value` pada PK, `from_statement` dengan `tenant_id` palsu — ditutup RLS. #47 ditutup.
-- #59 P1-09c outbox email global + adapter Resend (PR #61, menggantikan #60): migrasi `0004` `email_outbox`
-  (global, tanpa DELETE untuk `app_runtime`), dispatcher SKIP LOCKED + lease, endpoint
-  `POST /api/internal/email-outbox/dispatch` (Bearer `OUTBOX_DISPATCH_SECRET`), token di-scrub, recipient
-  disamarkan setelah 30 hari. Security PASS-WITH-NITS putaran 2. #59 ditutup.
+- #47 P1-01f celah lapis 1 ORM (PR #58): DML bersarang/CTE & Core DML ditolak, tanda tenant unit-of-work. Nit tersisa (komentar PR #58) ditutup RLS. #47 ditutup.
+- #59 P1-09c outbox email global + adapter Resend (PR #61): `email_outbox` (migrasi `0004`), dispatcher SKIP LOCKED, endpoint `POST /api/internal/email-outbox/dispatch`. #59 ditutup.
 - #12 P1-11 Lampiran record (PR #69, merged 4 Des): tabel `attachments` (RLS, migrasi `0007` down_revision `0004`;
   `0005`/`0006` disambung setelahnya), signed PUT ke `<id>.upload` → magic bytes → kunci final; unduh
   selalu attachment+nosniff; kuota tenant; registry akses induk deny-by-default (`require_permission` → #71).
@@ -67,12 +61,8 @@
   favorit, top bar company/branch dummy, breadcrumb, command palette Ctrl/⌘+K), router history buatan sendiri + lazy per
   modul, katalog `/_catalog`, `docs/design/` + screenshot. Menu statis `STATIC_MENU` = bentuk `MenuNode` (ganti API di #8B).
   Bundle awal ~98 KB gzip. CI `web` kini `pnpm -r lint/test`. #19 ditutup.
-- #87 P1-11c (PR #89, merged 6 Des `8b6f5f2`): `ObjectStorage.stat` (confirm menolak oversize tanpa `get`; adapter S3 kelak wajib HEAD +
-  `assert_tenant_owned`, pesan error tanpa key), job `attachments.gc_pending` (pending > TTL → `rejected`/`expired`, commit dulu lalu hapus
-  objek; `rejected` ≤ 7 hari dihapus ulang), `enqueue_gc_for_active_tenants` **belum dipanggil penjadwal** (perlu worker/cron). Security PWN 2 putaran.
-- #88 P1-03b (PR #90, merged 6 Des `8128daa`): `prune_auth_throttles` (retensi 25 jam, lockout lewat > 1 jam, SKIP LOCKED, advisory lock,
-  timeout 5s, ≤ 1×/15 mnt per proses) dipicu best-effort dari `POST /api/internal/email-outbox/dispatch`. Security PASS. Kandidat migrasi: index
-  `auth_throttles(updated_at)`.
+- #87 P1-11c (PR #89): `ObjectStorage.stat`, job `attachments.gc_pending` — `enqueue_gc_for_active_tenants` **belum dipanggil penjadwal**.
+- #88 P1-03b (PR #90): `prune_auth_throttles` dipicu best-effort dari dispatch outbox. Kandidat migrasi: index `auth_throttles(updated_at)`.
 
 ## Dalam review / menunggu
 - **PR #94** (#13 bagian A, `needs-po`): library `backend/app/framework/imx/` — export CSV/XLSX ter-escape (formula
