@@ -51,6 +51,16 @@ describe("command palette", () => {
     expect(await screen.findByRole("heading", { level: 1, name: "Stok" })).toBeInTheDocument();
   });
 
+  it("palet berisi 'Sesi perangkat' dan menavigasi ke /account/sessions", async () => {
+    await setup();
+    ctrlK();
+    const input = await screen.findByRole("combobox");
+    fireEvent.change(input, { target: { value: "sesi perangkat" } });
+    expect(screen.getAllByRole("option")).toHaveLength(1);
+    fireEvent.keyDown(input, { key: "Enter" });
+    await waitFor(() => expect(window.location.pathname).toBe("/account/sessions"));
+  });
+
   it("Esc menutup palet", async () => {
     await setup();
     ctrlK();

@@ -227,5 +227,12 @@
   "auth.sessions.logout_current": "Keluar dari perangkat ini",
   "auth.sessions.empty": "Tidak ada sesi aktif.",
   "auth.sessions.revoked": "Sesi dicabut.",
-  "shell.lang": "id"
+  "shell.lang": "id",
+  "auth.login.session_expired": "Sesi Anda telah berakhir, silakan masuk kembali.",
+  "auth.sessions.confirm_title": "Cabut sesi ini?",
+  "auth.sessions.confirm_body": "Perangkat {device} akan dikeluarkan dari akun Anda.",
+  "auth.sessions.confirm_logout_title": "Keluar dari perangkat ini?",
+  "auth.sessions.confirm_logout_body": "Anda akan keluar dari akun di perangkat ini.",
+  "auth.sessions.confirm_cancel": "Batal",
+  "auth.sessions.confirm_ok": "Ya, lanjutkan"
 }

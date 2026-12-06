@@ -1,7 +1,7 @@
 import type { components } from "@erp/api-client";
 import { formatDateTime } from "@erp/i18n";
-import { Badge, Button, Table, Td, Th } from "@erp/ui";
-import { useCallback, useEffect, useState } from "react";
+import { Badge, Button, Dialog, DialogContent, Table, Td, Th } from "@erp/ui";
+import { useCallback, useEffect, useRef, useState } from "react";
 
 import { useAuth } from "../../auth/AuthProvider";
 import { useErrorMessage } from "../../auth/errors";
@@ -17,6 +17,8 @@ export default function Sessions() {
   const [sessions, setSessions] = useState<Session[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  const [confirming, setConfirming] = useState<Session | null>(null);
+  const busy = useRef(false); // cegah DELETE ganda bila konfirmasi diklik dua kali
   const tz = Intl.DateTimeFormat().resolvedOptions().timeZone;
 
   const load = useCallback(async () => {
@@ -35,15 +37,20 @@ export default function Sessions() {
   }, [load]);
 
   async function revoke(s: Session) {
+    if (busy.current) return;
+    busy.current = true;
+    setConfirming(null);
     setError(null);
     setNotice(null);
-    if (s.current) return logout(); // mencabut sesi sendiri = keluar
     try {
+      if (s.current) return await logout(); // mencabut sesi sendiri = keluar
       await api.DELETE("/api/v1/auth/sessions/{session_id}", { params: { path: { session_id: s.id } } });
       setNotice(t("auth.sessions.revoked"));
       await load();
     } catch (err) {
       setError(errorMessage(err));
+    } finally {
+      busy.current = false;
     }
   }
 
@@ -84,7 +91,7 @@ export default function Sessions() {
                     <Button
                       variant={s.current ? "secondary" : "danger"}
                       aria-label={s.current ? undefined : t("auth.sessions.revoke_aria", { device })}
-                      onClick={() => void revoke(s)}
+                      onClick={() => setConfirming(s)}
                     >
                       {t(s.current ? "auth.sessions.logout_current" : "auth.sessions.revoke")}
                     </Button>
@@ -95,6 +102,19 @@ export default function Sessions() {
           </tbody>
         </Table>
       )}
+      <Dialog open={confirming !== null} onOpenChange={(o) => { if (!o) setConfirming(null); }}>
+        <DialogContent
+          title={t(confirming?.current ? "auth.sessions.confirm_logout_title" : "auth.sessions.confirm_title")}
+          description={t(confirming?.current ? "auth.sessions.confirm_logout_body" : "auth.sessions.confirm_body", {
+            device: confirming?.user_agent || t("auth.sessions.unknown_device"),
+          })}
+        >
+          <div className="flex justify-end gap-2 p-4">
+            <Button variant="secondary" onClick={() => setConfirming(null)}>{t("auth.sessions.confirm_cancel")}</Button>
+            <Button variant="danger" onClick={() => confirming && void revoke(confirming)}>{t("auth.sessions.confirm_ok")}</Button>
+          </div>
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }

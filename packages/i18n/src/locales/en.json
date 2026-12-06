@@ -227,5 +227,12 @@
   "auth.sessions.logout_current": "Sign out of this device",
   "auth.sessions.empty": "No active sessions.",
   "auth.sessions.revoked": "Session revoked.",
-  "shell.lang": "en"
+  "shell.lang": "en",
+  "auth.login.session_expired": "Your session has expired, please sign in again.",
+  "auth.sessions.confirm_title": "Revoke this session?",
+  "auth.sessions.confirm_body": "The device {device} will be signed out of your account.",
+  "auth.sessions.confirm_logout_title": "Sign out of this device?",
+  "auth.sessions.confirm_logout_body": "You will be signed out of your account on this device.",
+  "auth.sessions.confirm_cancel": "Cancel",
+  "auth.sessions.confirm_ok": "Yes, continue"
 }
