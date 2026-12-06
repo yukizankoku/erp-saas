@@ -1,7 +1,7 @@
 # STATE — status terkini proyek
 > Diperbarui setiap checkpoint oleh PM Agent. Maks. 150 baris; ganti isi lama, jangan menumpuk riwayat.
 
-**Diperbarui:** 2026-12-06 05:30 WIB (run 2026-12-06T0508, Minggu — kuota tak terbaca, mode normal)
+**Diperbarui:** 2026-12-06 10:35 WIB (run 2026-12-06T1008, Minggu — kuota tak terbaca, mode normal)
 **Fase aktif:** 1 — Platform Inti · **Mode:** active
 **Batas pemakaian:** berhenti bila mingguan ≥ 65% Sen–Jum; Sab–Min WIB s.d. 100% (keputusan PO 25 Nov). Terakhir: mingguan 6% (30 Nov 20:42 WIB).
 
@@ -75,6 +75,11 @@
   `auth_throttles(updated_at)`.
 
 ## Dalam review / menunggu
+- **PR #93 merged** (`816ad24`, #20 bagian B1, frontend saja; #20 terbuka, label ready): `web/src/auth/` + `web/src/pages/auth/` —
+  `/login`, `/mfa`, `/forgot-password` (pesan netral), `/reset-password` (token dibuang dari URL sebelum render, `main.tsx`),
+  `/account/sessions`; `AuthProvider` refresh nyata (cookie HttpOnly + `X-CSRF-Protection`), token di memori, `safeNext`
+  (cek ulang hasil normalisasi), `<meta referrer=origin>`. Security PWN 2 putaran. Sisa #20: pemilih tenant +
+  `tenant_id` di `buildLoginBody` (TODO #74); polish: pesan sesi berakhir, konfirmasi cabut sesi, entri menu sesi.
 - **PR #92 merged** (#21 bagian A, frontend saja; #21 terbuka, label ready): `web/src/records/` — `ModelMeta`/`ListDataSource`, `ListView` (paginasi server,
   virtualisasi, cari/filter/kolom, aksi massal) & `FormView` (tab, validasi inline, alur + konfirmasi, autosave draft), demo
   `/_records` 10k baris. CI hijau, squash-merged. Bagian B: metadata dari backend, lookup referensi,
@@ -108,7 +113,7 @@
    mengubah scope Owner yang bukan Owner terakhir (tanyakan PO). P1-05 membuka #7/#8/#9/#14.
 4. #71 lampiran → `require_permission` (setelah #3B; GC/stat sudah via #87). Follow-up auth (buat issue): peringatan login perangkat baru.
    Penjadwal GC lampiran (worker/cron per tenant) — kemungkinan butuh secret/variabel baru → gerbang PO.
-5. #18 bagian B; #20 bagian B (setelah #74); #21 P1-20 halaman list/form dari metadata (cek dependensi #14/PR #82).
+5. #18 bagian B; #20 sisa pemilih tenant (setelah #74); #21 P1-20 halaman list/form dari metadata (cek dependensi #14/PR #82).
 Migrasi Neon berikutnya: push `origin/develop` ke `ops/db-migrate` (fast-forward) → PO approve.
 
 ## Keputusan PO (4 Des 2026, chat)
