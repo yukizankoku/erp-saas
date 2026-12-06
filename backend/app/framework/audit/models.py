@@ -24,6 +24,7 @@ ACTIONS: tuple[str, ...] = (
     "update",
     "delete",
     "restore",
+    "purge",
     "status_change",
     "approve",
     "reject",
