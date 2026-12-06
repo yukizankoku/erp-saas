@@ -119,3 +119,19 @@ def test_missing_path_is_an_error(tmp_path: Path) -> None:
 
 def test_application_code_is_clean() -> None:
     assert chk.main([]) == 0
+
+
+GUC_SRC = "SQL = \"SELECT set_config('app.self_user_id', :uid, true)\""
+
+
+def test_self_user_guc_is_banned_outside_its_function_file() -> None:
+    found = [m for _, m in chk.find_violations(GUC_SRC, "backend/app/modules/iam/services.py")]
+    assert found and "app.self_user_id" in found[0]
+    assert [m for _, m in chk.find_violations(GUC_SRC)]  # nama file tak dikenal → dilarang
+    # Nama file sama di modul lain tidak lolos.
+    assert [m for _, m in chk.find_violations(GUC_SRC, "backend/app/modules/auth/tenant_access.py")]
+
+
+def test_self_user_guc_is_allowed_in_tenant_access_module() -> None:
+    allowed = "backend/app/modules/iam/tenant_access.py"
+    assert list(chk.find_violations(GUC_SRC, allowed)) == []
