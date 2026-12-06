@@ -242,5 +242,9 @@
   "tenant.picker.none": "Your account is not linked to any tenant. Contact your administrator.",
   "tenant.active": "Active tenant",
   "tenant.switch": "Switch tenant",
-  "tenant.switching": "Switching tenant…"
+  "tenant.switching": "Switching tenant…",
+  "tenant.changed_notice": "The active tenant changed. The view was reloaded from the home page.",
+  "tenant.notice_dismiss": "Dismiss",
+  "tenant.load_failed": "The tenant list could not be loaded. Please try again.",
+  "tenant.retry": "Try again"
 }

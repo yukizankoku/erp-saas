@@ -1,8 +1,10 @@
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { beforeEach, describe, expect, it } from "vitest";
+import { act } from "react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { App } from "../App";
 import { buildLoginBody } from "./AuthProvider";
+import { safeNext } from "./safeNext";
 import { jsonResponse, mockApi, problem, TOKEN } from "./test-utils";
 import { tenantIdFromToken } from "./tenantStore";
 
@@ -25,6 +27,8 @@ async function signIn() {
   await type("Kata sandi", "rahasia-banget-1");
   fireEvent.click(screen.getByRole("button", { name: "Masuk" }));
 }
+
+afterEach(() => vi.unstubAllGlobals());
 
 beforeEach(() => {
   go("/login");
@@ -144,6 +148,110 @@ describe("ganti tenant dari top bar", () => {
     expect(await screen.findByText("Anda tidak memiliki akses ke tenant ini.")).toBeInTheDocument();
     expect(window.location.pathname).toBe("/account/sessions");
     expect((screen.getByLabelText("Ganti tenant") as HTMLSelectElement).value).toBe(T1);
+    expect(localStorage.getItem("erp.lastTenantId")).toBeNull();
+  });
+});
+
+const signal = (id: string) => act(() => void window.dispatchEvent(new StorageEvent("storage", { key: "erp.tenantSignal", newValue: `${id}:1` })));
+const sessionOf = (handlers: Record<string, () => Response | Promise<Response>>) =>
+  mockApi({ [TENANTS]: () => jsonResponse(200, LIST), "GET /api/v1/auth/sessions": () => jsonResponse(200, []), ...handlers });
+
+describe("tenant berubah diam-diam & sinkron antar-tab", () => {
+  beforeEach(() => vi.stubGlobal("BroadcastChannel", undefined)); // paksa jalur fallback `storage`
+
+  it("refresh membawa tid berbeda (tab lain ganti): remount, ke beranda, notice tampil", async () => {
+    go("/account/sessions");
+    let tid = T1;
+    const fetchFn = sessionOf({ [REFRESH]: () => jsonResponse(200, { ...TOKEN, access_token: jwt({ tid }) }) });
+    render(<App fetchFn={fetchFn} />);
+    const before = await screen.findByLabelText("Ganti tenant");
+    await screen.findByRole("heading", { name: "Sesi perangkat" });
+    tid = T2;
+    signal(T2);
+    expect(await screen.findByRole("heading", { level: 1, name: /Selamat datang/ })).toBeInTheDocument();
+    expect(window.location.pathname).toBe("/");
+    expect(screen.getByText(/Tenant aktif berubah/)).toBeInTheDocument();
+    const after = screen.getByLabelText("Ganti tenant") as HTMLSelectElement;
+    expect(after).not.toBe(before); // seluruh shell (TopBar) ikut di-remount
+    expect(after.value).toBe(T2);
+  });
+
+  it("refresh yang dimulai sebelum switch terakhir diabaikan", async () => {
+    go("/account/sessions");
+    let release!: () => void;
+    let calls = 0;
+    const fetchFn = sessionOf({
+      [REFRESH]: async () => {
+        calls += 1;
+        if (calls === 1) return jsonResponse(200, { ...TOKEN, access_token: jwt({ tid: T1 }) });
+        await new Promise<void>((r) => (release = r));
+        return jsonResponse(200, { ...TOKEN, access_token: jwt({ tid: T1 }) }); // basi: tenant lama
+      },
+      [SWITCH]: () => jsonResponse(200, { access_token: jwt({ tid: T2 }), token_type: "bearer", expires_in: 900 }),
+    });
+    render(<App fetchFn={fetchFn} />);
+    const select = (await screen.findByLabelText("Ganti tenant")) as HTMLSelectElement;
+    signal(T2); // refresh ke-2 mulai dan menggantung
+    await waitFor(() => expect(calls).toBe(2));
+    fireEvent.change(select, { target: { value: T2 } });
+    await waitFor(() => expect((screen.getByLabelText("Ganti tenant") as HTMLSelectElement).value).toBe(T2));
+    await act(async () => release());
+    expect((screen.getByLabelText("Ganti tenant") as HTMLSelectElement).value).toBe(T2);
+    expect(screen.queryByText(/Tenant aktif berubah/)).not.toBeInTheDocument();
+  });
+
+  it("switch berhasil menyiarkan sinyal tanpa token via BroadcastChannel", async () => {
+    const posted: unknown[] = [];
+    class FakeChannel {
+      onmessage: unknown = null;
+      postMessage(m: unknown) { posted.push(m); }
+      close() {}
+    }
+    vi.stubGlobal("BroadcastChannel", FakeChannel);
+    go("/account/sessions");
+    const fetchFn = sessionOf({
+      [REFRESH]: () => jsonResponse(200, { ...TOKEN, access_token: jwt({ tid: T1 }) }),
+      [SWITCH]: () => jsonResponse(200, { access_token: "access-t2", token_type: "bearer", expires_in: 900 }),
+    });
+    render(<App fetchFn={fetchFn} />);
+    fireEvent.change(await screen.findByLabelText("Ganti tenant"), { target: { value: T2 } });
+    await waitFor(() => expect(posted).toEqual([{ type: "switched", tenantId: T2, from: expect.any(String) }]));
+    expect(JSON.stringify(posted)).not.toContain("access-");
+  });
+});
+
+describe("keamanan tambahan", () => {
+  it("safeNext menolak /select-tenant", () => {
+    expect(safeNext("/select-tenant")).toBe("/");
+    expect(safeNext("/select-tenant?next=%2Fsales")).toBe("/");
+    expect(safeNext("/sales")).toBe("/sales");
+  });
+
+  it("daftar tenant gagal dimuat: error + coba lagi (bukan shell kosong)", async () => {
+    go("/");
+    let ok = false;
+    const fetchFn = mockApi({
+      [REFRESH]: () => jsonResponse(200, TOKEN),
+      [TENANTS]: () => (ok ? jsonResponse(200, [LIST[0]]) : problem(500, "internal")),
+      [SWITCH]: () => jsonResponse(200, { access_token: "access-t1", token_type: "bearer", expires_in: 900 }),
+    });
+    render(<App fetchFn={fetchFn} />);
+    expect(await screen.findByText("Daftar tenant tidak dapat dimuat. Coba lagi.")).toBeInTheDocument();
+    expect(screen.queryByRole("banner")).not.toBeInTheDocument();
+    ok = true;
+    fireEvent.click(screen.getByRole("button", { name: "Coba lagi" }));
+    expect(await screen.findByRole("heading", { level: 1, name: /Selamat datang/ })).toBeInTheDocument();
+  });
+
+  it("logout menghapus tenant terakhir dari localStorage", async () => {
+    go("/");
+    localStorage.setItem("erp.lastTenantId", T1);
+    const fetchFn = mockApi({ [REFRESH]: () => jsonResponse(200, TOKEN), "POST /api/v1/auth/logout": () => jsonResponse(204) });
+    render(<App fetchFn={fetchFn} />);
+    await screen.findByRole("heading", { level: 1 });
+    fireEvent.click(screen.getByRole("button", { name: "Menu profil" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Keluar" }));
+    await waitFor(() => expect(window.location.pathname).toBe("/login"));
     expect(localStorage.getItem("erp.lastTenantId")).toBeNull();
   });
 });

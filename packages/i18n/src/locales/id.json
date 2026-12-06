@@ -242,5 +242,9 @@
   "tenant.picker.none": "Akun Anda belum terhubung ke tenant mana pun. Hubungi administrator.",
   "tenant.active": "Tenant aktif",
   "tenant.switch": "Ganti tenant",
-  "tenant.switching": "Mengganti tenant…"
+  "tenant.switching": "Mengganti tenant…",
+  "tenant.changed_notice": "Tenant aktif berubah. Tampilan dimuat ulang dari beranda.",
+  "tenant.notice_dismiss": "Tutup",
+  "tenant.load_failed": "Daftar tenant tidak dapat dimuat. Coba lagi.",
+  "tenant.retry": "Coba lagi"
 }
