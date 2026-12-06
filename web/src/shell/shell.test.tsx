@@ -1,10 +1,12 @@
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import { beforeEach, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { seriousViolations } from "../axe";
 import { App } from "../App";
+import { jsonResponse, mockApi, TOKEN } from "../auth/test-utils";
 
 beforeEach(() => {
+  vi.stubGlobal("fetch", mockApi({ "POST /api/v1/auth/refresh": () => jsonResponse(200, TOKEN) }));
   localStorage.clear();
   window.history.pushState(null, "", "/");
   delete document.documentElement.dataset.theme;

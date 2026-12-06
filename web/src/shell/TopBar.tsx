@@ -4,8 +4,10 @@ import { SUPPORTED_LOCALES } from "@erp/i18n";
 import type { Locale } from "@erp/i18n";
 import { useState } from "react";
 
+import { useOptionalAuth } from "../auth/AuthProvider";
 import { useI18n } from "../i18n-context";
 import { Icon } from "./icons";
+import { Link } from "../router";
 import { Popover } from "./Popover";
 
 /** Data dummy sampai API tenant/company tersedia. */
@@ -44,6 +46,7 @@ const isMac = typeof navigator !== "undefined" && /Mac|iPhone|iPad/.test(navigat
 
 export function TopBar({ prefs, onOpenMenu, onOpenPalette }: Props) {
   const { t, locale, setLocale } = useI18n();
+  const auth = useOptionalAuth();
   const [companyId, setCompanyId] = useState(DEMO_COMPANIES[0]!.id);
   const company = DEMO_COMPANIES.find((c) => c.id === companyId) ?? DEMO_COMPANIES[0]!;
   const [branch, setBranch] = useState(company.branches[0]!);
@@ -97,7 +100,7 @@ export function TopBar({ prefs, onOpenMenu, onOpenPalette }: Props) {
         </Popover>
 
         <Popover label={t("shell.profile")} trigger={<Icon name="user" />}>
-          <p className="mb-3 font-semibold">Budi Santoso</p>
+          <p className="mb-3 font-semibold">{auth?.user?.full_name ?? "Budi Santoso"}</p>
           <div className="space-y-3">
             <label className="flex items-center justify-between gap-3">
               <span>{t("shell.theme")}: {t(prefs.theme === "dark" ? "shell.theme.dark" : "shell.theme.light")}</span>
@@ -116,6 +119,12 @@ export function TopBar({ prefs, onOpenMenu, onOpenPalette }: Props) {
               </Select>
             </label>
           </div>
+          {auth?.status === "authenticated" ? (
+            <div className="mt-3 flex flex-col gap-2 border-t border-border pt-3">
+              <Link to="/account/sessions" className="text-primary underline">{t("auth.sessions.link")}</Link>
+              <button type="button" className="text-left text-primary underline" onClick={() => void auth.logout()}>{t("auth.logout")}</button>
+            </div>
+          ) : null}
         </Popover>
       </div>
     </header>
