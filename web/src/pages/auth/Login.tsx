@@ -13,7 +13,7 @@ import { Link, useRouter } from "../../router";
 export default function Login() {
   const { t } = useI18n();
   const errorMessage = useErrorMessage();
-  const { login } = useAuth();
+  const { login, sessionExpired } = useAuth();
   const { navigate, search } = useRouter();
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
@@ -40,6 +40,7 @@ export default function Login() {
   return (
     <AuthLayout title={t("auth.login.title")}>
       <form onSubmit={onSubmit} noValidate>
+        {sessionExpired ? <p role="status" className="mb-3 text-muted">{t("auth.login.session_expired")}</p> : null}
         <FormError message={error} />
         <Field label={t("auth.email")} type="email" name="username" autoComplete="username" required value={email} onChange={(e) => setEmail(e.target.value)} />
         <Field label={t("auth.password")} type="password" name="password" autoComplete="current-password" required value={password} onChange={(e) => setPassword(e.target.value)} />

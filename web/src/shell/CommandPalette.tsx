@@ -2,6 +2,7 @@ import { Dialog, DialogContent } from "@erp/ui";
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { KeyboardEvent } from "react";
 
+import { useOptionalAuth } from "../auth/AuthProvider";
 import { useI18n } from "../i18n-context";
 import { useRouter } from "../router";
 import { flattenLeaves } from "./menu";
@@ -37,6 +38,7 @@ export function CommandPalette({ open, onOpenChange, menu, prefs }: Props) {
 function PaletteBody({ menu, prefs, onClose }: { menu: MenuNode[]; prefs: Prefs; onClose: () => void }) {
   const { t } = useI18n();
   const { navigate } = useRouter();
+  const authed = useOptionalAuth()?.status === "authenticated";
   const [query, setQuery] = useState("");
   const [active, setActive] = useState(0);
   const listRef = useRef<HTMLUListElement>(null);
@@ -65,8 +67,17 @@ function PaletteBody({ menu, prefs, onClose }: { menu: MenuNode[]; prefs: Prefs;
         run: prefs.toggleDensity,
       },
     ];
+    if (authed) {
+      actions.push({
+        id: "act-sessions",
+        label: t("auth.sessions.link"),
+        kind: "actions",
+        hint: t("palette.group.actions"),
+        run: () => navigate("/account/sessions"),
+      });
+    }
     return [...nav, ...actions];
-  }, [menu, prefs, t, navigate]);
+  }, [menu, prefs, t, navigate, authed]);
 
   const q = query.trim().toLowerCase();
   const results = q ? entries.filter((e) => e.label.toLowerCase().includes(q)) : entries;

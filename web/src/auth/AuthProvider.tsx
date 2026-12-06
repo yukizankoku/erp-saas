@@ -20,6 +20,8 @@ export interface AuthValue {
   api: ApiClient["client"];
   /** Ada tantangan MFA yang menunggu kode (token tantangan hanya di memori). */
   mfaPending: boolean;
+  /** Sesi berakhir saat aplikasi dipakai (refresh gagal) — hanya di memori, bukan kunjungan baru/logout. */
+  sessionExpired: boolean;
   login: (email: string, password: string) => Promise<"ok" | "mfa">;
   verifyMfa: (input: MfaInput) => Promise<void>;
   cancelMfa: () => void;
@@ -50,6 +52,8 @@ export function AuthProvider({ children, fetchFn }: { children: ReactNode; fetch
   const [status, setStatus] = useState<AuthStatus>("loading");
   const [user, setUser] = useState<AuthUser | null>(null);
   const [mfaToken, setMfaToken] = useState<string | null>(null);
+  const [sessionExpired, setSessionExpired] = useState(false);
+  const hadSession = useRef(false);
 
   const doFetch = useMemo<typeof fetch>(() => fetchFn ?? ((...a) => globalThis.fetch(...a)), [fetchFn]);
   const inflight = useRef<Promise<string | null> | null>(null);
@@ -62,10 +66,19 @@ export function AuthProvider({ children, fetchFn }: { children: ReactNode; fetch
     setStatus("anonymous");
   }, []);
 
+  /** Refresh gagal: tandai "sesi berakhir" hanya bila sebelumnya ada sesi aktif. */
+  const expire = useCallback(() => {
+    setSessionExpired(hadSession.current);
+    hadSession.current = false;
+    clear();
+  }, [clear]);
+
   const accept = useCallback((data: TokenResponse) => {
     apiRef.current?.setAccessToken(data.access_token);
     setUser(data.user);
     setMfaToken(null);
+    setSessionExpired(false);
+    hadSession.current = true;
     setStatus("authenticated");
   }, []);
 
@@ -96,7 +109,7 @@ export function AuthProvider({ children, fetchFn }: { children: ReactNode; fetch
       baseUrl: window.location.origin,
       fetch: (req) => doFetch(req),
       refresh: () => refreshSession(),
-      onAuthFailure: () => clear(),
+      onAuthFailure: () => expire(),
     });
   }
   const api = apiRef.current;
@@ -143,6 +156,8 @@ export function AuthProvider({ children, fetchFn }: { children: ReactNode; fetch
       /* token lokal tetap dibuang walau server gagal dihubungi */
     }
     navigate("/login", { replace: true });
+    hadSession.current = false;
+    setSessionExpired(false);
     clear();
   }, [api, navigate, clear]);
 
@@ -152,12 +167,13 @@ export function AuthProvider({ children, fetchFn }: { children: ReactNode; fetch
       user,
       api: api.client,
       mfaPending: mfaToken !== null,
+      sessionExpired,
       login,
       verifyMfa,
       cancelMfa: () => setMfaToken(null),
       logout,
     }),
-    [status, user, api, mfaToken, login, verifyMfa, logout],
+    [status, user, api, mfaToken, sessionExpired, login, verifyMfa, logout],
   );
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
 }
