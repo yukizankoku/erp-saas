@@ -78,10 +78,8 @@
 - **PR #93 merged** (`816ad24`, #20 bagian B1, frontend saja; #20 terbuka, label ready): `web/src/auth/` + `web/src/pages/auth/` —
   `/login`, `/mfa`, `/forgot-password` (pesan netral), `/reset-password` (token dibuang dari URL sebelum render, `main.tsx`),
   `/account/sessions`; `AuthProvider` refresh nyata (cookie HttpOnly + `X-CSRF-Protection`), token di memori, `safeNext`
-  (cek ulang hasil normalisasi), `<meta referrer=origin>`. Security PWN 2 putaran. Sisa #20: pemilih tenant +
-  `tenant_id` di `buildLoginBody` (TODO #74); polish: pesan sesi berakhir, konfirmasi cabut sesi, entri menu sesi.
-- PR #92 (#21 A: `web/src/records/` ListView/FormView) & PR #86 (#20 A: `@erp/api-client`) merged. **PR yang mengubah API
-  backend wajib `pnpm --filter @erp/api-client generate`.** #21 B butuh #74/#80/#82.
+  (cek ulang hasil normalisasi), `<meta referrer=origin>`. Security PWN 2 putaran. Sisa #20: pemilih tenant + `tenant_id` di `buildLoginBody` (TODO #74) + polish kecil (lihat komentar #20).
+- PR #92 (#21 A, `web/src/records/`) & #86 (#20 A, `@erp/api-client`; API berubah → wajib `generate`) merged. #21 B butuh #74/#80/#82.
 - **PR #80** (#11 Recycle Bin, `needs-po`): `__recyclable__` opt-in (org Company/Branch/Warehouse), izin per entitas,
   migrasi `0012` (down `0011`, CHECK audit + aksi `purge`), ADR 0013. Security PASS-WITH-NITS (2 putaran), `test` hijau.
   **Terblokir:** `smoke` gagal — Neon `branches limit exceeded` (10/10; usang: `preview/feat/59-…`, `preview/agent/lock`).
@@ -115,7 +113,7 @@ Migrasi Neon berikutnya: push `origin/develop` ke `ops/db-migrate` (fast-forward
 - `FIELD_ENCRYPTION_KEYS` sudah diset di Vercel.
 - Email production (Resend, #59 setup, penjadwal outbox): **HOLD** — jangan diminta/diingatkan sampai PO membuka lagi.
 - Migrasi Neon produksi `0003 → 0006`: dijalankan & disetujui PO (selesai).
-- Ruleset `main` diaktifkan PO (enforcement active). Rule `required_status_checks` masih tanpa check (opsional: `security`).
+- Ruleset `main` aktif; `required_status_checks` masih tanpa check.
 - Repo sengaja **public**: Vercel Hobby memblokir deploy repo private bila author commit bukan pemilik akun (commit
   agent = "Claude"). Menyimpang dari Keputusan #7 PRD (Private) → ditinjau ulang bersama Keputusan #4 (Vercel Pro /
   VPS) sebelum trial publik; PRD diubah lewat PR hanya bila PO memutuskan.
@@ -130,7 +128,6 @@ Migrasi Neon berikutnya: push `origin/develop` ke `ops/db-migrate` (fast-forward
 
 ## Menunggu PO
 - PR #80 & #82: kuota branch Neon penuh (opsi A/B/C di komentar PR; rekomendasi A: hapus branch preview usang).
-- Opsional: isi check wajib di ruleset `main` (mis. `security`).
 - HOLD (jangan diingatkan): Resend — domain, `RESEND_API_KEY`, `MAIL_FROM`, `MAILER_BACKEND=resend`,
   `OUTBOX_DISPATCH_SECRET`; penjadwal outbox (secret/variabel Actions setelah #68 sampai `main`).
 
@@ -145,7 +142,7 @@ Migrasi Neon berikutnya: push `origin/develop` ke `ops/db-migrate` (fast-forward
   (merge develop ke branch), bukan close/reopen.
 - CI `backend`: uji migrasi naik/turun memakai DB bersih `erp_migrate` (data test berisi user ber-MFA membuat
   downgrade `0005` menolak, sesuai ADR 0007). Uji lokal juga di DB bersih.
-- TypeScript dikunci 6.x; proxy menolak hapus branch (lock via commit fast-forward, ADR 0002); runner persisten (ADR 0003).
+- TypeScript 6.x; proxy menolak hapus branch (lock via commit, ADR 0002); runner persisten (ADR 0003). Opsional PO: check wajib ruleset `main`.
 
 ## Operasi agent (30 Nov 2026)
 - Routine tanpa `get_session`/`list_events` → kuota tak terbaca: Sab–Min normal, Sen–Jum mode hemat (PLAYBOOK A1.4).
