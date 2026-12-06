@@ -71,7 +71,7 @@ def decode_cursor(cursor: str) -> tuple[datetime, UUID]:
         raw = base64.urlsafe_b64decode(cursor + "=" * (-len(cursor) % 4)).decode()
         ts, _, ident = raw.partition("|")
         when = datetime.fromisoformat(ts)
-        if not in_date_bounds(when.astimezone(UTC)):
+        if when.tzinfo is None or not in_date_bounds(when.astimezone(UTC)):
             raise ValueError("cursor timestamp out of range")
         return when, UUID(ident)
     except (ValueError, OverflowError, binascii.Error, UnicodeDecodeError) as exc:
