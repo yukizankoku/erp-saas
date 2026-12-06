@@ -1249,6 +1249,9 @@
             "schema": {
               "anyOf": [
                 {
+                  "maxLength": 64,
+                  "minLength": 1,
+                  "pattern": "^[A-Za-z0-9_.]+$",
                   "type": "string"
                 },
                 {
@@ -1413,6 +1416,9 @@
             "name": "entity_type",
             "required": true,
             "schema": {
+              "maxLength": 64,
+              "minLength": 1,
+              "pattern": "^[A-Za-z0-9_.]+$",
               "title": "Entity Type",
               "type": "string"
             }

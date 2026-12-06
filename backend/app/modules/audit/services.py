@@ -59,12 +59,22 @@ def encode_cursor(occurred_at: datetime, id: UUID) -> str:
     return base64.urlsafe_b64encode(raw.encode()).decode().rstrip("=")
 
 
+MIN_YEAR, MAX_YEAR = 1970, 9000  # di luar ini asyncpg gagal ("date value out of range")
+
+
+def in_date_bounds(value: datetime) -> bool:
+    return MIN_YEAR <= value.year <= MAX_YEAR
+
+
 def decode_cursor(cursor: str) -> tuple[datetime, UUID]:
     try:
         raw = base64.urlsafe_b64decode(cursor + "=" * (-len(cursor) % 4)).decode()
         ts, _, ident = raw.partition("|")
-        return datetime.fromisoformat(ts), UUID(ident)
-    except (ValueError, binascii.Error, UnicodeDecodeError) as exc:
+        when = datetime.fromisoformat(ts)
+        if not in_date_bounds(when.astimezone(UTC)):
+            raise ValueError("cursor timestamp out of range")
+        return when, UUID(ident)
+    except (ValueError, OverflowError, binascii.Error, UnicodeDecodeError) as exc:
         raise InvalidCursor("invalid audit cursor") from exc
 
 
@@ -227,6 +237,7 @@ __all__ = [
     "AuditService",
     "InvalidCursor",
     "as_utc",
+    "in_date_bounds",
     "record_auth_event",
     "visible_company_ids",
 ]

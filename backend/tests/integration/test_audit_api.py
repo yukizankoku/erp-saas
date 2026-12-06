@@ -212,3 +212,44 @@ async def test_no_write_methods(method: str, env: IsoEnv, worlds: tuple[World, W
     for url in (EVENTS, f"/api/v1/audit/records/probe/{uuid7()}"):
         r = await env.client.request(method, url, headers=h)
         assert r.status_code == 405
+
+
+async def test_extreme_dates_nul_entity_type_and_repeated_actions_are_422(
+    env: IsoEnv, worlds: tuple[World, World]
+) -> None:
+    a, _ = worlds
+    h = await _viewer(env, a)
+    bad: list[dict[str, object]] = [
+        {"date_from": "0001-01-01T00:00:00+14:00", "date_to": "9999-12-31T23:59:59-14:00"},
+        {"date_from": "0001-01-01T00:00:00+14:00"},
+        {"date_to": "9999-12-31T23:59:59-14:00"},
+        {"entity_type": "a\x00b"},
+        {"entity_type": "x" * 65},
+        {"entity_type": "a b;"},
+        {"action": ["print"] * 14},
+    ]
+    for params in bad:
+        r = await env.client.get(EVENTS, headers=h, params=params)
+        assert r.status_code == 422, params
+    ok = await env.client.get(EVENTS, headers=h, params={"action": ["print"] * 13})
+    assert ok.status_code == 200
+    from app.modules.audit.services import encode_cursor
+
+    for ts in (datetime(1, 1, 1, tzinfo=UTC), datetime(9999, 1, 1, tzinfo=UTC)):
+        r = await env.client.get(EVENTS, headers=h, params={"cursor": encode_cursor(ts, uuid7())})
+        assert r.status_code == 422
+    for path in ("a%00b", "x" * 65, "a%20b"):
+        r = await env.client.get(f"/api/v1/audit/records/{path}/{uuid7()}", headers=h)
+        assert r.status_code == 422, path
+
+
+async def test_active_company_with_branch_only_scope_is_empty(
+    env: IsoEnv, worlds: tuple[World, World]
+) -> None:
+    a, _ = worlds
+    await _event(env, a, entity_type="bo", company_id=a.company_x)
+    h = await _scoped_viewer(env, a, [ScopeSpec(a.company_x, branch_id=a.branch_a)])
+    r = await env.client.get(
+        EVENTS, headers={**h, "X-Company-Id": str(a.company_x)}, params={"entity_type": "bo"}
+    )
+    assert _ids(r) == []

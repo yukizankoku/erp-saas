@@ -85,3 +85,8 @@ tenant-scoped, viewer global, retensi per paket, CORE-AUD-05/06.
   Event tanpa company hanya terlihat bagi scope penuh tenant tanpa company aktif.
 - **Izin:** `core.audit.view` otomatis dimiliki Owner (`grants_all`) dan template Admin (`*.*.*`); template lain tidak (tanpa
   migrasi data; role yang sudah ada di tenant lama mengikuti pola template, tidak diubah).
+- **Catatan keamanan (review #9B):** `core.audit.view` adalah izin baca **lintas modul**: pemegangnya melihat `changes` entitas
+  modul mana pun serta IP/user agent user lain, jadi hanya untuk peran admin. Tindak lanjut: saring `entity_type` menurut izin
+  view modul terkait. Query tanpa rentang tanggal dapat memindai semua partisi; tindak lanjut: rentang default/maksimum.
+  Validasi input: tanggal dibatasi tahun 1970-9000 (juga di kursor), `entity_type` ≤ 64 karakter `[A-Za-z0-9_.]`, `action`
+  berulang ≤ jumlah `ACTIONS` (di-dedupe); pelanggaran → 422.
