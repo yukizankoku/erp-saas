@@ -163,11 +163,27 @@ class ModuleService:
             current.id, {"enabled": enabled}, expected_version=current.version
         )
 
+    async def states(self, company_id: UUID | None = None) -> tuple[frozenset[str], frozenset[str]]:
+        """(aktif di level tenant, aktif efektif di `company_id` atau level tenant bila None)."""
+        rows = await self.rows.all_rows()
+        tenant_on = resolve_enabled(self.registry, rows, None)
+        if company_id is None:
+            return tenant_on, tenant_on
+        return tenant_on, resolve_enabled(self.registry, rows, company_id)
+
     async def menu_for(
-        self, permissions: Collection[str], company_id: UUID | None = None
+        self,
+        permissions: Collection[str],
+        company_id: UUID | None = None,
+        *,
+        strict_unscoped: bool = False,
     ) -> list[MenuNode]:
-        """Menu: modul aktif ∩ item yang permission `view`-nya dimiliki; grup kosong dibuang."""
-        enabled = await self.enabled_modules(company_id)
+        """Menu: modul aktif ∩ item yang permission `view`-nya dimiliki; grup kosong dibuang.
+
+        `strict_unscoped` = semantik fail-closed `require_module` (tanpa company terpilih, modul
+        yang dinonaktifkan di company mana pun tersembunyi); dipakai endpoint HTTP.
+        """
+        enabled = await self.enabled_modules(company_id, strict_unscoped=strict_unscoped)
         return build_menu(self.registry, enabled, permissions)
 
 

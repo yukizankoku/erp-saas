@@ -12,9 +12,12 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.ids import uuid7
+from app.core.modules.manifest import MenuItem, ModuleManifest
+from app.core.modules.registry import ModuleRegistry
 from app.core.tenancy.context import tenant_context
 from app.modules.org.schemas import BranchCreate, CompanyCreate, WarehouseCreate
 from app.modules.org.services import BranchService, CompanyService, WarehouseService
+from app.modules.registry import MANIFESTS
 from tests.isolation.harness import Call, IsolationSpec, Mode, RouteKey, SeedEnv
 
 A = "/api/v1/auth"
@@ -52,6 +55,11 @@ EXEMPT: dict[RouteKey, str] = {
     ("POST", "/api/internal/email-outbox/dispatch"): (
         "internal (rahasia bersama, bukan principal pengguna); lintas-tenant by design: "
         "worker outbox, tanpa input tenant dari klien"
+    ),
+    ("GET", "/api/v1/modules/menu"): (
+        "`require_member` (keanggotaan tenant aktif tanpa kode permission; menu disaring "
+        "permission user); data dari RLS tenant; isolasi: integration.test_modules_api."
+        "test_menu_is_tenant_scoped_and_requires_membership"
     ),
     ("GET", "/api/v1/health"): f"{_PUBLIC}; tanpa akses data",
     ("GET", "/api/v1/health/db"): f"{_PUBLIC}; hanya `SELECT current_database()`",
@@ -219,6 +227,69 @@ SPECS.update(
         ),
         ("PATCH", f"{_ORG}/warehouses/{{warehouse_id}}"): _patch_spec(
             "warehouses", "warehouses", _fresh_warehouse, {"name": "Diubah"}
+        ),
+    }
+)
+
+
+# ---------------------------------------------------------------------------- modules (#8 B)
+_MOD = "/api/v1/modules"
+ISO_MODULE = "isodemo"
+# Semua modul bawaan core (tak bisa diubah) → registry uji menambah satu modul non-core agar PUT
+# punya jalur sukses; di-override ke app via `get_module_registry` (integration/test_isolation).
+ISO_REGISTRY = ModuleRegistry(
+    [
+        *MANIFESTS,
+        ModuleManifest(
+            key=ISO_MODULE,
+            name="module.isodemo",
+            version="1",
+            icon="box",
+            menu=(
+                MenuItem(
+                    key="isodemo.home",
+                    label="menu.isodemo",
+                    order=1,
+                    route="/isodemo",
+                    permission="org.company.view",
+                ),
+            ),
+        ),
+    ],
+    is_view_permission=lambda c: c.endswith(".view"),
+)
+
+
+async def _module_rows(env: SeedEnv) -> int:
+    sql = "SELECT count(*) FROM tenant_modules WHERE tenant_id = :t AND module_key = :k"
+    async with env.admin.connect() as conn:
+        return int(await conn.scalar(text(sql), {"t": env.tenant_id, "k": ISO_MODULE}) or 0)
+
+
+async def _list_modules_seed(env: SeedEnv) -> Call:
+    # Katalog modul global (bukan data tenant); status aktif dari tenant_modules (RLS). Header
+    # company tenant A dari tenant B ditolak sebelum data apa pun dibaca.
+    return Call("GET", _MOD, headers={"X-Company-Id": str(env.world.company_x)})
+
+
+async def _put_modules_seed(env: SeedEnv) -> Call:
+    # Nonaktifkan di company A (tak butuh tenant aktif): tenant B merujuk company A → 422 (FK).
+    return Call(
+        "PUT",
+        f"{_MOD}/{ISO_MODULE}/enabled",
+        json={"enabled": False, "company_id": str(env.world.company_x)},
+    )
+
+
+async def _no_module_rows(env: SeedEnv) -> bool:
+    return await _module_rows(env) == 0  # serangan B tak menulis baris di tenant A
+
+
+SPECS.update(
+    {
+        ("GET", _MOD): IsolationSpec(seed=_list_modules_seed, cross_tenant="denied"),
+        ("PUT", f"{_MOD}/{{module_code}}/enabled"): IsolationSpec(
+            seed=_put_modules_seed, intact=_no_module_rows, cross_tenant="reference_invalid"
         ),
     }
 )

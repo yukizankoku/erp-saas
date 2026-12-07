@@ -16,6 +16,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.db import get_session
 from app.core.iam.markers import (
+    AUTHENTICATED,
     PERMISSION,
     authenticated_only,
     mark,
@@ -40,6 +41,7 @@ __all__ = [
     "AccessContext",
     "authenticated_only",
     "public_endpoint",
+    "require_member",
     "require_permission",
 ]
 
@@ -199,4 +201,39 @@ def require_permission(
 
     # Generator async: berjalan di task yang sama dengan endpoint (contextvar tersedia).
     mark(dependency, PERMISSION, code)
+    return dependency
+
+
+def require_member(
+    *, company: CompanyMode = "optional"
+) -> Callable[..., AsyncIterator[AccessContext]]:
+    """Dependency untuk rute yang cukup butuh keanggotaan tenant aktif (tanpa kode permission).
+
+    Mis. menu navigasi: isinya sudah disaring oleh permission user (`AccessContext.permissions`),
+    jadi tidak ada permission khusus. Alur, konteks tenant/company, dan fail-closed identik dengan
+    `require_permission`; penanda akses = `authenticated` (isolasi dijaga RLS + test khusus,
+    bukan `IsolationSpec` mode tenant karena tak ada permission yang bisa ditolak).
+    """
+
+    async def dependency(
+        request: Request,
+        principal: CurrentPrincipal,
+        session: Annotated[AsyncSession, Depends(get_session)],
+        x_company_id: Annotated[str | None, Header(alias="X-Company-Id")] = None,
+    ) -> AsyncIterator[AccessContext]:
+        grant = await _load_grant(request, session, principal)
+        company_id = await _resolve_company(session, grant, x_company_id, company)
+        with tenant_context(
+            grant.tenant_id, user_id=grant.user_id, company_id=company_id, scope=grant.scope
+        ):
+            yield AccessContext(
+                user_id=grant.user_id,
+                tenant_id=grant.tenant_id,
+                membership_id=grant.membership_id,
+                company_id=company_id,
+                permissions=grant.permissions,
+                scope=grant.scope,
+            )
+
+    mark(dependency, AUTHENTICATED)
     return dependency
