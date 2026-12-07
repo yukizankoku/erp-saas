@@ -166,6 +166,23 @@ def upgrade() -> None:
         ["tenant_id", "from_currency", "to_currency", "rate_type", "rate_date"],
     )
     enable_tenant_rls("exchange_rates")
+    if not op.get_context().as_sql:  # mode offline (--sql) tak bisa membaca data
+        bad = (
+            op.get_bind()
+            .execute(
+                sa.text(
+                    "SELECT DISTINCT functional_currency FROM companies "
+                    "WHERE functional_currency NOT IN (SELECT code FROM currencies)"
+                )
+            )
+            .scalars()
+            .all()
+        )
+        if bad:
+            raise RuntimeError(
+                "companies.functional_currency has codes missing from currencies: "
+                f"{sorted(bad)}; add them to currencies (or fix the data) before migrating"
+            )
     op.create_foreign_key(
         op.f("fk_companies_functional_currency_currencies"),
         "companies",

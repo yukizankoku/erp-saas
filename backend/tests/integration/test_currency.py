@@ -22,7 +22,7 @@ from sqlalchemy.pool import NullPool
 from app.core.ids import uuid7
 from app.core.tenancy.context import tenant_context
 from app.core.tenancy.scope import DataScope
-from app.framework.errors import CompanyAccessDenied, PermissionDenied
+from app.framework.errors import CompanyAccessDenied, PermissionDenied, RecordReferenceInvalid
 from app.modules.currency.errors import InvalidRate, RateNotFound, UnknownCurrency
 from app.modules.currency.permissions import CURRENCY_CONFIGURE, CURRENCY_VIEW
 from app.modules.currency.service import CurrencyService
@@ -287,3 +287,52 @@ async def test_permission_scope_and_validation_denied_paths(
         with pytest.raises(CompanyAccessDenied):
             await svc.set_rate("USD", "IDR", day, "1", company_id=uuid7(), permissions=CONF)
         assert await svc.get_rate("USD", "IDR", day, company_id=company) == Decimal(1)
+
+
+async def test_list_rates_respects_company_scope(
+    admin_engine: AsyncEngine, factory: Factory
+) -> None:
+    t, company_a = await make_tenant(admin_engine, factory)
+    async with scope(factory, t) as s:
+        company_b = (await CompanyService(s).create(CompanyCreate(code="B", legal_name="PT B"))).id
+    day = D(2026, 12, 1)
+    await put(factory, t, "USD", "IDR", day, "16000")  # tenant-wide
+    await put(factory, t, "USD", "IDR", day, "16100", company_id=company_a)
+    await put(factory, t, "USD", "IDR", day, "16200", company_id=company_b)
+
+    async def listed(ds: DataScope | None) -> set[Decimal]:
+        async with scope(factory, t, data_scope=ds, commit=False) as s:
+            page = await CurrencyService(s).list_rates(permissions=CONF)
+            return {r.rate.quantize(Decimal(1)) for r in page.items}
+
+    assert await listed(DataScope(all=True)) == {16000, 16100, 16200}
+    assert await listed(DataScope.from_rows([(company_a, None, None)])) == {16000, 16100}
+    assert await listed(DataScope()) == {16000}
+    assert await listed(None) == {16000}
+    # company B tak bisa dibaca lewat get_rate dengan scope company A
+    only_a = DataScope.from_rows([(company_a, None, None)])
+    async with scope(factory, t, data_scope=only_a, commit=False) as s:
+        with pytest.raises(CompanyAccessDenied):
+            await CurrencyService(s).get_rate("USD", "IDR", day, company_id=company_b)
+
+
+async def test_rate_rounding_overflow_and_bool_are_invalid(
+    admin_engine: AsyncEngine, factory: Factory
+) -> None:
+    t, _ = await make_tenant(admin_engine, factory)
+    async with scope(factory, t, commit=False) as s:
+        svc = CurrencyService(s)
+        for bad in ("9999999999.99999999999", "0.00000000004", True):
+            with pytest.raises(InvalidRate):
+                await svc.set_rate("USD", "IDR", D(2026, 12, 1), bad, permissions=CONF)  # type: ignore[arg-type]
+
+
+async def test_unknown_functional_currency_is_reference_invalid(
+    admin_engine: AsyncEngine, factory: Factory
+) -> None:
+    t, _ = await make_tenant(admin_engine, factory)
+    async with scope(factory, t, commit=False) as s:
+        with pytest.raises(RecordReferenceInvalid):
+            await CompanyService(s).create(
+                CompanyCreate(code="X", legal_name="PT X", functional_currency="ZZZ")
+            )

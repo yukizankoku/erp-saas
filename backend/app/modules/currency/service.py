@@ -37,6 +37,29 @@ def _code(value: str) -> str:
 class RateRepository(TenantRepository[ExchangeRate]):
     model = ExchangeRate
 
+    def select(self) -> sa.Select[ExchangeRate]:
+        """Tambah visibilitas company (kolom company nullable → bukan `__scope_columns__`).
+
+        Baris tenant-wide (company NULL) selalu terlihat; baris company hanya bila company ada di
+        scope user (`all` = semua) dan, bila `X-Company-Id` aktif, sama dengan company aktif.
+        Tanpa konteks/scope: hanya baris tenant-wide (fail-closed, ADR 0008 §6).
+        """
+        m = self.model
+        stmt = super().select()
+        ctx = get_context()
+        scope = ctx.scope if ctx is not None else None
+        if scope is None:
+            return stmt.where(m.company_id.is_(None))
+        allowed: sa.ColumnElement[bool] = m.company_id.is_(None)
+        if ctx is not None and ctx.company_id is not None:
+            if scope.all or ctx.company_id in scope.visible_companies:
+                allowed = sa.or_(allowed, m.company_id == ctx.company_id)
+        elif scope.all:
+            return stmt
+        elif scope.visible_companies:
+            allowed = sa.or_(allowed, m.company_id.in_(scope.visible_companies))
+        return stmt.where(allowed)
+
     async def find_exact(
         self,
         company_id: UUID | None,
@@ -149,14 +172,16 @@ class CurrencyService:
             raise InvalidRate()
         if isinstance(rate, float):
             raise TypeError("float is not allowed for exchange rates")
+        if isinstance(rate, bool):
+            raise InvalidRate()
         try:
             value = Decimal(rate)
-        except InvalidOperation:
+            if not value.is_finite() or value >= MAX_RATE:
+                raise InvalidRate()
+            value = quantize_rate(value)
+        except (InvalidOperation, TypeError, ValueError):
             raise InvalidRate() from None
-        if not value.is_finite() or value >= MAX_RATE:
-            raise InvalidRate()
-        value = quantize_rate(value)
-        if value <= 0:
+        if value <= 0 or value >= MAX_RATE:  # pembulatan bisa naik ke 1e10 / turun ke 0
             raise InvalidRate()
         await self._require_currency(src)
         await self._require_currency(dst)
