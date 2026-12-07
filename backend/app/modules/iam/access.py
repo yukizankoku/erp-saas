@@ -16,7 +16,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.db import get_session
 from app.core.iam.markers import (
-    AUTHENTICATED,
+    MEMBER,
     PERMISSION,
     authenticated_only,
     mark,
@@ -29,6 +29,7 @@ from app.core.tenancy.session import ensure_tenant_bound
 from app.framework.errors import (
     CompanyAccessDenied,
     CompanyRequired,
+    InvalidInput,
     PermissionDenied,
     TenantAccessDenied,
     TenantNotSelected,
@@ -40,6 +41,7 @@ from app.modules.auth.services import Principal
 __all__ = [
     "AccessContext",
     "authenticated_only",
+    "match_active_company",
     "public_endpoint",
     "require_member",
     "require_permission",
@@ -166,6 +168,12 @@ async def _resolve_company(
     return company_id
 
 
+def match_active_company(access: AccessContext, company_id: UUID) -> None:
+    """`X-Company-Id` aktif → data baru wajib di company itu (konsisten dengan lookup)."""
+    if access.company_id is not None and access.company_id != company_id:
+        raise InvalidInput()
+
+
 def require_permission(
     code: str, *, company: CompanyMode = "optional"
 ) -> Callable[..., AsyncIterator[AccessContext]]:
@@ -211,7 +219,7 @@ def require_member(
 
     Mis. menu navigasi: isinya sudah disaring oleh permission user (`AccessContext.permissions`),
     jadi tidak ada permission khusus. Alur, konteks tenant/company, dan fail-closed identik dengan
-    `require_permission`; penanda akses = `authenticated` (isolasi dijaga RLS + test khusus,
+    `require_permission`; penanda akses = `member` (isolasi dijaga RLS + test khusus,
     bukan `IsolationSpec` mode tenant karena tak ada permission yang bisa ditolak).
     """
 
@@ -235,5 +243,5 @@ def require_member(
                 scope=grant.scope,
             )
 
-    mark(dependency, AUTHENTICATED)
+    mark(dependency, MEMBER)
     return dependency

@@ -15,7 +15,12 @@ from app.modules.enablement.errors import ModuleUnknown
 from app.modules.enablement.permissions import MODULES_CONFIGURE, MODULES_VIEW
 from app.modules.enablement.schemas import MenuNodeRead, ModuleEnabledUpdate, ModuleRead
 from app.modules.enablement.service import ModuleService
-from app.modules.iam.access import AccessContext, require_member, require_permission
+from app.modules.iam.access import (
+    AccessContext,
+    match_active_company,
+    require_member,
+    require_permission,
+)
 from app.modules.registry import module_registry
 
 router = APIRouter(prefix="/modules", tags=["modules"])
@@ -86,6 +91,8 @@ async def set_module_enabled(
 ) -> ModuleRead:
     if registry.get(module_code) is None:
         raise ModuleUnknown()
+    if body.company_id is not None:
+        match_active_company(access, body.company_id)
     service = ModuleService(session, registry)
     await service.set_enabled(
         module_code, body.enabled, body.company_id, permissions=access.permissions

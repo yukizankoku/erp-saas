@@ -13,8 +13,8 @@ from fastapi import APIRouter, Depends, Header, Query, Response, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.db import get_session
-from app.framework.errors import InvalidInput, PreconditionRequired
-from app.modules.iam.access import AccessContext, require_permission
+from app.framework.errors import PreconditionRequired
+from app.modules.iam.access import AccessContext, match_active_company, require_permission
 from app.modules.org.schemas import (
     BranchCreate,
     BranchPage,
@@ -53,12 +53,6 @@ IfMatch = Annotated[int, Depends(_expected_version)]
 
 def _perm(code: str) -> object:
     return Depends(require_permission(code))
-
-
-def _match_active_company(access: AccessContext, company_id: UUID) -> None:
-    """`X-Company-Id` aktif → data baru wajib di company itu (konsisten dengan lookup)."""
-    if access.company_id is not None and access.company_id != company_id:
-        raise InvalidInput()
 
 
 def _etag(response: Response, version: int) -> None:
@@ -168,7 +162,7 @@ async def create_branch(
     session: Session,
     response: Response,
 ) -> BranchRead:
-    _match_active_company(access, body.company_id)
+    match_active_company(access, body.company_id)
     out = BranchRead.model_validate(await BranchService(session).create(body))
     await session.commit()
     _etag(response, out.version)
@@ -230,7 +224,7 @@ async def create_warehouse(
     session: Session,
     response: Response,
 ) -> WarehouseRead:
-    _match_active_company(access, body.company_id)
+    match_active_company(access, body.company_id)
     out = WarehouseRead.model_validate(await WarehouseService(session).create(body))
     await session.commit()
     _etag(response, out.version)

@@ -262,3 +262,55 @@ async def test_menu_is_tenant_scoped_and_requires_membership(
     # company tenant A dari tenant B ditolak
     cross = {**admin_b, "X-Company-Id": str(world.company_x)}
     assert (await client.get(f"{API}/menu", headers=cross)).status_code == 403
+
+
+async def test_put_write_scope_requires_scope_all_or_full_company(
+    app: Any, client: httpx.AsyncClient, admin_engine: AsyncEngine, world: World
+) -> None:
+    admin = await _hdr(app, client, admin_engine, world)
+    await _put(client, admin, "crm", True)
+    company_scoped = await _hdr(
+        app, client, admin_engine, world, [CONFIGURE],
+        scopes=[ScopeSpec(company_id=world.company_x)],
+    )  # fmt: skip
+    tenant_level = await _put(client, company_scoped, "crm", False)
+    assert (tenant_level.status_code, _code(tenant_level)) == (403, "scope.denied")
+    branch_only = await _hdr(
+        app, client, admin_engine, world, [CONFIGURE],
+        scopes=[ScopeSpec(company_id=world.company_x, branch_id=world.branch_a)],
+    )  # fmt: skip
+    for h in (branch_only,):
+        denied = await _put(client, h, "crm", False, world.company_x)
+        assert (denied.status_code, _code(denied)) == (403, "company.access_denied")
+    assert "crm" in {
+        r["key"] for r in (await client.get(API, headers=admin)).json() if r["enabled"]
+    }
+
+
+async def test_put_missing_or_deleted_company_is_same_403_and_must_match_header(
+    app: Any, client: httpx.AsyncClient, admin_engine: AsyncEngine, world: World
+) -> None:
+    admin = await _hdr(app, client, admin_engine, world)
+    await _put(client, admin, "crm", True)
+    missing = await _put(client, admin, "crm", False, uuid7())
+    assert (missing.status_code, _code(missing)) == (403, "company.access_denied")
+    async with admin_engine.begin() as conn:
+        await conn.execute(
+            text("UPDATE companies SET deleted_at = now() WHERE id = :c"),
+            {"c": world.company_y},
+        )
+    gone = await _put(client, admin, "crm", False, world.company_y)
+    assert (gone.status_code, _code(gone)) == (403, "company.access_denied")
+    on_x = {**admin, "X-Company-Id": str(world.company_x)}
+    mismatch = await client.put(
+        f"{API}/crm/enabled",
+        json={"enabled": False, "company_id": str(world.company_y)},
+        headers=on_x,
+    )
+    assert mismatch.status_code == 422
+    same = await client.put(
+        f"{API}/crm/enabled",
+        json={"enabled": False, "company_id": str(world.company_x)},
+        headers=on_x,
+    )
+    assert same.status_code == 200

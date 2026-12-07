@@ -60,7 +60,7 @@ company boleh mengaktifkan melampaui tenant (ditolak: melanggar batas paket).
 ## Addendum B — API HTTP (`/api/v1/modules`, `modules/enablement/controllers.py`)
 | Endpoint | Akses | Isi |
 |---|---|---|
-| `GET /modules/menu` | keanggotaan tenant aktif (`require_member`, penanda `authenticated`; tanpa kode permission) | pohon `MenuNode` (`key,label,module,icon,order,route,children`, sama dengan `web/src/shell/menu.ts`) |
+| `GET /modules/menu` | keanggotaan tenant aktif (`require_member`, penanda `member` (wajib lewat `_load_grant`); tanpa kode permission) | pohon `MenuNode` (`key,label,module,icon,order,route,children`, sama dengan `web/src/shell/menu.ts`) |
 | `GET /modules` | `core.modules.view` | modul terdaftar (urut topologis): `enabled` (tenant), `company_enabled` (null tanpa `X-Company-Id`) |
 | `PUT /modules/{module_code}/enabled` | `core.modules.configure` | body `{enabled, company_id?}` → `set_enabled`; respons = `ModuleRead` terbaru |
 
@@ -69,7 +69,10 @@ yang dinonaktifkan di company mana pun disembunyikan; dengan company, hanya over
 (2) Menu = modul aktif ∩ item ber-permission `view` milik user; anggota tanpa permission mendapat `[]`.
 (3) Kode modul tak terdaftar → 404 `module.unknown`; core → 409; pelanggaran dependensi/pemakaian → 409
 (`module.dependency_missing`/`module.in_use`/`module.tenant_required`, kode & status dari bagian A);
-`company_id` di luar `DataScope` → 403 `company.access_denied`; header `X-Company-Id` asing → 403.
+Scope penulisan: level tenant (tanpa `company_id`) wajib `scope_all` (403 `scope.denied`); level company wajib
+`company_id` ∈ `full_companies` (scope cabang/gudang saja tidak cukup). Company tak ada / terhapus / di luar
+scope → 403 `company.access_denied` yang identik (tanpa oracle, tanpa 422 FK). `company_id` body harus sama
+dengan `X-Company-Id` aktif bila ada (`match_active_company`, 422); header asing → 403.
 (4) Audit otomatis oleh BaseRecord (`tenant_modules`); no-op idempoten tidak menulis audit. (5) Isolasi tenant:
 RLS + harness (`GET /modules`, `PUT`); `GET /modules/menu` dikecualikan dari harness mode tenant (tak ada
 permission untuk ditolak) dan diuji di `tests/integration/test_modules_api.py`. Registry diinjeksi lewat

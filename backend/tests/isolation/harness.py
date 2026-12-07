@@ -28,14 +28,14 @@ from fastapi import FastAPI
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 
-from app.core.iam.markers import AUTHENTICATED, INTERNAL_SECRET, PERMISSION, PUBLIC
+from app.core.iam.markers import AUTHENTICATED, INTERNAL_SECRET, MEMBER, PERMISSION, PUBLIC
 from tests.integration.iam_helpers import World, add_member, tenant_headers
 from tests.test_route_access_meta import _fail_closed, api_routes, route_markers
 
 RouteKey = tuple[str, str]  # (METHOD, path ber-prefix, mis. ("GET", "/api/v1/org/companies/{id}"))
 
 # Jenis penanda yang boleh dikecualikan dari isolasi tenant; `permission` TIDAK boleh.
-EXEMPTABLE_KINDS = frozenset({PUBLIC, AUTHENTICATED, INTERNAL_SECRET})
+EXEMPTABLE_KINDS = frozenset({PUBLIC, AUTHENTICATED, INTERNAL_SECRET, MEMBER})
 
 
 class Mode(StrEnum):

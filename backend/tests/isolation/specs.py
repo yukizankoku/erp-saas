@@ -57,8 +57,9 @@ EXEMPT: dict[RouteKey, str] = {
         "worker outbox, tanpa input tenant dari klien"
     ),
     ("GET", "/api/v1/modules/menu"): (
-        "`require_member` (keanggotaan tenant aktif tanpa kode permission; menu disaring "
-        "permission user); data dari RLS tenant; isolasi: integration.test_modules_api."
+        "`require_member` (penanda `member`, lewat `_load_grant`; keanggotaan tenant aktif tanpa "
+        "permission; menu disaring permission user); data dari RLS tenant; isolasi: "
+        "integration.test_modules_api."
         "test_menu_is_tenant_scoped_and_requires_membership"
     ),
     ("GET", "/api/v1/health"): f"{_PUBLIC}; tanpa akses data",
@@ -273,7 +274,7 @@ async def _list_modules_seed(env: SeedEnv) -> Call:
 
 
 async def _put_modules_seed(env: SeedEnv) -> Call:
-    # Nonaktifkan di company A (tak butuh tenant aktif): tenant B merujuk company A → 422 (FK).
+    # Nonaktifkan di company A (tak butuh tenant aktif): B merujuk company A → 403 (tanpa oracle).
     return Call(
         "PUT",
         f"{_MOD}/{ISO_MODULE}/enabled",
@@ -289,7 +290,7 @@ SPECS.update(
     {
         ("GET", _MOD): IsolationSpec(seed=_list_modules_seed, cross_tenant="denied"),
         ("PUT", f"{_MOD}/{{module_code}}/enabled"): IsolationSpec(
-            seed=_put_modules_seed, intact=_no_module_rows, cross_tenant="reference_invalid"
+            seed=_put_modules_seed, intact=_no_module_rows, cross_tenant="denied"
         ),
     }
 )

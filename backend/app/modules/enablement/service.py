@@ -15,7 +15,7 @@ from app.core.modules.manifest import MenuItem
 from app.core.modules.registry import ModuleRegistry
 from app.core.tenancy.context import get_context, require_tenant_id
 from app.core.tenancy.session import ensure_tenant_bound
-from app.framework.errors import CompanyAccessDenied, PermissionDenied
+from app.framework.errors import CompanyAccessDenied, PermissionDenied, ScopeDenied
 from app.framework.repository import TenantRepository
 from app.modules.enablement.errors import (
     ModuleCoreImmutable,
@@ -120,10 +120,25 @@ class ModuleService:
         if MODULES_CONFIGURE not in permissions:
             raise PermissionDenied()
         ctx = get_context()
-        if company_id is not None and (
-            ctx is None or ctx.scope is None or not ctx.scope.can_access_company(company_id)
+        scope = ctx.scope if ctx is not None else None
+        # Tulis tingkat tenant = scope_all; tingkat company = scope penuh company (bukan hanya
+        # cabang/gudang), fail-closed tanpa scope (seperti `_require_full_company` di org).
+        if scope is None or not (
+            scope.all if company_id is None else (scope.all or company_id in scope.full_companies)
         ):
-            raise CompanyAccessDenied()
+            raise CompanyAccessDenied() if company_id is not None else ScopeDenied()
+        if company_id is not None:
+            # Tak ada / terhapus = sama dengan di luar scope (tanpa oracle, tanpa 422 FK).
+            await ensure_tenant_bound(self.session)
+            found = await self.session.execute(
+                sa.text(
+                    "SELECT 1 FROM companies WHERE tenant_id = :t AND id = :c "
+                    "AND deleted_at IS NULL"
+                ),
+                {"t": require_tenant_id(), "c": company_id},
+            )
+            if found.first() is None:
+                raise CompanyAccessDenied()
         manifest = self.registry.get(module_key)
         if manifest is None:
             raise ModuleUnknown()

@@ -295,7 +295,7 @@ async def test_service_requires_configure_permission_and_company_scope(
     admin_engine: AsyncEngine, factory: Factory
 ) -> None:
     from app.core.tenancy.scope import DataScope
-    from app.framework.errors import CompanyAccessDenied, PermissionDenied
+    from app.framework.errors import CompanyAccessDenied, PermissionDenied, ScopeDenied
 
     t, c1, c2 = await make_tenant(admin_engine, factory)
     async with scope(factory, t, commit=False) as s:
@@ -310,7 +310,8 @@ async def test_service_requires_configure_permission_and_company_scope(
         only_c1 = DataScope.from_rows([(c1, None, None)], scope_all=False)
         with tenant_context(t, user_id=uuid7(), scope=only_c1):
             svc = ModuleService(s, REG)
-            await svc.set_enabled("crm", True, permissions={"core.modules.configure"})
+            with pytest.raises(ScopeDenied):  # level tenant wajib scope_all
+                await svc.set_enabled("crm", True, permissions={"core.modules.configure"})
             with pytest.raises(CompanyAccessDenied):
                 await svc.set_enabled("crm", False, c2, permissions={"core.modules.configure"})
             await s.commit()
