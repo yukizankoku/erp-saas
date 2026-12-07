@@ -1,7 +1,7 @@
 # STATE — status terkini proyek
 > Diperbarui setiap checkpoint oleh PM Agent. Maks. 150 baris; ganti isi lama, jangan menumpuk riwayat.
 
-**Diperbarui:** 2026-12-07 00:50 WIB (run 2026-12-07T0008, Senin — kuota tak terbaca, mode hemat)
+**Diperbarui:** 2026-12-07 18:30 WIB (run 2026-12-07T1809, Senin — kuota tak terbaca, mode hemat)
 **Fase aktif:** 1 — Platform Inti · **Mode:** active
 **Batas pemakaian:** berhenti bila mingguan ≥ 65% Sen–Jum; Sab–Min WIB s.d. 100% (keputusan PO 25 Nov). Terakhir: mingguan 6% (30 Nov 20:42 WIB).
 
@@ -98,10 +98,15 @@
   PWN 2 putaran (semua temuan diperbaiki). `InvalidInput` ditambah di errors.py (= versi #97 → konflik kecil saat merge).
   Sisa #9: login per tenant, retensi per paket, metrik gagal audit logout, saring entity_type per izin modul.
 
+- **PR #100** (#8 bagian B, `needs-po`, **ditumpuk di atas #97 → #74**): `GET /modules/menu` (`require_member` + marker
+  `MEMBER`, strict fail-closed ∩ izin view, bentuk `MenuNode`), `GET /modules` (`core.modules.view`), `PUT /modules/{code}/enabled`
+  (tenant wajib `scope.all`; company wajib ada & di `full_companies`, 403 identik; cocok `X-Company-Id` via `match_active_company`
+  bersama org). Tanpa migrasi. ADR 0012 addendum B. Security FAIL→PWN (2 putaran). 806 test lokal hijau. Urutan merge: #74 → #97 → #100.
+  Nit: cek company sebelum advisory lock; test positif `full_companies` toggle company. "Paket → modul" ditunda (belum ada model paket).
+
 ## Berikutnya (urutan)
 1. Tindak lanjut PR #74 → #96/#97 (keputusan PO; semua terblokir `smoke`/Neon 10/10).
-2. #8 bagian B (endpoint menu/konfigurasi modul; #9 B1 = PR #98) — bisa ditumpuk di atas #74/#97 seperti #96/#97.
-   Tanpa #74: #18 bagian B, #17 notifikasi — keduanya butuh migrasi → `smoke` terblokir selama kuota branch Neon penuh
+2. Frontend: ganti `STATIC_MENU` dengan `GET /modules/menu` (setelah #100). Tanpa #74: #18 bagian B, #17 notifikasi — keduanya butuh migrasi → `smoke` terblokir selama kuota branch Neon penuh
 3. #65 P1-05b (undangan, profil, API role/scope). Catatan: `create_membership(role_ids=...)` belum memakai guard
    eskalasi — undangan dengan role wajib memanggil `_guard_within_actor`; nit terbuka: non-Owner bisa menangguhkan /
    mengubah scope Owner yang bukan Owner terakhir (tanyakan PO). P1-05 membuka #7/#8/#9/#14.
@@ -128,7 +133,7 @@ Migrasi Neon berikutnya: push `origin/develop` ke `ops/db-migrate` (fast-forward
 - `db-production` Required reviewers aktif.
 
 ## Menunggu PO
-- PR #74, #80, #82, #94, #96, #97, #98: kuota branch Neon penuh (10/10, dicek 7 Des 00:10; `pre-migrate-20261201-…` kedaluwarsa 8 Des 10:03 WIB → 1 slot bebas) (opsi A/B/C di komentar PR; rekomendasi A: hapus branch preview usang).
+- PR #74, #80, #82, #94, #96, #97, #98, #100: kuota branch Neon penuh (10/10, dicek 7 Des 00:10; `pre-migrate-20261201-…` kedaluwarsa 8 Des 10:03 WIB → 1 slot bebas) (opsi A/B/C di komentar PR; rekomendasi A: hapus branch preview usang).
 - HOLD (jangan diingatkan): Resend — domain, `RESEND_API_KEY`, `MAIL_FROM`, `MAILER_BACKEND=resend`,
   `OUTBOX_DISPATCH_SECRET`; penjadwal outbox (secret/variabel Actions setelah #68 sampai `main`).
 
