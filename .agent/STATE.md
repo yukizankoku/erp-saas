@@ -56,11 +56,8 @@
 - #18 P1-17 **bagian A** (PR #84, merged 5 Des `f5f1a91`): `packages/i18n` (`@erp/i18n`: t(), resolveLocale, Intl,
   businessDate, roundMoney), backend `core/money.py` + `core/business_date.py`, `scripts/check_i18n_keys.py` di CI
   backend. #18 terbuka untuk bagian B (mata uang & kurs = migrasi, preferensi bahasa, sambungan transaksi).
-- #19 P1-18 design system & app shell (PR #85, merged 5 Des `2ca3673`): `packages/ui` (`@erp/ui`: token CSS, terang/gelap,
-  Nyaman/Kompak, Button/Input/Select native/Dialog/Table/Tabs/Toast/Badge — Radix MIT), app shell `web/` (sidebar ciut/cari/
-  favorit, top bar company/branch dummy, breadcrumb, command palette Ctrl/⌘+K), router history buatan sendiri + lazy per
-  modul, katalog `/_catalog`, `docs/design/` + screenshot. Menu statis `STATIC_MENU` = bentuk `MenuNode` (ganti API di #8B).
-  Bundle awal ~98 KB gzip. CI `web` kini `pnpm -r lint/test`. #19 ditutup.
+- #19 P1-18 design system & app shell (PR #85, merged 5 Des `2ca3673`): `packages/ui` (`@erp/ui`), app shell `web/`, router
+  lazy per modul, katalog `/_catalog`, `docs/design/`. Menu statis `STATIC_MENU` (diganti API #100). #19 ditutup.
 - #87 P1-11c (PR #89): `ObjectStorage.stat`, job `attachments.gc_pending` — `enqueue_gc_for_active_tenants` **belum dipanggil penjadwal**.
 - #88 P1-03b (PR #90): `prune_auth_throttles` dipicu best-effort dari dispatch outbox. Kandidat migrasi: index `auth_throttles(updated_at)`.
 
