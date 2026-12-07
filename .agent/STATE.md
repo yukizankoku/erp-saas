@@ -1,13 +1,13 @@
 # STATE — status terkini proyek
 > Diperbarui setiap checkpoint oleh PM Agent. Maks. 150 baris; ganti isi lama, jangan menumpuk riwayat.
 
-**Diperbarui:** 2026-12-07 18:30 WIB (run 2026-12-07T1809, Senin — kuota tak terbaca, mode hemat)
+**Diperbarui:** 2026-12-08 00:45 WIB (run 2026-12-08T0009, Selasa — kuota tak terbaca, mode hemat)
 **Fase aktif:** 1 — Platform Inti · **Mode:** active
 **Batas pemakaian:** berhenti bila mingguan ≥ 65% Sen–Jum; Sab–Min WIB s.d. 100% (keputusan PO 25 Nov). Terakhir: mingguan 6% (30 Nov 20:42 WIB).
 
 ## Selesai
 - Fase 0 lengkap (PRD v0.3, monorepo, CI, agent ops, ADR 0001–0003). #2 P1-01 fondasi data (PR #33, ADR 0004): UUIDv7, tenant per transaksi, RLS FORCE fail-closed, BaseRecord, 409 conflict.
-- Neon (PR #30/#31, pooled/direct, `neon-smoke`), Vercel preview (PR #32), role `app_runtime` produksi (#34, PR #39/#40: `APP_DATABASE_URL` menang).
+- Neon (PR #30/#31, `neon-smoke`), Vercel preview (PR #32), `app_runtime` produksi (#34, PR #39/#40).
 - #36 P1-01d filter tenant ORM (PR #44, keputusan PO Opsi B): kriteria tenant otomatis, identity map, deny-by-default
   tulis + CI `scripts/check_orm_banned_apis.py` (DML di CTE, `make_transient_to_detached`, `merge(load=False)`). Sisa → #47.
 - #37 P1-01e FK komposit (PR #48): UNIQUE (tenant_id, id) otomatis, `tenant_fk()`, 23503 → 422 `record.reference_invalid`
@@ -56,8 +56,7 @@
 - #18 P1-17 bagian A (PR #84, merged 5 Des `f5f1a91`): `@erp/i18n`, `core/money.py`, `core/business_date.py`, `check_i18n_keys.py`. Bagian B terbuka.
 - #19 P1-18 design system & app shell (PR #85, merged 5 Des `2ca3673`): `packages/ui` (`@erp/ui`), app shell `web/`, router
   lazy per modul, katalog `/_catalog`, `docs/design/`. Menu statis `STATIC_MENU` (diganti API #100). #19 ditutup.
-- #87 P1-11c (PR #89): `ObjectStorage.stat`, job `attachments.gc_pending` — `enqueue_gc_for_active_tenants` **belum dipanggil penjadwal**.
-- #88 P1-03b (PR #90): `prune_auth_throttles` dipicu best-effort dari dispatch outbox. Kandidat migrasi: index `auth_throttles(updated_at)`.
+- #87 (PR #89) GC lampiran — `enqueue_gc_for_active_tenants` **belum dipanggil penjadwal**; #88 (PR #90) prune `auth_throttles` via dispatch outbox.
 
 ## Dalam review / menunggu
 - **PR #94** (#13 bagian A, `needs-po`): library `backend/app/framework/imx/` — export CSV/XLSX ter-escape (formula
@@ -80,12 +79,9 @@
   `If-Match` 428/409, tulis company wajib `full_companies`, batas settings (≤5 level/50 kunci/16KB gabungan), 13 IsolationSpec,
   harness `reference_invalid`/`own_tenant`. Security FAIL→PWN (2 putaran). Nit: `_require_full_company` lolos bila ctx None.
   Urutan merge: #74 → #96/#97 (diff ke develop memuat #74 sampai #74 merged).
-- **PR #74** (#3 bagian B1, `needs-po`; develop di-merge lagi 6 Des 18:10 `3321541`, spec isolasi auth/tenants & switch-tenant;
-  `smoke` kini juga gagal Neon limit): tenant di access token — login `tenant_id`, `POST /auth/switch-tenant`, refresh &
-  aktivasi MFA bawa `tid` (cek ulang keanggotaan; menutup #72 item 1), `GET /auth/tenants` via policy RLS
-  `self_membership_select` + GUC `app.self_user_id` (addendum ADR 0008 §4). Migrasi `0008` (down `0006`). Port
-  `TenantAccessPort` (auth tidak impor iam). Security PASS-WITH-NITS→PASS (2 putaran). Develop (#77) sudah di-merge ke
-  branch ini; rantai `0006 → 0008 → 0009 → 0010 → 0011` (develop di-merge lagi, 719 test lokal hijau). Setelah merge: migrasi Neon 0006→head.
+- **PR #74** (#3 bagian B1, `needs-po`): tenant di access token (login `tenant_id`, `POST /auth/switch-tenant`, refresh & MFA
+  bawa `tid`, `GET /auth/tenants` via RLS `self_membership_select`). Migrasi `0008` (down `0006`), rantai `0006→0008→…→0011`.
+  Security PASS. `smoke` gagal (Neon). Setelah merge: migrasi Neon 0006→head. Menutup #72 item 1.
 
 - **PR #98** (#9 bagian B1, `needs-po`, **ditumpuk di atas #74**): API audit read-only `GET /api/v1/audit/records/{type}/{id}`
   & `/audit/events` (filter, kursor), `core.audit.view`, batas company fail-closed di service (`visible_company_ids`),
@@ -99,6 +95,12 @@
   bersama org). Tanpa migrasi. ADR 0012 addendum B. Security FAIL→PWN (2 putaran). 806 test lokal hijau. Urutan merge: #74 → #97 → #100.
   Nit: cek company sebelum advisory lock; test positif `full_companies` toggle company. "Paket → modul" ditunda (belum ada model paket).
 
+- **PR #101** (#18 bagian B1, tanpa gerbang PO): master `currencies` (global, 22 kode ISO, `app_runtime` SELECT), `exchange_rates`
+  (RLS FORCE, kurs transaksi/pajak terpisah, company opsional, repo menyaring per scope company fail-closed), FK
+  `companies.functional_currency` (+ pre-flight), service `set_rate/list_rates/get_rate/convert`. Migrasi `0014` down `0011`
+  (sambung ulang bila #74/#80/#82 merged lebih dulu). ADR 0016. Security FAIL→PWN (2 putaran). 758 test lokal hijau.
+  Merge bila CI hijau — `smoke` terblokir Neon 10/10. Nit: `set_rate` company ≠ X-Company-Id aktif → 409, bukan update.
+
 ## Berikutnya (urutan)
 1. Tindak lanjut PR #74 → #96/#97 (keputusan PO; semua terblokir `smoke`/Neon 10/10).
 2. Frontend: ganti `STATIC_MENU` dengan `GET /modules/menu` (setelah #100). Tanpa #74: #18 bagian B, #17 notifikasi — keduanya butuh migrasi → `smoke` terblokir selama kuota branch Neon penuh
@@ -107,7 +109,7 @@
    mengubah scope Owner yang bukan Owner terakhir (tanyakan PO). P1-05 membuka #7/#8/#9/#14.
 4. #71 lampiran → `require_permission` (setelah #3B; GC/stat sudah via #87). Follow-up auth (buat issue): peringatan login perangkat baru.
    Penjadwal GC lampiran (worker/cron per tenant) — kemungkinan butuh secret/variabel baru → gerbang PO.
-5. #18 bagian B; #20 sisa pemilih tenant (setelah #74); #21 P1-20 halaman list/form dari metadata (cek dependensi #14/PR #82).
+5. #18 sisa B (preferensi bahasa user, business_date di transaksi, zona waktu web, route kurs setelah #97); #20 sisa pemilih tenant (setelah #74); #21 P1-20 halaman list/form dari metadata (cek dependensi #14/PR #82).
 Migrasi Neon berikutnya: push `origin/develop` ke `ops/db-migrate` (fast-forward) → PO approve.
 
 ## Keputusan PO (4 Des 2026, chat)
@@ -124,16 +126,14 @@ Migrasi Neon berikutnya: push `origin/develop` ke `ops/db-migrate` (fast-forward
   tetap wajib untuk NIK/NPWP orang (HR/payroll). #50 ditutup.
 - Tenant/company aktif (#3 B): **tenant dikunci di access token** (dipilih saat login / endpoint ganti tenant → token
   baru, cek keanggotaan); **company aktif lewat header `X-Company-Id`** divalidasi ke hak akses user tiap request.
-- Penyedia email production: **Resend** → #59.
-- `db-production` Required reviewers aktif.
+- Penyedia email production: **Resend** → #59. `db-production` Required reviewers aktif.
 
 ## Menunggu PO
-- PR #74, #80, #82, #94, #96, #97, #98, #100: kuota branch Neon penuh (10/10, dicek 7 Des 00:10; `pre-migrate-20261201-…` kedaluwarsa 8 Des 10:03 WIB → 1 slot bebas) (opsi A/B/C di komentar PR; rekomendasi A: hapus branch preview usang).
+- PR #74, #80, #82, #94, #96, #97, #98, #100, #101: kuota branch Neon penuh (10/10, dicek ulang 8 Des 00:15; `pre-migrate-20261201-…` kedaluwarsa 8 Des 10:03 WIB → 1 slot bebas) (opsi A/B/C di komentar PR; rekomendasi A: hapus branch preview usang).
 - HOLD (jangan diingatkan): Resend — domain, `RESEND_API_KEY`, `MAIL_FROM`, `MAILER_BACKEND=resend`,
   `OUTBOX_DISPATCH_SECRET`; penjadwal outbox (secret/variabel Actions setelah #68 sampai `main`).
 
 ## Catatan teknis
-- Sub-agent berbagi folder kerja dengan PM → PM memakai `git worktree` untuk kerja paralel; stage file eksplisit.
 - Sesi agent cloud tidak bisa TCP ke Postgres Neon (hanya HTTPS); uji Neon lewat GitHub Actions (`neon-smoke`).
   Migrasi produksi: push commit ke `ops/db-migrate` → PO approve environment `db-production` (runbook neon.md).
   Token agent tidak bisa approve deployment (403 "Resource not accessible by integration") — harus PO di UI.
