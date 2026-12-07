@@ -254,6 +254,24 @@ _MESSAGES: dict[str, dict[str, tuple[str, str]]] = {
         "id": ("Tidak ditemukan", "Fitur ini tidak tersedia."),
         "en": ("Not found", "This feature is not available."),
     },
+    "currency.rate_not_found": {
+        "id": (
+            "Kurs tidak ditemukan",
+            "Belum ada kurs berlaku untuk pasangan mata uang dan tanggal ini.",
+        ),
+        "en": (
+            "Exchange rate not found",
+            "No exchange rate is available for this currency pair and date.",
+        ),
+    },
+    "currency.invalid_rate": {
+        "id": ("Kurs tidak valid", "Kurs, pasangan mata uang, atau jenis kurs tidak valid."),
+        "en": ("Invalid exchange rate", "The rate, currency pair or rate type is invalid."),
+    },
+    "currency.unknown": {
+        "id": ("Mata uang tidak dikenal", "Kode mata uang tidak dikenal atau tidak aktif."),
+        "en": ("Unknown currency", "The currency code is unknown or inactive."),
+    },
     "numbering.invalid_pattern": {
         "id": ("Pola penomoran tidak valid", "Pola atau tipe dokumen penomoran tidak valid."),
         "en": ("Invalid numbering pattern", "The numbering pattern or document type is invalid."),
