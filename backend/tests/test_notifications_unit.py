@@ -119,3 +119,59 @@ def test_quiet_hours_schema_validation() -> None:
     ):
         with pytest.raises(ValidationError):
             QuietHoursModel(**bad)
+
+
+# ------------------------------------------------------------------ repository per-owner (ADR 0017)
+def test_repositories_block_generic_methods_and_require_owner() -> None:
+    import asyncio
+    import inspect
+    from pathlib import Path
+    from uuid import uuid4
+
+    from app.modules.notifications import repositories as repos
+
+    own_methods = {
+        repos.NotificationRepository: ("get_owned", "list_owned", "count_unread", "mark_all_read"),
+        repos.PreferenceRepository: ("for_users",),
+        repos.SettingsRepository: ("for_users",),
+    }
+    for cls, names in own_methods.items():
+        repo = cls(None)  # type: ignore[arg-type]
+        for name in names:  # setiap metode publik wajib menerima user_id / user_ids
+            params = inspect.signature(getattr(cls, name)).parameters
+            assert {"user_id", "user_ids"} & set(params), (cls.__name__, name)
+        blocked = [
+            repo.get(uuid4()),
+            repo.list(),
+            repo.update(uuid4(), {}, expected_version=1),
+            repo.soft_delete(uuid4(), expected_version=1),
+        ]
+        if cls is repos.NotificationRepository:
+            blocked.append(repo.create({}))
+        for coro in blocked:
+            with pytest.raises(NotImplementedError):
+                asyncio.run(coro)
+    # Tidak ada metode publik lain yang tak dikenal (mencegah metode tanpa user_id menyelinap).
+    public = {n for n in vars(repos.NotificationRepository) if not n.startswith("_")}
+    assert public == {"model", "get_owned", "list_owned", "count_unread", "mark_all_read"}
+
+    # Meta: query model notifikasi hanya boleh ada di repositories.py.
+    import re
+
+    root = Path(repos.__file__).parent
+    pattern = re.compile(r"(select|update|delete)\(\s*(sa\.)?(Notification)\b")
+    for path in root.glob("*.py"):
+        if path.name != "repositories.py":
+            assert not pattern.search(path.read_text()), path.name
+
+
+def test_email_subject_strips_all_control_characters() -> None:
+    settings = Settings(app_name="App", web_base_url="https://app.example")
+    msg = render_notification_email(
+        settings, "u@example.com", {"title": "a\x00b\tc\x1bd\r\ne", "body": "x"}
+    )
+    assert not any(ord(c) < 32 or ord(c) == 127 for c in msg.subject)
+
+
+def test_invalid_stored_timezone_falls_back_to_default() -> None:
+    assert quiet_hours_end(utc(9, 16), time(22), time(7), "Bukan/Zona") == utc(10, 0)

@@ -4,8 +4,8 @@ Tidak ada metode tanpa `user_id`: notifikasi user lain (di tenant sama maupun la
 (`None` -> 404). Tenant tetap di-scope oleh `TenantRepository` + RLS.
 """
 
-from collections.abc import Collection
-from datetime import UTC, datetime
+from collections.abc import Collection, Mapping
+from typing import Any, NoReturn
 from uuid import UUID
 
 import sqlalchemy as sa
@@ -19,7 +19,38 @@ from app.modules.notifications.models import (
 )
 
 
-class NotificationRepository(TenantRepository[Notification]):
+def _blocked(name: str) -> NoReturn:
+    raise NotImplementedError(
+        f"{name}() is disabled: notification data must be accessed per owner (user_id)"
+    )
+
+
+class _OwnerOnly:
+    """Mematikan metode generik `TenantRepository` yang tidak mengenal `user_id`."""
+
+    async def get(self, id: UUID) -> NoReturn:
+        _blocked("get")
+
+    async def list(self, *, page: int = 1, page_size: int = 50) -> NoReturn:
+        _blocked("list")
+
+    async def update(
+        self, id: UUID, values: Mapping[str, Any], *, expected_version: int
+    ) -> NoReturn:
+        _blocked("update")
+
+    async def soft_delete(
+        self, id: UUID, *, expected_version: int, batch_id: UUID | None = None
+    ) -> NoReturn:
+        _blocked("soft_delete")
+
+
+class _NoCreate(_OwnerOnly):
+    async def create(self, values: Mapping[str, Any]) -> NoReturn:
+        _blocked("create")
+
+
+class NotificationRepository(_NoCreate, TenantRepository[Notification]):
     model = Notification
 
     async def get_owned(self, user_id: UUID, notification_id: UUID) -> Notification | None:
@@ -55,23 +86,25 @@ class NotificationRepository(TenantRepository[Notification]):
         return int(await self.session.scalar(stmt) or 0)
 
     async def mark_all_read(self, user_id: UUID) -> int:
-        """Tandai semua belum-dibaca milik `user_id`; kembalikan jumlah yang berubah."""
-        await ensure_tenant_bound(self.session)
-        now = datetime.now(UTC)
-        rows = await self.session.scalars(
-            self.select()
-            .where(Notification.user_id == user_id, Notification.read_at.is_(None))
-            .with_for_update()
+        """Satu UPDATE atas belum-dibaca milik `user_id`; kembalikan jumlah baris (rowcount)."""
+        tenant_id = await ensure_tenant_bound(self.session)
+        result = await self.session.execute(
+            sa.update(Notification)
+            .where(
+                Notification.tenant_id == tenant_id,
+                Notification.user_id == user_id,
+                Notification.read_at.is_(None),
+                Notification.deleted_at.is_(None),
+            )
+            .values(
+                read_at=sa.func.now(), updated_at=sa.func.now(), version=Notification.version + 1
+            )
+            .execution_options(synchronize_session="fetch")
         )
-        changed = 0
-        for row in rows:
-            row.read_at = now
-            changed += 1
-        await self.session.flush()
-        return changed
+        return int(getattr(result, "rowcount", 0) or 0)
 
 
-class PreferenceRepository(TenantRepository[NotificationPreference]):
+class PreferenceRepository(_OwnerOnly, TenantRepository[NotificationPreference]):
     model = NotificationPreference
 
     async def for_users(
@@ -84,7 +117,7 @@ class PreferenceRepository(TenantRepository[NotificationPreference]):
         return list((await self.session.scalars(stmt)).all())
 
 
-class SettingsRepository(TenantRepository[NotificationSettings]):
+class SettingsRepository(_OwnerOnly, TenantRepository[NotificationSettings]):
     model = NotificationSettings
 
     async def for_users(self, user_ids: Collection[UUID]) -> dict[UUID, NotificationSettings]:

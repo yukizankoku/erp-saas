@@ -8,6 +8,7 @@ oleh outbox begitu terkirim.
 """
 
 import logging
+import unicodedata
 from datetime import UTC, datetime, timedelta
 from typing import Any
 from uuid import UUID
@@ -36,6 +37,11 @@ def get_notification_sessions() -> async_sessionmaker[AsyncSession]:
     return async_sessionmaker(get_engine(), expire_on_commit=False)
 
 
+def _clean_subject(value: str) -> str:
+    """Ganti semua karakter kontrol (CR/LF, tab, NUL, dst.) dengan spasi."""
+    return "".join(" " if unicodedata.category(c) == "Cc" else c for c in value)[:200]
+
+
 def render_notification_email(
     settings: Settings, recipient: str, params: dict[str, Any]
 ) -> EmailMessage:
@@ -48,7 +54,7 @@ def render_notification_email(
         text = f"{body}\n\n{settings.web_base_url.rstrip('/')}{link}"
     return EmailMessage(
         to=(recipient,),
-        subject=f"[{settings.app_name}] {title}".replace("\r", " ").replace("\n", " "),
+        subject=_clean_subject(f"[{settings.app_name}] {title}"),
         text=text,
     )
 

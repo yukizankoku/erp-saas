@@ -16,7 +16,9 @@ kanal, dengan jam tenang menurut zona waktu user. Infrastruktur `JobQueue`, `Mai
 2. **Isolasi per user di repository, bukan RLS.** RLS per-user membutuhkan GUC `app.user_id` (ubah inti
    tenancy/model keamanan = gerbang PO) dan meta-test mewajibkan kebijakan tenant standar. Maka
    `NotificationRepository` tidak punya metode tanpa `user_id`; baris milik user lain (tenant sama atau
-   lain) = `None` -> 404. Tenant tetap dijaga RLS + filter ORM. Semua rute API memakai `ctx.user_id`
+   lain) = `None` -> 404. Metode generik `TenantRepository` (get/list/update/soft_delete/create) dimatikan
+   (`NotImplementedError`) dan meta-test melarang query model notifikasi di luar `repositories.py`.
+   RLS per-user (GUC `app.user_id`) ditunda sebagai opsi untuk PO. Tenant tetap dijaga RLS + filter ORM. Semua rute API memakai `ctx.user_id`
    (tanpa parameter user).
 3. **Permission swalayan:** `core.notifications.view` (baca notifikasi/preferensi sendiri) dan
    `core.notifications.edit` (tandai dibaca, ubah preferensi sendiri). Template role belum diubah
@@ -41,6 +43,8 @@ kanal, dengan jam tenang menurut zona waktu user. Infrastruktur `JobQueue`, `Mai
    server dari `Accept-Language` (`id` default).
 
 ## Konsekuensi
+- **Rencana:** outbox transaksional untuk enqueue job email (agar rollback aksi domain membatalkan email);
+  sampai itu ada, `notify` WAJIB dipanggil setelah commit aksi domain.
 - Enqueue job memakai transaksi sendiri (belum outbox transaksional): pemanggil `notify` sebaiknya
   memanggilnya setelah commit aksi domain; event Realtime hanya pemicu muat ulang sehingga aman bila
   transaksi di-rollback.

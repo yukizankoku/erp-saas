@@ -292,8 +292,14 @@ async def run_isolation(
         failures.append(f"tenant B → data A: {cross.status_code} (wajib 404)")
     elif spec.cross_tenant == "denied" and cross.status_code not in (403, 404):
         failures.append(f"tenant B → data A: {cross.status_code} (wajib 403/404)")
-    elif spec.cross_tenant == "self" and not 200 <= cross.status_code < 300:
-        failures.append(f"tenant B (rute data-sendiri): {cross.status_code} (wajib 2xx)")
+    elif spec.cross_tenant == "self":
+        if not 200 <= cross.status_code < 300:
+            failures.append(f"tenant B (rute data-sendiri): {cross.status_code} (wajib 2xx)")
+        if spec.intact is None:
+            failures.append("mode self wajib `intact` (rute non-GET) agar isolasi terbukti")
+        leaked = [i for i in (*call.ids, *control_call.ids) if i in cross.text]
+        if leaked:
+            failures.append("respons B memuat id data tenant A")
     elif spec.cross_tenant == "empty":
         message = _check_empty(cross, control, control_call.ids, call.ids)
         if message:

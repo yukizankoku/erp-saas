@@ -137,6 +137,9 @@ class NotificationService:
     ) -> NotifyResult:
         """Terbitkan notifikasi ke penerima sesuai preferensi masing-masing.
 
+        PERINGATAN: panggil SETELAH commit aksi domain. Email di-enqueue pada transaksi terpisah
+        (belum outbox transaksional): bila aksi domain di-rollback, email tetap terkirim.
+
         Jenis event tak terdaftar -> `UnknownEventType` (deny unknown). Penerima yang bukan member
         aktif tenant konteks dilewati (`skipped`).
         """

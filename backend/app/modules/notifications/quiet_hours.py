@@ -5,7 +5,7 @@ mis. 22:00-07:00). `start == end` = tidak ada jendela. Mengembalikan instan UTC 
 """
 
 from datetime import UTC, datetime, time, timedelta
-from zoneinfo import ZoneInfo
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 # Zona waktu bawaan bila user belum menyetelnya (belum ada kolom timezone di tabel users).
 DEFAULT_TIMEZONE = "Asia/Jakarta"
@@ -17,7 +17,10 @@ def quiet_hours_end(
     """Akhir jam tenang (UTC) bila `now` berada di dalamnya; selain itu None."""
     if start is None or end is None or start == end:
         return None
-    zone = ZoneInfo(tz)
+    try:
+        zone = ZoneInfo(tz)
+    except (ZoneInfoNotFoundError, ValueError, OSError):  # data DB rusak: jangan gagalkan notify
+        zone = ZoneInfo(DEFAULT_TIMEZONE)
     local = now.astimezone(zone)
     t = local.time().replace(tzinfo=None)
     if start < end:
