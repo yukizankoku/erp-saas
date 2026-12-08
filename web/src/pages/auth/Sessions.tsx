@@ -11,7 +11,7 @@ import { useI18n } from "../../i18n-context";
 type Session = components["schemas"]["SessionOut"];
 
 export default function Sessions() {
-  const { t, locale } = useI18n();
+  const { t, locale, timeZone: tz } = useI18n();
   const errorMessage = useErrorMessage();
   const { api, logout } = useAuth();
   const [sessions, setSessions] = useState<Session[] | null>(null);
@@ -19,7 +19,6 @@ export default function Sessions() {
   const [notice, setNotice] = useState<string | null>(null);
   const [confirming, setConfirming] = useState<Session | null>(null);
   const busy = useRef(false); // cegah DELETE ganda bila konfirmasi diklik dua kali
-  const tz = Intl.DateTimeFormat().resolvedOptions().timeZone;
 
   const load = useCallback(async () => {
     try {

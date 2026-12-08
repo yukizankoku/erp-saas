@@ -3,6 +3,7 @@ import type { ApiClient, components } from "@erp/api-client";
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import type { ReactNode } from "react";
 
+import { useI18n } from "../i18n-context";
 import { useRouter } from "../router";
 
 type Schemas = components["schemas"];
@@ -49,6 +50,9 @@ export const useOptionalAuth = (): AuthValue | null => useContext(AuthContext);
 
 export function AuthProvider({ children, fetchFn }: { children: ReactNode; fetchFn?: typeof fetch }) {
   const { navigate } = useRouter();
+  const { locale } = useI18n();
+  const localeRef = useRef(locale);
+  localeRef.current = locale;
   const [status, setStatus] = useState<AuthStatus>("loading");
   const [user, setUser] = useState<AuthUser | null>(null);
   const [mfaToken, setMfaToken] = useState<string | null>(null);
@@ -89,7 +93,7 @@ export function AuthProvider({ children, fetchFn }: { children: ReactNode; fetch
         const res = await doFetch(`${API_PREFIX}/auth/refresh`, {
           method: "POST",
           credentials: "same-origin",
-          headers: { "X-CSRF-Protection": "1" },
+          headers: { "X-CSRF-Protection": "1", "Accept-Language": localeRef.current },
         });
         if (!res.ok) return null;
         const data = (await res.json()) as TokenResponse;
@@ -107,7 +111,10 @@ export function AuthProvider({ children, fetchFn }: { children: ReactNode; fetch
   if (apiRef.current === null) {
     apiRef.current = createApiClient({
       baseUrl: window.location.origin,
-      fetch: (req) => doFetch(req),
+      fetch: (req) => {
+        req.headers.set("Accept-Language", localeRef.current);
+        return doFetch(req);
+      },
       refresh: () => refreshSession(),
       onAuthFailure: () => expire(),
     });

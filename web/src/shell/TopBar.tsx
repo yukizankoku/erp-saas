@@ -16,6 +16,8 @@ export const DEMO_COMPANIES = [
   { id: "c2", name: "PT Contoh Retail", branches: ["Toko Bandung", "Toko Medan"] },
 ];
 
+const TIME_ZONES = ["Asia/Jakarta", "Asia/Makassar", "Asia/Jayapura", "UTC"];
+
 export function usePrefs() {
   const [theme, setThemeState] = useState<Theme>(getTheme);
   const [density, setDensityState] = useState<Density>(getDensity);
@@ -45,7 +47,8 @@ interface Props {
 const isMac = typeof navigator !== "undefined" && /Mac|iPhone|iPad/.test(navigator.platform);
 
 export function TopBar({ prefs, onOpenMenu, onOpenPalette }: Props) {
-  const { t, locale, setLocale } = useI18n();
+  const { t, locale, setLocale, timeZone, setTimeZone } = useI18n();
+  const zones = [...new Set([...TIME_ZONES, timeZone])];
   const auth = useOptionalAuth();
   const [companyId, setCompanyId] = useState(DEMO_COMPANIES[0]!.id);
   const company = DEMO_COMPANIES.find((c) => c.id === companyId) ?? DEMO_COMPANIES[0]!;
@@ -115,6 +118,14 @@ export function TopBar({ prefs, onOpenMenu, onOpenPalette }: Props) {
               <Select value={locale} onChange={(e) => setLocale(e.target.value as Locale)} className="w-24">
                 {SUPPORTED_LOCALES.map((l) => (
                   <option key={l} value={l}>{l.toUpperCase()}</option>
+                ))}
+              </Select>
+            </label>
+            <label className="flex items-center justify-between gap-3">
+              <span>{t("shell.timezone")}</span>
+              <Select value={timeZone} onChange={(e) => setTimeZone(e.target.value)} className="w-40">
+                {zones.map((z) => (
+                  <option key={z} value={z}>{z}</option>
                 ))}
               </Select>
             </label>
