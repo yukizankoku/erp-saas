@@ -1,25 +1,87 @@
 import { resolveLocale, t as translate } from "@erp/i18n";
 import type { Locale, Params } from "@erp/i18n";
-import { createContext, useContext, useMemo, useState } from "react";
+import { createContext, useContext, useEffect, useMemo, useState } from "react";
 import type { ReactNode } from "react";
 
 interface I18nValue {
   locale: Locale;
   setLocale: (l: Locale) => void;
+  timeZone: string;
+  setTimeZone: (tz: string) => void;
   t: (key: string, params?: Params) => string;
 }
+
+const LOCALE_KEY = "erp.locale";
+const TZ_KEY = "erp.timeZone";
+
+const browserTimeZone = (): string => Intl.DateTimeFormat().resolvedOptions().timeZone;
+
+/** Zona waktu IANA valid? (Intl melempar RangeError untuk nama yang tidak dikenal.) */
+export function isValidTimeZone(tz: unknown): tz is string {
+  if (typeof tz !== "string" || !tz) return false;
+  try {
+    new Intl.DateTimeFormat(undefined, { timeZone: tz });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function readStored(key: string): string | null {
+  try {
+    return localStorage.getItem(key);
+  } catch {
+    return null;
+  }
+}
+
+function writeStored(key: string, value: string) {
+  try {
+    localStorage.setItem(key, value);
+  } catch {
+    /* penyimpanan diblokir: preferensi hanya berlaku di sesi ini */
+  }
+}
+
 const I18nContext = createContext<I18nValue>({
   locale: "id",
   setLocale: () => {},
+  timeZone: "Asia/Jakarta",
+  setTimeZone: () => {},
   t: (key, params) => translate(key, params, "id"),
 });
 
 export function I18nProvider({ children }: { children: ReactNode }) {
-  // Preferensi user/company belum tersedia: pakai bahasa browser bila id/en, selain itu id.
-  const [locale, setLocale] = useState<Locale>(() => resolveLocale(navigator.language.slice(0, 2)));
+  // Urutan: pilihan tersimpan, lalu bahasa browser bila id/en, selain itu id.
+  const [locale, setLocaleState] = useState<Locale>(() => {
+    const stored = readStored(LOCALE_KEY);
+    return resolveLocale(stored ?? navigator.language.slice(0, 2));
+  });
+  const [timeZone, setTimeZoneState] = useState<string>(() => {
+    const stored = readStored(TZ_KEY);
+    return isValidTimeZone(stored) ? stored : browserTimeZone();
+  });
+
+  useEffect(() => {
+    document.documentElement.lang = locale;
+  }, [locale]);
+
   const value = useMemo<I18nValue>(
-    () => ({ locale, setLocale, t: (key, params) => translate(key, params, locale) }),
-    [locale],
+    () => ({
+      locale,
+      setLocale: (l) => {
+        writeStored(LOCALE_KEY, l);
+        setLocaleState(l);
+      },
+      timeZone,
+      setTimeZone: (tz) => {
+        const next = isValidTimeZone(tz) ? tz : browserTimeZone();
+        writeStored(TZ_KEY, next);
+        setTimeZoneState(next);
+      },
+      t: (key, params) => translate(key, params, locale),
+    }),
+    [locale, timeZone],
   );
   return <I18nContext.Provider value={value}>{children}</I18nContext.Provider>;
 }
