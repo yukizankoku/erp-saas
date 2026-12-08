@@ -1,7 +1,7 @@
 # STATE — status terkini proyek
 > Diperbarui setiap checkpoint oleh PM Agent. Maks. 150 baris; ganti isi lama, jangan menumpuk riwayat.
 
-**Diperbarui:** 2026-12-08 00:45 WIB (run 2026-12-08T0009, Selasa — kuota tak terbaca, mode hemat)
+**Diperbarui:** 2026-12-08 18:30 WIB (run 2026-12-08T1808, Selasa — kuota tak terbaca, mode hemat)
 **Fase aktif:** 1 — Platform Inti · **Mode:** active
 **Batas pemakaian:** berhenti bila mingguan ≥ 65% Sen–Jum; Sab–Min WIB s.d. 100% (keputusan PO 25 Nov). Terakhir: mingguan 6% (30 Nov 20:42 WIB).
 
@@ -101,6 +101,9 @@
   (sambung ulang bila #74/#80/#82 merged lebih dulu). ADR 0016. Security FAIL→PWN (2 putaran). 758 test lokal hijau.
   Merge bila CI hijau — `smoke` terblokir Neon 10/10. Nit: `set_rate` company ≠ X-Company-Id aktif → 409, bukan update.
 
+- **PR #103** (#18 bagian B2, web saja, tanpa gerbang PO): preferensi bahasa & zona waktu user di web (localStorage,
+  fallback aman), `Accept-Language` ke API, pemilih zona waktu di TopBar. Tanpa migrasi → tidak memicu `smoke`. Merge bila CI hijau.
+
 ## Berikutnya (urutan)
 1. Tindak lanjut PR #74 → #96/#97 (keputusan PO; semua terblokir `smoke`/Neon 10/10).
 2. Frontend: ganti `STATIC_MENU` dengan `GET /modules/menu` (setelah #100). Tanpa #74: #18 bagian B, #17 notifikasi — keduanya butuh migrasi → `smoke` terblokir selama kuota branch Neon penuh
@@ -129,7 +132,7 @@ Migrasi Neon berikutnya: push `origin/develop` ke `ops/db-migrate` (fast-forward
 - Penyedia email production: **Resend** → #59. `db-production` Required reviewers aktif.
 
 ## Menunggu PO
-- PR #74, #80, #82, #94, #96, #97, #98, #100, #101: kuota branch Neon penuh (10/10, dicek ulang 8 Des 00:15; `pre-migrate-20261201-…` kedaluwarsa 8 Des 10:03 WIB → 1 slot bebas) (opsi A/B/C di komentar PR; rekomendasi A: hapus branch preview usang).
+- PR #74, #80, #82, #94, #96, #97, #98, #100, #101: kuota branch Neon penuh (10/10, dicek ulang 8 Des 18:10 — slot bebas sudah terpakai preview `feat/18-mata-uang-kurs`) (opsi A/B/C di komentar PR; rekomendasi A: hapus branch preview usang).
 - HOLD (jangan diingatkan): Resend — domain, `RESEND_API_KEY`, `MAIL_FROM`, `MAILER_BACKEND=resend`,
   `OUTBOX_DISPATCH_SECRET`; penjadwal outbox (secret/variabel Actions setelah #68 sampai `main`).
 
