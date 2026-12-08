@@ -58,6 +58,9 @@
   lazy per modul, katalog `/_catalog`, `docs/design/`. Menu statis `STATIC_MENU` (diganti API #100). #19 ditutup.
 - #87 (PR #89) GC lampiran — `enqueue_gc_for_active_tenants` **belum dipanggil penjadwal**; #88 (PR #90) prune `auth_throttles` via dispatch outbox.
 
+- #18 bagian B2 (PR #103, merged 8 Des `30c59a5`): preferensi bahasa & zona waktu user di web (localStorage), `Accept-Language` ke API.
+  Catatan: status commit "Vercel" selalu `pending` (juga di PR merged) — bukan check CI, abaikan saat merge.
+
 ## Dalam review / menunggu
 - **PR #94** (#13 bagian A, `needs-po`): library `backend/app/framework/imx/` — export CSV/XLSX ter-escape (formula
   injection, `allowed` wajib/`ALL_COLUMNS`), template XLSX (dropdown, contoh, Petunjuk), reader file tak tepercaya (zip bomb,
@@ -82,27 +85,22 @@
 - **PR #74** (#3 bagian B1, `needs-po`): tenant di access token (login `tenant_id`, `POST /auth/switch-tenant`, refresh & MFA
   bawa `tid`, `GET /auth/tenants` via RLS `self_membership_select`). Migrasi `0008` (down `0006`), rantai `0006→0008→…→0011`.
   Security PASS. `smoke` gagal (Neon). Setelah merge: migrasi Neon 0006→head. Menutup #72 item 1.
-
 - **PR #98** (#9 bagian B1, `needs-po`, **ditumpuk di atas #74**): API audit read-only `GET /api/v1/audit/records/{type}/{id}`
   & `/audit/events` (filter, kursor), `core.audit.view`, batas company fail-closed di service (`visible_company_ids`),
   validasi tanggal 1970–9000/entity_type/action → 422, 2 IsolationSpec, ADR 0010 addendum B. Tanpa migrasi. Security
   PWN 2 putaran (semua temuan diperbaiki). `InvalidInput` ditambah di errors.py (= versi #97 → konflik kecil saat merge).
   Sisa #9: login per tenant, retensi per paket, metrik gagal audit logout, saring entity_type per izin modul.
-
 - **PR #100** (#8 bagian B, `needs-po`, **ditumpuk di atas #97 → #74**): `GET /modules/menu` (`require_member` + marker
   `MEMBER`, strict fail-closed ∩ izin view, bentuk `MenuNode`), `GET /modules` (`core.modules.view`), `PUT /modules/{code}/enabled`
   (tenant wajib `scope.all`; company wajib ada & di `full_companies`, 403 identik; cocok `X-Company-Id` via `match_active_company`
   bersama org). Tanpa migrasi. ADR 0012 addendum B. Security FAIL→PWN (2 putaran). 806 test lokal hijau. Urutan merge: #74 → #97 → #100.
   Nit: cek company sebelum advisory lock; test positif `full_companies` toggle company. "Paket → modul" ditunda (belum ada model paket).
-
 - **PR #101** (#18 bagian B1, tanpa gerbang PO): master `currencies` (global, 22 kode ISO, `app_runtime` SELECT), `exchange_rates`
   (RLS FORCE, kurs transaksi/pajak terpisah, company opsional, repo menyaring per scope company fail-closed), FK
   `companies.functional_currency` (+ pre-flight), service `set_rate/list_rates/get_rate/convert`. Migrasi `0014` down `0011`
   (sambung ulang bila #74/#80/#82 merged lebih dulu). ADR 0016. Security FAIL→PWN (2 putaran). 758 test lokal hijau.
   Merge bila CI hijau — `smoke` terblokir Neon 10/10. Nit: `set_rate` company ≠ X-Company-Id aktif → 409, bukan update.
 
-- **PR #103** (#18 bagian B2, web saja, tanpa gerbang PO): preferensi bahasa & zona waktu user di web (localStorage,
-  fallback aman), `Accept-Language` ke API, pemilih zona waktu di TopBar. Tanpa migrasi → tidak memicu `smoke`. Merge bila CI hijau.
 
 ## Berikutnya (urutan)
 1. Tindak lanjut PR #74 → #96/#97 (keputusan PO; semua terblokir `smoke`/Neon 10/10).
@@ -117,7 +115,6 @@ Migrasi Neon berikutnya: push `origin/develop` ke `ops/db-migrate` (fast-forward
 
 ## Keputusan PO (4 Des 2026, chat)
 - #64: **larangan eskalasi — ya** (aktor non-Owner hanya memberi permission yang ia pegang).
-- `FIELD_ENCRYPTION_KEYS` sudah diset di Vercel.
 - Email production (Resend, #59 setup, penjadwal outbox): **HOLD** — jangan diminta/diingatkan sampai PO membuka lagi.
 - Migrasi Neon produksi `0003 → 0006`: dijalankan & disetujui PO (selesai).
 - Repo sengaja **public**: Vercel Hobby memblokir deploy repo private bila author commit bukan pemilik akun (commit
@@ -139,7 +136,7 @@ Migrasi Neon berikutnya: push `origin/develop` ke `ops/db-migrate` (fast-forward
 ## Catatan teknis
 - Sesi agent cloud tidak bisa TCP ke Postgres Neon (hanya HTTPS); uji Neon lewat GitHub Actions (`neon-smoke`).
   Migrasi produksi: push commit ke `ops/db-migrate` → PO approve environment `db-production` (runbook neon.md).
-  Token agent tidak bisa approve deployment (403 "Resource not accessible by integration") — harus PO di UI.
+  Token agent tidak bisa approve deployment (403) — harus PO di UI.
 - PostgreSQL uji lokal: `PG_DEV_DIR=/var/tmp/erp-pg eval "$(scripts/dev_pg.sh)"` — jangan di bawah `/tmp/claude-0`
   (izinnya berkala kembali ke 700 → server crash).
 - GitHub **tidak menjalankan workflow `pull_request` bila PR konflik** (`mergeable_state: dirty`) → selesaikan konflik
@@ -148,6 +145,5 @@ Migrasi Neon berikutnya: push `origin/develop` ke `ops/db-migrate` (fast-forward
   downgrade `0005` menolak, sesuai ADR 0007). Uji lokal juga di DB bersih.
 
 ## Operasi agent (30 Nov 2026)
-- Routine tanpa `get_session`/`list_events` → kuota tak terbaca: Sab–Min normal, Sen–Jum mode hemat (PLAYBOOK A1.4).
 - Run memakai **routine UI sesi baru** (lihat `.agent/ROUTINES.md`): "ERP · Work run malam" (00:07 & 18:07),
   "ERP · Work run siang akhir pekan" (Sab–Min 05:07/10:07/15:07), "ERP · Laporan harian" (04:47). Uji laporan OK (#54).
