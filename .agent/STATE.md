@@ -1,7 +1,7 @@
 # STATE — status terkini proyek
 > Diperbarui setiap checkpoint oleh PM Agent. Maks. 150 baris; ganti isi lama, jangan menumpuk riwayat.
 
-**Diperbarui:** 2026-12-08 18:30 WIB (run 2026-12-08T1808, Selasa — kuota tak terbaca, mode hemat)
+**Diperbarui:** 2026-12-09 00:30 WIB (run 2026-12-09T0008, Rabu — kuota tak terbaca, mode hemat)
 **Fase aktif:** 1 — Platform Inti · **Mode:** active
 **Batas pemakaian:** berhenti bila mingguan ≥ 65% Sen–Jum; Sab–Min WIB s.d. 100% (keputusan PO 25 Nov). Terakhir: mingguan 6% (30 Nov 20:42 WIB).
 
@@ -58,8 +58,7 @@
   lazy per modul, katalog `/_catalog`, `docs/design/`. Menu statis `STATIC_MENU` (diganti API #100). #19 ditutup.
 - #87 (PR #89) GC lampiran — `enqueue_gc_for_active_tenants` **belum dipanggil penjadwal**; #88 (PR #90) prune `auth_throttles` via dispatch outbox.
 
-- #18 bagian B2 (PR #103, merged 8 Des `30c59a5`): preferensi bahasa & zona waktu user di web (localStorage), `Accept-Language` ke API.
-  Catatan: status commit "Vercel" selalu `pending` (juga di PR merged) — bukan check CI, abaikan saat merge.
+- #18 B2 (PR #103, merged 8 Des): bahasa & zona waktu user di web (localStorage). Status "Vercel" selalu `pending` — abaikan saat merge.
 
 ## Dalam review / menunggu
 - **PR #94** (#13 bagian A, `needs-po`): library `backend/app/framework/imx/` — export CSV/XLSX ter-escape (formula
@@ -100,11 +99,15 @@
   `companies.functional_currency` (+ pre-flight), service `set_rate/list_rates/get_rate/convert`. Migrasi `0014` down `0011`
   (sambung ulang bila #74/#80/#82 merged lebih dulu). ADR 0016. Security FAIL→PWN (2 putaran). 758 test lokal hijau.
   Merge bila CI hijau — `smoke` terblokir Neon 10/10. Nit: `set_rate` company ≠ X-Company-Id aktif → 409, bukan update.
-
+- **PR #104** (#17 bagian A backend, tanpa gerbang PO): `notifications`/`notification_preferences`/`notification_settings`
+  (migrasi `0015` down `0011`, RLS FORCE, runtime S/I/U), `notify()` + job email via outbox, jam tenang menunda email,
+  API `/api/v1/notifications` (8 IsolationSpec, harness mode `self`), izin `core.notifications.view/edit`. ADR 0017. Security
+  PWN 2 putaran. 782 test lokal hijau. `smoke` terblokir Neon. Isolasi per user via repo+meta-test (RLS per user = opsi PO).
+  Test `test_audit_migration` mengunci head `0015` → sesuaikan saat sambung ulang rantai migrasi. Bagian B (web) terbuka.
 
 ## Berikutnya (urutan)
 1. Tindak lanjut PR #74 → #96/#97 (keputusan PO; semua terblokir `smoke`/Neon 10/10).
-2. Frontend: ganti `STATIC_MENU` dengan `GET /modules/menu` (setelah #100). Tanpa #74: #18 bagian B, #17 notifikasi — keduanya butuh migrasi → `smoke` terblokir selama kuota branch Neon penuh
+2. Frontend: ganti `STATIC_MENU` dengan `GET /modules/menu` (setelah #100). Tanpa #74: #18 bagian B, #17 B (web notifikasi) — keduanya butuh migrasi → `smoke` terblokir selama kuota branch Neon penuh
 3. #65 P1-05b (undangan, profil, API role/scope). Catatan: `create_membership(role_ids=...)` belum memakai guard
    eskalasi — undangan dengan role wajib memanggil `_guard_within_actor`; nit terbuka: non-Owner bisa menangguhkan /
    mengubah scope Owner yang bukan Owner terakhir (tanyakan PO). P1-05 membuka #7/#8/#9/#14.
@@ -129,7 +132,7 @@ Migrasi Neon berikutnya: push `origin/develop` ke `ops/db-migrate` (fast-forward
 - Penyedia email production: **Resend** → #59. `db-production` Required reviewers aktif.
 
 ## Menunggu PO
-- PR #74, #80, #82, #94, #96, #97, #98, #100, #101: kuota branch Neon penuh (10/10, dicek ulang 8 Des 18:10 — slot bebas sudah terpakai preview `feat/18-mata-uang-kurs`) (opsi A/B/C di komentar PR; rekomendasi A: hapus branch preview usang).
+- PR #74, #80, #82, #94, #96, #97, #98, #100, #101, #104: kuota branch Neon penuh (10/10, dicek ulang 9 Des 00:15 via API Neon — slot bebas sudah terpakai preview `feat/18-mata-uang-kurs`) (opsi A/B/C di komentar PR; rekomendasi A: hapus branch preview usang).
 - HOLD (jangan diingatkan): Resend — domain, `RESEND_API_KEY`, `MAIL_FROM`, `MAILER_BACKEND=resend`,
   `OUTBOX_DISPATCH_SECRET`; penjadwal outbox (secret/variabel Actions setelah #68 sampai `main`).
 
@@ -144,6 +147,4 @@ Migrasi Neon berikutnya: push `origin/develop` ke `ops/db-migrate` (fast-forward
 - CI `backend`: uji migrasi naik/turun memakai DB bersih `erp_migrate` (data test berisi user ber-MFA membuat
   downgrade `0005` menolak, sesuai ADR 0007). Uji lokal juga di DB bersih.
 
-## Operasi agent (30 Nov 2026)
-- Run memakai **routine UI sesi baru** (lihat `.agent/ROUTINES.md`): "ERP · Work run malam" (00:07 & 18:07),
-  "ERP · Work run siang akhir pekan" (Sab–Min 05:07/10:07/15:07), "ERP · Laporan harian" (04:47). Uji laporan OK (#54).
+- Operasi agent: routine UI sesi baru (lihat `.agent/ROUTINES.md`): work run 00:07 & 18:07, Sab–Min 05:07/10:07/15:07, laporan 04:47.
