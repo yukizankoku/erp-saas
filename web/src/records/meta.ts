@@ -27,8 +27,19 @@ export interface FieldMeta {
   /** Kunci i18n tab form; default `records.tab.general`. */
   tab?: string;
   options?: SelectOption[];
-  /** Model yang dirujuk (type reference). */
-  refModel?: string;
+  /** Rujukan (type reference): nilai disimpan sebagai id; label diambil dari `row[ref.labelField]`. */
+  ref?: { model: string; labelField: string };
+  /** Izinkan group by untuk tipe text (select/boolean/reference otomatis boleh). */
+  groupable?: boolean;
+}
+
+export interface LookupItem {
+  id: string;
+  label: string;
+}
+/** Sumber pencarian untuk field reference (nanti: endpoint backend). */
+export interface LookupSource {
+  search(q: string): Promise<LookupItem[]>;
 }
 
 export type BadgeToneName = "neutral" | "info" | "success" | "warning" | "danger";
@@ -73,6 +84,10 @@ export interface ModelMeta {
 export const canRead = (f: FieldMeta, can: Can) => !f.readPerm || can(f.readPerm);
 export const canWrite = (f: FieldMeta, can: Can) => !f.writePerm || can(f.writePerm);
 export const readableFields = (m: ModelMeta, can: Can) => m.fields.filter((f) => canRead(f, can));
+
+/** Field yang boleh dipakai group by / saved view: boleh dibaca dan bertipe bisa dikelompokkan. */
+export const groupableFields = (m: ModelMeta, can: Can) =>
+  readableFields(m, can).filter((f) => f.type === "select" || f.type === "boolean" || f.type === "reference" || (f.type === "text" && f.groupable));
 
 export function allowedActions(m: ModelMeta, state: string | undefined, can: Can): ActionMeta[] {
   return (m.workflow?.actions ?? []).filter((a) => !!state && a.from.includes(state) && can(a.perm));
