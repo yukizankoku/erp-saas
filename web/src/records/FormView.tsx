@@ -4,8 +4,9 @@ import {
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 
 import { useI18n } from "../i18n-context";
+import { Lookup } from "./Lookup";
 import { allowedActions, canWrite, readableFields, safeGet, safeSet } from "./meta";
-import type { ActionMeta, Can, FieldMeta, ModelMeta, Row } from "./meta";
+import type { ActionMeta, Can, FieldMeta, LookupSource, ModelMeta, Row } from "./meta";
 
 const NUM_RE = /^-?\d+(\.\d+)?$/;
 const GENERAL_TAB = "records.tab.general";
@@ -27,10 +28,12 @@ export interface FormViewProps {
   /** Dipanggil setelah aksi workflow (dikonfirmasi bila risky). */
   onAction?: (action: ActionMeta, values: Row) => void;
   onCancel?: () => void;
+  /** Sumber lookup per `ref.model` untuk field reference. */
+  lookups?: Record<string, LookupSource>;
   debounceMs?: number;
 }
 
-export function FormView({ model, can, initial, onSave, onAction, onCancel, debounceMs = 500 }: FormViewProps) {
+export function FormView({ model, can, initial, onSave, onAction, onCancel, lookups, debounceMs = 500 }: FormViewProps) {
   const { t } = useI18n();
   const uid = useId();
   const idKey = model.idKey ?? "id";
@@ -64,7 +67,11 @@ export function FormView({ model, can, initial, onSave, onAction, onCancel, debo
     if (!dirty.current) return;
     const id = setTimeout(() => {
       const draft: Row = {};
-      for (const f of fields) if (canWrite(f, can)) draft[f.key] = values[f.key];
+      for (const f of fields) {
+        if (!canWrite(f, can)) continue;
+        draft[f.key] = values[f.key];
+        if (f.ref) draft[f.ref.labelField] = values[f.ref.labelField];
+      }
       safeSet(draftKey, JSON.stringify(draft));
       setHasDraft(true);
     }, debounceMs);
@@ -126,6 +133,15 @@ export function FormView({ model, can, initial, onSave, onAction, onCancel, debo
       input = (
         <input type="checkbox" id={id} checked={v === true} disabled={!writable}
           onChange={(e) => set(f.key, e.target.checked)} />
+      );
+    } else if (f.type === "reference" && f.ref && lookups?.[f.ref.model]) {
+      const lf = f.ref.labelField;
+      input = (
+        <Lookup id={id} source={lookups[f.ref.model]!} disabled={!writable} value={String(v ?? "")}
+          label={String(values[lf] ?? "")} onBlur={() => touch(f.key)}
+          aria-invalid={err ? true : undefined} aria-describedby={err ? `${id}-err` : undefined}
+          aria-required={f.required || undefined}
+          onChange={(rid, rlabel) => { dirty.current = true; setValues((s) => ({ ...s, [f.key]: rid, [lf]: rlabel })); }} />
       );
     } else if (f.type === "select") {
       input = (
