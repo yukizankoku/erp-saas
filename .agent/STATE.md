@@ -1,7 +1,7 @@
 # STATE — status terkini proyek
 > Diperbarui setiap checkpoint oleh PM Agent. Maks. 150 baris; ganti isi lama, jangan menumpuk riwayat.
 
-**Diperbarui:** 2026-12-09 18:30 WIB (run 2026-12-09T1808, Rabu — kuota tak terbaca, mode hemat)
+**Diperbarui:** 2026-12-10 00:30 WIB (run 2026-12-10T0008, Kamis — kuota tak terbaca, mode hemat)
 **Fase aktif:** 1 — Platform Inti · **Mode:** active
 **Batas pemakaian:** berhenti bila mingguan ≥ 65% Sen–Jum; Sab–Min WIB s.d. 100% (keputusan PO 25 Nov). Terakhir: mingguan 6% (30 Nov 20:42 WIB).
 
@@ -79,7 +79,8 @@
   shell `tenantEpoch`, deteksi `tid` berubah saat refresh + sinkron antar-tab tanpa token). Security PWN 2 putaran. `smoke` gagal (Neon).
 - **PR #97** (#3 B2, `needs-po`, **ditumpuk di atas #74**): API `/api/v1/org` company/cabang/gudang (tanpa delete/migrasi),
   `If-Match` 428/409, tulis company wajib `full_companies`, batas settings (≤5 level/50 kunci/16KB gabungan), 13 IsolationSpec,
-  harness `reference_invalid`/`own_tenant`. Security FAIL→PWN (2 putaran). Nit: `_require_full_company` lolos bila ctx None.
+  harness `reference_invalid`/`own_tenant`. Security FAIL→PWN (2 putaran). Nit `_require_full_company` (ctx/scope None) diperbaiki fail-closed (commit `9f750dd`, 10 Des;
+  795 test lokal hijau) — PR #100 perlu merge ulang `feat/3-org-api`.
   Urutan merge: #74 → #96/#97 (diff ke develop memuat #74 sampai #74 merged).
 - **PR #74** (#3 bagian B1, `needs-po`): tenant di access token (login `tenant_id`, `POST /auth/switch-tenant`, refresh & MFA
   bawa `tid`, `GET /auth/tenants` via RLS `self_membership_select`). Migrasi `0008` (down `0006`), rantai `0006→0008→…→0011`.
@@ -131,7 +132,7 @@ Migrasi Neon berikutnya: push `origin/develop` ke `ops/db-migrate` (fast-forward
 - Penyedia email production: **Resend** → #59. `db-production` Required reviewers aktif.
 
 ## Menunggu PO
-- PR #74, #80, #82, #94, #96, #97, #98, #100, #101, #104: kuota branch Neon penuh (10/10, dicek ulang 9 Des 18:10 via API Neon — masih penuh; sebelumnya 9 Des 00:15 — slot bebas sudah terpakai preview `feat/18-mata-uang-kurs`) (opsi A/B/C di komentar PR; rekomendasi A: hapus branch preview usang).
+- PR #74, #80, #82, #94, #96, #97, #98, #100, #101, #104: kuota branch Neon penuh (10/10, dicek ulang 10 Des 00:10 via API Neon — masih penuh; usang: `preview/feat/59-resend-mailer-outbox`, `preview/agent/lock`, `pre-migrate-…648f68e` kedaluwarsa 11 Des) (opsi A/B/C di komentar PR; rekomendasi A: hapus branch preview usang).
 - HOLD (jangan diingatkan): Resend — domain, `RESEND_API_KEY`, `MAIL_FROM`, `MAILER_BACKEND=resend`,
   `OUTBOX_DISPATCH_SECRET`; penjadwal outbox (secret/variabel Actions setelah #68 sampai `main`).
 
