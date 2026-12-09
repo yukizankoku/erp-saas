@@ -1,7 +1,7 @@
 # STATE — status terkini proyek
 > Diperbarui setiap checkpoint oleh PM Agent. Maks. 150 baris; ganti isi lama, jangan menumpuk riwayat.
 
-**Diperbarui:** 2026-12-09 00:30 WIB (run 2026-12-09T0008, Rabu — kuota tak terbaca, mode hemat)
+**Diperbarui:** 2026-12-09 18:30 WIB (run 2026-12-09T1808, Rabu — kuota tak terbaca, mode hemat)
 **Fase aktif:** 1 — Platform Inti · **Mode:** active
 **Batas pemakaian:** berhenti bila mingguan ≥ 65% Sen–Jum; Sab–Min WIB s.d. 100% (keputusan PO 25 Nov). Terakhir: mingguan 6% (30 Nov 20:42 WIB).
 
@@ -61,6 +61,9 @@
 - #18 B2 (PR #103, merged 8 Des): bahasa & zona waktu user di web (localStorage). Status "Vercel" selalu `pending` — abaikan saat merge.
 
 ## Dalam review / menunggu
+- **PR #106** (#21 B1, frontend saja, tanpa gerbang PO): saved view (`SavedViewStore`, localStorage per model), group by
+  (header virtual + collapse, datasource `groupBy`/`groups`), lookup referensi (`Lookup.tsx`, `FieldMeta.ref`). 74 test web hijau.
+  Merge bila CI hijau. Sisa #21: panel riwayat/komentar/lampiran/approval nyata, metadata backend, Recycle Bin UI.
 - **PR #94** (#13 bagian A, `needs-po`): library `backend/app/framework/imx/` — export CSV/XLSX ter-escape (formula
   injection, `allowed` wajib/`ALL_COLUMNS`), template XLSX (dropdown, contoh, Petunjuk), reader file tak tepercaya (zip bomb,
   defusedxml wajib, batas ukuran/baris/kolom/sel), validasi per baris (angka dibatasi anti-DoS), `run_import` dry-run/
@@ -132,7 +135,7 @@ Migrasi Neon berikutnya: push `origin/develop` ke `ops/db-migrate` (fast-forward
 - Penyedia email production: **Resend** → #59. `db-production` Required reviewers aktif.
 
 ## Menunggu PO
-- PR #74, #80, #82, #94, #96, #97, #98, #100, #101, #104: kuota branch Neon penuh (10/10, dicek ulang 9 Des 00:15 via API Neon — slot bebas sudah terpakai preview `feat/18-mata-uang-kurs`) (opsi A/B/C di komentar PR; rekomendasi A: hapus branch preview usang).
+- PR #74, #80, #82, #94, #96, #97, #98, #100, #101, #104: kuota branch Neon penuh (10/10, dicek ulang 9 Des 18:10 via API Neon — masih penuh; sebelumnya 9 Des 00:15 — slot bebas sudah terpakai preview `feat/18-mata-uang-kurs`) (opsi A/B/C di komentar PR; rekomendasi A: hapus branch preview usang).
 - HOLD (jangan diingatkan): Resend — domain, `RESEND_API_KEY`, `MAIL_FROM`, `MAILER_BACKEND=resend`,
   `OUTBOX_DISPATCH_SECRET`; penjadwal outbox (secret/variabel Actions setelah #68 sampai `main`).
 
