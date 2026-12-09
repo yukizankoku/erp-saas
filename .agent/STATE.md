@@ -57,13 +57,12 @@
 - #19 P1-18 design system & app shell (PR #85, merged 5 Des `2ca3673`): `packages/ui` (`@erp/ui`), app shell `web/`, router
   lazy per modul, katalog `/_catalog`, `docs/design/`. Menu statis `STATIC_MENU` (diganti API #100). #19 ditutup.
 - #87 (PR #89) GC lampiran — `enqueue_gc_for_active_tenants` **belum dipanggil penjadwal**; #88 (PR #90) prune `auth_throttles` via dispatch outbox.
-
 - #18 B2 (PR #103, merged 8 Des): bahasa & zona waktu user di web (localStorage). Status "Vercel" selalu `pending` — abaikan saat merge.
 
 ## Dalam review / menunggu
 - **PR #106** (#21 B1, frontend saja, tanpa gerbang PO): saved view (`SavedViewStore`, localStorage per model), group by
   (header virtual + collapse, datasource `groupBy`/`groups`), lookup referensi (`Lookup.tsx`, `FieldMeta.ref`). 74 test web hijau.
-  Merge bila CI hijau. Sisa #21: panel riwayat/komentar/lampiran/approval nyata, metadata backend, Recycle Bin UI.
+  Sisa #21: panel riwayat/komentar/lampiran/approval nyata, metadata backend, Recycle Bin UI.
 - **PR #94** (#13 bagian A, `needs-po`): library `backend/app/framework/imx/` — export CSV/XLSX ter-escape (formula
   injection, `allowed` wajib/`ALL_COLUMNS`), template XLSX (dropdown, contoh, Petunjuk), reader file tak tepercaya (zip bomb,
   defusedxml wajib, batas ukuran/baris/kolom/sel), validasi per baris (angka dibatasi anti-DoS), `run_import` dry-run/
@@ -114,8 +113,7 @@
 3. #65 P1-05b (undangan, profil, API role/scope). Catatan: `create_membership(role_ids=...)` belum memakai guard
    eskalasi — undangan dengan role wajib memanggil `_guard_within_actor`; nit terbuka: non-Owner bisa menangguhkan /
    mengubah scope Owner yang bukan Owner terakhir (tanyakan PO). P1-05 membuka #7/#8/#9/#14.
-4. #71 lampiran → `require_permission` (setelah #3B; GC/stat sudah via #87). Follow-up auth (buat issue): peringatan login perangkat baru.
-   Penjadwal GC lampiran (worker/cron per tenant) — kemungkinan butuh secret/variabel baru → gerbang PO.
+4. #71 lampiran → `require_permission` (setelah #3B; GC/stat sudah via #87). Follow-up auth (buat issue): peringatan login perangkat baru. Penjadwal GC lampiran (worker/cron per tenant) — kemungkinan butuh secret/variabel baru → gerbang PO.
 5. #18 sisa B (preferensi bahasa user, business_date di transaksi, zona waktu web, route kurs setelah #97); #20 sisa pemilih tenant (setelah #74); #21 P1-20 halaman list/form dari metadata (cek dependensi #14/PR #82).
 Migrasi Neon berikutnya: push `origin/develop` ke `ops/db-migrate` (fast-forward) → PO approve.
 
@@ -149,5 +147,4 @@ Migrasi Neon berikutnya: push `origin/develop` ke `ops/db-migrate` (fast-forward
   (merge develop ke branch), bukan close/reopen.
 - CI `backend`: uji migrasi naik/turun memakai DB bersih `erp_migrate` (data test berisi user ber-MFA membuat
   downgrade `0005` menolak, sesuai ADR 0007). Uji lokal juga di DB bersih.
-
 - Operasi agent: routine UI sesi baru (lihat `.agent/ROUTINES.md`): work run 00:07 & 18:07, Sab–Min 05:07/10:07/15:07, laporan 04:47.
