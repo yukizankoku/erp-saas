@@ -24,6 +24,10 @@ click==8.5.1
     # via uvicorn
 cryptography==51.0.0
     # via erp-backend
+defusedxml==0.7.1
+    # via erp-backend
+et-xmlfile==2.0.0
+    # via openpyxl
 fastapi==0.165.0
     # via erp-backend
 greenlet==3.5.6
@@ -36,6 +40,8 @@ mako==1.4.3
     # via alembic
 markupsafe==3.0.4
     # via mako
+openpyxl==3.1.5
+    # via erp-backend
 opentelemetry-api==1.45.2
     # via fastapi
 pycparser==3.12 ; implementation_name != 'PyPy'
