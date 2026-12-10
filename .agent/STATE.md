@@ -1,7 +1,7 @@
 # STATE — status terkini proyek
 > Diperbarui setiap checkpoint oleh PM Agent. Maks. 150 baris; ganti isi lama, jangan menumpuk riwayat.
 
-**Diperbarui:** 2026-12-10 18:40 WIB (run 2026-12-10T1811, Kamis — kuota tak terbaca, mode hemat)
+**Diperbarui:** 2026-12-10 18:50 WIB (run 2026-12-10T1811, Kamis — kuota tak terbaca, mode hemat)
 **Fase aktif:** 1 — Platform Inti · **Mode:** active
 **Batas pemakaian:** berhenti bila mingguan ≥ 65% Sen–Jum; Sab–Min WIB s.d. 100% (keputusan PO 25 Nov). Terakhir: mingguan 6% (30 Nov 20:42 WIB).
 
@@ -58,6 +58,8 @@
   lazy per modul, katalog `/_catalog`, `docs/design/`. Menu statis `STATIC_MENU` (diganti API #100). #19 ditutup.
 - #87 (PR #89) GC lampiran — `enqueue_gc_for_active_tenants` **belum dipanggil penjadwal**; #88 (PR #90) prune `auth_throttles` via dispatch outbox.
 - #21 B1 (PR #106, merged 9 Des `40b49a8`): saved view (`SavedViewStore` localStorage), group by, lookup referensi. Sisa #21: panel nyata, metadata backend, Recycle Bin UI.
+- #17 B web (PR #108, merged 10 Des `d73621f`): lonceng top bar (polling 60 dtk, stop pada 404/403 → aman sebelum #104),
+  `/notifications` & `/notifications/preferences`, `safeLink`. Sisa: klien bertipe setelah #104, tautan menu setelah #100.
 - #18 B2 (PR #103, merged 8 Des): bahasa & zona waktu user di web (localStorage). Status "Vercel" selalu `pending` — abaikan saat merge.
 
 ## Dalam review / menunggu
@@ -105,11 +107,6 @@
   API `/api/v1/notifications` (8 IsolationSpec, harness mode `self`), izin `core.notifications.view/edit`. ADR 0017. Security
   PWN 2 putaran. 782 test lokal hijau. `smoke` terblokir Neon. Isolasi per user via repo+meta-test (RLS per user = opsi PO).
   Test `test_audit_migration` mengunci head `0015` → sesuaikan saat sambung ulang rantai migrasi. Bagian B (web) terbuka.
-
-- **PR #108** (#17 bagian B web, tanpa gerbang PO): lonceng top bar (polling 60 dtk, stop permanen pada 404/403 → aman
-  sebelum #104), dropdown/tandai dibaca, `/notifications` & `/notifications/preferences`, `safeLink` path internal saja.
-  Tanpa backend/migrasi → `smoke` tidak terpicu. 81 test web hijau. Merge bila CI `web` hijau. Sisa: klien bertipe OpenAPI
-  setelah #104, tautan menu setelah #100.
 
 ## Berikutnya (urutan)
 1. Tindak lanjut PR #74 → #96/#97 (keputusan PO; semua terblokir `smoke`/Neon 10/10).
