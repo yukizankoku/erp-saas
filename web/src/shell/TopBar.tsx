@@ -7,6 +7,7 @@ import { useState } from "react";
 import { useOptionalAuth } from "../auth/AuthProvider";
 import { useI18n } from "../i18n-context";
 import { Icon } from "./icons";
+import { NotificationBell } from "../notifications/NotificationBell";
 import { Link } from "../router";
 import { Popover } from "./Popover";
 
@@ -98,9 +99,7 @@ export function TopBar({ prefs, onOpenMenu, onOpenPalette }: Props) {
           <kbd className="hidden rounded border border-border px-1.5 text-xs md:inline">{isMac ? "⌘K" : "Ctrl K"}</kbd>
         </button>
 
-        <Popover label={t("shell.notifications")} trigger={<Icon name="bell" />}>
-          <p className="text-muted">{t("shell.notifications.empty")}</p>
-        </Popover>
+        <NotificationBell />
 
         <Popover label={t("shell.profile")} trigger={<Icon name="user" />}>
           <p className="mb-3 font-semibold">{auth?.user?.full_name ?? "Budi Santoso"}</p>
