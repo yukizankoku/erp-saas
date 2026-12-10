@@ -76,9 +76,11 @@ class CompanyService:
     async def _require_full_company(self, company_id: UUID) -> None:
         """Tulis profil/pengaturan company hanya untuk scope penuh company (fail-closed)."""
         await self.get(company_id)  # 404 bila di luar scope/tenant
+        # Tanpa konteks/scope → tolak (fail-closed, sama dengan enablement): penulis tanpa
+        # DataScope (job/seed) wajib memasang scope eksplisit, mis. `DataScope` dengan `all=True`.
         ctx = get_context()
         if ctx is None or ctx.scope is None:
-            return
+            raise ScopeDenied()
         if not ctx.scope.all and company_id not in ctx.scope.full_companies:
             raise ScopeDenied()
 
