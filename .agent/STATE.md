@@ -1,7 +1,7 @@
 # STATE — status terkini proyek
 > Diperbarui setiap checkpoint oleh PM Agent. Maks. 150 baris; ganti isi lama, jangan menumpuk riwayat.
 
-**Diperbarui:** 2026-12-10 18:50 WIB (run 2026-12-10T1811, Kamis — kuota tak terbaca, mode hemat)
+**Diperbarui:** 2026-12-11 00:40 WIB (run 2026-12-11T0011, Jumat — kuota tak terbaca, mode hemat)
 **Fase aktif:** 1 — Platform Inti · **Mode:** active
 **Batas pemakaian:** berhenti bila mingguan ≥ 65% Sen–Jum; Sab–Min WIB s.d. 100% (keputusan PO 25 Nov). Terakhir: mingguan 6% (30 Nov 20:42 WIB).
 
@@ -82,7 +82,7 @@
 - **PR #97** (#3 B2, `needs-po`, **ditumpuk di atas #74**): API `/api/v1/org` company/cabang/gudang (tanpa delete/migrasi),
   `If-Match` 428/409, tulis company wajib `full_companies`, batas settings (≤5 level/50 kunci/16KB gabungan), 13 IsolationSpec,
   harness `reference_invalid`/`own_tenant`. Security FAIL→PWN (2 putaran). Nit `_require_full_company` (ctx/scope None) diperbaiki fail-closed (commit `9f750dd`, 10 Des;
-  795 test lokal hijau) — PR #100 perlu merge ulang `feat/3-org-api`.
+  795 test lokal hijau); sudah di-merge ke PR #100 (`cc58cb6`, 11 Des, 807 test lokal hijau).
   Urutan merge: #74 → #96/#97 (diff ke develop memuat #74 sampai #74 merged).
 - **PR #74** (#3 bagian B1, `needs-po`): tenant di access token (login `tenant_id`, `POST /auth/switch-tenant`, refresh & MFA
   bawa `tid`, `GET /auth/tenants` via RLS `self_membership_select`). Migrasi `0008` (down `0006`), rantai `0006→0008→…→0011`.
@@ -134,7 +134,7 @@ Migrasi Neon berikutnya: push `origin/develop` ke `ops/db-migrate` (fast-forward
 - Penyedia email production: **Resend** → #59. `db-production` Required reviewers aktif.
 
 ## Menunggu PO
-- PR #74, #80, #82, #94, #96, #97, #98, #100, #101, #104: kuota branch Neon penuh (10/10, dicek ulang 10 Des 18:20 via API Neon — masih penuh; usang: `preview/feat/59-resend-mailer-outbox`, `preview/agent/lock`, `pre-migrate-…648f68e` kedaluwarsa 11 Des) (opsi A/B/C di komentar PR; rekomendasi A: hapus branch preview usang).
+- PR #74, #80, #82, #94, #96, #97, #98, #100, #101, #104: kuota branch Neon penuh (10/10, dicek ulang 11 Des 00:15 via API Neon — masih penuh; usang: `preview/feat/59-resend-mailer-outbox`, `preview/agent/lock`, `pre-migrate-…648f68e` kedaluwarsa 11 Des) (opsi A/B/C di komentar PR; rekomendasi A: hapus branch preview usang).
 - HOLD (jangan diingatkan): Resend — domain, `RESEND_API_KEY`, `MAIL_FROM`, `MAILER_BACKEND=resend`,
   `OUTBOX_DISPATCH_SECRET`; penjadwal outbox (secret/variabel Actions setelah #68 sampai `main`).
 
@@ -148,4 +148,7 @@ Migrasi Neon berikutnya: push `origin/develop` ke `ops/db-migrate` (fast-forward
   (merge develop ke branch), bukan close/reopen.
 - CI `backend`: uji migrasi naik/turun memakai DB bersih `erp_migrate` (data test berisi user ber-MFA membuat
   downgrade `0005` menolak, sesuai ADR 0007). Uji lokal juga di DB bersih.
+- Flaky lokal (11 Des): `test_production_route_isolation[/api/v1/modules…]` sesekali `permission denied for table tenant_modules`
+  di run penuh; lolos saat diulang. Pantau di CI; bila berulang → selidiki urutan test migrasi modul vs grant role uji.
+- Backlog `status:ready` habis-terblokir: #65/#71/#72/#26 butuh #74; #21/#22/#23 butuh #80/#82; #18 sisa butuh migrasi/#97; #25 butuh PO (storage).
 - Operasi agent: routine UI sesi baru (lihat `.agent/ROUTINES.md`): work run 00:07 & 18:07, Sab–Min 05:07/10:07/15:07, laporan 04:47.
