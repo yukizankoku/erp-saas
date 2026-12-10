@@ -12,6 +12,10 @@ tetapi kode bisnis tidak boleh memakainya sama sekali:
   `Name` berawalan huruf kapital (kelas model). `db.query("...")` pada objek non-sesi dengan
   argumen string tidak ditandai (minim false positive; alias sesi bernama lain bisa lolos).
 
+- GUC `app.self_user_id` (ADR 0008 §4, #3B: penemuan tenant milik user lewat policy
+  `self_membership_select`): string itu hanya boleh muncul di `modules/iam/tenant_access.py`
+  (satu fungsi yang men-set-nya) dan migrasi; tempat lain bisa membuka keanggotaan user mana pun.
+
 Pemakaian: `python scripts/check_orm_banned_apis.py [path ...]` (default `backend/app`).
 `<root>/framework/` dikecualikan (internal framework). Exit 1 bila ada temuan; exit 2 bila path
 tidak ada.
@@ -25,6 +29,8 @@ from pathlib import Path
 DML_FUNCS = frozenset({"insert", "update", "delete", "pg_insert"})
 DEFAULT_ROOT = Path(__file__).resolve().parent.parent / "backend" / "app"
 MERGE_FUNCS = frozenset({"merge", "merge_all"})
+SELF_USER_GUC = "app.self_user_id"
+SELF_USER_GUC_ALLOWED = ("modules", "iam", "tenant_access.py")  # akhiran path file yang diizinkan
 EXCLUDED_DIR = "framework"  # relatif terhadap root pemindaian (mis. backend/app/framework)
 
 
@@ -71,9 +77,21 @@ def _unsafe_merge(node: ast.Call) -> bool:
     )
 
 
+def _may_use_self_user_guc(filename: str) -> bool:
+    return Path(filename).parts[-len(SELF_USER_GUC_ALLOWED) :] == SELF_USER_GUC_ALLOWED
+
+
 def find_violations(source: str, filename: str = "<string>") -> Iterator[tuple[int, str]]:
     tree = ast.parse(source, filename=filename)
+    guc_allowed = _may_use_self_user_guc(filename)
     for node in ast.walk(tree):
+        if (
+            not guc_allowed
+            and isinstance(node, ast.Constant)
+            and isinstance(node.value, str)
+            and SELF_USER_GUC in node.value
+        ):
+            yield node.lineno, f"string {SELF_USER_GUC} di luar modules/iam/tenant_access.py"
         if isinstance(node, ast.Call):
             name = _func_name(node.func)
             # `insert(...)….cte()` (metode) atau `sa.cte(insert(...)…)` (fungsi).
