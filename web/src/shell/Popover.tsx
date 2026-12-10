@@ -2,7 +2,17 @@ import { useEffect, useId, useRef, useState } from "react";
 import type { ReactNode } from "react";
 
 /** Disclosure sederhana: tombol + panel; Esc / klik di luar menutup dan mengembalikan fokus. */
-export function Popover({ label, trigger, children }: { label: string; trigger: ReactNode; children: ReactNode }) {
+export function Popover({
+  label,
+  trigger,
+  children,
+  panelClassName = "w-64",
+}: {
+  label: string;
+  trigger: ReactNode;
+  children: ReactNode | ((close: () => void) => ReactNode);
+  panelClassName?: string;
+}) {
   const [open, setOpen] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
   const btn = useRef<HTMLButtonElement>(null);
@@ -41,8 +51,8 @@ export function Popover({ label, trigger, children }: { label: string; trigger: 
         {trigger}
       </button>
       {open && (
-        <div id={id} role="group" aria-label={label} className="absolute right-0 top-full z-30 mt-2 w-64 max-w-[calc(100vw-2rem)] rounded-lg border border-border bg-surface p-3 shadow-md">
-          {children}
+        <div id={id} role="group" aria-label={label} className={`absolute right-0 top-full z-30 mt-2 ${panelClassName} max-w-[calc(100vw-2rem)] rounded-lg border border-border bg-surface p-3 shadow-md`}>
+          {typeof children === "function" ? children(() => setOpen(false)) : children}
         </div>
       )}
     </div>
