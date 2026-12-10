@@ -122,9 +122,7 @@ Migrasi Neon berikutnya: push `origin/develop` ke `ops/db-migrate` (fast-forward
 - #64: **larangan eskalasi — ya** (aktor non-Owner hanya memberi permission yang ia pegang).
 - Email production (Resend, #59 setup, penjadwal outbox): **HOLD** — jangan diminta/diingatkan sampai PO membuka lagi.
 - Migrasi Neon produksi `0003 → 0006`: dijalankan & disetujui PO (selesai).
-- Repo sengaja **public**: Vercel Hobby memblokir deploy repo private bila author commit bukan pemilik akun (commit
-  agent = "Claude"). Menyimpang dari Keputusan #7 PRD (Private) → ditinjau ulang bersama Keputusan #4 (Vercel Pro /
-  VPS) sebelum trial publik; PRD diubah lewat PR hanya bila PO memutuskan.
+- Repo sengaja **public** (Vercel Hobby; menyimpang dari Keputusan #7 PRD) → ditinjau ulang bersama Keputusan #4 sebelum trial publik.
 
 ## Keputusan PO (1 Des 2026, chat)
 - #50 NPWP company: **Opsi B** — NPWP badan tanpa enkripsi level field (data publik), disamarkan di UI; enkripsi
@@ -135,8 +133,7 @@ Migrasi Neon berikutnya: push `origin/develop` ke `ops/db-migrate` (fast-forward
 
 ## Menunggu PO
 - PR #74, #80, #82, #94, #96, #97, #98, #100, #101, #104: kuota branch Neon penuh (10/10, dicek ulang 11 Des 00:15 via API Neon — masih penuh; usang: `preview/feat/59-resend-mailer-outbox`, `preview/agent/lock`, `pre-migrate-…648f68e` kedaluwarsa 11 Des) (opsi A/B/C di komentar PR; rekomendasi A: hapus branch preview usang).
-- HOLD (jangan diingatkan): Resend — domain, `RESEND_API_KEY`, `MAIL_FROM`, `MAILER_BACKEND=resend`,
-  `OUTBOX_DISPATCH_SECRET`; penjadwal outbox (secret/variabel Actions setelah #68 sampai `main`).
+- HOLD (jangan diingatkan): Resend (domain, secret, `MAILER_BACKEND`, `OUTBOX_DISPATCH_SECRET`) & penjadwal outbox.
 
 ## Catatan teknis
 - Sesi agent cloud tidak bisa TCP ke Postgres Neon (hanya HTTPS); uji Neon lewat GitHub Actions (`neon-smoke`).
@@ -148,7 +145,6 @@ Migrasi Neon berikutnya: push `origin/develop` ke `ops/db-migrate` (fast-forward
   (merge develop ke branch), bukan close/reopen.
 - CI `backend`: uji migrasi naik/turun memakai DB bersih `erp_migrate` (data test berisi user ber-MFA membuat
   downgrade `0005` menolak, sesuai ADR 0007). Uji lokal juga di DB bersih.
-- Flaky lokal (11 Des): `test_production_route_isolation[/api/v1/modules…]` sesekali `permission denied for table tenant_modules`
-  di run penuh; lolos saat diulang. Pantau di CI; bila berulang → selidiki urutan test migrasi modul vs grant role uji.
+- Flaky lokal (11 Des): `test_production_route_isolation[/api/v1/modules…]` sesekali `permission denied` (tenant_modules) di run penuh; lolos saat diulang — pantau CI.
 - Backlog `status:ready` habis-terblokir: #65/#71/#72/#26 butuh #74; #21/#22/#23 butuh #80/#82; #18 sisa butuh migrasi/#97; #25 butuh PO (storage).
 - Operasi agent: routine UI sesi baru (lihat `.agent/ROUTINES.md`): work run 00:07 & 18:07, Sab–Min 05:07/10:07/15:07, laporan 04:47.
