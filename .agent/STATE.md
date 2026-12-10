@@ -1,7 +1,7 @@
 # STATE — status terkini proyek
 > Diperbarui setiap checkpoint oleh PM Agent. Maks. 150 baris; ganti isi lama, jangan menumpuk riwayat.
 
-**Diperbarui:** 2026-12-10 00:30 WIB (run 2026-12-10T0008, Kamis — kuota tak terbaca, mode hemat)
+**Diperbarui:** 2026-12-10 18:40 WIB (run 2026-12-10T1811, Kamis — kuota tak terbaca, mode hemat)
 **Fase aktif:** 1 — Platform Inti · **Mode:** active
 **Batas pemakaian:** berhenti bila mingguan ≥ 65% Sen–Jum; Sab–Min WIB s.d. 100% (keputusan PO 25 Nov). Terakhir: mingguan 6% (30 Nov 20:42 WIB).
 
@@ -106,6 +106,11 @@
   PWN 2 putaran. 782 test lokal hijau. `smoke` terblokir Neon. Isolasi per user via repo+meta-test (RLS per user = opsi PO).
   Test `test_audit_migration` mengunci head `0015` → sesuaikan saat sambung ulang rantai migrasi. Bagian B (web) terbuka.
 
+- **PR #108** (#17 bagian B web, tanpa gerbang PO): lonceng top bar (polling 60 dtk, stop permanen pada 404/403 → aman
+  sebelum #104), dropdown/tandai dibaca, `/notifications` & `/notifications/preferences`, `safeLink` path internal saja.
+  Tanpa backend/migrasi → `smoke` tidak terpicu. 81 test web hijau. Merge bila CI `web` hijau. Sisa: klien bertipe OpenAPI
+  setelah #104, tautan menu setelah #100.
+
 ## Berikutnya (urutan)
 1. Tindak lanjut PR #74 → #96/#97 (keputusan PO; semua terblokir `smoke`/Neon 10/10).
 2. Frontend: ganti `STATIC_MENU` dengan `GET /modules/menu` (setelah #100). Tanpa #74: #18 bagian B, #17 B (web notifikasi) — keduanya butuh migrasi → `smoke` terblokir selama kuota branch Neon penuh
@@ -132,7 +137,7 @@ Migrasi Neon berikutnya: push `origin/develop` ke `ops/db-migrate` (fast-forward
 - Penyedia email production: **Resend** → #59. `db-production` Required reviewers aktif.
 
 ## Menunggu PO
-- PR #74, #80, #82, #94, #96, #97, #98, #100, #101, #104: kuota branch Neon penuh (10/10, dicek ulang 10 Des 00:10 via API Neon — masih penuh; usang: `preview/feat/59-resend-mailer-outbox`, `preview/agent/lock`, `pre-migrate-…648f68e` kedaluwarsa 11 Des) (opsi A/B/C di komentar PR; rekomendasi A: hapus branch preview usang).
+- PR #74, #80, #82, #94, #96, #97, #98, #100, #101, #104: kuota branch Neon penuh (10/10, dicek ulang 10 Des 18:20 via API Neon — masih penuh; usang: `preview/feat/59-resend-mailer-outbox`, `preview/agent/lock`, `pre-migrate-…648f68e` kedaluwarsa 11 Des) (opsi A/B/C di komentar PR; rekomendasi A: hapus branch preview usang).
 - HOLD (jangan diingatkan): Resend — domain, `RESEND_API_KEY`, `MAIL_FROM`, `MAILER_BACKEND=resend`,
   `OUTBOX_DISPATCH_SECRET`; penjadwal outbox (secret/variabel Actions setelah #68 sampai `main`).
 
