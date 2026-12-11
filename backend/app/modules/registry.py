@@ -13,12 +13,21 @@ from app.core.modules.manifest import ModuleManifest
 from app.core.modules.registry import ManifestError, ModuleRegistry
 from app.modules.audit.manifest import manifest as _audit
 from app.modules.auth.manifest import manifest as _auth
+from app.modules.currency.manifest import manifest as _currency
 from app.modules.enablement.manifest import manifest as _enablement
 from app.modules.iam.manifest import manifest as _iam
 from app.modules.numbering.manifest import manifest as _numbering
 from app.modules.org.manifest import manifest as _org
 
-MANIFESTS: tuple[ModuleManifest, ...] = (_auth, _org, _iam, _audit, _numbering, _enablement)
+MANIFESTS: tuple[ModuleManifest, ...] = (
+    _auth,
+    _org,
+    _iam,
+    _audit,
+    _numbering,
+    _enablement,
+    _currency,
+)
 
 
 def _is_view_permission(code: str) -> bool:
