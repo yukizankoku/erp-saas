@@ -1,7 +1,7 @@
 # STATE — status terkini proyek
 > Diperbarui setiap checkpoint oleh PM Agent. Maks. 150 baris; ganti isi lama, jangan menumpuk riwayat.
 
-**Diperbarui:** 2026-12-11 00:40 WIB (run 2026-12-11T0011, Jumat — kuota tak terbaca, mode hemat)
+**Diperbarui:** 2026-12-11 18:20 WIB (run 2026-12-11T1811, Jumat — kuota tak terbaca, mode hemat)
 **Fase aktif:** 1 — Platform Inti · **Mode:** active
 **Batas pemakaian:** berhenti bila mingguan ≥ 65% Sen–Jum; Sab–Min WIB s.d. 100% (keputusan PO 25 Nov). Terakhir: mingguan 6% (30 Nov 20:42 WIB).
 
@@ -132,7 +132,7 @@ Migrasi Neon berikutnya: push `origin/develop` ke `ops/db-migrate` (fast-forward
 - Penyedia email production: **Resend** → #59. `db-production` Required reviewers aktif.
 
 ## Menunggu PO
-- PR #74, #80, #82, #94, #96, #97, #98, #100, #101, #104: kuota branch Neon penuh (10/10, dicek ulang 11 Des 00:15 via API Neon — masih penuh; usang: `preview/feat/59-resend-mailer-outbox`, `preview/agent/lock`, `pre-migrate-…648f68e` kedaluwarsa 11 Des) (opsi A/B/C di komentar PR; rekomendasi A: hapus branch preview usang).
+- PR #74, #80, #82, #94, #96, #97, #98, #100, #101, #104: kuota branch Neon penuh (10/10, dicek ulang 11 Des 18:15 via API Neon — masih penuh; usang: `preview/feat/17-web-notifikasi` (PR #108 merged), `preview/feat/59-resend-mailer-outbox`, `preview/agent/lock`; `pre-migrate-…` sudah terhapus) (opsi A/B/C di komentar PR; rekomendasi A: hapus branch preview usang).
 - HOLD (jangan diingatkan): Resend (domain, secret, `MAILER_BACKEND`, `OUTBOX_DISPATCH_SECRET`) & penjadwal outbox.
 
 ## Catatan teknis
