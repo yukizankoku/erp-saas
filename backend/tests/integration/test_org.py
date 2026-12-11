@@ -21,11 +21,13 @@ from sqlalchemy.pool import NullPool
 
 from app.core.ids import uuid7
 from app.core.tenancy.context import tenant_context
+from app.core.tenancy.scope import DataScope
 from app.framework.errors import (
     CodeConflict,
     RecordInUse,
     RecordNotFound,
     RecordReferenceInvalid,
+    ScopeDenied,
     VersionConflict,
 )
 from app.modules.org.repositories import WarehouseRepository
@@ -87,7 +89,8 @@ async def new_tenant(admin: AsyncEngine) -> UUID:
 async def scope(factory: Factory, tenant: UUID) -> AsyncIterator[AsyncSession]:
     """Satu transaksi dalam konteks tenant; commit bila blok selesai tanpa error."""
     async with factory() as session:
-        with tenant_context(tenant):
+        # Scope penuh eksplisit: tulis company fail-closed tanpa DataScope.
+        with tenant_context(tenant, scope=DataScope(all=True)):
             yield session
             await session.commit()
 
@@ -126,6 +129,26 @@ async def test_company_stores_normalised_npwp(factory: Factory, admin_engine: As
         )
         assert updated.npwp == "0123456789012345"
         assert updated.version == 2
+
+
+async def test_company_write_without_scope_is_denied(
+    factory: Factory, admin_engine: AsyncEngine
+) -> None:
+    """Fail-closed: konteks tanpa DataScope tidak boleh menulis profil/pengaturan company."""
+    t = await new_tenant(admin_engine)
+    c = await make_company(factory, t, "NS")
+    async with factory() as s:
+        with tenant_context(t):
+            with pytest.raises(ScopeDenied):
+                await CompanyService(s).update(c, CompanyUpdate(legal_name="X"), expected_version=1)
+            with pytest.raises(ScopeDenied):
+                await CompanyService(s).update_settings(c, {"a": 1}, expected_version=1)
+        with tenant_context(t, scope=DataScope(full_companies=frozenset({c}))):
+            updated = await CompanyService(s).update(
+                c, CompanyUpdate(legal_name="Y"), expected_version=1
+            )
+            assert updated.legal_name == "Y"
+        await s.rollback()
 
 
 async def test_branch_and_warehouse_bound_to_company(

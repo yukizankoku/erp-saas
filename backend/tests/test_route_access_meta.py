@@ -11,6 +11,7 @@ from fastapi.routing import APIRoute, RouteContext, iter_route_contexts
 from app.core.iam.markers import (
     ACCESS_ATTR,
     AUTHENTICATED,
+    MEMBER,
     PERMISSION,
     PERMISSION_ATTR,
     public_endpoint,
@@ -140,6 +141,10 @@ def access_violations(app: FastAPI) -> list[str]:
         kind, code = markers[0]
         if kind == PERMISSION and (code is None or not registry.is_registered(code)):
             problems.append(f"{label}: permission {code!r} tidak terdaftar")
+        if kind == MEMBER:
+            dep = next(d for d in _walk(route.dependant) if getattr(d.call, ACCESS_ATTR, None))
+            if "_load_grant" not in getattr(dep.call, "__code__", None).co_names:  # type: ignore[union-attr]
+                problems.append(f"{label}: rute member wajib melewati `_load_grant`")
         if kind == AUTHENTICATED and not _uses_principal(route):
             problems.append(f"{label}: authenticated_only tanpa CurrentPrincipal")
     return problems

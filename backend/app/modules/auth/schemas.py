@@ -19,6 +19,25 @@ class LoginRequest(_Strict):
     password: SecretStr
     # web: refresh token di cookie HttpOnly; mobile: di body (disimpan di secure storage).
     client: ClientKind = "web"
+    # Tenant yang dipilih saat login (ADR 0008 §4); keanggotaan aktif dicek, gagal → 403.
+    tenant_id: UUID | None = None
+
+
+class SwitchTenantRequest(_Strict):
+    tenant_id: UUID
+
+
+class AccessTokenResponse(BaseModel):
+    """Access token baru ber-`tid`; refresh token tidak berubah."""
+
+    access_token: str
+    token_type: Literal["bearer"] = "bearer"  # noqa: S105 - skema OAuth, bukan rahasia
+    expires_in: int
+
+
+class TenantOut(BaseModel):
+    tenant_id: UUID
+    name: str
 
 
 class RefreshRequest(_Strict):

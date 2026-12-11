@@ -14,6 +14,7 @@ PUBLIC = "public"
 AUTHENTICATED = "authenticated"
 INTERNAL_SECRET = "internal_secret"  # noqa: S105 - nama jenis penanda, bukan rahasia
 PERMISSION = "permission"
+MEMBER = "member"  # keanggotaan tenant aktif tanpa kode permission (`require_member`)
 
 
 def mark[F: Callable[..., Any]](func: F, kind: str, permission: str | None = None) -> F:
