@@ -99,6 +99,10 @@ _MESSAGES: dict[str, dict[str, tuple[str, str]]] = {
             "The file is not in storage yet or the upload has expired.",
         ),
     },
+    "notification.event_unknown": {
+        "id": ("Jenis notifikasi tidak dikenal", "Jenis event notifikasi tidak terdaftar."),
+        "en": ("Unknown notification type", "The notification event type is not registered."),
+    },
     "request.invalid": {
         "id": ("Permintaan tidak valid", "Periksa kembali isian yang dikirim."),
         "en": ("Invalid request", "Check the submitted fields."),

@@ -5,6 +5,18 @@ gagal). Pengecualian hanya untuk rute publik/terautentikasi-tanpa-tenant/interna
 `require_permission` tidak bisa dikecualikan — wajib `IsolationSpec` dengan `seed`.
 """
 
+from collections.abc import Awaitable, Callable
+from datetime import time
+from uuid import UUID
+
+import sqlalchemy as sa
+
+from app.modules.notifications.models import (
+    Notification,
+    NotificationPreference,
+    NotificationSettings,
+)
+from tests.integration.iam_helpers import new_user, tenant_session
 from tests.isolation.harness import Call, IsolationSpec, Mode, RouteKey, SeedEnv
 
 A = "/api/v1/auth"
@@ -62,3 +74,197 @@ SPECS: dict[RouteKey, IsolationSpec] = {
         "GET", f"{_ATT}/{_ZERO}/download-url"
     ),
 }
+
+
+# ------------------------------------------------------------------ notifikasi (#17, ADR 0017)
+# Rute notifikasi hanya bekerja atas data milik pemanggil sendiri. Seed kontrol (`env.user_id`
+# terisi) membuat data milik pemanggil kontrol; seed serangan membuat data milik user lain di
+# tenant A, dan `intact` membuktikan data itu tak tersentuh panggilan member tenant B.
+_NTF = "/api/v1/notifications"
+_NTF_VIEW = "core.notifications.view"
+_EVENT = "system.announcement"
+_MARK_TZ = "Pacific/Auckland"
+
+
+class _Attack:
+    """Data yang dibuat seed serangan terakhir (dibaca `intact`)."""
+
+    def __init__(self) -> None:
+        self.user_id: UUID | None = None
+        self.ids: list[UUID] = []
+
+
+async def _owner(env: SeedEnv, attack: _Attack) -> UUID:
+    if env.user_id is not None:
+        return env.user_id
+    attack.user_id = (await new_user(env.admin))[0]
+    attack.ids = []
+    return attack.user_id
+
+
+async def _seed_notifications(env: SeedEnv, attack: _Attack, count: int) -> list[UUID]:
+    user_id = await _owner(env, attack)
+    async with tenant_session(env.admin, env.tenant_id) as session:
+        rows = [
+            Notification(user_id=user_id, event_type=_EVENT, payload={"title": "T", "message": "M"})
+            for _ in range(count)
+        ]
+        session.add_all(rows)
+        await session.flush()
+        ids = [r.id for r in rows]
+        await session.commit()
+    if env.user_id is None:
+        attack.ids = ids
+    return ids
+
+
+def _unread_intact(attack: _Attack) -> Callable[[SeedEnv], Awaitable[bool]]:
+    async def intact(env: SeedEnv) -> bool:
+        async with tenant_session(env.admin, env.tenant_id) as session:
+            read = await session.scalar(
+                sa.select(sa.func.count())
+                .select_from(Notification)
+                .where(Notification.id.in_(attack.ids), Notification.read_at.is_not(None))
+            )
+        return read == 0
+
+    return intact
+
+
+def _ntf_list() -> IsolationSpec:
+    attack = _Attack()
+
+    async def seed(env: SeedEnv) -> Call:
+        ids = await _seed_notifications(env, attack, 2)
+        return Call("GET", _NTF, ids=tuple(str(i) for i in ids))
+
+    return IsolationSpec(seed=seed, cross_tenant="empty")
+
+
+def _ntf_unread_count() -> IsolationSpec:
+    attack = _Attack()
+
+    async def seed(env: SeedEnv) -> Call:
+        await _seed_notifications(env, attack, 2)
+        return Call("GET", f"{_NTF}/unread-count", ids=('"count":2',))
+
+    return IsolationSpec(seed=seed, cross_tenant="empty")
+
+
+def _ntf_read_all() -> IsolationSpec:
+    attack = _Attack()
+
+    async def seed(env: SeedEnv) -> Call:
+        await _seed_notifications(env, attack, 2)
+        return Call("POST", f"{_NTF}/read-all")
+
+    return IsolationSpec(seed=seed, cross_tenant="self", intact=_unread_intact(attack))
+
+
+def _ntf_read_one() -> IsolationSpec:
+    attack = _Attack()
+
+    async def seed(env: SeedEnv) -> Call:
+        ids = await _seed_notifications(env, attack, 1)
+        return Call("POST", f"{_NTF}/{ids[0]}/read")
+
+    return IsolationSpec(seed=seed, cross_tenant="not_found", intact=_unread_intact(attack))
+
+
+async def _seed_email_off(env: SeedEnv, attack: _Attack) -> UUID:
+    user_id = await _owner(env, attack)
+    async with tenant_session(env.admin, env.tenant_id) as session:
+        session.add(
+            NotificationPreference(
+                user_id=user_id, event_type=_EVENT, channel="email", enabled=False
+            )
+        )
+        await session.commit()
+    return user_id
+
+
+def _ntf_get_preferences() -> IsolationSpec:
+    attack = _Attack()
+
+    async def seed(env: SeedEnv) -> Call:
+        await _seed_email_off(env, attack)
+        # Default email aktif; hanya kontrol (email dimatikan) yang memuat `"email":false`.
+        return Call("GET", f"{_NTF}/preferences", ids=('"email":false',))
+
+    return IsolationSpec(seed=seed, cross_tenant="empty")
+
+
+def _ntf_put_preferences() -> IsolationSpec:
+    attack = _Attack()
+
+    async def seed(env: SeedEnv) -> Call:
+        await _seed_email_off(env, attack)
+        body = {"items": [{"event_type": _EVENT, "in_app": True, "email": True}]}
+        return Call("PUT", f"{_NTF}/preferences", json=body)
+
+    async def intact(env: SeedEnv) -> bool:
+        async with tenant_session(env.admin, env.tenant_id) as session:
+            enabled = await session.scalar(
+                sa.select(NotificationPreference.enabled).where(
+                    NotificationPreference.user_id == attack.user_id,
+                    NotificationPreference.channel == "email",
+                )
+            )
+        return enabled is False
+
+    return IsolationSpec(seed=seed, cross_tenant="self", intact=intact)
+
+
+async def _seed_quiet(env: SeedEnv, attack: _Attack) -> None:
+    user_id = await _owner(env, attack)
+    async with tenant_session(env.admin, env.tenant_id) as session:
+        session.add(
+            NotificationSettings(
+                user_id=user_id, quiet_start=time(22), quiet_end=time(6), timezone=_MARK_TZ
+            )
+        )
+        await session.commit()
+
+
+def _ntf_get_quiet() -> IsolationSpec:
+    attack = _Attack()
+
+    async def seed(env: SeedEnv) -> Call:
+        await _seed_quiet(env, attack)
+        return Call("GET", f"{_NTF}/quiet-hours", ids=(_MARK_TZ,))
+
+    return IsolationSpec(seed=seed, cross_tenant="empty")
+
+
+def _ntf_put_quiet() -> IsolationSpec:
+    attack = _Attack()
+
+    async def seed(env: SeedEnv) -> Call:
+        await _seed_quiet(env, attack)
+        body = {"start": "23:00", "end": "05:00", "timezone": "Asia/Tokyo"}
+        return Call("PUT", f"{_NTF}/quiet-hours", json=body)
+
+    async def intact(env: SeedEnv) -> bool:
+        async with tenant_session(env.admin, env.tenant_id) as session:
+            tz = await session.scalar(
+                sa.select(NotificationSettings.timezone).where(
+                    NotificationSettings.user_id == attack.user_id
+                )
+            )
+        return tz == _MARK_TZ
+
+    return IsolationSpec(seed=seed, cross_tenant="self", intact=intact)
+
+
+SPECS.update(
+    {
+        ("GET", _NTF): _ntf_list(),
+        ("GET", f"{_NTF}/unread-count"): _ntf_unread_count(),
+        ("POST", f"{_NTF}/read-all"): _ntf_read_all(),
+        ("POST", f"{_NTF}/{{notification_id}}/read"): _ntf_read_one(),
+        ("GET", f"{_NTF}/preferences"): _ntf_get_preferences(),
+        ("PUT", f"{_NTF}/preferences"): _ntf_put_preferences(),
+        ("GET", f"{_NTF}/quiet-hours"): _ntf_get_quiet(),
+        ("PUT", f"{_NTF}/quiet-hours"): _ntf_put_quiet(),
+    }
+)
