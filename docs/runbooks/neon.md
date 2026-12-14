@@ -69,7 +69,7 @@ deployment Vercel (integrasi Neon–Vercel; tidak dihapus saat PR merged), cadan
 `db-migrate` gagal `branches limit exceeded` (14 Des 2026: 10 PR terblokir 4 hari).
 
 Penjagaan otomatis (`scripts/neon_prune_branches.py`, hanya menyentuh nama `preview/*` dan `ci-*`):
-- Workflow `neon-prune` (tiap push ke `develop` dan saat PR ditutup): hapus preview yang git branch-nya
+- Workflow `neon-prune` (tiap push ke `develop`, termasuk setiap merge PR): hapus preview yang git branch-nya
   tidak punya PR terbuka (lebih tua dari 1 jam), `preview/agent/lock`, dan sisa `ci-*` > 2 jam.
 - `neon-smoke` dan `db-migrate` menjalankannya dengan `--ensure-free 1` sebelum membuat branch: bila
   masih penuh, preview PR terbuka yang paling lama tidak diperbarui ikut dihapus (preview PR milik run

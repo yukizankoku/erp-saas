@@ -5,14 +5,13 @@ name: neon-prune
 # gagal "branches limit exceeded" (Des 2026). Workflow ini hanya menghapus preview usang (git branch tanpa
 # PR terbuka, `agent/lock`) dan sisa branch CI; preview PR terbuka tidak disentuh. `neon-smoke` dan
 # `db-migrate` menjalankan script yang sama dengan --ensure-free 1 sebelum membuat branch.
-# Dipicu tiap push ke develop (setiap merge PR & checkpoint agent) dan saat PR ditutup.
+# Dipicu tiap push ke develop (setiap merge PR & checkpoint agent, ≥ 2× sehari). Sengaja tanpa
+# `pull_request: closed`: merge memicu keduanya sekaligus dan concurrency membatalkan salah satunya.
 # Aturan lengkap: scripts/neon_prune_branches.py · runbook: docs/runbooks/neon.md › Slot branch.
 
 on:
   push:
     branches: [develop]
-  pull_request:
-    types: [closed]
   workflow_dispatch:
 
 concurrency:
@@ -34,7 +33,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: develop # ref merge PR yang sudah ditutup bisa tidak ada lagi
+          ref: develop
           sparse-checkout: scripts/neon_prune_branches.py
           sparse-checkout-cone-mode: false
       - name: Hapus branch Neon preview usang
