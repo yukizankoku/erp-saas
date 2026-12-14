@@ -8,6 +8,7 @@ import { useOptionalAuth } from "../auth/AuthProvider";
 import { useErrorMessage } from "../auth/errors";
 import { useI18n } from "../i18n-context";
 import { Icon } from "./icons";
+import { NotificationBell } from "../notifications/NotificationBell";
 import { Link, useRouter } from "../router";
 import { Popover } from "./Popover";
 
@@ -16,6 +17,8 @@ export const DEMO_COMPANIES = [
   { id: "c1", name: "PT Contoh Makmur", branches: ["Pusat Jakarta", "Cabang Surabaya"] },
   { id: "c2", name: "PT Contoh Retail", branches: ["Toko Bandung", "Toko Medan"] },
 ];
+
+const TIME_ZONES = ["Asia/Jakarta", "Asia/Makassar", "Asia/Jayapura", "UTC"];
 
 export function usePrefs() {
   const [theme, setThemeState] = useState<Theme>(getTheme);
@@ -46,7 +49,8 @@ interface Props {
 const isMac = typeof navigator !== "undefined" && /Mac|iPhone|iPad/.test(navigator.platform);
 
 export function TopBar({ prefs, onOpenMenu, onOpenPalette }: Props) {
-  const { t, locale, setLocale } = useI18n();
+  const { t, locale, setLocale, timeZone, setTimeZone } = useI18n();
+  const zones = [...new Set([...TIME_ZONES, timeZone])];
   const auth = useOptionalAuth();
   const { navigate } = useRouter();
   const [tenantError, setTenantError] = useState<string | null>(null);
@@ -134,9 +138,7 @@ export function TopBar({ prefs, onOpenMenu, onOpenPalette }: Props) {
           <kbd className="hidden rounded border border-border px-1.5 text-xs md:inline">{isMac ? "⌘K" : "Ctrl K"}</kbd>
         </button>
 
-        <Popover label={t("shell.notifications")} trigger={<Icon name="bell" />}>
-          <p className="text-muted">{t("shell.notifications.empty")}</p>
-        </Popover>
+        <NotificationBell />
 
         <Popover label={t("shell.profile")} trigger={<Icon name="user" />}>
           <p className="mb-3 font-semibold">{auth?.user?.full_name ?? "Budi Santoso"}</p>
@@ -154,6 +156,14 @@ export function TopBar({ prefs, onOpenMenu, onOpenPalette }: Props) {
               <Select value={locale} onChange={(e) => setLocale(e.target.value as Locale)} className="w-24">
                 {SUPPORTED_LOCALES.map((l) => (
                   <option key={l} value={l}>{l.toUpperCase()}</option>
+                ))}
+              </Select>
+            </label>
+            <label className="flex items-center justify-between gap-3">
+              <span>{t("shell.timezone")}</span>
+              <Select value={timeZone} onChange={(e) => setTimeZone(e.target.value)} className="w-40">
+                {zones.map((z) => (
+                  <option key={z} value={z}>{z}</option>
                 ))}
               </Select>
             </label>

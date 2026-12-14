@@ -4,6 +4,12 @@
   "buildCommand": "pnpm --filter web build",
   "outputDirectory": "web/dist",
   "regions": ["sin1"],
+  "git": {
+    "deploymentEnabled": {
+      "ops/db-migrate": false,
+      "ops/provision-db-roles": false
+    }
+  },
   "functions": {
     "api/index.py": {
       "maxDuration": 30,

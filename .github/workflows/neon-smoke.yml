@@ -12,6 +12,7 @@ on:
       - "backend/app/core/config.py"
       - "backend/pyproject.toml"
       - "neon.ts"
+      - "scripts/neon_prune_branches.py"
       - ".github/workflows/neon-smoke.yml"
   push:
     branches: [main]
@@ -23,6 +24,7 @@ concurrency:
 
 permissions:
   contents: read
+  pull-requests: read # neon_prune_branches.py: bedakan preview PR terbuka dari yang usang
 
 jobs:
   smoke:
@@ -60,13 +62,34 @@ jobs:
         if: steps.gate.outputs.run == 'true'
         run: npm i -g neon@9
 
+      # Paket Free: 10 branch/proyek; preview Vercel (`preview/*`) bisa menghabiskannya (Des 2026).
+      # Hapus preview usang; bila masih kurang, singkirkan preview PR lain yang paling lama diam.
+      - name: Bebaskan slot branch Neon
+        if: steps.gate.outputs.run == 'true'
+        continue-on-error: true # gagal prune ≠ gagal smoke; langkah create melaporkan bila tetap penuh
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          HEAD_REF: ${{ github.head_ref }}
+        run: python3 scripts/neon_prune_branches.py --ensure-free 1 --keep "$HEAD_REF"
+
       - name: Buat branch Neon sementara
         id: branch
         if: steps.gate.outputs.run == 'true'
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          HEAD_REF: ${{ github.head_ref }}
         run: |
           expires=$(date -u -d '+1 hour' +%Y-%m-%dT%H:%M:%SZ)
-          neon branches create --project-id "$NEON_PROJECT_ID" --name "$NEON_BRANCH" \
-            --parent production --expires-at "$expires" -o json > /dev/null
+          # Slot bisa direbut preview Vercel di antara langkah prune dan create → coba ulang.
+          for attempt in 1 2 3; do
+            if neon branches create --project-id "$NEON_PROJECT_ID" --name "$NEON_BRANCH" \
+                --parent production --expires-at "$expires" -o json > /dev/null; then
+              break
+            fi
+            [ "$attempt" -lt 3 ] || exit 1
+            python3 scripts/neon_prune_branches.py --ensure-free 1 --keep "$HEAD_REF" || true
+            sleep 15
+          done
           echo "created=true" >> "$GITHUB_OUTPUT"
           pooled=$(neon connection-string "$NEON_BRANCH" --project-id "$NEON_PROJECT_ID" --pooled)
           direct=$(neon connection-string "$NEON_BRANCH" --project-id "$NEON_PROJECT_ID")

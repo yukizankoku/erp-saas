@@ -21,6 +21,8 @@ const authPages: Record<string, LazyExoticComponent<ComponentType>> = {
 };
 const SelectTenant = lazy(() => import("./pages/auth/SelectTenant"));
 const Sessions = lazy(() => import("./pages/auth/Sessions"));
+const Notifications = lazy(() => import("./pages/Notifications"));
+const NotificationPreferences = lazy(() => import("./pages/NotificationPreferences"));
 const Home = lazy(() => import("./pages/Home"));
 
 /** Halaman dev yang sengaja tidak memerlukan login. */
@@ -31,6 +33,8 @@ export function renderRoute(path: string): ReactElement {
   if (Auth) return <Auth />;
   if (path === "/select-tenant") return <SelectTenant />;
   if (path === "/account/sessions") return <Sessions />;
+  if (path === "/notifications") return <Notifications />;
+  if (path === "/notifications/preferences") return <NotificationPreferences />;
   const seg = path.split("/")[1] ?? "";
   const Page = path === "/" ? Home : (modules[seg] ?? NotFound);
   return <Page />;

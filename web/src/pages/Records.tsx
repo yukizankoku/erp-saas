@@ -2,8 +2,8 @@ import { Select } from "@erp/ui";
 import { useCallback, useMemo, useState } from "react";
 
 import { useI18n } from "../i18n-context";
-import { createMemoryDataSource } from "../records/datasource";
-import { DEMO_ROLES, customerModel, generateCustomers } from "../records/demo";
+import { createMemoryDataSource, createMemoryLookupSource } from "../records/datasource";
+import { DEMO_ROLES, DEMO_USERS, customerModel, generateCustomers } from "../records/demo";
 import { FormView } from "../records/FormView";
 import { ListView } from "../records/ListView";
 import type { Row } from "../records/meta";
@@ -15,6 +15,7 @@ export default function Records() {
   const [editing, setEditing] = useState<Row | "new" | null>(null);
   const rows = useMemo(() => generateCustomers(10_000), []);
   const ds = useMemo(() => createMemoryDataSource(customerModel, rows, 50), [rows]);
+  const lookups = useMemo(() => ({ demo_user: createMemoryLookupSource(DEMO_USERS, 50) }), []);
   const can = useCallback((p: string) => (DEMO_ROLES[role] ?? []).includes(p), [role]);
 
   return (
@@ -29,7 +30,7 @@ export default function Records() {
         </div>
       </div>
       {editing ? (
-        <FormView key={role} model={customerModel} can={can} initial={editing === "new" ? undefined : editing}
+        <FormView key={role} model={customerModel} can={can} lookups={lookups} initial={editing === "new" ? undefined : editing}
           onSave={() => setEditing(null)} onCancel={() => setEditing(null)} />
       ) : (
         <ListView model={customerModel} dataSource={ds} can={can} onOpen={setEditing} onCreate={() => setEditing("new")}

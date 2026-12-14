@@ -1,4 +1,4 @@
-import type { FieldMeta } from "./meta";
+import type { FieldMeta, Row } from "./meta";
 
 /** Format nilai sel sesuai tipe field (uang/angka tidak diubah ke float untuk disimpan; hanya tampilan). */
 export function formatValue(f: FieldMeta, v: unknown, t: (k: string) => string, locale: string): string {
@@ -17,3 +17,12 @@ export function formatValue(f: FieldMeta, v: unknown, t: (k: string) => string, 
   }
 }
 export const isNumeric = (f: FieldMeta) => f.type === "number" || f.type === "money";
+
+/** Teks sel untuk satu baris (reference memakai label denormalisasi). */
+export function formatCell(f: FieldMeta, row: Row, t: (k: string) => string, locale: string): string {
+  if (f.type === "reference" && f.ref) {
+    const l = row[f.ref.labelField];
+    return l === null || l === undefined || l === "" ? String(row[f.key] ?? "") : String(l);
+  }
+  return formatValue(f, row[f.key], t, locale);
+}
