@@ -217,6 +217,74 @@ _MESSAGES: dict[str, dict[str, tuple[str, str]]] = {
         "id": ("Di luar cakupan data", "Data berada di luar cakupan akses Anda."),
         "en": ("Outside data scope", "The data is outside your access scope."),
     },
+    "record.posted_locked": {
+        "id": (
+            "Dokumen sudah diposting",
+            "Dokumen yang sudah diposting tidak dapat dihapus. Batalkan atau balik dokumen ini.",
+        ),
+        "en": (
+            "Document already posted",
+            "A posted document cannot be deleted. Cancel or reverse it instead.",
+        ),
+    },
+    "recycle.entity_unknown": {
+        "id": ("Jenis data tidak dikenal", "Jenis data Recycle Bin yang diminta tidak terdaftar."),
+        "en": ("Unknown record type", "The requested Recycle Bin record type is not registered."),
+    },
+    "recycle.restore_conflict": {
+        "id": (
+            "Pemulihan bentrok",
+            "Data tidak dapat dipulihkan karena kode atau nilai uniknya sudah dipakai data aktif "
+            "lain. Ubah atau hapus data yang bentrok, lalu coba pulihkan lagi.",
+        ),
+        "en": (
+            "Restore conflict",
+            "The record cannot be restored because its code or unique value is already used by "
+            "another active record. Change or delete the conflicting record, then restore again.",
+        ),
+    },
+    "recycle.parent_deleted": {
+        "id": (
+            "Induk data masih terhapus",
+            "Data tidak dapat dipulihkan karena data induknya masih berada di Recycle Bin. "
+            "Pulihkan data induk terlebih dahulu.",
+        ),
+        "en": (
+            "Parent record is deleted",
+            "The record cannot be restored because its parent is still in the Recycle Bin. "
+            "Restore the parent first.",
+        ),
+    },
+    "recycle.purge_exempt": {
+        "id": (
+            "Dikecualikan dari penghapusan permanen",
+            "Data ini wajib disimpan (masa retensi legal) dan tidak dapat dihapus permanen.",
+        ),
+        "en": (
+            "Excluded from permanent deletion",
+            "This record must be retained (legal retention) and cannot be permanently deleted.",
+        ),
+    },
+    "recycle.purge_unsupported": {
+        "id": (
+            "Penghapusan permanen tidak didukung",
+            "Jenis data ini tidak mengizinkan penghapusan permanen oleh aplikasi.",
+        ),
+        "en": (
+            "Permanent deletion not supported",
+            "This record type does not allow permanent deletion by the application.",
+        ),
+    },
+    "recycle.purge_blocked": {
+        "id": (
+            "Penghapusan permanen terblokir",
+            "Data masih dirujuk data lain yang aktif atau belum melewati masa retensi.",
+        ),
+        "en": (
+            "Permanent deletion blocked",
+            "The record is still referenced by active records or by records still in retention.",
+        ),
+    },
     "org.in_use": {
         "id": (
             "Data masih dipakai",
@@ -358,6 +426,57 @@ class RecordInUse(RecordError):
     """Record induk tidak boleh dihapus selama masih punya anak aktif."""
 
     code = "org.in_use"
+    status_code = 409
+
+
+class RecordPostedLocked(RecordError):
+    """Record bertanda terposting (`__posted_statuses__`) tidak boleh dihapus (PRD §7.7 REC-06)."""
+
+    code = "record.posted_locked"
+    status_code = 422
+
+
+class RecycleEntityUnknown(RecordError):
+    code = "recycle.entity_unknown"
+    status_code = 404
+
+
+class RestoreConflict(RecordError):
+    """Restore melanggar unique parsial (kode dipakai record aktif baru); data tidak berubah."""
+
+    code = "recycle.restore_conflict"
+    status_code = 409
+
+    def __init__(self, constraint: str | None = None) -> None:
+        super().__init__(constraint or "")
+        self.constraint = constraint  # hanya untuk log/test, tidak masuk respons
+
+
+class RestoreParentDeleted(RecordError):
+    """Restore anak ditolak selama induknya masih terhapus."""
+
+    code = "recycle.parent_deleted"
+    status_code = 409
+
+
+class PurgeExempt(RecordError):
+    """Model dikecualikan dari purge (retensi legal)."""
+
+    code = "recycle.purge_exempt"
+    status_code = 422
+
+
+class PurgeUnsupported(RecordError):
+    """Role aplikasi tak punya hak DELETE pada tabel ini."""
+
+    code = "recycle.purge_unsupported"
+    status_code = 422
+
+
+class PurgeBlocked(RecordError):
+    """Purge terhalang rujukan aktif / anak yang belum melewati retensi."""
+
+    code = "recycle.purge_blocked"
     status_code = 409
 
 

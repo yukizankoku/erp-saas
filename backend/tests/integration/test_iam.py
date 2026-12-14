@@ -502,7 +502,9 @@ async def test_provision_tenant_installs_ten_templates_and_owner(
         roles = await services.RoleRepository(session).templates()
         assert set(roles) == {t.key for t in TEMPLATES} and len(roles) == 10
         assert roles["owner"].grants_all and roles["owner"].permissions == []
-        assert set(roles["admin"].permissions) == registry.codes()
+        assert set(roles["admin"].permissions) == {
+            c for c in registry.codes() if not c.endswith(".purge")
+        }  # admin tanpa aksi purge
         assert roles["employee"].permissions == sorted(registry.expand("org.*.view"))
         again = await install_role_templates(session)  # idempoten
         assert {k: r.id for k, r in again.items()} == {k: r.id for k, r in roles.items()}
