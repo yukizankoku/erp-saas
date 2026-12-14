@@ -39,7 +39,7 @@ async def test_up_down_up_seed_and_runtime_grants(clean_db: AsyncEngine) -> None
         ).one()
         assert tuple(grants) == (True, False, True, False)
     async with clean_db.begin() as conn:
-        await conn.run_sync(run, command.downgrade, "0011")
+        await conn.run_sync(run, command.downgrade, "0012")
         assert not await _exists(conn, "SELECT to_regclass('public.exchange_rates') IS NOT NULL")
         assert not await _exists(conn, "SELECT to_regclass('public.currencies') IS NOT NULL")
     async with clean_db.begin() as conn:

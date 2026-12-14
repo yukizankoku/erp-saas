@@ -18,6 +18,7 @@ from app.modules.enablement.manifest import manifest as _enablement
 from app.modules.iam.manifest import manifest as _iam
 from app.modules.numbering.manifest import manifest as _numbering
 from app.modules.org.manifest import manifest as _org
+from app.modules.recycle.manifest import manifest as _recycle
 
 MANIFESTS: tuple[ModuleManifest, ...] = (
     _auth,
@@ -26,6 +27,7 @@ MANIFESTS: tuple[ModuleManifest, ...] = (
     _audit,
     _numbering,
     _enablement,
+    _recycle,
     _currency,
 )
 

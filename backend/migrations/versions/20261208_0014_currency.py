@@ -8,7 +8,7 @@
   gagal bila ada company dengan kode di luar seed — periksa data lebih dulu).
 
 Revision ID: 0014
-Revises: 0011
+Revises: 0012
 Create Date: 2026-12-08 09:00:00.000000
 """
 
@@ -21,7 +21,7 @@ from sqlalchemy.dialects import postgresql
 from app.core.tenancy.rls import disable_tenant_rls, enable_tenant_rls
 
 revision: str = "0014"
-down_revision: str | None = "0011"
+down_revision: str | None = "0012"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

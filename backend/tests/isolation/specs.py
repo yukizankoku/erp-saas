@@ -5,6 +5,19 @@ gagal). Pengecualian hanya untuk rute publik/terautentikasi-tanpa-tenant/interna
 `require_permission` tidak bisa dikecualikan — wajib `IsolationSpec` dengan `seed`.
 """
 
+from collections.abc import Awaitable, Callable
+from uuid import UUID
+
+from sqlalchemy import text
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.core.ids import uuid7
+from app.core.modules.manifest import MenuItem, ModuleManifest
+from app.core.modules.registry import ModuleRegistry
+from app.core.tenancy.context import tenant_context
+from app.modules.org.schemas import BranchCreate, CompanyCreate, WarehouseCreate
+from app.modules.org.services import BranchService, CompanyService, WarehouseService
+from app.modules.registry import MANIFESTS
 from tests.isolation.harness import Call, IsolationSpec, Mode, RouteKey, SeedEnv
 
 A = "/api/v1/auth"
@@ -29,9 +42,25 @@ EXEMPT: dict[RouteKey, str] = {
     ("POST", f"{A}/mfa/totp/activate"): _AUTH_USER_SCOPED,
     ("POST", f"{A}/mfa/totp/disable"): _AUTH_USER_SCOPED,
     ("POST", f"{A}/mfa/recovery-codes/regenerate"): _AUTH_USER_SCOPED,
+    ("GET", f"{A}/tenants"): (
+        "terautentikasi tanpa tenant; hanya keanggotaan aktif milik `principal.user_id` "
+        "(policy RLS `self_membership_select`); isolasi: test_tenant_token."
+        "test_list_tenants_returns_only_own_active_memberships"
+    ),
+    ("POST", f"{A}/switch-tenant"): (
+        "terautentikasi; tenant tujuan dicek ulang ke keanggotaan aktif user (respons hanya "
+        "token); isolasi: test_tenant_token."
+        "test_switch_tenant_denies_deactivated_member_and_inactive_tenant"
+    ),
     ("POST", "/api/internal/email-outbox/dispatch"): (
         "internal (rahasia bersama, bukan principal pengguna); lintas-tenant by design: "
         "worker outbox, tanpa input tenant dari klien"
+    ),
+    ("GET", "/api/v1/modules/menu"): (
+        "`require_member` (penanda `member`, lewat `_load_grant`; keanggotaan tenant aktif tanpa "
+        "permission; menu disaring permission user); data dari RLS tenant; isolasi: "
+        "integration.test_modules_api."
+        "test_menu_is_tenant_scoped_and_requires_membership"
     ),
     ("GET", "/api/v1/health"): f"{_PUBLIC}; tanpa akses data",
     ("GET", "/api/v1/health/db"): f"{_PUBLIC}; hanya `SELECT current_database()`",
@@ -62,3 +91,206 @@ SPECS: dict[RouteKey, IsolationSpec] = {
         "GET", f"{_ATT}/{_ZERO}/download-url"
     ),
 }
+
+
+# ---------------------------------------------------------------------------- org (#3 B2)
+_ORG = "/api/v1/org"
+_V1 = {"If-Match": "1"}
+
+
+def _code() -> str:
+    return uuid7().hex[:12]
+
+
+async def _fresh(env: SeedEnv, make: Callable[[AsyncSession], Awaitable[UUID]]) -> UUID:
+    async with env.factory() as session:
+        with tenant_context(env.tenant_id, user_id=env.world.owner_id):
+            new_id = await make(session)
+            await session.commit()
+            return new_id
+
+
+async def _fresh_company(env: SeedEnv) -> UUID:
+    async def make(s: AsyncSession) -> UUID:
+        code = _code()
+        return (await CompanyService(s).create(CompanyCreate(code=code, legal_name=code))).id
+
+    return await _fresh(env, make)
+
+
+async def _fresh_branch(env: SeedEnv) -> UUID:
+    async def make(s: AsyncSession) -> UUID:
+        data = BranchCreate(company_id=env.world.company_x, code=_code(), name="C")
+        return (await BranchService(s).create(data)).id
+
+    return await _fresh(env, make)
+
+
+async def _fresh_warehouse(env: SeedEnv) -> UUID:
+    async def make(s: AsyncSession) -> UUID:
+        data = WarehouseCreate(company_id=env.world.company_x, code=_code(), name="G")
+        return (await WarehouseService(s).create(data)).id
+
+    return await _fresh(env, make)
+
+
+async def _version(env: SeedEnv, table: str, where: str, value: object) -> int | None:
+    """Versi baris di tenant A (superuser, di luar RLS); None bila tidak ada."""
+    sql = f"SELECT version FROM {table} WHERE tenant_id = :t AND {where} = :v"  # noqa: S608
+    async with env.admin.connect() as conn:
+        return await conn.scalar(text(sql), {"t": env.tenant_id, "v": value})
+
+
+def _patch_spec(
+    path: str, table: str, fresh: Callable[[SeedEnv], Awaitable[UUID]], body: dict[str, object]
+) -> IsolationSpec:
+    ids: list[UUID] = []
+
+    async def seed(env: SeedEnv) -> Call:
+        ids.append(await fresh(env))
+        return Call("PATCH", f"{_ORG}/{path}/{ids[-1]}{'/settings' if 'settings' in body else ''}",
+                    json=body, headers=_V1)  # fmt: skip
+
+    async def intact(env: SeedEnv) -> bool:
+        return await _version(env, table, "id", ids[-1]) == 1  # versi tak naik = tak tersentuh B
+
+    return IsolationSpec(seed=seed, intact=intact)
+
+
+def _get_spec(path: str, fresh: Callable[[SeedEnv], Awaitable[UUID]]) -> IsolationSpec:
+    async def seed(env: SeedEnv) -> Call:
+        return Call("GET", f"{_ORG}/{path}/{await fresh(env)}")
+
+    return IsolationSpec(seed=seed)
+
+
+def _list_spec(path: str, fresh: Callable[[SeedEnv], Awaitable[UUID]]) -> IsolationSpec:
+    async def seed(env: SeedEnv) -> Call:
+        return Call("GET", f"{_ORG}/{path}", ids=(str(await fresh(env)),))
+
+    return IsolationSpec(seed=seed, cross_tenant="empty")
+
+
+def _post_spec(
+    path: str,
+    table: str,
+    body: Callable[[SeedEnv, str], dict[str, object]],
+    cross: str,
+    own_table: str | None = None,
+) -> IsolationSpec:
+    codes: list[str] = []
+
+    async def seed(env: SeedEnv) -> Call:
+        codes.append(_code())
+        return Call("POST", f"{_ORG}/{path}", json=body(env, codes[-1]))
+
+    async def intact(env: SeedEnv) -> bool:  # A tidak mendapat baris dari serangan B
+        return await _version(env, table, "code", codes[-1]) is None
+
+    return IsolationSpec(seed=seed, intact=intact, cross_tenant=cross, own_table=own_table)  # type: ignore[arg-type]
+
+
+SPECS.update(
+    {
+        ("GET", f"{_ORG}/companies"): _list_spec("companies", _fresh_company),
+        ("GET", f"{_ORG}/companies/{{company_id}}"): _get_spec("companies", _fresh_company),
+        ("POST", f"{_ORG}/companies"): _post_spec(
+            "companies",
+            "companies",
+            lambda e, c: {"code": c, "legal_name": c},
+            "own_tenant",
+            "companies",
+        ),
+        ("PATCH", f"{_ORG}/companies/{{company_id}}"): _patch_spec(
+            "companies", "companies", _fresh_company, {"legal_name": "Diubah"}
+        ),
+        ("PATCH", f"{_ORG}/companies/{{company_id}}/settings"): _patch_spec(
+            "companies", "companies", _fresh_company, {"settings": {"k": 1}}
+        ),
+        ("GET", f"{_ORG}/branches"): _list_spec("branches", _fresh_branch),
+        ("GET", f"{_ORG}/branches/{{branch_id}}"): _get_spec("branches", _fresh_branch),
+        ("POST", f"{_ORG}/branches"): _post_spec(
+            "branches",
+            "branches",
+            lambda e, c: {"company_id": str(e.world.company_x), "code": c, "name": c},
+            "reference_invalid",
+        ),
+        ("PATCH", f"{_ORG}/branches/{{branch_id}}"): _patch_spec(
+            "branches", "branches", _fresh_branch, {"name": "Diubah"}
+        ),
+        ("GET", f"{_ORG}/warehouses"): _list_spec("warehouses", _fresh_warehouse),
+        ("GET", f"{_ORG}/warehouses/{{warehouse_id}}"): _get_spec("warehouses", _fresh_warehouse),
+        ("POST", f"{_ORG}/warehouses"): _post_spec(
+            "warehouses",
+            "warehouses",
+            lambda e, c: {"company_id": str(e.world.company_x), "code": c, "name": c},
+            "reference_invalid",
+        ),
+        ("PATCH", f"{_ORG}/warehouses/{{warehouse_id}}"): _patch_spec(
+            "warehouses", "warehouses", _fresh_warehouse, {"name": "Diubah"}
+        ),
+    }
+)
+
+
+# ---------------------------------------------------------------------------- modules (#8 B)
+_MOD = "/api/v1/modules"
+ISO_MODULE = "isodemo"
+# Semua modul bawaan core (tak bisa diubah) → registry uji menambah satu modul non-core agar PUT
+# punya jalur sukses; di-override ke app via `get_module_registry` (integration/test_isolation).
+ISO_REGISTRY = ModuleRegistry(
+    [
+        *MANIFESTS,
+        ModuleManifest(
+            key=ISO_MODULE,
+            name="module.isodemo",
+            version="1",
+            icon="box",
+            menu=(
+                MenuItem(
+                    key="isodemo.home",
+                    label="menu.isodemo",
+                    order=1,
+                    route="/isodemo",
+                    permission="org.company.view",
+                ),
+            ),
+        ),
+    ],
+    is_view_permission=lambda c: c.endswith(".view"),
+)
+
+
+async def _module_rows(env: SeedEnv) -> int:
+    sql = "SELECT count(*) FROM tenant_modules WHERE tenant_id = :t AND module_key = :k"
+    async with env.admin.connect() as conn:
+        return int(await conn.scalar(text(sql), {"t": env.tenant_id, "k": ISO_MODULE}) or 0)
+
+
+async def _list_modules_seed(env: SeedEnv) -> Call:
+    # Katalog modul global (bukan data tenant); status aktif dari tenant_modules (RLS). Header
+    # company tenant A dari tenant B ditolak sebelum data apa pun dibaca.
+    return Call("GET", _MOD, headers={"X-Company-Id": str(env.world.company_x)})
+
+
+async def _put_modules_seed(env: SeedEnv) -> Call:
+    # Nonaktifkan di company A (tak butuh tenant aktif): B merujuk company A → 403 (tanpa oracle).
+    return Call(
+        "PUT",
+        f"{_MOD}/{ISO_MODULE}/enabled",
+        json={"enabled": False, "company_id": str(env.world.company_x)},
+    )
+
+
+async def _no_module_rows(env: SeedEnv) -> bool:
+    return await _module_rows(env) == 0  # serangan B tak menulis baris di tenant A
+
+
+SPECS.update(
+    {
+        ("GET", _MOD): IsolationSpec(seed=_list_modules_seed, cross_tenant="denied"),
+        ("PUT", f"{_MOD}/{{module_code}}/enabled"): IsolationSpec(
+            seed=_put_modules_seed, intact=_no_module_rows, cross_tenant="denied"
+        ),
+    }
+)

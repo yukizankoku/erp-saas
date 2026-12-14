@@ -18,6 +18,7 @@ concurrency:
 
 permissions:
   contents: read
+  pull-requests: read # neon_prune_branches.py: bedakan preview PR terbuka dari yang usang
 
 jobs:
   migrate:
@@ -42,6 +43,13 @@ jobs:
           npm i -g neon@9.9.6
           command -v psql || { sudo apt-get update -qq && sudo apt-get install -y -qq postgresql-client; }
           psql --version
+
+      - name: Bebaskan slot branch Neon untuk cadangan (paket Free 10 branch)
+        continue-on-error: true # langkah cadangan tetap gagal jelas bila slot tetap penuh
+        env:
+          NEON_API_KEY: ${{ secrets.NEON_API_KEY }}
+          GITHUB_TOKEN: ${{ github.token }}
+        run: python3 scripts/neon_prune_branches.py --ensure-free 1
 
       - name: Cadangan — branch Neon dari production
         env:
