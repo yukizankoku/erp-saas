@@ -1,8 +1,10 @@
 """Lock antar-run agent berbasis branch git `agent/lock` (PRD §5.4, §5.11).
 
 Branch tidak pernah dihapus (proxy sesi menolak penghapusan ref). Setiap acquire/release
-adalah commit fast-forward bertree kosong; dua run yang berebut akan bertabrakan dan push
-kedua ditolak (compare-and-swap). Lihat docs/adr/0002-lock-antar-run-agent.md.
+adalah commit fast-forward yang tree-nya hanya berisi `vercel.json` yang mematikan deployment Vercel
+(tanpa itu setiap commit lock memicu preview Vercel yang memakan slot branch Neon
+`preview/agent/lock`); dua run yang berebut akan bertabrakan dan push kedua ditolak
+(compare-and-swap). Lihat docs/adr/0002-lock-antar-run-agent.md.
 
 Pemakaian (dari root repo):
     python3 scripts/agent_lock.py status
@@ -29,6 +31,8 @@ GIT_ENV = {
     "GIT_COMMITTER_NAME": "erp-agent",
     "GIT_COMMITTER_EMAIL": "agent@users.noreply.github.com",
 }
+# Satu-satunya isi tree commit lock: matikan deployment Vercel untuk branch ini.
+LOCK_VERCEL_JSON = '{"git": {"deploymentEnabled": false}}\n'
 
 
 @dataclass(frozen=True)
@@ -55,14 +59,23 @@ def is_stale(state: LockState, now: datetime, stale_hours: float) -> bool:
     return state.locked and (state.at is None or now - state.at > timedelta(hours=stale_hours))
 
 
-def _git(*args: str, check: bool = True) -> subprocess.CompletedProcess[str]:
+def _git(
+    *args: str, check: bool = True, stdin: str | None = None
+) -> subprocess.CompletedProcess[str]:
     return subprocess.run(  # noqa: S603 - argumen tetap, bukan input pengguna
         ["git", *args],  # noqa: S607
+        input=stdin,
         capture_output=True,
         text=True,
         check=check,
         env={**os.environ, **GIT_ENV},
     )
+
+
+def lock_tree() -> str:
+    """Tree berisi hanya `vercel.json` (deployment dimatikan); objek ditulis ke repo lokal."""
+    blob = _git("hash-object", "-w", "--stdin", stdin=LOCK_VERCEL_JSON).stdout.strip()
+    return _git("mktree", stdin=f"100644 blob {blob}\tvercel.json\n").stdout.strip()
 
 
 def read_state() -> LockState:
@@ -76,9 +89,8 @@ def read_state() -> LockState:
 
 
 def _push_state(parent: str | None, label: str, run_id: str) -> bool:
-    empty_tree = _git("hash-object", "-t", "tree", "/dev/null").stdout.strip()
     stamp = datetime.now(UTC).isoformat(timespec="seconds")
-    args = ["commit-tree", empty_tree, "-m", f"{label} {run_id} {stamp}"]
+    args = ["commit-tree", lock_tree(), "-m", f"{label} {run_id} {stamp}"]
     if parent:
         args += ["-p", parent]
     sha = _git(*args).stdout.strip()
