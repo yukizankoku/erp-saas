@@ -1,0 +1,3 @@
+# Temuan gitleaks yang sudah diperiksa manusia dan dinyatakan false positive (fingerprint: commit:file:rule:baris).
+# PR #100: argumen pemanggilan `access.permissions, access.company_id, strict_unscoped=True`, bukan secret (dicek 14 Des 2026).
+4429c4f12406ed4fa18309407e2baf204d31d671:backend/app/modules/enablement/controllers.py:generic-api-key:63
