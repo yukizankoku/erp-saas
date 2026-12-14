@@ -1,3 +1,5 @@
 # False positive generic-api-key (PR #129): argumen fungsi di recycle.py dan baris komentar file ini, bukan secret.
 399e0db6f9c70af4f4502252bd94cdf70228e195:backend/app/framework/recycle.py:generic-api-key:625
 1aef339011f9b2f0a4047654841aaa31f25ff124:.gitleaksignore:generic-api-key:1
+# PR #100 (enablement/controllers.py baris 63): argumen fungsi, bukan rahasia; dicek PO 14 Des.
+4429c4f12406ed4fa18309407e2baf204d31d671:backend/app/modules/enablement/controllers.py:generic-api-key:63
