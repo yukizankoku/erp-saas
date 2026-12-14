@@ -10,10 +10,10 @@ saja (tanpa UPDATE/DELETE/TRUNCATE). `infra/sql/app_runtime.sql` mencabut ulang 
 Helper partisi masa depan (dijalankan role owner, bukan `app_runtime`):
 `SELECT audit_log_create_partition('2029-01-01')` — lihat docs/runbooks/audit-partitions.md.
 
-PERLU REBASE: PR terbuka menambah 0008; setelah merge ubah `down_revision` ke head terbaru.
+Disambung ke 0008 (tenant di token, PR #74).
 
 Revision ID: 0009
-Revises: 0006
+Revises: 0008
 Create Date: 2026-12-05 09:00:00.000000
 """
 
@@ -28,7 +28,7 @@ from app.framework.audit.context import SOURCES
 from app.framework.audit.models import ACTIONS
 
 revision: str = "0009"
-down_revision: str | None = "0006"
+down_revision: str | None = "0008"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

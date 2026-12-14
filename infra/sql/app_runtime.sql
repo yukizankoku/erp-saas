@@ -85,6 +85,13 @@ BEGIN
   IF to_regclass('public.tenant_modules') IS NOT NULL THEN
     REVOKE DELETE, TRUNCATE ON public.tenant_modules FROM app_runtime;
   END IF;
+  -- Mata uang (migrasi 0014, ADR 0016): `currencies` global, hanya SELECT; kurs tanpa DELETE (soft delete).
+  IF to_regclass('public.currencies') IS NOT NULL THEN
+    REVOKE INSERT, UPDATE, DELETE, TRUNCATE ON public.currencies FROM app_runtime;
+  END IF;
+  IF to_regclass('public.exchange_rates') IS NOT NULL THEN
+    REVOKE DELETE, TRUNCATE ON public.exchange_rates FROM app_runtime;
+  END IF;
   -- Notifikasi (migrasi 0015, ADR 0017): tanpa DELETE (soft delete).
   IF to_regclass('public.notifications') IS NOT NULL THEN
     REVOKE DELETE, TRUNCATE ON public.notifications, public.notification_preferences,
@@ -143,6 +150,12 @@ BEGIN
      OR COALESCE(has_table_privilege('app_runtime', to_regclass('public.number_series_counters'),
                                      'DELETE, TRUNCATE'), false) THEN
     RAISE EXCEPTION 'app_runtime can still DELETE/TRUNCATE number_series tables';
+  END IF;
+  IF COALESCE(has_table_privilege('app_runtime', to_regclass('public.currencies'),
+                                  'INSERT, UPDATE, DELETE, TRUNCATE'), false)
+     OR COALESCE(has_table_privilege('app_runtime', to_regclass('public.exchange_rates'),
+                                     'DELETE, TRUNCATE'), false) THEN
+    RAISE EXCEPTION 'app_runtime can still modify currencies / DELETE exchange_rates';
   END IF;
   IF COALESCE(has_table_privilege('app_runtime', to_regclass('public.tenant_modules'),
                                   'DELETE, TRUNCATE'), false) THEN

@@ -6,7 +6,8 @@ dengan perubahan datanya (ikut commit/rollback/savepoint). Memakai `after_flush`
 `before_flush`) agar id UUIDv7 & default server sudah terisi dan history atribut masih tersedia.
 
 Aksi otomatis: INSERT → `create`; UPDATE → `update`, `status_change` bila kolom `status` berubah,
-`delete`/`restore` bila `deleted_at` berubah NULL↔terisi; DELETE fisik → `delete`. `tenant_id`
+`delete`/`restore` bila `deleted_at` berubah NULL↔terisi; DELETE fisik → `delete`
+(`purge` bila ditandai `PURGE_INFO_KEY`, Recycle Bin). `tenant_id`
 baris audit = `tenant_id` entitas (RLS `WITH CHECK` menolak bila ≠ konteks transaksi). Kolom noise
 (`updated_at`, `updated_by`, `version`, kolom sistem identitas) tidak masuk diff; UPDATE tanpa
 perubahan nyata tidak menghasilkan baris. Insert memakai Core `insert()` pada tabel (bukan objek
@@ -39,6 +40,9 @@ from app.framework.record import BaseRecord
 NOISE_COLUMNS: frozenset[str] = frozenset(
     {"id", "tenant_id", "created_at", "created_by", "updated_at", "updated_by", "version"}
 )
+# `session.info[PURGE_INFO_KEY]`: set instance yang di-hard-delete oleh purge Recycle Bin
+# (aksi audit `purge`, bukan `delete`). Diisi `framework.recycle`.
+PURGE_INFO_KEY = "audit_purge_instances"
 logger = logging.getLogger(__name__)
 _AUDIT_TABLE = cast(sa.Table, AuditLog.__table__)
 
@@ -174,8 +178,9 @@ def collect_rows(session: Session) -> list[dict[str, Any]]:
         add(entity, lambda e: _entity_row(e, "create", snapshot(e)))
     for entity in session.dirty:
         add(entity, on_update)
+    purged = getattr(session, "info", {}).get(PURGE_INFO_KEY, ())
     for entity in session.deleted:
-        add(entity, lambda e: _entity_row(e, "delete", snapshot(e)))
+        add(entity, lambda e: _entity_row(e, "purge" if e in purged else "delete", snapshot(e)))
     return rows
 
 

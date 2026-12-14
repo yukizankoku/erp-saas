@@ -1,0 +1,41 @@
+name: neon-prune
+
+# Jaga slot branch Neon (paket Free: 10/proyek). Integrasi Vercel membuat `preview/<git-branch>` untuk
+# setiap preview deployment dan tidak menghapusnya saat PR merged/ditutup → slot penuh dan `neon-smoke`
+# gagal "branches limit exceeded" (Des 2026). Workflow ini hanya menghapus preview usang (git branch tanpa
+# PR terbuka, `agent/lock`) dan sisa branch CI; preview PR terbuka tidak disentuh. `neon-smoke` dan
+# `db-migrate` menjalankan script yang sama dengan --ensure-free 1 sebelum membuat branch.
+# Dipicu tiap push ke develop (setiap merge PR & checkpoint agent) dan saat PR ditutup.
+# Aturan lengkap: scripts/neon_prune_branches.py · runbook: docs/runbooks/neon.md › Slot branch.
+
+on:
+  push:
+    branches: [develop]
+  pull_request:
+    types: [closed]
+  workflow_dispatch:
+
+concurrency:
+  group: neon-prune
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+  pull-requests: read
+
+jobs:
+  prune:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      NEON_API_KEY: ${{ secrets.NEON_API_KEY }}
+      NEON_PROJECT_ID: ${{ vars.NEON_PROJECT_ID || 'withered-waterfall-79816375' }}
+      GITHUB_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: develop # ref merge PR yang sudah ditutup bisa tidak ada lagi
+          sparse-checkout: scripts/neon_prune_branches.py
+          sparse-checkout-cone-mode: false
+      - name: Hapus branch Neon preview usang
+        run: python3 scripts/neon_prune_branches.py

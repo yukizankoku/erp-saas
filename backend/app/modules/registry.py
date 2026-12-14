@@ -13,11 +13,13 @@ from app.core.modules.manifest import ModuleManifest
 from app.core.modules.registry import ManifestError, ModuleRegistry
 from app.modules.audit.manifest import manifest as _audit
 from app.modules.auth.manifest import manifest as _auth
+from app.modules.currency.manifest import manifest as _currency
 from app.modules.enablement.manifest import manifest as _enablement
 from app.modules.iam.manifest import manifest as _iam
 from app.modules.notifications.manifest import manifest as _notifications
 from app.modules.numbering.manifest import manifest as _numbering
 from app.modules.org.manifest import manifest as _org
+from app.modules.recycle.manifest import manifest as _recycle
 
 MANIFESTS: tuple[ModuleManifest, ...] = (
     _auth,
@@ -26,6 +28,8 @@ MANIFESTS: tuple[ModuleManifest, ...] = (
     _audit,
     _numbering,
     _enablement,
+    _recycle,
+    _currency,
     _notifications,
 )
 

@@ -7,7 +7,7 @@ Grants `app_runtime` (dilewati bila role belum ada): SELECT, INSERT, UPDATE - ta
 (soft delete). `infra/sql/app_runtime.sql` mencabut ulang DELETE/TRUNCATE (idempoten).
 
 Revision ID: 0015
-Revises: 0011
+Revises: 0014
 Create Date: 2026-12-09 09:00:00.000000
 """
 
@@ -20,7 +20,7 @@ from sqlalchemy.dialects import postgresql
 from app.core.tenancy.rls import disable_tenant_rls, enable_tenant_rls
 
 revision: str = "0015"
-down_revision: str | None = "0011"
+down_revision: str | None = "0014"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

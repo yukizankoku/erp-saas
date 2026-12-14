@@ -1,4 +1,4 @@
-"""Migrasi 0015 pada database bersih: up, down ke 0011, up; `alembic check`, RLS, hak runtime."""
+"""Migrasi 0015 pada database bersih: up, down ke 0014, up; `alembic check`, RLS, hak runtime."""
 
 from typing import Any
 
@@ -40,7 +40,7 @@ async def test_up_down_up_rls_and_runtime_grants(clean_db: AsyncEngine) -> None:
             ).one()
             assert tuple(grants) == (True, False, False), table
     async with clean_db.begin() as conn:
-        await conn.run_sync(run, command.downgrade, "0011")
+        await conn.run_sync(run, command.downgrade, "0014")
         for table in TABLES:
             assert not await _exists(conn, f"SELECT to_regclass('public.{table}') IS NOT NULL")
         assert await _exists(conn, "SELECT to_regclass('public.tenant_modules') IS NOT NULL")

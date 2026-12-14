@@ -66,6 +66,9 @@ class Settings(BaseSettings):
     # Upload pending lebih tua dari ini: tak dihitung kuota, tak bisa dikonfirmasi.
     attachment_pending_ttl_seconds: int = Field(default=3600, ge=60, le=86400)
 
+    # Recycle Bin (CORE-REC-05, ADR 0013): lama data terhapus disimpan sebelum di-purge job.
+    recycle_retention_days: int = Field(default=30, ge=1, le=3650)
+
     # Email produksi (Resend, HTTP API) + outbox global (CORE-IAM-02, #59). Secret tak pernah dilog.
     resend_api_key: SecretStr | None = None
     mail_from: str | None = None  # mis. "App <no-reply@domain-terverifikasi>"
