@@ -49,6 +49,7 @@
   "errors.numbering.context_invalid": "Cabang tidak sesuai atau wajib diisi untuk pola ini.",
   "errors.numbering.series_exists": "Seri untuk company, cabang, tipe dokumen, dan perangkat ini sudah ada.",
   "errors.numbering.reset_period_locked": "Periode reset tidak dapat diubah setelah seri menerbitkan nomor.",
+  "errors.notification.event_unknown": "Jenis event notifikasi tidak terdaftar.",
   "common.close": "Tutup",
   "common.search": "Cari",
   "shell.skip": "Lewati ke konten utama",

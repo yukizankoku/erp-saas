@@ -49,6 +49,7 @@
   "errors.numbering.context_invalid": "The branch is invalid or required by this pattern.",
   "errors.numbering.series_exists": "A series for this company, branch, document type and device already exists.",
   "errors.numbering.reset_period_locked": "The reset period cannot be changed once the series has issued numbers.",
+  "errors.notification.event_unknown": "The notification type is not registered.",
   "common.close": "Close",
   "common.search": "Search",
   "shell.skip": "Skip to main content",

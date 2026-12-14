@@ -6,6 +6,7 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 from uuid import uuid4
 
+from app.core.adapters.pg_jobs import redact_error
 from app.core.ports.jobs import (
     FAILED,
     PENDING,
@@ -69,7 +70,7 @@ class MemoryJobQueue:
             try:
                 await self._registry.get(job.name)(dict(job.payload))
             except Exception as exc:  # dicatat di job, bukan ditelan: retry atau status failed
-                job.last_error = f"{type(exc).__name__}: {exc}"
+                job.last_error = redact_error(exc)
                 if job.attempts >= job.max_attempts:
                     job.status = FAILED
                 else:
