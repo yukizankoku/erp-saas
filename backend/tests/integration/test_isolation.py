@@ -23,6 +23,7 @@ from app.core.ports.providers import get_access_token_codec, get_mailer
 from app.core.security.tokens import AccessTokenCodec
 from app.core.tenancy.context import tenant_context
 from app.main import create_app
+from app.modules.enablement.controllers import get_module_registry
 from app.modules.iam.access import AccessContext, require_permission
 from app.modules.org.repositories import WarehouseRepository
 from app.modules.org.schemas import WarehouseCreate
@@ -41,7 +42,7 @@ from tests.isolation.harness import (
     inventory,
     run_isolation,
 )
-from tests.isolation.specs import SPECS
+from tests.isolation.specs import ISO_REGISTRY, SPECS
 
 Factory = async_sessionmaker[AsyncSession]
 WH_VIEW = "org.warehouse.view"
@@ -62,6 +63,7 @@ def _make_app(factory: Factory) -> Any:
 
     application.dependency_overrides[get_session] = _session
     application.dependency_overrides[get_mailer] = lambda: MemoryMailer()
+    application.dependency_overrides[get_module_registry] = lambda: ISO_REGISTRY
     application.dependency_overrides[get_access_token_codec] = lambda: AccessTokenCodec(
         "t" * 48, 900
     )
