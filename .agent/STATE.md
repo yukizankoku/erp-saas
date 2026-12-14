@@ -1,7 +1,7 @@
 # STATE — status terkini proyek
 > Diperbarui setiap checkpoint oleh PM Agent. Maks. 150 baris; ganti isi lama, jangan menumpuk riwayat.
 
-**Diperbarui:** 2026-12-14 18:40 WIB (run 2026-12-14T1811, Senin — kuota tak terbaca — mode hemat; PR #101 disambung ulang ke develop)
+**Diperbarui:** 2026-12-14 18:35 WIB (run 2026-12-14T1811, Senin — kuota tak terbaca — mode hemat; PR #101 merged)
 **Fase aktif:** 1 — Platform Inti · **Mode:** active
 **Batas pemakaian:** berhenti bila mingguan ≥ 65% Sen–Jum; Sab–Min WIB s.d. 100% (keputusan PO 25 Nov). Terakhir: mingguan 6% (30 Nov 20:42 WIB).
 
@@ -65,6 +65,10 @@
 - **Merged PO 14 Des** (Neon dibebaskan, PR #113 prune preview usang sebelum smoke/db-migrate): PR #74 (tenant di token,
   migrasi `0008`), #80 (Recycle Bin, migrasi `0012`), #97 (API org + `X-Company-Id`), #100 (API menu/konfigurasi modul),
   #96 (pemilih tenant web). Head migrasi develop = `0012`. **Neon produksi belum dimigrasi ke head** (push `ops/db-migrate` → PO approve).
+- #18 B1 (PR #101, merged 14 Des `8fdfe7a`): master `currencies` + `exchange_rates` (RLS FORCE), FK
+  `companies.functional_currency`, migrasi `0014` (down `0012`) → **head develop = `0014`**. ADR 0016. Ikut: klien OpenAPI
+  diregenerasi (develop basi pasca #100) & `test_isolation` kini bergantung `mod_tables` (akar "flaky" grant `tenant_modules`).
+  Nit: `set_rate` company ≠ X-Company-Id aktif → 409. Sisa #18: route kurs, business_date di transaksi.
 
 ## Dalam review / menunggu
 - **PR #94** (#13 bagian A, `needs-po`): library `backend/app/framework/imx/` — export CSV/XLSX ter-escape (formula
@@ -82,11 +86,6 @@
   validasi tanggal 1970–9000/entity_type/action → 422, 2 IsolationSpec, ADR 0010 addendum B. Tanpa migrasi. Security
   PWN 2 putaran (semua temuan diperbaiki). `InvalidInput` ditambah di errors.py (= versi #97 → konflik kecil saat merge).
   Sisa #9: login per tenant, retensi per paket, metrik gagal audit logout, saring entity_type per izin modul.
-- **PR #101** (#18 bagian B1, tanpa gerbang PO): master `currencies` (global, 22 kode ISO, `app_runtime` SELECT), `exchange_rates`
-  (RLS FORCE, kurs transaksi/pajak terpisah, company opsional, repo menyaring per scope company fail-closed), FK
-  `companies.functional_currency` (+ pre-flight), service `set_rate/list_rates/get_rate/convert`. Migrasi `0014` down `0011`
-  (sambung ulang bila #74/#80/#82 merged lebih dulu). ADR 0016. Security FAIL→PWN (2 putaran). 758 test lokal hijau.
-  14 Des: develop di-merge, migrasi `0014` kini down `0012`, label `needs-po` dicabut; merge bila CI hijau. Nit: `set_rate` company ≠ X-Company-Id aktif → 409, bukan update.
 - **PR #104** (#17 bagian A backend, tanpa gerbang PO): `notifications`/`notification_preferences`/`notification_settings`
   (migrasi `0015` down `0011`, RLS FORCE, runtime S/I/U), `notify()` + job email via outbox, jam tenang menunda email,
   API `/api/v1/notifications` (8 IsolationSpec, harness mode `self`), izin `core.notifications.view/edit`. ADR 0017. Security
@@ -94,7 +93,7 @@
   Test `test_audit_migration` mengunci head `0015` → sesuaikan saat sambung ulang rantai migrasi. Bagian B (web) terbuka.
 
 ## Berikutnya (urutan)
-1. Sambung ulang PR tersisa ke develop (head `0012`, lalu `0014` bila #101 merged): #104 (`0015` → down head terbaru),
+1. Sambung ulang PR tersisa ke develop (head `0014`): #104 (`0015` → down head terbaru),
    #82 (`0013` → down head terbaru), #98 (konflik `InvalidInput`), #94 (cek `smoke`). Satu PR per run mode hemat.
 2. Frontend: ganti `STATIC_MENU` dengan `GET /modules/menu` (#100 sudah merged).
 3. #65 P1-05b (undangan, profil, API role/scope) — kini tak terblokir. Catatan: `create_membership(role_ids=...)` belum memakai guard
@@ -132,6 +131,5 @@ Migrasi Neon berikutnya: push `origin/develop` ke `ops/db-migrate` (fast-forward
   (merge develop ke branch), bukan close/reopen.
 - CI `backend`: uji migrasi naik/turun memakai DB bersih `erp_migrate` (data test berisi user ber-MFA membuat
   downgrade `0005` menolak, sesuai ADR 0007). Uji lokal juga di DB bersih.
-- Flaky lokal (11 Des): `test_production_route_isolation[/api/v1/modules…]` sesekali `permission denied` (tenant_modules) di run penuh; lolos saat diulang — pantau CI.
 - Backlog: #65/#71/#72/#26 tak lagi terblokir #74 (merged 14 Des).
 - Operasi agent: routine UI sesi baru (lihat `.agent/ROUTINES.md`): work run 00:07 & 18:07, Sab–Min 05:07/10:07/15:07, laporan 04:47.
