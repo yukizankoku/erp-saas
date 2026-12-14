@@ -75,6 +75,8 @@ def test_global_registry_has_part_a_permissions() -> None:
         "core.recycle.view",
         "core.recycle.restore",
         "core.recycle.purge",
+        "core.currency.view",
+        "core.currency.configure",
     }
     assert registry.codes() == org | iam | extra
 
