@@ -5,13 +5,28 @@ gagal). Pengecualian hanya untuk rute publik/terautentikasi-tanpa-tenant/interna
 `require_permission` tidak bisa dikecualikan — wajib `IsolationSpec` dengan `seed`.
 """
 
+from collections.abc import Awaitable, Callable
+from datetime import time
 from uuid import UUID
 
+import sqlalchemy as sa
+from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.ids import uuid7
+from app.core.modules.manifest import MenuItem, ModuleManifest
+from app.core.modules.registry import ModuleRegistry
 from app.core.tenancy.context import tenant_context
 from app.framework.audit.recorder import record_event
+from app.modules.notifications.models import (
+    Notification,
+    NotificationPreference,
+    NotificationSettings,
+)
+from app.modules.org.schemas import BranchCreate, CompanyCreate, WarehouseCreate
+from app.modules.org.services import BranchService, CompanyService, WarehouseService
+from app.modules.registry import MANIFESTS
+from tests.integration.iam_helpers import new_user, tenant_session
 from tests.isolation.harness import Call, IsolationSpec, Mode, RouteKey, SeedEnv
 
 A = "/api/v1/auth"
@@ -49,6 +64,12 @@ EXEMPT: dict[RouteKey, str] = {
     ("POST", "/api/internal/email-outbox/dispatch"): (
         "internal (rahasia bersama, bukan principal pengguna); lintas-tenant by design: "
         "worker outbox, tanpa input tenant dari klien"
+    ),
+    ("GET", "/api/v1/modules/menu"): (
+        "`require_member` (penanda `member`, lewat `_load_grant`; keanggotaan tenant aktif tanpa "
+        "permission; menu disaring permission user); data dari RLS tenant; isolasi: "
+        "integration.test_modules_api."
+        "test_menu_is_tenant_scoped_and_requires_membership"
     ),
     ("GET", "/api/v1/health"): f"{_PUBLIC}; tanpa akses data",
     ("GET", "/api/v1/health/db"): f"{_PUBLIC}; hanya `SELECT current_database()`",
@@ -120,3 +141,400 @@ SPECS: dict[RouteKey, IsolationSpec] = {
         "GET", f"{_ATT}/{_ZERO}/download-url"
     ),
 }
+
+
+# ---------------------------------------------------------------------------- org (#3 B2)
+_ORG = "/api/v1/org"
+_V1 = {"If-Match": "1"}
+
+
+def _code() -> str:
+    return uuid7().hex[:12]
+
+
+async def _fresh(env: SeedEnv, make: Callable[[AsyncSession], Awaitable[UUID]]) -> UUID:
+    async with env.factory() as session:
+        with tenant_context(env.tenant_id, user_id=env.world.owner_id):
+            new_id = await make(session)
+            await session.commit()
+            return new_id
+
+
+async def _fresh_company(env: SeedEnv) -> UUID:
+    async def make(s: AsyncSession) -> UUID:
+        code = _code()
+        return (await CompanyService(s).create(CompanyCreate(code=code, legal_name=code))).id
+
+    return await _fresh(env, make)
+
+
+async def _fresh_branch(env: SeedEnv) -> UUID:
+    async def make(s: AsyncSession) -> UUID:
+        data = BranchCreate(company_id=env.world.company_x, code=_code(), name="C")
+        return (await BranchService(s).create(data)).id
+
+    return await _fresh(env, make)
+
+
+async def _fresh_warehouse(env: SeedEnv) -> UUID:
+    async def make(s: AsyncSession) -> UUID:
+        data = WarehouseCreate(company_id=env.world.company_x, code=_code(), name="G")
+        return (await WarehouseService(s).create(data)).id
+
+    return await _fresh(env, make)
+
+
+async def _version(env: SeedEnv, table: str, where: str, value: object) -> int | None:
+    """Versi baris di tenant A (superuser, di luar RLS); None bila tidak ada."""
+    sql = f"SELECT version FROM {table} WHERE tenant_id = :t AND {where} = :v"  # noqa: S608
+    async with env.admin.connect() as conn:
+        return await conn.scalar(text(sql), {"t": env.tenant_id, "v": value})
+
+
+def _patch_spec(
+    path: str, table: str, fresh: Callable[[SeedEnv], Awaitable[UUID]], body: dict[str, object]
+) -> IsolationSpec:
+    ids: list[UUID] = []
+
+    async def seed(env: SeedEnv) -> Call:
+        ids.append(await fresh(env))
+        return Call("PATCH", f"{_ORG}/{path}/{ids[-1]}{'/settings' if 'settings' in body else ''}",
+                    json=body, headers=_V1)  # fmt: skip
+
+    async def intact(env: SeedEnv) -> bool:
+        return await _version(env, table, "id", ids[-1]) == 1  # versi tak naik = tak tersentuh B
+
+    return IsolationSpec(seed=seed, intact=intact)
+
+
+def _get_spec(path: str, fresh: Callable[[SeedEnv], Awaitable[UUID]]) -> IsolationSpec:
+    async def seed(env: SeedEnv) -> Call:
+        return Call("GET", f"{_ORG}/{path}/{await fresh(env)}")
+
+    return IsolationSpec(seed=seed)
+
+
+def _list_spec(path: str, fresh: Callable[[SeedEnv], Awaitable[UUID]]) -> IsolationSpec:
+    async def seed(env: SeedEnv) -> Call:
+        return Call("GET", f"{_ORG}/{path}", ids=(str(await fresh(env)),))
+
+    return IsolationSpec(seed=seed, cross_tenant="empty")
+
+
+def _post_spec(
+    path: str,
+    table: str,
+    body: Callable[[SeedEnv, str], dict[str, object]],
+    cross: str,
+    own_table: str | None = None,
+) -> IsolationSpec:
+    codes: list[str] = []
+
+    async def seed(env: SeedEnv) -> Call:
+        codes.append(_code())
+        return Call("POST", f"{_ORG}/{path}", json=body(env, codes[-1]))
+
+    async def intact(env: SeedEnv) -> bool:  # A tidak mendapat baris dari serangan B
+        return await _version(env, table, "code", codes[-1]) is None
+
+    return IsolationSpec(seed=seed, intact=intact, cross_tenant=cross, own_table=own_table)  # type: ignore[arg-type]
+
+
+SPECS.update(
+    {
+        ("GET", f"{_ORG}/companies"): _list_spec("companies", _fresh_company),
+        ("GET", f"{_ORG}/companies/{{company_id}}"): _get_spec("companies", _fresh_company),
+        ("POST", f"{_ORG}/companies"): _post_spec(
+            "companies",
+            "companies",
+            lambda e, c: {"code": c, "legal_name": c},
+            "own_tenant",
+            "companies",
+        ),
+        ("PATCH", f"{_ORG}/companies/{{company_id}}"): _patch_spec(
+            "companies", "companies", _fresh_company, {"legal_name": "Diubah"}
+        ),
+        ("PATCH", f"{_ORG}/companies/{{company_id}}/settings"): _patch_spec(
+            "companies", "companies", _fresh_company, {"settings": {"k": 1}}
+        ),
+        ("GET", f"{_ORG}/branches"): _list_spec("branches", _fresh_branch),
+        ("GET", f"{_ORG}/branches/{{branch_id}}"): _get_spec("branches", _fresh_branch),
+        ("POST", f"{_ORG}/branches"): _post_spec(
+            "branches",
+            "branches",
+            lambda e, c: {"company_id": str(e.world.company_x), "code": c, "name": c},
+            "reference_invalid",
+        ),
+        ("PATCH", f"{_ORG}/branches/{{branch_id}}"): _patch_spec(
+            "branches", "branches", _fresh_branch, {"name": "Diubah"}
+        ),
+        ("GET", f"{_ORG}/warehouses"): _list_spec("warehouses", _fresh_warehouse),
+        ("GET", f"{_ORG}/warehouses/{{warehouse_id}}"): _get_spec("warehouses", _fresh_warehouse),
+        ("POST", f"{_ORG}/warehouses"): _post_spec(
+            "warehouses",
+            "warehouses",
+            lambda e, c: {"company_id": str(e.world.company_x), "code": c, "name": c},
+            "reference_invalid",
+        ),
+        ("PATCH", f"{_ORG}/warehouses/{{warehouse_id}}"): _patch_spec(
+            "warehouses", "warehouses", _fresh_warehouse, {"name": "Diubah"}
+        ),
+    }
+)
+
+
+# ---------------------------------------------------------------------------- modules (#8 B)
+_MOD = "/api/v1/modules"
+ISO_MODULE = "isodemo"
+# Semua modul bawaan core (tak bisa diubah) → registry uji menambah satu modul non-core agar PUT
+# punya jalur sukses; di-override ke app via `get_module_registry` (integration/test_isolation).
+ISO_REGISTRY = ModuleRegistry(
+    [
+        *MANIFESTS,
+        ModuleManifest(
+            key=ISO_MODULE,
+            name="module.isodemo",
+            version="1",
+            icon="box",
+            menu=(
+                MenuItem(
+                    key="isodemo.home",
+                    label="menu.isodemo",
+                    order=1,
+                    route="/isodemo",
+                    permission="org.company.view",
+                ),
+            ),
+        ),
+    ],
+    is_view_permission=lambda c: c.endswith(".view"),
+)
+
+
+async def _module_rows(env: SeedEnv) -> int:
+    sql = "SELECT count(*) FROM tenant_modules WHERE tenant_id = :t AND module_key = :k"
+    async with env.admin.connect() as conn:
+        return int(await conn.scalar(text(sql), {"t": env.tenant_id, "k": ISO_MODULE}) or 0)
+
+
+async def _list_modules_seed(env: SeedEnv) -> Call:
+    # Katalog modul global (bukan data tenant); status aktif dari tenant_modules (RLS). Header
+    # company tenant A dari tenant B ditolak sebelum data apa pun dibaca.
+    return Call("GET", _MOD, headers={"X-Company-Id": str(env.world.company_x)})
+
+
+async def _put_modules_seed(env: SeedEnv) -> Call:
+    # Nonaktifkan di company A (tak butuh tenant aktif): B merujuk company A → 403 (tanpa oracle).
+    return Call(
+        "PUT",
+        f"{_MOD}/{ISO_MODULE}/enabled",
+        json={"enabled": False, "company_id": str(env.world.company_x)},
+    )
+
+
+async def _no_module_rows(env: SeedEnv) -> bool:
+    return await _module_rows(env) == 0  # serangan B tak menulis baris di tenant A
+
+
+SPECS.update(
+    {
+        ("GET", _MOD): IsolationSpec(seed=_list_modules_seed, cross_tenant="denied"),
+        ("PUT", f"{_MOD}/{{module_code}}/enabled"): IsolationSpec(
+            seed=_put_modules_seed, intact=_no_module_rows, cross_tenant="denied"
+        ),
+    }
+)
+
+
+# ------------------------------------------------------------------ notifikasi (#17, ADR 0017)
+# Rute notifikasi hanya bekerja atas data milik pemanggil sendiri. Seed kontrol (`env.user_id`
+# terisi) membuat data milik pemanggil kontrol; seed serangan membuat data milik user lain di
+# tenant A, dan `intact` membuktikan data itu tak tersentuh panggilan member tenant B.
+_NTF = "/api/v1/notifications"
+_NTF_VIEW = "core.notifications.view"
+_EVENT = "system.announcement"
+_MARK_TZ = "Pacific/Auckland"
+
+
+class _Attack:
+    """Data yang dibuat seed serangan terakhir (dibaca `intact`)."""
+
+    def __init__(self) -> None:
+        self.user_id: UUID | None = None
+        self.ids: list[UUID] = []
+
+
+async def _owner(env: SeedEnv, attack: _Attack) -> UUID:
+    if env.user_id is not None:
+        return env.user_id
+    attack.user_id = (await new_user(env.admin))[0]
+    attack.ids = []
+    return attack.user_id
+
+
+async def _seed_notifications(env: SeedEnv, attack: _Attack, count: int) -> list[UUID]:
+    user_id = await _owner(env, attack)
+    async with tenant_session(env.admin, env.tenant_id) as session:
+        rows = [
+            Notification(user_id=user_id, event_type=_EVENT, payload={"title": "T", "message": "M"})
+            for _ in range(count)
+        ]
+        session.add_all(rows)
+        await session.flush()
+        ids = [r.id for r in rows]
+        await session.commit()
+    if env.user_id is None:
+        attack.ids = ids
+    return ids
+
+
+def _unread_intact(attack: _Attack) -> Callable[[SeedEnv], Awaitable[bool]]:
+    async def intact(env: SeedEnv) -> bool:
+        async with tenant_session(env.admin, env.tenant_id) as session:
+            read = await session.scalar(
+                sa.select(sa.func.count())
+                .select_from(Notification)
+                .where(Notification.id.in_(attack.ids), Notification.read_at.is_not(None))
+            )
+        return read == 0
+
+    return intact
+
+
+def _ntf_list() -> IsolationSpec:
+    attack = _Attack()
+
+    async def seed(env: SeedEnv) -> Call:
+        ids = await _seed_notifications(env, attack, 2)
+        return Call("GET", _NTF, ids=tuple(str(i) for i in ids))
+
+    return IsolationSpec(seed=seed, cross_tenant="empty")
+
+
+def _ntf_unread_count() -> IsolationSpec:
+    attack = _Attack()
+
+    async def seed(env: SeedEnv) -> Call:
+        await _seed_notifications(env, attack, 2)
+        return Call("GET", f"{_NTF}/unread-count", ids=('"count":2',))
+
+    return IsolationSpec(seed=seed, cross_tenant="empty")
+
+
+def _ntf_read_all() -> IsolationSpec:
+    attack = _Attack()
+
+    async def seed(env: SeedEnv) -> Call:
+        await _seed_notifications(env, attack, 2)
+        return Call("POST", f"{_NTF}/read-all")
+
+    return IsolationSpec(seed=seed, cross_tenant="self", intact=_unread_intact(attack))
+
+
+def _ntf_read_one() -> IsolationSpec:
+    attack = _Attack()
+
+    async def seed(env: SeedEnv) -> Call:
+        ids = await _seed_notifications(env, attack, 1)
+        return Call("POST", f"{_NTF}/{ids[0]}/read")
+
+    return IsolationSpec(seed=seed, cross_tenant="not_found", intact=_unread_intact(attack))
+
+
+async def _seed_email_off(env: SeedEnv, attack: _Attack) -> UUID:
+    user_id = await _owner(env, attack)
+    async with tenant_session(env.admin, env.tenant_id) as session:
+        session.add(
+            NotificationPreference(
+                user_id=user_id, event_type=_EVENT, channel="email", enabled=False
+            )
+        )
+        await session.commit()
+    return user_id
+
+
+def _ntf_get_preferences() -> IsolationSpec:
+    attack = _Attack()
+
+    async def seed(env: SeedEnv) -> Call:
+        await _seed_email_off(env, attack)
+        # Default email aktif; hanya kontrol (email dimatikan) yang memuat `"email":false`.
+        return Call("GET", f"{_NTF}/preferences", ids=('"email":false',))
+
+    return IsolationSpec(seed=seed, cross_tenant="empty")
+
+
+def _ntf_put_preferences() -> IsolationSpec:
+    attack = _Attack()
+
+    async def seed(env: SeedEnv) -> Call:
+        await _seed_email_off(env, attack)
+        body = {"items": [{"event_type": _EVENT, "in_app": True, "email": True}]}
+        return Call("PUT", f"{_NTF}/preferences", json=body)
+
+    async def intact(env: SeedEnv) -> bool:
+        async with tenant_session(env.admin, env.tenant_id) as session:
+            enabled = await session.scalar(
+                sa.select(NotificationPreference.enabled).where(
+                    NotificationPreference.user_id == attack.user_id,
+                    NotificationPreference.channel == "email",
+                )
+            )
+        return enabled is False
+
+    return IsolationSpec(seed=seed, cross_tenant="self", intact=intact)
+
+
+async def _seed_quiet(env: SeedEnv, attack: _Attack) -> None:
+    user_id = await _owner(env, attack)
+    async with tenant_session(env.admin, env.tenant_id) as session:
+        session.add(
+            NotificationSettings(
+                user_id=user_id, quiet_start=time(22), quiet_end=time(6), timezone=_MARK_TZ
+            )
+        )
+        await session.commit()
+
+
+def _ntf_get_quiet() -> IsolationSpec:
+    attack = _Attack()
+
+    async def seed(env: SeedEnv) -> Call:
+        await _seed_quiet(env, attack)
+        return Call("GET", f"{_NTF}/quiet-hours", ids=(_MARK_TZ,))
+
+    return IsolationSpec(seed=seed, cross_tenant="empty")
+
+
+def _ntf_put_quiet() -> IsolationSpec:
+    attack = _Attack()
+
+    async def seed(env: SeedEnv) -> Call:
+        await _seed_quiet(env, attack)
+        body = {"start": "23:00", "end": "05:00", "timezone": "Asia/Tokyo"}
+        return Call("PUT", f"{_NTF}/quiet-hours", json=body)
+
+    async def intact(env: SeedEnv) -> bool:
+        async with tenant_session(env.admin, env.tenant_id) as session:
+            tz = await session.scalar(
+                sa.select(NotificationSettings.timezone).where(
+                    NotificationSettings.user_id == attack.user_id
+                )
+            )
+        return tz == _MARK_TZ
+
+    return IsolationSpec(seed=seed, cross_tenant="self", intact=intact)
+
+
+SPECS.update(
+    {
+        ("GET", _NTF): _ntf_list(),
+        ("GET", f"{_NTF}/unread-count"): _ntf_unread_count(),
+        ("POST", f"{_NTF}/read-all"): _ntf_read_all(),
+        ("POST", f"{_NTF}/{{notification_id}}/read"): _ntf_read_one(),
+        ("GET", f"{_NTF}/preferences"): _ntf_get_preferences(),
+        ("PUT", f"{_NTF}/preferences"): _ntf_put_preferences(),
+        ("GET", f"{_NTF}/quiet-hours"): _ntf_get_quiet(),
+        ("PUT", f"{_NTF}/quiet-hours"): _ntf_put_quiet(),
+    }
+)

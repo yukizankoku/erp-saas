@@ -11,12 +11,14 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.ids import uuid7
 from app.core.tenancy.context import tenant_context
+from app.framework.audit.models import ACTIONS
 from app.framework.audit.recorder import record_event
 from app.modules.iam.services import ScopeSpec
 from tests.integration.iam_helpers import World, add_member, tenant_headers
 from tests.integration.test_auth import auth_tables  # noqa: F401
 from tests.integration.test_iam import iam_tables  # noqa: F401
 from tests.integration.test_isolation import env, factory, worlds  # noqa: F401
+from tests.integration.test_module_enablement import mod_tables  # noqa: F401
 from tests.integration.test_org import org_tables  # noqa: F401
 from tests.isolation.harness import IsoEnv, principal_headers
 
@@ -226,12 +228,12 @@ async def test_extreme_dates_nul_entity_type_and_repeated_actions_are_422(
         {"entity_type": "a\x00b"},
         {"entity_type": "x" * 65},
         {"entity_type": "a b;"},
-        {"action": ["print"] * 14},
+        {"action": ["print"] * (len(ACTIONS) + 1)},
     ]
     for params in bad:
         r = await env.client.get(EVENTS, headers=h, params=params)
         assert r.status_code == 422, params
-    ok = await env.client.get(EVENTS, headers=h, params={"action": ["print"] * 13})
+    ok = await env.client.get(EVENTS, headers=h, params={"action": ["print"] * len(ACTIONS)})
     assert ok.status_code == 200
     from app.modules.audit.services import encode_cursor
 

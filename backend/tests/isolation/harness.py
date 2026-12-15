@@ -18,23 +18,24 @@ tenant pindah ke access token (PR #74) atau mekanisme login berubah.
 """
 
 from collections.abc import Awaitable, Callable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from enum import StrEnum
 from typing import Any, Literal
 from uuid import UUID
 
 import httpx
 from fastapi import FastAPI
+from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 
-from app.core.iam.markers import AUTHENTICATED, INTERNAL_SECRET, PERMISSION, PUBLIC
+from app.core.iam.markers import AUTHENTICATED, INTERNAL_SECRET, MEMBER, PERMISSION, PUBLIC
 from tests.integration.iam_helpers import World, add_member, tenant_headers
 from tests.test_route_access_meta import _fail_closed, api_routes, route_markers
 
 RouteKey = tuple[str, str]  # (METHOD, path ber-prefix, mis. ("GET", "/api/v1/org/companies/{id}"))
 
 # Jenis penanda yang boleh dikecualikan dari isolasi tenant; `permission` TIDAK boleh.
-EXEMPTABLE_KINDS = frozenset({PUBLIC, AUTHENTICATED, INTERNAL_SECRET})
+EXEMPTABLE_KINDS = frozenset({PUBLIC, AUTHENTICATED, INTERNAL_SECRET, MEMBER})
 
 
 class Mode(StrEnum):
@@ -60,6 +61,9 @@ class SeedEnv:
     admin: AsyncEngine
     factory: async_sessionmaker[AsyncSession]
     world: World  # tenant A yang sudah ter-provision (company/cabang/gudang)
+    # Hanya saat seed kontrol: user (member tenant A) yang akan memanggil. Rute data-milik-user
+    # (mis. notifikasi) memakainya agar data seed milik si pemanggil kontrol; None = seed serangan.
+    user_id: UUID | None = None
 
     @property
     def tenant_id(self) -> UUID:
@@ -79,10 +83,19 @@ class IsolationSpec:
     mode: Mode = Mode.TENANT
     # Perilaku tenant B pada data A: "not_found" = 404; "empty" = 200 tanpa data A (id/total);
     # "denied" = 403/404 (mis. header company milik A ditolak sebelum lookup).
-    cross_tenant: Literal["not_found", "empty", "denied"] = "not_found"
+    # "reference_invalid" = 422 (POST yang merujuk id milik A; sama dengan id tak ada, tanpa
+    # oracle); "own_tenant" = 2xx tetapi tertulis di tenant B (POST tanpa referensi) — pasangkan
+    # dengan `intact` yang memastikan A tidak berubah.
+    # "self" = 2xx karena rute hanya bekerja atas data milik pemanggil sendiri (tanpa id data A);
+    # isolasi dibuktikan oleh `intact` (data A tak berubah), jadi `intact` wajib untuk rute non-GET.
+    cross_tenant: Literal[
+        "not_found", "empty", "denied", "reference_invalid", "own_tenant", "self"
+    ] = "not_found"
     extra_permissions: tuple[str, ...] = ()  # permission lain yang dibutuhkan handler
     # Opsional: setelah serangan lintas-tenant, data A harus tetap utuh (rute mutasi).
     intact: Callable[[SeedEnv], Awaitable[bool]] | None = None
+    # Mode "own_tenant": tabel tempat baris hasil POST (id di respons) wajib mendarat di tenant B.
+    own_table: str | None = None
     # Kebocoran yang sudah diketahui: test dijalankan `xfail(strict=True)` dengan alasan ini.
     xfail: str | None = None
 
@@ -170,10 +183,19 @@ async def principal_headers(
     """SATU-SATUNYA tempat test memperoleh principal+tenant: member baru di `tenant_id` dengan
     role berisi `permissions` (None → tanpa role), token ber-tenant `token_tenant or tenant_id`.
     Ubah di sini saat tenant diambil dari access token hasil login (PR #74)."""
+    _, headers = await principal_with_user(env, tenant_id, permissions, token_tenant=token_tenant)
+    return headers
+
+
+async def principal_with_user(
+    env: IsoEnv, tenant_id: UUID, permissions: list[str] | None, *, token_tenant: UUID | None = None
+) -> tuple[UUID, dict[str, str]]:
+    """Sama dengan `principal_headers`, ditambah `user_id` member yang dibuat."""
     user_id, email, *_ = await add_member(
         env.admin, tenant_id, permissions=permissions, scope_all=True
     )
-    return await tenant_headers(env.app, env.client, user_id, email, token_tenant or tenant_id)
+    headers = await tenant_headers(env.app, env.client, user_id, email, token_tenant or tenant_id)
+    return user_id, headers
 
 
 async def _send(env: IsoEnv, call: Call, headers: dict[str, str]) -> httpx.Response:
@@ -216,6 +238,25 @@ def _check_empty(
             if key in body and body[key] != len(body["items"]):
                 return f"{key} B = {body[key]} tidak cocok dengan {len(body['items'])} item"
     return None
+
+
+async def _check_own_tenant(
+    env: IsoEnv, spec: IsolationSpec, cross: httpx.Response, world_b: World
+) -> list[str]:
+    if spec.own_table is None:
+        return ["spesifikasi own_tenant wajib `own_table`"]
+    body = _body(cross)
+    row_id = body.get("id") if isinstance(body, dict) else None
+    if row_id is None:
+        return ["respons own_tenant tanpa `id`"]
+    async with env.admin.connect() as conn:
+        owner = await conn.scalar(
+            text(f"SELECT tenant_id FROM {spec.own_table} WHERE id = :i"),  # noqa: S608
+            {"i": UUID(str(row_id))},
+        )
+    if owner != world_b.tenant_id:
+        return [f"baris hasil POST tidak mendarat di tenant B (tenant_id={owner})"]
+    return []
 
 
 async def run_isolation(
@@ -267,8 +308,8 @@ async def run_isolation(
         failures.append("data tenant A berubah akibat panggilan tenant B")
 
     # Kontrol pada seed segar: tanpa sukses 2xx, hijau "404 lintas tenant" bisa palsu.
-    control_call = await spec.seed(seed_env)
-    member_a = await principal_headers(env, world_a.tenant_id, needed)
+    user_a, member_a = await principal_with_user(env, world_a.tenant_id, needed)
+    control_call = await spec.seed(replace(seed_env, user_id=user_a))
     control = await _send(env, control_call, member_a)
     if not 200 <= control.status_code < 300:
         failures.append(f"kontrol member A → {control.status_code} (wajib 2xx): {control.text}")
@@ -278,6 +319,20 @@ async def run_isolation(
         failures.append(f"tenant B → data A: {cross.status_code} (wajib 404)")
     elif spec.cross_tenant == "denied" and cross.status_code not in (403, 404):
         failures.append(f"tenant B → data A: {cross.status_code} (wajib 403/404)")
+    elif spec.cross_tenant == "reference_invalid" and cross.status_code != 422:
+        failures.append(f"tenant B → data A: {cross.status_code} (wajib 422)")
+    elif spec.cross_tenant == "own_tenant" and cross.status_code not in (200, 201):
+        failures.append(f"tenant B → tenant sendiri: {cross.status_code} (wajib 2xx)")
+    elif spec.cross_tenant == "own_tenant":
+        failures.extend(await _check_own_tenant(env, spec, cross, world_b))
+    elif spec.cross_tenant == "self":
+        if not 200 <= cross.status_code < 300:
+            failures.append(f"tenant B (rute data-sendiri): {cross.status_code} (wajib 2xx)")
+        if spec.intact is None:
+            failures.append("mode self wajib `intact` (rute non-GET) agar isolasi terbukti")
+        leaked = [i for i in (*call.ids, *control_call.ids) if i in cross.text]
+        if leaked:
+            failures.append("respons B memuat id data tenant A")
     elif spec.cross_tenant == "empty":
         message = _check_empty(cross, control, control_call.ids, call.ids)
         if message:

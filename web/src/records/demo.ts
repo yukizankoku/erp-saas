@@ -1,4 +1,4 @@
-import type { ModelMeta, Row } from "./meta";
+import type { LookupItem, ModelMeta, Row } from "./meta";
 
 /** Model contoh murni metadata: list & form dibuat generik tanpa UI khusus. */
 export const customerModel: ModelMeta = {
@@ -8,7 +8,8 @@ export const customerModel: ModelMeta = {
   fields: [
     { key: "code", labelKey: "demo.f.code", type: "text", required: true },
     { key: "name", labelKey: "demo.f.name", type: "text", required: true },
-    { key: "city", labelKey: "demo.f.city", type: "text", filterable: true },
+    { key: "city", labelKey: "demo.f.city", type: "text", filterable: true, groupable: true },
+    { key: "sales", labelKey: "demo.f.sales", type: "reference", ref: { model: "demo_user", labelField: "sales_name" } },
     {
       key: "kind", labelKey: "demo.f.kind", type: "select", filterable: true,
       options: [
@@ -49,6 +50,9 @@ const CITIES = ["Jakarta", "Bandung", "Surabaya", "Medan", "Semarang", "Makassar
 const KINDS = ["retail", "wholesale", "corporate"];
 const STATUS = ["draft", "pending", "approved", "approved", "cancelled"];
 
+export const DEMO_USERS: LookupItem[] = ["Andi Pratama", "Budi Santoso", "Citra Dewi", "Dewi Lestari", "Eko Wijaya", "Fitri Handayani", "Gunawan Putra", "Hana Kusuma"]
+  .map((label, i) => ({ id: `u${i + 1}`, label }));
+
 /** Data deterministik (tanpa random) agar stabil di test. */
 export function generateCustomers(n: number): Row[] {
   return Array.from({ length: n }, (_, i) => ({
@@ -57,6 +61,8 @@ export function generateCustomers(n: number): Row[] {
     name: `Pelanggan ${i + 1}`,
     city: CITIES[i % CITIES.length],
     kind: KINDS[i % KINDS.length],
+    sales: DEMO_USERS[i % 5]!.id,
+    sales_name: DEMO_USERS[i % 5]!.label,
     active: i % 7 !== 0,
     since: `20${String(15 + (i % 10)).padStart(2, "0")}-0${1 + (i % 9)}-15`,
     status: STATUS[i % STATUS.length],

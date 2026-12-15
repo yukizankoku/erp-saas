@@ -61,6 +61,28 @@ Sesi agent cloud **tidak bisa** membuka koneksi TCP ke Postgres Neon (proxy hany
 (`.github/workflows/neon-smoke.yml`): branch Neon sementara dari `production` → migrasi → start API →
 `GET /api/v1/health/db` → hapus branch. Butuh secret repo `NEON_API_KEY`.
 
+## Slot branch (paket Free: 10 branch/proyek)
+
+Pemakai slot: `production`, `vercel-dev`, `preview/develop`, satu `preview/<git-branch>` per preview
+deployment Vercel (integrasi Neon–Vercel; tidak dihapus saat PR merged), cadangan `pre-migrate-*`
+(7 hari), dan branch sementara `ci-*` milik `neon-smoke`. Bila penuh, `neon-smoke` dan cadangan
+`db-migrate` gagal `branches limit exceeded` (14 Des 2026: 10 PR terblokir 4 hari).
+
+Penjagaan otomatis (`scripts/neon_prune_branches.py`, hanya menyentuh nama `preview/*` dan `ci-*`):
+- Workflow `neon-prune` (tiap push ke `develop` dan saat PR ditutup): hapus preview yang git branch-nya
+  tidak punya PR terbuka (lebih tua dari 1 jam), `preview/agent/lock`, dan sisa `ci-*` > 2 jam.
+- `neon-smoke` dan `db-migrate` menjalankannya dengan `--ensure-free 1` sebelum membuat branch: bila
+  masih penuh, preview PR terbuka yang paling lama tidak diperbarui ikut dihapus (preview PR milik run
+  itu sendiri tidak). Vercel membuatnya lagi pada preview deployment PR tersebut berikutnya.
+- Commit lock `agent/lock` membawa `vercel.json` `deploymentEnabled: false` (ADR 0002) dan `vercel.json`
+  di develop mematikan deployment untuk `ops/db-migrate` & `ops/provision-db-roles` → tidak ada preview.
+- Tidak pernah dihapus: `production`, `vercel-dev`, `preview/develop`, `preview/main`, `pre-migrate-*`,
+  branch ter-protect, dan branch yang punya anak.
+
+Cek manual: `NEON_API_KEY=… NEON_PROJECT_ID=… GITHUB_REPOSITORY=<owner>/<repo>
+python3 scripts/neon_prune_branches.py --dry-run` (atau jalankan workflow `neon-prune` secara manual).
+Bila paket Neon dinaikkan, set `NEON_BRANCH_LIMIT` agar script tidak menghapus terlalu dini.
+
 ## Batas paket gratis
 Free plan: kuota CU-hours & transfer bulanan; bila habis, compute disuspend (SQLSTATE `53000`, HTTP `402`).
 Lihat skill `neon-postgres` › Free Plan Limits.
