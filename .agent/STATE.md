@@ -1,7 +1,7 @@
 # STATE — status terkini proyek
 > Diperbarui setiap checkpoint oleh PM Agent. Maks. 150 baris; ganti isi lama, jangan menumpuk riwayat.
 
-**Diperbarui:** 2026-12-15 00:25 WIB (run 2026-12-15T0011, Selasa — kuota tak terbaca — mode hemat; PR #104 merged)
+**Diperbarui:** 2026-12-15 18:40 WIB (run 2026-12-15T1811, Selasa — kuota tak terbaca — mode hemat; PR #82 disambung ulang)
 **Fase aktif:** 1 — Platform Inti · **Mode:** active
 **Batas pemakaian:** berhenti bila mingguan ≥ 65% Sen–Jum; Sab–Min WIB s.d. 100% (keputusan PO 25 Nov). Terakhir: mingguan 6% (30 Nov 20:42 WIB).
 
@@ -80,10 +80,10 @@
   all-or-nothing/skip-errors, file error. Dep `openpyxl`, `defusedxml`. ADR 0015. Tanpa migrasi/route. Security FAIL→
   PASS-WITH-NITS (2 putaran). `test` hijau; **terblokir:** `pyproject.toml` memicu `smoke` → Neon branch limit. Bagian B (route, job,
   lampiran, dynamic fields, IsolationSpec) tetap di #13.
-- **PR #82** (#14 dynamic fields, `needs-po` karena blocker sama): `custom_field_definitions` (RLS FORCE, tanpa DELETE),
-  override company, nilai kanonik JSONB, 422 per field, visibilitas per role, GIN `jsonb_path_ops` (tak dipakai di bawah
-  RLS — LEAKPROOF sengaja TIDAK dipasang, ADR 0014 §6). Migrasi `0013` down `0011` → sambung ulang ke `0015` (head).
-  Security PASS-WITH-NITS (2 putaran), `test` hijau, `smoke` dulu gagal (Neon branch limit, sudah teratasi).
+- **PR #82** (#14 dynamic fields, `needs-po`): `custom_field_definitions` (RLS FORCE, tanpa DELETE), override company,
+  nilai kanonik JSONB, 422 per field, visibilitas per role, GIN `jsonb_path_ops` (tanpa LEAKPROOF, ADR 0014 §6).
+  **Disambung ulang 15 Des** (`a3a9b03`): migrasi `0013` down `0015` → bila merged **head = `0013`**. Lokal 924 test hijau;
+  CI dipicu ulang. Security PASS-WITH-NITS (2 putaran). Merge menunggu PO (label `needs-po`).
 - **PR #98** (#9 bagian B1, `needs-po`, **ditumpuk di atas #74**): API audit read-only `GET /api/v1/audit/records/{type}/{id}`
   & `/audit/events` (filter, kursor), `core.audit.view`, batas company fail-closed di service (`visible_company_ids`),
   validasi tanggal 1970–9000/entity_type/action → 422, 2 IsolationSpec, ADR 0010 addendum B. Tanpa migrasi. Security
@@ -91,7 +91,7 @@
   Sisa #9: login per tenant, retensi per paket, metrik gagal audit logout, saring entity_type per izin modul.
 
 ## Berikutnya (urutan)
-1. Sambung ulang PR tersisa ke develop (head `0015`): #82 (`0013` → down `0015`, ganti nomor revisi bila perlu), #98 (konflik `InvalidInput`), #94 (cek `smoke`). Satu PR per run mode hemat.
+1. Sambung ulang PR tersisa ke develop: #98 (konflik `InvalidInput`), #94 (cek `smoke`). #82 selesai disambung (cek CI). Satu PR per run mode hemat.
 2. Frontend: ganti `STATIC_MENU` dengan `GET /modules/menu` (#100 sudah merged).
 3. #65 P1-05b (undangan, profil, API role/scope) — kini tak terblokir. Catatan: `create_membership(role_ids=...)` belum memakai guard
    eskalasi — undangan dengan role wajib memanggil `_guard_within_actor`; nit terbuka: non-Owner bisa menangguhkan /
@@ -114,7 +114,7 @@ Migrasi Neon berikutnya: push `origin/develop` ke `ops/db-migrate` (fast-forward
 - Penyedia email production: **Resend** → #59. `db-production` Required reviewers aktif.
 
 ## Menunggu PO
-- PR #82, #94, #98: `needs-po` lama (blocker Neon sudah teratasi PR #113) — perlu sambung ulang lalu re-run CI; #98/#94 cek alasan gerbang.
+- PR #82: sudah disambung ulang ke head `0015` — siap diputuskan PO setelah CI hijau. PR #94, #98: `needs-po` lama — perlu sambung ulang.
 - Migrasi Neon produksi `0006 → head` setelah PR migrasi merged (push `ops/db-migrate`, PO approve).
 - HOLD (jangan diingatkan): Resend (domain, secret, `MAILER_BACKEND`, `OUTBOX_DISPATCH_SECRET`) & penjadwal outbox.
 
