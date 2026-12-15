@@ -1,7 +1,7 @@
 # STATE — status terkini proyek
 > Diperbarui setiap checkpoint oleh PM Agent. Maks. 150 baris; ganti isi lama, jangan menumpuk riwayat.
 
-**Diperbarui:** 2026-12-15 18:40 WIB (run 2026-12-15T1811, Selasa — kuota tak terbaca — mode hemat; PR #82 disambung ulang)
+**Diperbarui:** 2026-12-16 00:40 WIB (run 2026-12-16T0011, Rabu — kuota tak terbaca — mode hemat; PR #98 disambung ulang)
 **Fase aktif:** 1 — Platform Inti · **Mode:** active
 **Batas pemakaian:** berhenti bila mingguan ≥ 65% Sen–Jum; Sab–Min WIB s.d. 100% (keputusan PO 25 Nov). Terakhir: mingguan 6% (30 Nov 20:42 WIB).
 
@@ -88,10 +88,12 @@
   & `/audit/events` (filter, kursor), `core.audit.view`, batas company fail-closed di service (`visible_company_ids`),
   validasi tanggal 1970–9000/entity_type/action → 422, 2 IsolationSpec, ADR 0010 addendum B. Tanpa migrasi. Security
   PWN 2 putaran (semua temuan diperbaiki). `InvalidInput` ditambah di errors.py (= versi #97 → konflik kecil saat merge).
-  Sisa #9: login per tenant, retensi per paket, metrik gagal audit logout, saring entity_type per izin modul.
+  **Disambung ulang 16 Des** (merge develop: `InvalidInput` pakai versi develop, test pakai `mod_tables`, batas action =
+  `len(ACTIONS)`); lokal 898 test hijau. Cek CI. Sisa #9: login per tenant, retensi per paket, metrik gagal audit logout,
+  saring entity_type per izin modul.
 
 ## Berikutnya (urutan)
-1. Sambung ulang PR tersisa ke develop: #98 (konflik `InvalidInput`), #94 (cek `smoke`). #82 selesai disambung (cek CI). Satu PR per run mode hemat.
+1. Sambung ulang PR tersisa ke develop: #94 (cek `smoke`). #82 & #98 selesai disambung (cek CI). Satu PR per run mode hemat.
 2. Frontend: ganti `STATIC_MENU` dengan `GET /modules/menu` (#100 sudah merged).
 3. #65 P1-05b (undangan, profil, API role/scope) — kini tak terblokir. Catatan: `create_membership(role_ids=...)` belum memakai guard
    eskalasi — undangan dengan role wajib memanggil `_guard_within_actor`; nit terbuka: non-Owner bisa menangguhkan /
@@ -114,7 +116,7 @@ Migrasi Neon berikutnya: push `origin/develop` ke `ops/db-migrate` (fast-forward
 - Penyedia email production: **Resend** → #59. `db-production` Required reviewers aktif.
 
 ## Menunggu PO
-- PR #82: disambung ulang ke head `0015`, CI hijau semua — siap diputuskan PO (merge). PR #94, #98: `needs-po` lama — perlu sambung ulang.
+- PR #82: disambung ulang ke head `0015`, CI hijau semua — siap diputuskan PO (merge). PR #98: disambung ulang 16 Des. PR #94: perlu sambung ulang.
 - Migrasi Neon produksi `0006 → head` setelah PR migrasi merged (push `ops/db-migrate`, PO approve).
 - HOLD (jangan diingatkan): Resend (domain, secret, `MAILER_BACKEND`, `OUTBOX_DISPATCH_SECRET`) & penjadwal outbox.
 
