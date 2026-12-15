@@ -16,12 +16,17 @@ from app.core.ports.providers import warn_unsafe_backends
 
 # Mendaftarkan listener `after_begin` (set_config app.tenant_id per transaksi) untuk semua Session.
 from app.core.tenancy import session as _tenancy_session  # noqa: F401
+from app.framework.attachments import gc as _attachments_gc  # noqa: F401  (daftar job handler)
 from app.framework.attachments.router import router as attachments_router
 from app.framework.audit.middleware import AuditContextMiddleware
 from app.framework.errors import register_record_error_handlers
 from app.modules.auth.controllers import client_ip
 from app.modules.auth.controllers import router as auth_router
+from app.modules.enablement.controllers import router as modules_router
+from app.modules.iam.tenant_access import IamTenantAccess
+from app.modules.notifications.controllers import router as notifications_router
 from app.modules.org.attachments import register_attachment_access
+from app.modules.org.controllers import router as org_router
 from app.modules.org.custom_fields import register_custom_fields
 from app.modules.registry import (
     module_registry,
@@ -61,8 +66,13 @@ def create_app() -> FastAPI:
     warn_unsafe_backends(settings)
     register_attachment_access()
     register_custom_fields()
+    # Titik rakit: `auth` memakai port keanggotaan yang diimplementasikan `iam` (ADR 0008 §1).
+    app.state.tenant_access = IamTenantAccess()
     app.include_router(auth_router, prefix=settings.api_prefix)
     app.include_router(attachments_router, prefix=settings.api_prefix)
+    app.include_router(org_router, prefix=settings.api_prefix)
+    app.include_router(modules_router, prefix=settings.api_prefix)
+    app.include_router(notifications_router, prefix=settings.api_prefix)
     app.include_router(internal_router, prefix="/api")  # /api/internal/* (bukan versi publik)
 
     @app.get(

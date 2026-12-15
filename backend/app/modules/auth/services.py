@@ -18,7 +18,7 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 from uuid import UUID
 
-from sqlalchemy import case, delete, func, or_, select, update
+from sqlalchemy import case, delete, or_, select, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -42,7 +42,7 @@ from app.core.security.tokens import (
     hash_token,
     new_opaque_token,
 )
-from app.framework.errors import RecordNotFound
+from app.framework.errors import RecordNotFound, TenantAccessDenied
 from app.modules.audit.services import record_auth_event
 from app.modules.auth.emails import (
     CHANGED_NOTICE_TTL_HOURS,
@@ -66,6 +66,7 @@ from app.modules.auth.models import (
     User,
     UserMfa,
 )
+from app.modules.auth.ports import TenantAccessPort, TenantSummary
 
 # Rate limit jendela tetap: (maks. permintaan, panjang jendela detik) per kunci.
 LOGIN_PER_IP = (30, 300)
@@ -80,6 +81,10 @@ LOCKOUT_BASE_SECONDS = 30
 LOCKOUT_MAX_SECONDS = 900
 # Kegagalan yang lebih lama dari ini tidak lagi dihitung "beruntun".
 FAILURE_MEMORY = timedelta(hours=24)
+# Baris throttle baru boleh dipangkas setelah semua ingatannya lewat + margin aman: ingatan
+# terpanjang = FAILURE_MEMORY (kegagalan login), jendela rate limit terpanjang, atau lockout maks.
+THROTTLE_PRUNE_MARGIN = timedelta(hours=1)
+DEFAULT_PRUNE_BATCH = 500
 
 # Tantangan login MFA (ADR 0007): umur, jatah salah per tantangan.
 MFA_CHALLENGE_TTL_SECONDS = 300
@@ -197,27 +202,40 @@ async def create_user(
 
 
 class AuthService:
-    def __init__(self, session: AsyncSession, codec: AccessTokenCodec, settings: Settings) -> None:
+    def __init__(
+        self,
+        session: AsyncSession,
+        codec: AccessTokenCodec,
+        settings: Settings,
+        tenant_access: TenantAccessPort | None = None,
+    ) -> None:
         self.session = session
         self.codec = codec
         self.settings = settings
+        # Port keanggotaan tenant milik `iam` (ADR 0008 §1: auth tidak mengimpor iam).
+        self.tenant_access = tenant_access
 
     # ------------------------------------------------------------------ login & token
 
     async def login(
-        self, email: str, password: str, meta: RequestMeta, client: str = "web"
+        self,
+        email: str,
+        password: str,
+        meta: RequestMeta,
+        client: str = "web",
+        tenant_id: UUID | None = None,
     ) -> IssuedTokens | MfaChallengeIssued:
         # Rate limit IP sebelum memesan slot Argon2: satu IP tidak bisa memenuhi slot sendirian.
         await self._enforce_rate("login-ip", ip_rate_key(meta.ip_address), LOGIN_PER_IP, _now())
         try:
             with hashing_slot():
-                return await self._login(email, password, meta, client)
+                return await self._login(email, password, meta, client, tenant_id)
         except HasherBusy:
             await self.session.commit()  # hit rate limit tetap tersimpan
             raise TooManyAttempts(1) from None
 
     async def _login(
-        self, email: str, password: str, meta: RequestMeta, client: str
+        self, email: str, password: str, meta: RequestMeta, client: str, tenant_id: UUID | None
     ) -> IssuedTokens | MfaChallengeIssued:
         now = _now()
         email = normalize_email(email)
@@ -271,9 +289,13 @@ class AuthService:
         await self.session.execute(delete(Throttle).where(Throttle.bucket == fail_bucket))
         if new_hash is not None:
             user.password_hash = new_hash
+        mfa_enabled = await self._mfa_enabled(user.id)
+        if tenant_id is not None and not mfa_enabled:
+            # Sebelum `last_login_at` diubah: tenant ditolak → tidak ada login yang tercatat.
+            await self._require_membership(user.id, tenant_id, meta)
         user.last_login_at = now
         user.updated_at = now
-        if await self._mfa_enabled(user.id):
+        if mfa_enabled:
             # Faktor kedua wajib: tanpa sesi & token sampai `POST /auth/mfa/verify` lolos.
             token = new_opaque_token()
             self.session.add(
@@ -281,6 +303,7 @@ class AuthService:
                     user_id=user.id,
                     token_hash=hash_token(token),
                     client=client,
+                    requested_tenant_id=tenant_id,  # dicek ulang saat token diterbitkan (verify)
                     ip_address=meta.ip_address,
                     user_agent=meta.user_agent[:500],
                     created_at=now,
@@ -298,11 +321,14 @@ class AuthService:
             user_agent=meta.user_agent[:500],
             ip_address=meta.ip_address,
             mfa_verified=False,
+            active_tenant_id=tenant_id,
         )
         self.session.add(auth_session)
         await self.session.flush()
         refresh, refresh_expires = self._new_refresh_token(auth_session, now)
         self._log("login.succeeded", meta, user_id=user.id, session_id=auth_session.id)
+        if tenant_id is not None:
+            self._log_switched(meta, user.id, auth_session.id, tenant_id, via="login")
         await self.session.commit()
         return self._issue(user, auth_session, refresh, refresh_expires, now, mfa_enabled=False)
 
@@ -357,6 +383,17 @@ class AuthService:
         auth_session.last_used_at = now
         auth_session.ip_address = meta.ip_address
         refresh, refresh_expires = self._new_refresh_token(auth_session, now)
+        active_tenant = auth_session.active_tenant_id
+        if active_tenant is not None and not await self._is_member(user.id, active_tenant):
+            # Fail-closed: bukan lagi member aktif → token tanpa `tid` (bukan error refresh).
+            auth_session.active_tenant_id = None
+            self._log(
+                "tenant.cleared",
+                meta,
+                user_id=user.id,
+                session_id=auth_session.id,
+                details={"tenant_id": str(active_tenant), "reason": "membership_lost"},
+            )
         await self.session.commit()
         return self._issue(
             user, auth_session, refresh, refresh_expires, now, mfa_enabled=mfa_enabled
@@ -434,6 +471,44 @@ class AuthService:
         if user is None:
             raise Unauthenticated()
         return user
+
+    # ------------------------------------------------------------------ tenant (ADR 0008 §4)
+
+    async def switch_tenant(
+        self, principal: Principal, tenant_id: UUID, meta: RequestMeta
+    ) -> tuple[str, int]:
+        """Pindah tenant aktif sesi ini; kembalikan (access token ber-`tid`, expires_in).
+
+        Refresh token tidak berubah. Gagal (tenant tak ada / bukan member / nonaktif) → 403 identik.
+        """
+        auth_session = await self.session.get(
+            AuthSession, principal.session_id, with_for_update=True
+        )
+        user = await self.session.get(User, principal.user_id)
+        if (
+            auth_session is None
+            or user is None
+            or auth_session.user_id != principal.user_id
+            or auth_session.revoked_at is not None
+            or auth_session.expires_at <= _now()
+        ):
+            await self.session.commit()
+            raise Unauthenticated()
+        await self._require_membership(principal.user_id, tenant_id, meta, auth_session.id)
+        previous = auth_session.active_tenant_id  # baris terkunci, bukan klaim token
+        auth_session.active_tenant_id = tenant_id
+        self._log_switched(
+            meta, principal.user_id, auth_session.id, tenant_id, via="switch",
+            previous=previous,
+        )  # fmt: skip
+        mfa_enabled = await self._mfa_enabled(user.id)
+        await self.session.commit()
+        token = self._access_token(user, auth_session, mfa_enabled=mfa_enabled, now=_now())
+        return token, self.codec.ttl_seconds
+
+    async def list_tenants(self, principal: Principal) -> list[TenantSummary]:
+        """Tenant milik user sendiri (tanpa tenant aktif; lihat `iam.tenant_access`)."""
+        return await self._port().list_tenants(self.session, principal)
 
     # ------------------------------------------------------------------ sesi & perangkat
 
@@ -604,6 +679,54 @@ class AuthService:
 
     # ------------------------------------------------------------------ internal
 
+    def _port(self) -> TenantAccessPort:
+        if self.tenant_access is None:
+            raise RuntimeError("tenant access port is not wired (see app.main.create_app)")
+        return self.tenant_access
+
+    async def _is_member(self, user_id: UUID, tenant_id: UUID) -> bool:
+        return await self._port().is_active_member(
+            self.session, user_id=user_id, tenant_id=tenant_id
+        )
+
+    async def _require_membership(
+        self,
+        user_id: UUID,
+        tenant_id: UUID,
+        meta: RequestMeta,
+        session_id: UUID | None = None,
+    ) -> None:
+        """403 `tenant.access_denied` identik bila bukan member aktif di tenant aktif.
+
+        Peristiwa tersimpan walau ditolak (commit sebelum melempar), seperti metode publik lain.
+        """
+        if await self._is_member(user_id, tenant_id):
+            return
+        self._log(
+            "tenant.access_denied",
+            meta,
+            user_id=user_id,
+            session_id=session_id,
+            details={"tenant_id": str(tenant_id)},
+        )
+        await self.session.commit()
+        raise TenantAccessDenied()
+
+    def _log_switched(
+        self,
+        meta: RequestMeta,
+        user_id: UUID,
+        session_id: UUID,
+        tenant_id: UUID,
+        *,
+        via: str,
+        previous: UUID | None = None,
+    ) -> None:
+        details: dict[str, Any] = {"tenant_id": str(tenant_id), "via": via}
+        if previous is not None:
+            details["from_tenant_id"] = str(previous)
+        self._log("tenant.switched", meta, user_id=user_id, session_id=session_id, details=details)
+
     async def _mfa_enabled(self, user_id: UUID) -> bool:
         enabled_at = await self.session.scalar(
             select(UserMfa.enabled_at).where(UserMfa.user_id == user_id)
@@ -638,6 +761,7 @@ class AuthService:
             user.id,
             auth_session.id,
             now=now,
+            tenant_id=auth_session.active_tenant_id,
             amr=("pwd", "otp") if auth_session.mfa_verified else ("pwd",),
             mfa_setup=mfa_required_for(user) and not mfa_enabled,
         )
@@ -758,15 +882,64 @@ class AuthService:
             raise TooManyAttempts(_seconds_until(window_end, now))
 
 
+def throttle_retention() -> timedelta:
+    """Umur minimum (sejak aktivitas terakhir) sebelum baris throttle layak dipangkas."""
+    from app.modules.auth.mfa_service import MFA_MANAGE_PER_IP, MFA_VERIFY_PER_IP  # siklus impor
+
+    windows = (
+        MFA_VERIFY_PER_IP[1],
+        MFA_MANAGE_PER_IP[1],
+        LOGIN_PER_IP[1],
+        REFRESH_PER_IP[1],
+        RESET_REQUEST_PER_IP[1],
+        RESET_REQUEST_PER_EMAIL[1],
+        RESET_CONFIRM_PER_IP[1],
+    )
+    longest = max(
+        FAILURE_MEMORY, timedelta(seconds=max(windows)), timedelta(seconds=LOCKOUT_MAX_SECONDS)
+    )
+    return longest + THROTTLE_PRUNE_MARGIN
+
+
+async def prune_auth_throttles(
+    session: AsyncSession, now: datetime | None = None, batch_size: int = DEFAULT_PRUNE_BATCH
+) -> int:
+    """Hapus paling banyak `batch_size` baris `auth_throttles` yang sudah kedaluwarsa sepenuhnya.
+
+    Kedaluwarsa = aktivitas terakhir (`updated_at`) DAN awal jendela lebih tua dari
+    `throttle_retention()` (>= ingatan terpanjang + margin) DAN tidak ada lockout yang masih
+    berlaku maupun baru lewat < margin. Baris yang dipangkas setara dengan baris yang akan direset
+    oleh logika klaim/jendela, jadi lockout tidak dapat dilepas lebih awal. Idempoten; baris yang
+    sedang dikunci transaksi lain dilewati (SKIP LOCKED). Pemanggil yang melakukan commit.
+    """
+    if batch_size < 1:
+        raise ValueError("batch_size must be >= 1")
+    moment = now or _now()
+    cutoff = moment - throttle_retention()
+    victims = (
+        select(Throttle.bucket)
+        .where(
+            Throttle.updated_at < cutoff,
+            Throttle.window_start < cutoff,
+            or_(
+                Throttle.locked_until.is_(None),
+                Throttle.locked_until < moment - THROTTLE_PRUNE_MARGIN,
+            ),
+        )
+        .limit(batch_size)
+        .with_for_update(skip_locked=True)
+    )
+    result = await session.execute(
+        delete(Throttle).where(Throttle.bucket.in_(victims)).returning(Throttle.bucket)
+    )
+    return len(result.fetchall())
+
+
 async def purge_expired_auth_rows(session: AsyncSession, *, now: datetime | None = None) -> None:
     """Pemangkasan berkala (cron, role owner): throttle & tantangan MFA basi. Sesi disimpan."""
     moment = now or _now()
-    await session.execute(
-        delete(Throttle).where(
-            Throttle.updated_at < moment - FAILURE_MEMORY,
-            func.coalesce(Throttle.locked_until, moment) <= moment,
-        )
-    )
+    while await prune_auth_throttles(session, moment, DEFAULT_PRUNE_BATCH) == DEFAULT_PRUNE_BATCH:
+        pass
     await session.execute(
         delete(MfaChallenge).where(MfaChallenge.expires_at < moment - timedelta(days=1))
     )

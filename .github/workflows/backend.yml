@@ -5,6 +5,7 @@ on:
     paths:
       - "backend/**"
       - "scripts/**"
+      - "packages/i18n/**"
       - ".agent/control.yaml"
       - ".github/workflows/backend.yml"
       - "api/**"
@@ -15,6 +16,7 @@ on:
     paths:
       - "backend/**"
       - "scripts/**"
+      - "packages/i18n/**"
       - ".agent/control.yaml"
       - ".github/workflows/backend.yml"
       - "api/**"
@@ -64,9 +66,11 @@ jobs:
           diff <(grep -v '^#' /tmp/requirements.txt) <(grep -v '^#' ../requirements.txt) \
             || { echo "::error::Jalankan: cd backend && uv export --frozen --no-dev --no-hashes --no-emit-project -o ../requirements.txt"; exit 1; }
       - name: Type-check
-        run: uv run mypy app && uv run mypy --strict ../scripts/agent_preflight.py ../scripts/agent_lock.py ../scripts/check_orm_banned_apis.py
+        run: uv run mypy app && uv run mypy --strict ../scripts/agent_preflight.py ../scripts/agent_lock.py ../scripts/check_orm_banned_apis.py ../scripts/neon_prune_branches.py
       - name: API ORM terlarang (ADR 0004 §7a, #36)
         run: uv run python ../scripts/check_orm_banned_apis.py app
+      - name: Kunci i18n id/en sinkron (web & pesan error backend)
+        run: uv run python ../scripts/check_i18n_keys.py
       - name: Test
         run: uv run pytest && uv run pytest ../scripts/tests
       # Database bersih: data sisa test (mis. user ber-MFA) sengaja membuat downgrade 0005 menolak (ADR 0007).

@@ -11,9 +11,17 @@ from uuid import UUID
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.tenancy.context import get_context
 from app.framework.custom_fields.service import CustomFieldService
 from app.framework.custom_fields.visibility import FieldAudience
-from app.framework.errors import CodeConflict, RecordInUse, RecordNotFound, RecordReferenceInvalid
+from app.framework.errors import (
+    CodeConflict,
+    InvalidInput,
+    RecordInUse,
+    RecordNotFound,
+    RecordReferenceInvalid,
+    ScopeDenied,
+)
 from app.framework.repository import UNIQUE_VIOLATION, Page
 from app.modules.org import custom_fields as _custom_fields  # noqa: F401  # registrasi model
 from app.modules.org.models import Branch, Company, Tenant, Warehouse
@@ -25,6 +33,7 @@ from app.modules.org.schemas import (
     CompanyUpdate,
     WarehouseCreate,
     WarehouseUpdate,
+    validate_settings,
 )
 
 
@@ -102,6 +111,17 @@ class CompanyService:
                 raise CodeConflict() from exc
             raise
 
+    async def _require_full_company(self, company_id: UUID) -> None:
+        """Tulis profil/pengaturan company hanya untuk scope penuh company (fail-closed)."""
+        await self.get(company_id)  # 404 bila di luar scope/tenant
+        # Tanpa konteks/scope → tolak (fail-closed, sama dengan enablement): penulis tanpa
+        # DataScope (job/seed) wajib memasang scope eksplisit, mis. `DataScope` dengan `all=True`.
+        ctx = get_context()
+        if ctx is None or ctx.scope is None:
+            raise ScopeDenied()
+        if not ctx.scope.all and company_id not in ctx.scope.full_companies:
+            raise ScopeDenied()
+
     async def update(
         self,
         company_id: UUID,
@@ -111,6 +131,7 @@ class CompanyService:
         custom_fields: Mapping[str, Any] | None = None,
         access: FieldAudience | None = None,
     ) -> Company:
+        await self._require_full_company(company_id)
         values = data.model_dump(exclude_unset=True)
         if access is not None:
             existing = (await self.get(company_id)).custom_fields
@@ -142,8 +163,13 @@ class CompanyService:
         self, company_id: UUID, patch: dict[str, Any], *, expected_version: int
     ) -> dict[str, Any]:
         """Merge dangkal (kunci level atas di `patch` menimpa); selalu meng-assign dict baru."""
+        await self._require_full_company(company_id)
         company = await self.get(company_id)
         merged = {**company.settings, **patch}
+        try:
+            validate_settings(merged)
+        except ValueError as exc:
+            raise InvalidInput() from exc
         updated = await self.companies.update(
             company_id, {"settings": merged}, expected_version=expected_version
         )
@@ -162,6 +188,14 @@ class BranchService:
         if branch is None:
             raise RecordNotFound()
         return branch
+
+    async def list(
+        self, *, page: int = 1, page_size: int = 50, company_id: UUID | None = None
+    ) -> Page[Branch]:
+        """Tanpa `company_id`: semua yang terlihat (company aktif & scope membatasi otomatis)."""
+        if company_id is not None:
+            return await self.branches.list_by_company(company_id, page=page, page_size=page_size)
+        return await self.branches.list(page=page, page_size=page_size)
 
     async def list_by_company(
         self, company_id: UUID, *, page: int = 1, page_size: int = 50
@@ -252,6 +286,14 @@ class WarehouseService:
         if warehouse is None:
             raise RecordNotFound()
         return warehouse
+
+    async def list(
+        self, *, page: int = 1, page_size: int = 50, company_id: UUID | None = None
+    ) -> Page[Warehouse]:
+        """Tanpa `company_id`: semua yang terlihat (company aktif & scope membatasi otomatis)."""
+        if company_id is not None:
+            return await self.warehouses.list_by_company(company_id, page=page, page_size=page_size)
+        return await self.warehouses.list(page=page, page_size=page_size)
 
     async def list_by_company(
         self, company_id: UUID, *, page: int = 1, page_size: int = 50

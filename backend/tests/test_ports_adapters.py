@@ -447,3 +447,18 @@ def test_create_app_boots_in_production_and_only_warns(
     assert create_app() is not None
     assert len([r for r in caplog.records if "unsafe" in r.getMessage()]) == 7
     assert "topsecret" not in caplog.text
+
+
+async def test_stat_returns_size_and_content_type_without_get(tmp_path: Path, tenant: None) -> None:
+    mem, local = MemoryStorage(), LocalFileStorage(tmp_path / "root")
+    key = f"t/{TID}/a/b.bin"
+    for st in (mem, local):
+        assert await st.stat(key) is None
+        await st.put(key, b"12345", "image/png")
+        found = await st.stat(key)
+        assert found is not None and found.size == 5
+        await st.delete(key)
+        assert await st.stat(key) is None
+    await mem.put(key, b"1", "image/png")
+    stat = await mem.stat(key)
+    assert stat is not None and stat.content_type == "image/png"

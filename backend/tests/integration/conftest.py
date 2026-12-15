@@ -31,7 +31,16 @@ from sqlalchemy.pool import NullPool
 
 from app.core.db import engine_options, to_async_url
 from app.core.tenancy.rls import tenant_rls_sql
-from tests.integration.models import AuditProbe, IntegrationBase, Item, ItemChild
+from tests.integration.models import (
+    AuditProbe,
+    IntegrationBase,
+    Item,
+    ItemChild,
+    LegalDoc,
+    LockedNote,
+    RecycleDoc,
+    RecycleLine,
+)
 
 APP_TEST_ROLE = "app_rls_test"
 
@@ -57,6 +66,16 @@ BACKEND_DIR = Path(__file__).resolve().parents[2]
 def audit_grants_sql(role: str) -> str:
     """Hak `app_runtime` pada `audit_log` persis seperti migrasi 0009, untuk `role` uji."""
     path = next((BACKEND_DIR / "migrations" / "versions").glob("*_0009_audit_log.py"))
+    spec = spec_from_file_location(f"migration_{path.stem}", path)
+    assert spec is not None and spec.loader is not None
+    module = module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return str(module.GRANTS_SQL).replace("app_runtime", role)
+
+
+def notification_grants_sql(role: str) -> str:
+    """Hak `app_runtime` pada tabel notifikasi persis seperti migrasi 0015, untuk `role` uji."""
+    path = next((BACKEND_DIR / "migrations" / "versions").glob("*_0015_notifications.py"))
     spec = spec_from_file_location(f"migration_{path.stem}", path)
     assert spec is not None and spec.loader is not None
     module = module_from_spec(spec)
@@ -107,14 +126,26 @@ async def _setup(url: str) -> None:
             # dan role uji (setara app_runtime) boleh INSERT + SELECT di sana.
             await conn.run_sync(_upgrade_head)
             await conn.execute(text(audit_grants_sql(APP_TEST_ROLE)))
-            for model in (Item, ItemChild, AuditProbe):
+            await conn.execute(text(notification_grants_sql(APP_TEST_ROLE)))
+            for model in (
+                Item,
+                ItemChild,
+                AuditProbe,
+                RecycleDoc,
+                RecycleLine,
+                LegalDoc,
+                LockedNote,
+            ):
                 for statement in tenant_rls_sql(model.__tablename__):
                     await conn.execute(text(statement))
+                # LockedNote meniru tabel seperti `attachments`: tanpa DELETE bagi role aplikasi.
+                privileges = (
+                    "SELECT, INSERT, UPDATE"
+                    if model is LockedNote
+                    else "SELECT, INSERT, UPDATE, DELETE"
+                )
                 await conn.execute(
-                    text(
-                        f"GRANT SELECT, INSERT, UPDATE, DELETE ON {model.__tablename__} "
-                        f"TO {APP_TEST_ROLE}"
-                    )
+                    text(f"GRANT {privileges} ON {model.__tablename__} TO {APP_TEST_ROLE}")
                 )
     finally:
         await engine.dispose()

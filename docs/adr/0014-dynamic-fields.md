@@ -1,7 +1,7 @@
 # 0014 — Dynamic fields (CORE-DYN-01..05)
 
 **Status:** Diusulkan (5 Des 2026) · **Rujukan:** issue #14 (P1-13), PRD §7.8, ADR 0004, 0008, 0009, 0010, 0012
-(migrasi `0013`, `down_revision = "0011"` — 0012 dipakai PR lain; rebase bila perlu. HTTP API menunggu PR #74)
+(migrasi `0013`, `down_revision = "0015"` — disambung ulang 15 Des setelah 0012, 0014, 0015 merged. HTTP API menunggu PR #74)
 
 ## Konteks
 Admin tenant perlu menambah field kustom ke model yang diizinkan tanpa DDL, per tenant atau per company. Nilai

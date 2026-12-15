@@ -1,7 +1,11 @@
+import json
+import subprocess
 import sys
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from zoneinfo import ZoneInfo
+
+import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
@@ -83,3 +87,17 @@ def test_lock_message_parsing_and_staleness() -> None:
     assert agent_lock.is_stale(old, now, 6)
     assert not agent_lock.parse_message("abc", "lock probe").locked
     assert not agent_lock.parse_message("abc", f"UNLOCKED run1 {now.isoformat()}").locked
+
+
+def test_lock_commit_tree_disables_vercel_deployments(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Tanpa vercel.json ini setiap commit lock memicu preview Vercel → branch Neon
+    # `preview/agent/lock` yang memakan slot.
+    subprocess.run(["git", "init", "-q", str(tmp_path)], check=True)  # noqa: S603, S607
+    monkeypatch.chdir(tmp_path)
+    tree = agent_lock.lock_tree()
+    listing = agent_lock._git("ls-tree", tree).stdout.split("\n")
+    assert [line.split("\t")[1] for line in listing if line] == ["vercel.json"]
+    content = agent_lock._git("show", f"{tree}:vercel.json").stdout
+    assert json.loads(content) == {"git": {"deploymentEnabled": False}}

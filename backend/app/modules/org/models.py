@@ -23,6 +23,7 @@ from sqlalchemy.orm import Mapped, mapped_column
 from app.core.db import Base
 from app.core.ids import uuid7
 from app.framework.record import BaseRecord, tenant_fk, tenant_fk_column
+from app.modules.currency import models as _currency_models  # noqa: F401  (FK companies -> currencies)
 
 NOT_DELETED = text("deleted_at IS NULL")
 
@@ -52,6 +53,11 @@ class Tenant(Base):
 class Company(BaseRecord, Base):
     __tablename__ = "companies"
     __custom_fields_model__: ClassVar[str] = "org.company"
+    __recyclable__ = True
+    __recycle_permissions__: ClassVar[dict[str, str]] = {
+        "view": "org.company.view",
+        "delete": "org.company.delete",
+    }
     # Scope data (ADR 0008 §6); daftar company tetap tampil walau X-Company-Id aktif.
     __scope_columns__: ClassVar[dict[str, str]] = {"company": "id"}
     __active_company_filter__: ClassVar[bool] = False
@@ -60,6 +66,7 @@ class Company(BaseRecord, Base):
     __table_args__ = (
         custom_fields_gin("companies"),
         ForeignKeyConstraint(["tenant_id"], ["tenants.id"], ondelete="RESTRICT"),
+        ForeignKeyConstraint(["functional_currency"], ["currencies.code"], ondelete="RESTRICT"),
         Index(
             "uq_companies_tenant_id_code",
             "tenant_id",
@@ -88,6 +95,11 @@ class Company(BaseRecord, Base):
 class Branch(BaseRecord, Base):
     __tablename__ = "branches"
     __custom_fields_model__: ClassVar[str] = "org.branch"
+    __recyclable__ = True
+    __recycle_permissions__: ClassVar[dict[str, str]] = {
+        "view": "org.branch.view",
+        "delete": "org.branch.delete",
+    }
     __scope_columns__: ClassVar[dict[str, str]] = {"company": "company_id", "branch": "id"}
     __table_args__ = (
         custom_fields_gin("branches"),
@@ -114,6 +126,11 @@ class Branch(BaseRecord, Base):
 class Warehouse(BaseRecord, Base):
     __tablename__ = "warehouses"
     __custom_fields_model__: ClassVar[str] = "org.warehouse"
+    __recyclable__ = True
+    __recycle_permissions__: ClassVar[dict[str, str]] = {
+        "view": "org.warehouse.view",
+        "delete": "org.warehouse.delete",
+    }
     __scope_columns__: ClassVar[dict[str, str]] = {
         "company": "company_id",
         "branch": "branch_id",

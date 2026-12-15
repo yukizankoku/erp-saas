@@ -100,7 +100,8 @@ dipakai endpoint lain; resolusi tenant/company dari keanggotaan menyusul (PRD §
 - Butuh PO: `AUTH_TOKEN_SECRET` di Vercel (preview & production) dan `CLIENT_IP_HEADER=x-real-ip`; migrasi `0003` di Neon
   produksi lalu workflow `db-provision-roles` dijalankan ulang.
 - Belum termasuk (issue lanjutan): MFA TOTP (wajib admin), peringatan login dari perangkat baru, undangan user,
-  pemangkasan berkala `auth_throttles` (`purge_expired_auth_rows`, role owner) dan baris lama `email_outbox`, cek password bocor.
+  pemangkasan `auth_throttles` (sudah ada: `prune_auth_throttles`, job `auth.prune_throttles` berjalan sebagai
+  `app_runtime` lewat pemicu dispatch outbox, #88; `purge_expired_auth_rows` role owner tetap tersedia) dan baris lama `email_outbox`, cek password bocor.
 
 ## Alternatif yang ditolak
 - **Access token buram di database:** pencabutan seketika tanpa JWT, tetapi satu tulis per refresh plus satu tabel

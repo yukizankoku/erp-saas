@@ -74,6 +74,13 @@ def test_global_registry_has_part_a_permissions() -> None:
         "core.modules.configure",
         "core.fields.view",
         "core.fields.configure",
+        "core.recycle.view",
+        "core.recycle.restore",
+        "core.recycle.purge",
+        "core.currency.view",
+        "core.currency.configure",
+        "core.notifications.view",
+        "core.notifications.edit",
     }
     assert registry.codes() == org | iam | extra
 
@@ -103,7 +110,8 @@ def test_templates_are_ten_and_expand_against_registry() -> None:
     by_key = {t.key: t for t in TEMPLATES}
     assert by_key["owner"].grants_all and by_key["owner"].expand(registry) == []
     admin = set(by_key["admin"].expand(registry))
-    assert admin == registry.codes()  # Part A tidak punya aksi purge
+    # Admin = semua kecuali aksi purge (hapus permanen Recycle Bin hanya Owner/peran khusus).
+    assert admin == {c for c in registry.codes() if not c.endswith(".purge")}
     assert set(by_key["finance"].expand(registry)) == registry.expand("org.*.view")
     reg = PermissionRegistry()
     reg.register_menu("x", "y", actions=("view", "purge"), label_key="x")

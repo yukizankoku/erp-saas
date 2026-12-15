@@ -1,17 +1,84 @@
-import { APP_NAME } from "./config";
+import { Button } from "@erp/ui";
+import { Suspense, useEffect } from "react";
 
-export function App() {
+import { AuthProvider, useAuth } from "./auth/AuthProvider";
+import { isAuthPath, loginUrl, safeNext } from "./auth/safeNext";
+import { I18nProvider, useI18n } from "./i18n-context";
+import { isOpenDevRoute, renderRoute } from "./routes";
+import { RouterProvider, useRouter } from "./router";
+import { AppShell } from "./shell/AppShell";
+
+function Routes() {
+  const { path } = useRouter();
+  const { t } = useI18n();
   return (
-    <div className="min-h-screen bg-slate-50 text-slate-900">
-      <header className="flex h-14 items-center border-b border-slate-200 bg-white px-4">
-        <span className="font-semibold">{APP_NAME}</span>
-      </header>
-      <main className="p-6">
-        <h1 className="text-xl font-semibold">Selamat datang di {APP_NAME}</h1>
-        <p className="mt-2 text-sm text-slate-600">
-          Kerangka aplikasi (Fase 0). Modul akan muncul di sini mulai Fase 1.
-        </p>
-      </main>
-    </div>
+    <Suspense fallback={<p role="status" className="text-muted">{t("page.loading")}</p>}>
+      {renderRoute(path)}
+    </Suspense>
+  );
+}
+
+/** Penjaga rute: halaman auth tanpa shell; halaman aplikasi butuh sesi, jika tidak → login (+ `next`). */
+function Gate() {
+  const { path, search, navigate } = useRouter();
+  const { status, tenantResolved, tenantSelectionRequired, tenantLoadFailed, retryTenants, logout, tenantEpoch } = useAuth();
+  const { t } = useI18n();
+  const authPage = isAuthPath(path);
+  const open = isOpenDevRoute(path);
+
+  const redirectToLogin = !authPage && !open && status === "anonymous";
+  const next = safeNext(new URLSearchParams(search).get("next"));
+  const pickerPage = path === "/select-tenant";
+  const mustPick = status === "authenticated" && tenantSelectionRequired;
+  const redirectToPicker = mustPick && !pickerPage && path !== "/reset-password" && path !== "/forgot-password";
+  // Pemilih hanya bermakna saat memang perlu memilih; selain itu kembali ke tujuan.
+  const leavePicker = pickerPage && status === "authenticated" && tenantResolved && !tenantSelectionRequired;
+  const redirectHome = authPage && status === "authenticated" && !mustPick && path !== "/reset-password" && path !== "/forgot-password";
+
+  useEffect(() => {
+    if (redirectToLogin) navigate(loginUrl(path + search), { replace: true });
+    else if (redirectToPicker) navigate(`/select-tenant${path + search === "/" ? "" : `?next=${encodeURIComponent(safeNext(path + search))}`}`, { replace: true });
+    else if (redirectHome || leavePicker) navigate(next, { replace: true });
+  }, [redirectToLogin, redirectToPicker, redirectHome, leavePicker, navigate, path, search, next]);
+
+  if (authPage) return <Routes />;
+  if (pickerPage) return status === "authenticated" && mustPick ? <Routes /> : <p role="status" className="p-4 text-muted">{t("page.loading")}</p>;
+  if (open) {
+    return (
+      <AppShell key={tenantEpoch}>
+        <Routes />
+      </AppShell>
+    );
+  }
+  if (status === "authenticated" && tenantLoadFailed) {
+    return (
+      <div role="alert" className="p-4">
+        <p className="mb-3">{t("tenant.load_failed")}</p>
+        <div className="flex gap-3">
+          <Button variant="primary" onClick={() => void retryTenants()}>{t("tenant.retry")}</Button>
+          <Button onClick={() => void logout()}>{t("auth.logout")}</Button>
+        </div>
+      </div>
+    );
+  }
+  if (status !== "authenticated" || !tenantResolved || mustPick) {
+    return <p role="status" className="p-4 text-muted">{t("page.loading")}</p>;
+  }
+  return (
+    <AppShell key={tenantEpoch}>
+      <Routes />
+    </AppShell>
+  );
+}
+
+export function App({ fetchFn }: { fetchFn?: typeof fetch }) {
+  return (
+    <I18nProvider>
+      <RouterProvider>
+        <AuthProvider fetchFn={fetchFn}>
+          <Gate />
+        </AuthProvider>
+      </RouterProvider>
+    </I18nProvider>
   );
 }

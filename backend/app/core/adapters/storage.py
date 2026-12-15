@@ -13,6 +13,7 @@ from urllib.parse import quote, urlencode
 from app.core.ports.storage import (
     RESPONSE_HEADERS,
     InvalidStorageKey,
+    ObjectStat,
     ObjectStorage,
     PresignedUrl,
     assert_tenant_owned,
@@ -155,6 +156,10 @@ class MemoryStorage(_SignedStorage):
     async def exists(self, key: str) -> bool:
         return assert_tenant_owned(key) in self._objects
 
+    async def stat(self, key: str) -> ObjectStat | None:
+        found = self._objects.get(assert_tenant_owned(key))
+        return None if found is None else ObjectStat(len(found[0]), found[1])
+
 
 class LocalFileStorage(_SignedStorage):
     def __init__(self, root: str | Path, signer: UrlSigner | None = None) -> None:
@@ -180,6 +185,13 @@ class LocalFileStorage(_SignedStorage):
 
     async def exists(self, key: str) -> bool:
         return self._path(key).is_file()
+
+    async def stat(self, key: str) -> ObjectStat | None:
+        path = self._path(key)
+        if not path.is_file():
+            return None
+        # Content type tak disimpan di filesystem (adapter dev): selalu biner opak.
+        return ObjectStat(path.stat().st_size, "application/octet-stream")
 
 
 _a: ObjectStorage = MemoryStorage()

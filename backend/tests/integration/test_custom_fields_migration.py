@@ -48,7 +48,7 @@ async def test_up_down_up_rls_grants_and_gin(clean_db: AsyncEngine) -> None:  # 
             assert definition is not None
             assert "USING gin (custom_fields jsonb_path_ops)" in definition
     async with clean_db.begin() as conn:
-        await conn.run_sync(run, command.downgrade, "0011")
+        await conn.run_sync(run, command.downgrade, "0015")
         assert not await _exists(
             conn, "SELECT to_regclass('public.custom_field_definitions') IS NOT NULL"
         )

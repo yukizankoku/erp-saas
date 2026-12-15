@@ -10,6 +10,7 @@ from typing import Any
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
+from sqlalchemy.exc import DBAPIError
 
 from app.core.security.field_crypto import FieldCryptoUnavailable
 
@@ -57,6 +58,16 @@ _MESSAGES: dict[str, dict[str, tuple[str, str]]] = {
             "The referenced record was not found. Check the fields that refer to other records.",
         ),
     },
+    "record.precondition_required": {
+        "id": (
+            "Versi data wajib dikirim",
+            "Kirim header If-Match berisi versi data yang Anda lihat (mis. If-Match: 3).",
+        ),
+        "en": (
+            "Record version required",
+            "Send an If-Match header with the record version you saw (e.g. If-Match: 3).",
+        ),
+    },
     "org.code_conflict": {
         "id": (
             "Kode sudah dipakai",
@@ -99,6 +110,10 @@ _MESSAGES: dict[str, dict[str, tuple[str, str]]] = {
             "Attachment not uploaded",
             "The file is not in storage yet or the upload has expired.",
         ),
+    },
+    "notification.event_unknown": {
+        "id": ("Jenis notifikasi tidak dikenal", "Jenis event notifikasi tidak terdaftar."),
+        "en": ("Unknown notification type", "The notification event type is not registered."),
     },
     "request.invalid": {
         "id": ("Permintaan tidak valid", "Periksa kembali isian yang dikirim."),
@@ -218,6 +233,74 @@ _MESSAGES: dict[str, dict[str, tuple[str, str]]] = {
         "id": ("Di luar cakupan data", "Data berada di luar cakupan akses Anda."),
         "en": ("Outside data scope", "The data is outside your access scope."),
     },
+    "record.posted_locked": {
+        "id": (
+            "Dokumen sudah diposting",
+            "Dokumen yang sudah diposting tidak dapat dihapus. Batalkan atau balik dokumen ini.",
+        ),
+        "en": (
+            "Document already posted",
+            "A posted document cannot be deleted. Cancel or reverse it instead.",
+        ),
+    },
+    "recycle.entity_unknown": {
+        "id": ("Jenis data tidak dikenal", "Jenis data Recycle Bin yang diminta tidak terdaftar."),
+        "en": ("Unknown record type", "The requested Recycle Bin record type is not registered."),
+    },
+    "recycle.restore_conflict": {
+        "id": (
+            "Pemulihan bentrok",
+            "Data tidak dapat dipulihkan karena kode atau nilai uniknya sudah dipakai data aktif "
+            "lain. Ubah atau hapus data yang bentrok, lalu coba pulihkan lagi.",
+        ),
+        "en": (
+            "Restore conflict",
+            "The record cannot be restored because its code or unique value is already used by "
+            "another active record. Change or delete the conflicting record, then restore again.",
+        ),
+    },
+    "recycle.parent_deleted": {
+        "id": (
+            "Induk data masih terhapus",
+            "Data tidak dapat dipulihkan karena data induknya masih berada di Recycle Bin. "
+            "Pulihkan data induk terlebih dahulu.",
+        ),
+        "en": (
+            "Parent record is deleted",
+            "The record cannot be restored because its parent is still in the Recycle Bin. "
+            "Restore the parent first.",
+        ),
+    },
+    "recycle.purge_exempt": {
+        "id": (
+            "Dikecualikan dari penghapusan permanen",
+            "Data ini wajib disimpan (masa retensi legal) dan tidak dapat dihapus permanen.",
+        ),
+        "en": (
+            "Excluded from permanent deletion",
+            "This record must be retained (legal retention) and cannot be permanently deleted.",
+        ),
+    },
+    "recycle.purge_unsupported": {
+        "id": (
+            "Penghapusan permanen tidak didukung",
+            "Jenis data ini tidak mengizinkan penghapusan permanen oleh aplikasi.",
+        ),
+        "en": (
+            "Permanent deletion not supported",
+            "This record type does not allow permanent deletion by the application.",
+        ),
+    },
+    "recycle.purge_blocked": {
+        "id": (
+            "Penghapusan permanen terblokir",
+            "Data masih dirujuk data lain yang aktif atau belum melewati masa retensi.",
+        ),
+        "en": (
+            "Permanent deletion blocked",
+            "The record is still referenced by active records or by records still in retention.",
+        ),
+    },
     "org.in_use": {
         "id": (
             "Data masih dipakai",
@@ -254,6 +337,24 @@ _MESSAGES: dict[str, dict[str, tuple[str, str]]] = {
     "module.disabled": {
         "id": ("Tidak ditemukan", "Fitur ini tidak tersedia."),
         "en": ("Not found", "This feature is not available."),
+    },
+    "currency.rate_not_found": {
+        "id": (
+            "Kurs tidak ditemukan",
+            "Belum ada kurs berlaku untuk pasangan mata uang dan tanggal ini.",
+        ),
+        "en": (
+            "Exchange rate not found",
+            "No exchange rate is available for this currency pair and date.",
+        ),
+    },
+    "currency.invalid_rate": {
+        "id": ("Kurs tidak valid", "Kurs, pasangan mata uang, atau jenis kurs tidak valid."),
+        "en": ("Invalid exchange rate", "The rate, currency pair or rate type is invalid."),
+    },
+    "currency.unknown": {
+        "id": ("Mata uang tidak dikenal", "Kode mata uang tidak dikenal atau tidak aktif."),
+        "en": ("Unknown currency", "The currency code is unknown or inactive."),
     },
     "numbering.invalid_pattern": {
         "id": ("Pola penomoran tidak valid", "Pola atau tipe dokumen penomoran tidak valid."),
@@ -462,6 +563,20 @@ class RecordReferenceInvalid(RecordError):
     status_code = 422
 
 
+class InvalidInput(RecordError):
+    """Input tak valid yang baru terdeteksi di lapis service/controller (422 `request.invalid`)."""
+
+    code = "request.invalid"
+    status_code = 422
+
+
+class PreconditionRequired(RecordError):
+    """Update tanpa `If-Match` (versi) yang valid; optimistic locking wajib (ADR 0004)."""
+
+    code = "record.precondition_required"
+    status_code = 428
+
+
 class CodeConflict(RecordError):
     """Kode unik (per tenant / company) sudah dipakai record aktif lain."""
 
@@ -473,6 +588,57 @@ class RecordInUse(RecordError):
     """Record induk tidak boleh dihapus selama masih punya anak aktif."""
 
     code = "org.in_use"
+    status_code = 409
+
+
+class RecordPostedLocked(RecordError):
+    """Record bertanda terposting (`__posted_statuses__`) tidak boleh dihapus (PRD §7.7 REC-06)."""
+
+    code = "record.posted_locked"
+    status_code = 422
+
+
+class RecycleEntityUnknown(RecordError):
+    code = "recycle.entity_unknown"
+    status_code = 404
+
+
+class RestoreConflict(RecordError):
+    """Restore melanggar unique parsial (kode dipakai record aktif baru); data tidak berubah."""
+
+    code = "recycle.restore_conflict"
+    status_code = 409
+
+    def __init__(self, constraint: str | None = None) -> None:
+        super().__init__(constraint or "")
+        self.constraint = constraint  # hanya untuk log/test, tidak masuk respons
+
+
+class RestoreParentDeleted(RecordError):
+    """Restore anak ditolak selama induknya masih terhapus."""
+
+    code = "recycle.parent_deleted"
+    status_code = 409
+
+
+class PurgeExempt(RecordError):
+    """Model dikecualikan dari purge (retensi legal)."""
+
+    code = "recycle.purge_exempt"
+    status_code = 422
+
+
+class PurgeUnsupported(RecordError):
+    """Role aplikasi tak punya hak DELETE pada tabel ini."""
+
+    code = "recycle.purge_unsupported"
+    status_code = 422
+
+
+class PurgeBlocked(RecordError):
+    """Purge terhalang rujukan aktif / anak yang belum melewati retensi."""
+
+    code = "recycle.purge_blocked"
     status_code = 409
 
 
@@ -610,7 +776,19 @@ async def _crypto_unavailable_handler(request: Request, exc: Exception) -> JSONR
     return problem_response(CryptoUnavailable(CryptoUnavailable.code), request)
 
 
+TRANSIENT_LOCK_SQLSTATES = frozenset({"40P01", "55P03"})  # deadlock_detected, lock_not_available
+
+
+async def _lock_conflict_handler(request: Request, exc: Exception) -> JSONResponse:
+    """Deadlock/lock timeout (mis. guard IAM) → 409 yang dapat diulang, bukan 500."""
+    assert isinstance(exc, DBAPIError)
+    if getattr(exc.orig, "sqlstate", None) in TRANSIENT_LOCK_SQLSTATES:
+        return problem_response(VersionConflict(VersionConflict.code), request)
+    raise exc
+
+
 def register_record_error_handlers(app: FastAPI) -> None:
+    app.add_exception_handler(DBAPIError, _lock_conflict_handler)
     app.add_exception_handler(FieldCryptoUnavailable, _crypto_unavailable_handler)
     app.add_exception_handler(RequestValidationError, _validation_error_handler)
     app.add_exception_handler(RecordNotFound, _record_error_handler)
