@@ -83,7 +83,7 @@
 - **PR #82** (#14 dynamic fields, `needs-po`): `custom_field_definitions` (RLS FORCE, tanpa DELETE), override company,
   nilai kanonik JSONB, 422 per field, visibilitas per role, GIN `jsonb_path_ops` (tanpa LEAKPROOF, ADR 0014 §6).
   **Disambung ulang 15 Des** (`a3a9b03`): migrasi `0013` down `0015` → bila merged **head = `0013`**. Lokal 924 test hijau;
-  CI dipicu ulang. Security PASS-WITH-NITS (2 putaran). Merge menunggu PO (label `needs-po`).
+  CI hijau (termasuk `smoke`). Security PASS-WITH-NITS (2 putaran). Merge menunggu PO (label `needs-po`).
 - **PR #98** (#9 bagian B1, `needs-po`, **ditumpuk di atas #74**): API audit read-only `GET /api/v1/audit/records/{type}/{id}`
   & `/audit/events` (filter, kursor), `core.audit.view`, batas company fail-closed di service (`visible_company_ids`),
   validasi tanggal 1970–9000/entity_type/action → 422, 2 IsolationSpec, ADR 0010 addendum B. Tanpa migrasi. Security
@@ -114,7 +114,7 @@ Migrasi Neon berikutnya: push `origin/develop` ke `ops/db-migrate` (fast-forward
 - Penyedia email production: **Resend** → #59. `db-production` Required reviewers aktif.
 
 ## Menunggu PO
-- PR #82: sudah disambung ulang ke head `0015` — siap diputuskan PO setelah CI hijau. PR #94, #98: `needs-po` lama — perlu sambung ulang.
+- PR #82: disambung ulang ke head `0015`, CI hijau semua — siap diputuskan PO (merge). PR #94, #98: `needs-po` lama — perlu sambung ulang.
 - Migrasi Neon produksi `0006 → head` setelah PR migrasi merged (push `ops/db-migrate`, PO approve).
 - HOLD (jangan diingatkan): Resend (domain, secret, `MAILER_BACKEND`, `OUTBOX_DISPATCH_SECRET`) & penjadwal outbox.
 
