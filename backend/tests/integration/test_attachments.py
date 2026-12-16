@@ -241,7 +241,8 @@ async def test_other_tenant_and_user_cannot_download(
 
     deny.register(PARENT_MODEL, Deny())
     async with scope(factory, a, uuid7()) as s:
-        with pytest.raises(ParentForbidden):
+        # Jalur attachment_id: ditolak checker = 404 (sama dengan tak ada, tanpa oracle).
+        with pytest.raises(RecordNotFound):
             await svc(s, storage, deny).download_url(att_id)
 
 
