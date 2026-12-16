@@ -153,9 +153,14 @@ async def test_without_parent_permission_is_403_without_oracle(
             API, params={"parent_model": "org.company", "parent_id": str(parent)}, headers=h
         )
         assert _same(up, ls)
-    dl = await client.get(f"{API}/{att_id}/download-url", headers=h)
-    assert dl.status_code == 403
-    assert (await client.post(f"{API}/{att_id}/confirm", headers=h)).status_code == 403
+    pending = await _upload(client, storage, world.tenant_id, world.company_x, full)
+    # Jalur attachment_id: id ada (ready/pending) tanpa izin induk == id acak → 404 identik.
+    for path in ("download-url", "confirm"):
+        call = client.get if path == "download-url" else client.post
+        ghost = await call(f"{API}/{uuid7()}/{path}", headers=h)
+        assert ghost.status_code == 404
+        for existing in (att_id, pending):
+            assert _same(await call(f"{API}/{existing}/{path}", headers=h), ghost)
     # Hanya izin baca induk: unduh/daftar boleh, upload (write) tidak.
     ro = await _hdr(app, client, admin_engine, world.tenant_id, [*ATT, "org.company.view"])
     assert (await client.get(f"{API}/{att_id}/download-url", headers=ro)).status_code == 200
@@ -224,3 +229,35 @@ async def test_other_tenant_sees_nothing(
     assert up.status_code == 404
     assert (await client.get(f"{API}/{att_id}/download-url", headers=h)).status_code == 404
     assert (await client.post(f"{API}/{att_id}/confirm", headers=h)).status_code == 404
+
+
+async def test_unregistered_parent_model_is_403_after_layer_one(
+    app: Any, client: httpx.AsyncClient, admin_engine: AsyncEngine, world: World
+) -> None:
+    h = await _hdr(app, client, admin_engine, world.tenant_id, [*ATT, *ORG])
+    body = {**_body(world.company_x), "parent_model": "x.y"}
+    r = await client.post(f"{API}/uploads", json=body, headers=h)
+    assert r.status_code == 403 and r.json()["code"] == "attachment.parent_forbidden"
+    params = {"parent_model": "x.y", "parent_id": str(world.company_x)}
+    r = await client.get(API, params=params, headers=h)
+    assert r.status_code == 403 and r.json()["code"] == "attachment.parent_forbidden"
+
+
+async def test_active_company_header_does_not_restrict_attachments(
+    app: Any,
+    client: httpx.AsyncClient,
+    admin_engine: AsyncEngine,
+    world: World,
+    storage: MemoryStorage,
+) -> None:
+    """Lampiran tidak difilter `X-Company-Id` (`__active_company_filter__=False`); batasnya
+    hanya `DataScope` + izin induk."""
+    h = await _hdr(app, client, admin_engine, world.tenant_id, [*ATT, *ORG])
+    att_y = await _ready(client, storage, world.tenant_id, world.company_y, h)
+    hx = {**h, "X-Company-Id": str(world.company_x)}
+    params = {"parent_model": "org.company", "parent_id": str(world.company_y)}
+    r = await client.get(API, params=params, headers=hx)
+    assert r.status_code == 200 and [a["id"] for a in r.json()] == [att_y]
+    assert (await client.get(f"{API}/{att_y}/download-url", headers=hx)).status_code == 200
+    up = await client.post(f"{API}/uploads", json=_body(world.company_y), headers=hx)
+    assert up.status_code == 201

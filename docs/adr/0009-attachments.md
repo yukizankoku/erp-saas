@@ -46,7 +46,10 @@ Deteksi lewat `python-magic`/libmagic (dependensi native, ditolak); inline previ
 - **Lapis 2 (induk):** `ParentAccessChecker.check(session, parent_id, action, caller)` menerima izin pemanggil
   (`Caller`: `permissions` + `scope`, dipenuhi `AccessContext`; framework tak mengimpor `app.modules.*`). Checker
   `org.company`: read -> `org.company.view`, write -> `org.company.edit`. Urutan: permission dulu (`permission.denied` 403,
-  induk tidak dimuat, tanpa oracle keberadaan), lalu muat induk tenant-scoped, lalu `DataScope.can_access_company`;
+  induk tidak dimuat, sehingga upload/daftar tak membocorkan keberadaan induk), lalu muat induk tenant-scoped, lalu `DataScope.can_access_company`;
   tak ada / tenant lain / di luar scope -> 404 yang sama. Confirm (write) dan unduh (read) memeriksa induk dari
-  `attachment_id` dengan aksi masing-masing.
+  `attachment_id` dengan aksi masing-masing, SEBELUM `FOR UPDATE`/status; di jalur ini tanpa izin induk dipetakan ke
+  404 sehingga lampiran ada (pending/ready) tak dapat dibedakan dari id acak. Upload/daftar tetap 403.
+- `X-Company-Id` aktif TIDAK membatasi lampiran (`__active_company_filter__=False`); batasnya `DataScope` + izin induk.
+  Model induk tak terdaftar = 403 `attachment.parent_forbidden` (setelah lapis 1).
 - Akses efektif = lapis 1 DAN lapis 2. Modul induk lain meniru checker `org.company`.
