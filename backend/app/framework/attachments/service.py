@@ -205,7 +205,7 @@ class AttachmentService:
             await self.registry.check(
                 self.session, attachment.parent_model, attachment.parent_id, action, self.caller
             )
-        except PermissionDenied:
+        except (PermissionDenied, ParentForbidden):
             raise RecordNotFound() from None
 
     async def _reject(self, attachment: Attachment, reason: str) -> None:
