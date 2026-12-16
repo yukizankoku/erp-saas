@@ -20,7 +20,7 @@ from app.core.config import Settings
 from app.core.ids import uuid7
 from app.core.ports.storage import ObjectStorage, PresignedUrl, tenant_key
 from app.core.tenancy.context import current_user_id
-from app.framework.attachments.access import ParentAccessRegistry, parent_access
+from app.framework.attachments.access import Caller, ParentAccessRegistry, parent_access
 from app.framework.attachments.errors import (
     AttachmentRejected,
     FileTooLarge,
@@ -67,11 +67,13 @@ class AttachmentService:
         session: AsyncSession,
         storage: ObjectStorage,
         settings: Settings,
+        caller: Caller,
         registry: ParentAccessRegistry = parent_access,
     ) -> None:
         self.session = session
         self.storage = storage
         self.settings = settings
+        self.caller = caller
         self.registry = registry
         self.attachments = AttachmentRepository(session)
 
@@ -81,7 +83,7 @@ class AttachmentService:
         user_id = current_user_id()
         if user_id is None:
             raise ParentForbidden()
-        await self.registry.check(self.session, parent_model, parent_id, "write")
+        await self.registry.check(self.session, parent_model, parent_id, "write", self.caller)
         if size_bytes <= 0 or size_bytes > self.settings.attachment_max_bytes:
             raise FileTooLarge()
         used = await self.attachments.used_bytes(
@@ -118,7 +120,7 @@ class AttachmentService:
         if attachment is None:
             raise RecordNotFound()
         await self.registry.check(
-            self.session, attachment.parent_model, attachment.parent_id, "write"
+            self.session, attachment.parent_model, attachment.parent_id, "write", self.caller
         )
         if attachment.status == STATUS_READY:
             return attachment  # idempoten
@@ -169,7 +171,7 @@ class AttachmentService:
         if attachment.status != STATUS_READY:
             raise RecordNotFound()
         await self.registry.check(
-            self.session, attachment.parent_model, attachment.parent_id, "read"
+            self.session, attachment.parent_model, attachment.parent_id, "read", self.caller
         )
         # Disposition `attachment` SELALU + tipe opak + nosniff: tak ada rendering inline,
         # sekalipun isi lolos deteksi (HTML/SVG tak pernah lolos; ini sabuk pengaman kedua).
@@ -187,7 +189,7 @@ class AttachmentService:
     async def list_for_parent(
         self, parent_model: str, parent_id: UUID, *, page: int = 1, page_size: int = 50
     ) -> Page[Attachment]:
-        await self.registry.check(self.session, parent_model, parent_id, "read")
+        await self.registry.check(self.session, parent_model, parent_id, "read", self.caller)
         return await self.attachments.list_for_parent(
             parent_model, parent_id, page=page, page_size=page_size
         )

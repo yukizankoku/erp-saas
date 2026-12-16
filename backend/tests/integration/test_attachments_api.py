@@ -1,0 +1,226 @@
+# ruff: noqa: F811
+"""API HTTP `/api/v1/attachments/*` (CORE-ATT-01..04) dengan RBAC dua lapis (ADR 0009 addendum).
+
+Lapis 1 = permission lampiran (`core.attachments.*`); lapis 2 = permission induk
+(`org.company.view/edit`) + `DataScope`. Isolasi tenant per rute juga diuji harness isolasi.
+"""
+
+from collections.abc import AsyncIterator
+from typing import Any
+from uuid import UUID
+
+import httpx
+import pytest
+from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
+
+from app.core.adapters.mailer import MemoryMailer
+from app.core.adapters.storage import MemoryStorage, UrlSigner
+from app.core.db import get_session
+from app.core.ids import uuid7
+from app.core.ports.providers import get_access_token_codec, get_mailer, get_storage
+from app.core.security.tokens import AccessTokenCodec
+from app.core.tenancy.context import tenant_context
+from app.framework.attachments.service import upload_key
+from app.main import create_app
+from app.modules.iam.services import ScopeSpec
+from tests.integration.iam_helpers import World, add_member, build_world, tenant_headers
+from tests.integration.test_attachments import PDF, Factory, att_tables  # noqa: F401
+from tests.integration.test_auth import _client, auth_tables  # noqa: F401
+from tests.integration.test_iam import iam_tables  # noqa: F401
+from tests.integration.test_org import org_tables  # noqa: F401
+
+API = "/api/v1/attachments"
+ATT = ["core.attachments.view", "core.attachments.create"]
+ORG = ["org.company.view", "org.company.edit"]
+
+
+@pytest.fixture
+def factory(session_factory: Factory, iam_tables: None, att_tables: None) -> Factory:
+    return session_factory
+
+
+@pytest.fixture
+def storage() -> MemoryStorage:
+    return MemoryStorage(UrlSigner("test-secret-not-real-0123456789abcdef"))
+
+
+@pytest.fixture
+async def app(factory: Factory, storage: MemoryStorage) -> Any:
+    application = create_app()
+
+    async def _session() -> AsyncIterator[AsyncSession]:
+        async with factory() as session:
+            yield session
+
+    application.dependency_overrides[get_session] = _session
+    application.dependency_overrides[get_storage] = lambda: storage
+    application.dependency_overrides[get_mailer] = lambda: MemoryMailer()
+    application.dependency_overrides[get_access_token_codec] = lambda: AccessTokenCodec(
+        "t" * 48, 900
+    )
+    return application
+
+
+@pytest.fixture
+async def client(app: Any) -> AsyncIterator[httpx.AsyncClient]:
+    async with _client(app, f"10.8.{uuid7().int % 250}.{uuid7().int % 250 + 1}") as c:
+        yield c
+
+
+@pytest.fixture
+async def world(admin_engine: AsyncEngine, factory: Factory) -> World:
+    return await build_world(admin_engine)
+
+
+async def _hdr(
+    app: Any,
+    client: httpx.AsyncClient,
+    admin: AsyncEngine,
+    tenant_id: UUID,
+    perms: list[str],
+    scopes: list[ScopeSpec] | None = None,
+) -> dict[str, str]:
+    user_id, email, *_ = await add_member(
+        admin, tenant_id, permissions=perms, scope_all=scopes is None, scopes=scopes
+    )
+    return await tenant_headers(app, client, user_id, email, tenant_id)
+
+
+def _body(parent: UUID, size: int = len(PDF)) -> dict[str, object]:
+    return {"parent_model": "org.company", "parent_id": str(parent), "filename": "a.pdf",
+            "size_bytes": size}  # fmt: skip
+
+
+async def _upload(
+    client: httpx.AsyncClient, storage: MemoryStorage, tenant_id: UUID, parent: UUID, h: Any
+) -> str:
+    """Minta upload → PUT ke storage dev (simulasi klien) → id lampiran (belum confirm)."""
+    r = await client.post(f"{API}/uploads", json=_body(parent), headers=h)
+    assert r.status_code == 201, r.text
+    att_id = str(r.json()["attachment"]["id"])
+    with tenant_context(tenant_id):
+        await storage.put(upload_key(UUID(att_id)), PDF, "application/octet-stream")
+    return att_id
+
+
+async def _ready(
+    client: httpx.AsyncClient, storage: MemoryStorage, tenant_id: UUID, parent: UUID, h: Any
+) -> str:
+    att_id = await _upload(client, storage, tenant_id, parent, h)
+    r = await client.post(f"{API}/{att_id}/confirm", headers=h)
+    assert r.status_code == 200 and r.json()["status"] == "ready", r.text
+    return att_id
+
+
+def _same(a: httpx.Response, b: httpx.Response) -> bool:
+    return (a.status_code, a.json()) == (b.status_code, b.json())
+
+
+async def test_requires_token(client: httpx.AsyncClient, world: World) -> None:
+    assert (await client.post(f"{API}/uploads", json=_body(world.company_x))).status_code == 401
+    assert (await client.get(API, params=_body(world.company_x))).status_code == 401
+
+
+async def test_attachment_permission_is_layer_one(
+    app: Any, client: httpx.AsyncClient, admin_engine: AsyncEngine, world: World
+) -> None:
+    view_only = await _hdr(
+        app, client, admin_engine, world.tenant_id, ["core.attachments.view", *ORG]
+    )
+    r = await client.post(f"{API}/uploads", json=_body(world.company_x), headers=view_only)
+    assert r.status_code == 403 and r.json()["code"] == "permission.denied"
+    create_only = await _hdr(
+        app, client, admin_engine, world.tenant_id, ["core.attachments.create", *ORG]
+    )
+    params = {"parent_model": "org.company", "parent_id": str(world.company_x)}
+    assert (await client.get(API, params=params, headers=create_only)).status_code == 403
+
+
+async def test_without_parent_permission_is_403_without_oracle(
+    app: Any,
+    client: httpx.AsyncClient,
+    admin_engine: AsyncEngine,
+    world: World,
+    storage: MemoryStorage,
+) -> None:
+    full = await _hdr(app, client, admin_engine, world.tenant_id, [*ATT, *ORG])
+    att_id = await _ready(client, storage, world.tenant_id, world.company_x, full)
+    h = await _hdr(app, client, admin_engine, world.tenant_id, ATT)  # tanpa org.company.*
+    for parent in (world.company_x, uuid7()):  # ada maupun tidak ada → respons identik
+        up = await client.post(f"{API}/uploads", json=_body(parent), headers=h)
+        assert up.status_code == 403 and up.json()["code"] == "permission.denied"
+        ls = await client.get(
+            API, params={"parent_model": "org.company", "parent_id": str(parent)}, headers=h
+        )
+        assert _same(up, ls)
+    dl = await client.get(f"{API}/{att_id}/download-url", headers=h)
+    assert dl.status_code == 403
+    assert (await client.post(f"{API}/{att_id}/confirm", headers=h)).status_code == 403
+    # Hanya izin baca induk: unduh/daftar boleh, upload (write) tidak.
+    ro = await _hdr(app, client, admin_engine, world.tenant_id, [*ATT, "org.company.view"])
+    assert (await client.get(f"{API}/{att_id}/download-url", headers=ro)).status_code == 200
+    assert (
+        await client.post(f"{API}/uploads", json=_body(world.company_x), headers=ro)
+    ).status_code == 403
+
+
+async def test_full_flow_in_active_tenant(
+    app: Any,
+    client: httpx.AsyncClient,
+    admin_engine: AsyncEngine,
+    world: World,
+    storage: MemoryStorage,
+) -> None:
+    h = await _hdr(app, client, admin_engine, world.tenant_id, [*ATT, *ORG])
+    att_id = await _upload(client, storage, world.tenant_id, world.company_x, h)
+    r = await client.post(f"{API}/{att_id}/confirm", headers=h)
+    assert r.status_code == 200 and r.json()["content_type"] == "application/pdf"
+    params = {"parent_model": "org.company", "parent_id": str(world.company_x)}
+    r = await client.get(API, params=params, headers=h)
+    assert r.status_code == 200 and [a["id"] for a in r.json()] == [att_id]
+    r = await client.get(f"{API}/{att_id}/download-url", headers=h)
+    assert r.status_code == 200 and r.json()["filename"] == "a.pdf"
+    ghost = await client.get(f"{API}/{uuid7()}/download-url", headers=h)
+    assert ghost.status_code == 404
+
+
+async def test_limited_scope_hides_company_outside_scope(
+    app: Any,
+    client: httpx.AsyncClient,
+    admin_engine: AsyncEngine,
+    world: World,
+    storage: MemoryStorage,
+) -> None:
+    full = await _hdr(app, client, admin_engine, world.tenant_id, [*ATT, *ORG])
+    att_x = await _ready(client, storage, world.tenant_id, world.company_x, full)
+    h = await _hdr(
+        app, client, admin_engine, world.tenant_id, [*ATT, *ORG], [ScopeSpec(world.company_y)]
+    )
+    missing = await client.post(f"{API}/uploads", json=_body(uuid7()), headers=h)
+    outside = await client.post(f"{API}/uploads", json=_body(world.company_x), headers=h)
+    assert outside.status_code == 404 and _same(outside, missing)
+    params = {"parent_model": "org.company", "parent_id": str(world.company_x)}
+    assert (await client.get(API, params=params, headers=h)).status_code == 404
+    assert (await client.get(f"{API}/{att_x}/download-url", headers=h)).status_code == 404
+    assert (await client.post(f"{API}/{att_x}/confirm", headers=h)).status_code == 404
+    inside = await client.post(f"{API}/uploads", json=_body(world.company_y), headers=h)
+    assert inside.status_code == 201
+
+
+async def test_other_tenant_sees_nothing(
+    app: Any,
+    client: httpx.AsyncClient,
+    admin_engine: AsyncEngine,
+    world: World,
+    storage: MemoryStorage,
+) -> None:
+    other = await build_world(admin_engine)
+    full = await _hdr(app, client, admin_engine, world.tenant_id, [*ATT, *ORG])
+    att_id = await _ready(client, storage, world.tenant_id, world.company_x, full)
+    h = await _hdr(app, client, admin_engine, other.tenant_id, [*ATT, *ORG])
+    params = {"parent_model": "org.company", "parent_id": str(world.company_x)}
+    assert (await client.get(API, params=params, headers=h)).status_code == 404
+    up = await client.post(f"{API}/uploads", json=_body(world.company_x), headers=h)
+    assert up.status_code == 404
+    assert (await client.get(f"{API}/{att_id}/download-url", headers=h)).status_code == 404
+    assert (await client.post(f"{API}/{att_id}/confirm", headers=h)).status_code == 404
