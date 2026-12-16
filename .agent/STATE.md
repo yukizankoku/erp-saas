@@ -1,7 +1,7 @@
 # STATE — status terkini proyek
 > Diperbarui setiap checkpoint oleh PM Agent. Maks. 150 baris; ganti isi lama, jangan menumpuk riwayat.
 
-**Diperbarui:** 2026-12-16 18:30 WIB (run 2026-12-16T1811, Rabu — kuota tak terbaca — mode hemat; PR #94 disambung ulang)
+**Diperbarui:** 2026-12-17 00:45 WIB (run 2026-12-17T0011, Kamis — kuota tak terbaca — mode hemat; #71 → PR #116)
 **Fase aktif:** 1 — Platform Inti · **Mode:** active
 **Batas pemakaian:** berhenti bila mingguan ≥ 65% Sen–Jum; Sab–Min WIB s.d. 100% (keputusan PO 25 Nov). Terakhir: mingguan 6% (30 Nov 20:42 WIB).
 
@@ -74,6 +74,10 @@
   `0015` disambung ke `0014` → **head develop = `0015`**. Bagian B (web klien bertipe) terbuka di #17.
 
 ## Dalam review / menunggu
+- **PR #116** (#71 P1-11b): lampiran pakai `require_permission` (`core.attachments.view`/`create`) + izin induk
+  (`org.company.view`/`edit`, DataScope); jalur attachment_id 404 seragam; router pindah ke `app/modules/attachments/`;
+  `FAIL_CLOSED_PLACEHOLDERS` kosong; ADR 0009 addendum. Security PWN 2 putaran (semua diperbaiki). Lokal 889 hijau.
+  Merge oleh agent bila CI hijau. Sisa follow-up #69: `stat`/HEAD port storage, kuota saat restore (belum ada issue).
 - **PR #94** (#13 bagian A, `needs-po`): library `backend/app/framework/imx/` — export CSV/XLSX ter-escape (formula
   injection, `allowed` wajib/`ALL_COLUMNS`), template XLSX (dropdown, contoh, Petunjuk), reader file tak tepercaya (zip bomb,
   defusedxml wajib, batas ukuran/baris/kolom/sel), validasi per baris (angka dibatasi anti-DoS), `run_import` dry-run/
@@ -98,7 +102,7 @@
 3. #65 P1-05b (undangan, profil, API role/scope) — kini tak terblokir. Catatan: `create_membership(role_ids=...)` belum memakai guard
    eskalasi — undangan dengan role wajib memanggil `_guard_within_actor`; nit terbuka: non-Owner bisa menangguhkan /
    mengubah scope Owner yang bukan Owner terakhir (tanyakan PO).
-4. #71 lampiran → `require_permission` (kini tak terblokir). Follow-up auth: peringatan login perangkat baru. Penjadwal GC lampiran → gerbang PO.
+4. PR #116 (#71) → merge bila CI hijau. Follow-up auth: peringatan login perangkat baru. Penjadwal GC lampiran → gerbang PO.
 5. #18 sisa B (route kurs, business_date di transaksi); #72 sisa; #26 signup; #21/#22/#23 (cek #82).
 Migrasi Neon berikutnya: push `origin/develop` ke `ops/db-migrate` (fast-forward) → PO approve.
 
