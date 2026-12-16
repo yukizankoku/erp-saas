@@ -1443,7 +1443,9 @@ export interface operations {
                 page?: number;
                 page_size?: number;
             };
-            header?: never;
+            header?: {
+                "X-Company-Id"?: string | null;
+            };
             path?: never;
             cookie?: never;
         };
@@ -1472,7 +1474,9 @@ export interface operations {
     request_upload_api_v1_attachments_uploads_post: {
         parameters: {
             query?: never;
-            header?: never;
+            header?: {
+                "X-Company-Id"?: string | null;
+            };
             path?: never;
             cookie?: never;
         };
@@ -1505,7 +1509,9 @@ export interface operations {
     confirm_upload_api_v1_attachments__attachment_id__confirm_post: {
         parameters: {
             query?: never;
-            header?: never;
+            header?: {
+                "X-Company-Id"?: string | null;
+            };
             path: {
                 attachment_id: string;
             };
@@ -1536,7 +1542,9 @@ export interface operations {
     download_url_api_v1_attachments__attachment_id__download_url_get: {
         parameters: {
             query?: never;
-            header?: never;
+            header?: {
+                "X-Company-Id"?: string | null;
+            };
             path: {
                 attachment_id: string;
             };

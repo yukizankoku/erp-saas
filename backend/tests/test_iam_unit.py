@@ -68,6 +68,8 @@ def test_global_registry_has_part_a_permissions() -> None:
     }
     extra = {
         "core.audit.view",
+        "core.attachments.view",
+        "core.attachments.create",
         "core.numbering.view",
         "core.numbering.configure",
         "core.modules.view",
