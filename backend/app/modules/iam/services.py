@@ -18,7 +18,7 @@ from app.core.tenancy.context import require_tenant_id
 from app.core.tenancy.session import ensure_tenant_bound
 from app.framework.errors import PermissionDenied, RecordNotFound
 from app.framework.repository import TenantRepository
-from app.modules.auth.models import SecurityEvent
+from app.modules.auth.models import SecurityEvent, User
 from app.modules.iam.models import (
     MEMBERSHIP_STATUSES,
     Membership,
@@ -114,6 +114,31 @@ async def create_membership(
             {"membership_id": membership.id, "role_id": role_id}
         )
     return membership
+
+
+async def active_member_contacts(
+    session: AsyncSession, user_ids: Iterable[UUID]
+) -> dict[UUID, str]:
+    """`user_id -> email` untuk user aktif yang berstatus member aktif di tenant konteks.
+
+    API publik untuk modul lain (mis. notifikasi): id yang bukan member aktif tidak muncul.
+    """
+    ids = list(dict.fromkeys(user_ids))
+    if not ids:
+        return {}
+    tenant_id = await ensure_tenant_bound(session)
+    stmt = (
+        sa.select(Membership.user_id, User.email)
+        .join(User, User.id == Membership.user_id)
+        .where(
+            Membership.tenant_id == tenant_id,
+            Membership.deleted_at.is_(None),
+            Membership.status == "active",
+            Membership.user_id.in_(ids),
+            User.is_active.is_(True),
+        )
+    )
+    return {row.user_id: row.email for row in await session.execute(stmt)}
 
 
 # ------------------------------------------------------------------------------- guard (§9)

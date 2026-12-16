@@ -49,10 +49,31 @@ Menambah modul = satu `manifest.py` + satu baris di `MANIFESTS`. Baris `tenant_m
 terdaftar diabaikan. Konvensi: `manifest.key` = nama paket `app.modules.<key>`.
 
 ## Ditunda
-Endpoint HTTP menu & konfigurasi modul (bagian B; menunggu PR #74 tenant-scoped HTTP), command palette
+Command palette
 (CORE-MOD-04), personalisasi menu (CORE-MOD-05), pemetaan paket/langganan → modul (`source='plan'` sudah
 tersedia), dataset laporan & widget dashboard (hanya placeholder), cache hasil resolusi.
 
 ## Alternatif
 Tabel per-modul untuk flag (ditolak: DDL per modul); default aktif (ditolak: modul berbayar bocor);
 company boleh mengaktifkan melampaui tenant (ditolak: melanggar batas paket).
+
+## Addendum B — API HTTP (`/api/v1/modules`, `modules/enablement/controllers.py`)
+| Endpoint | Akses | Isi |
+|---|---|---|
+| `GET /modules/menu` | keanggotaan tenant aktif (`require_member`, penanda `member` (wajib lewat `_load_grant`); tanpa kode permission) | pohon `MenuNode` (`key,label,module,icon,order,route,children`, sama dengan `web/src/shell/menu.ts`) |
+| `GET /modules` | `core.modules.view` | modul terdaftar (urut topologis): `enabled` (tenant), `company_enabled` (null tanpa `X-Company-Id`) |
+| `PUT /modules/{module_code}/enabled` | `core.modules.configure` | body `{enabled, company_id?}` → `set_enabled`; respons = `ModuleRead` terbaru |
+
+Aturan fail-closed: (1) menu memakai `strict_unscoped=True` seperti `require_module` — tanpa `X-Company-Id`, modul
+yang dinonaktifkan di company mana pun disembunyikan; dengan company, hanya override company itu yang berlaku.
+(2) Menu = modul aktif ∩ item ber-permission `view` milik user; anggota tanpa permission mendapat `[]`.
+(3) Kode modul tak terdaftar → 404 `module.unknown`; core → 409; pelanggaran dependensi/pemakaian → 409
+(`module.dependency_missing`/`module.in_use`/`module.tenant_required`, kode & status dari bagian A);
+Scope penulisan: level tenant (tanpa `company_id`) wajib `scope_all` (403 `scope.denied`); level company wajib
+`company_id` ∈ `full_companies` (scope cabang/gudang saja tidak cukup). Company tak ada / terhapus / di luar
+scope → 403 `company.access_denied` yang identik (tanpa oracle, tanpa 422 FK). `company_id` body harus sama
+dengan `X-Company-Id` aktif bila ada (`match_active_company`, 422); header asing → 403.
+(4) Audit otomatis oleh BaseRecord (`tenant_modules`); no-op idempoten tidak menulis audit. (5) Isolasi tenant:
+RLS + harness (`GET /modules`, `PUT`); `GET /modules/menu` dikecualikan dari harness mode tenant (tak ada
+permission untuk ditolak) dan diuji di `tests/integration/test_modules_api.py`. Registry diinjeksi lewat
+`get_module_registry` agar test bisa memakai modul non-core.

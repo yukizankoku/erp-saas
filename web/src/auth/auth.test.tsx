@@ -213,6 +213,7 @@ describe("sesi perangkat", () => {
     render(<App fetchFn={fetchFn} />);
     expect(await screen.findByText("Perangkat ini")).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Cabut sesi Chrome" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Ya, lanjutkan" }));
     await waitFor(() => expect(screen.queryByText("Chrome")).not.toBeInTheDocument());
     expect(fetchFn.calls.some((c) => c.key === `DELETE /api/v1/auth/sessions/${B}` && c.auth === "Bearer access-1")).toBe(true);
   });
@@ -226,8 +227,66 @@ describe("sesi perangkat", () => {
     });
     render(<App fetchFn={fetchFn} />);
     fireEvent.click(await screen.findByRole("button", { name: "Keluar dari perangkat ini" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Ya, lanjutkan" }));
     await waitFor(() => expect(window.location.pathname).toBe("/login"));
     expect(window.location.search).toBe("");
     expect(fetchFn.calls.some((c) => c.key === "POST /api/v1/auth/logout")).toBe(true);
+  });
+
+  it("batal pada dialog konfirmasi tidak memanggil API", async () => {
+    go("/account/sessions");
+    const fetchFn = mockApi({
+      [REFRESH]: () => jsonResponse(200, TOKEN),
+      "GET /api/v1/auth/sessions": () => jsonResponse(200, [sess(A, true, "Firefox"), sess(B, false, "Chrome")]),
+    });
+    render(<App fetchFn={fetchFn} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Cabut sesi Chrome" }));
+    expect(await screen.findByRole("dialog")).toHaveTextContent("Cabut sesi ini?");
+    fireEvent.click(screen.getByRole("button", { name: "Batal" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+    expect(fetchFn.calls.some((c) => c.key.startsWith("DELETE"))).toBe(false);
+    expect(screen.getByText("Chrome")).toBeInTheDocument();
+  });
+});
+
+describe("pemberitahuan sesi berakhir", () => {
+  const A = "aaaaaaaa-0000-0000-0000-000000000001";
+  const sess = (id: string, current: boolean, ua: string) => ({
+    id, current, user_agent: ua, ip_address: "10.0.0.1",
+    created_at: "2026-01-01T00:00:00Z", last_used_at: "2026-01-02T00:00:00Z", expires_at: "2026-02-01T00:00:00Z",
+  });
+  it("kunjungan baru ke /login tidak menampilkan pemberitahuan", async () => {
+    go("/login");
+    render(<App fetchFn={mockApi(noSession)} />);
+    await screen.findByLabelText("Email");
+    expect(screen.queryByText("Sesi Anda telah berakhir, silakan masuk kembali.")).not.toBeInTheDocument();
+  });
+
+  it("refresh gagal saat sesi aktif -> /login menampilkan pemberitahuan, next tetap aman", async () => {
+    go("/account/sessions");
+    let refreshes = 0;
+    const fetchFn = mockApi({
+      [REFRESH]: () => (refreshes++ === 0 ? jsonResponse(200, TOKEN) : problem(401, "auth.unauthenticated")),
+      "GET /api/v1/auth/sessions": () => problem(401, "auth.unauthenticated"),
+    });
+    render(<App fetchFn={fetchFn} />);
+    expect(await screen.findByText("Sesi Anda telah berakhir, silakan masuk kembali.")).toBeInTheDocument();
+    expect(window.location.pathname).toBe("/login");
+    expect(new URLSearchParams(window.location.search).get("next")).toBe("/account/sessions");
+    expect(window.location.search).not.toContain("expired");
+  });
+
+  it("logout eksplisit tidak menampilkan pemberitahuan", async () => {
+    go("/account/sessions");
+    const fetchFn = mockApi({
+      [REFRESH]: () => jsonResponse(200, TOKEN),
+      "GET /api/v1/auth/sessions": () => jsonResponse(200, [sess(A, true, "Firefox")]),
+      "POST /api/v1/auth/logout": () => jsonResponse(204),
+    });
+    render(<App fetchFn={fetchFn} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Keluar dari perangkat ini" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Ya, lanjutkan" }));
+    await screen.findByLabelText("Email");
+    expect(screen.queryByText("Sesi Anda telah berakhir, silakan masuk kembali.")).not.toBeInTheDocument();
   });
 });

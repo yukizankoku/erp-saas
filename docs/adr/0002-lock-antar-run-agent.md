@@ -8,9 +8,11 @@ Proxy sesi cloud menolak penghapusan ref git, sehingga lock berbasis "buat lalu 
 Menyimpan file lock di `develop` akan mengotori riwayat.
 
 ## Keputusan
-- Lock = branch `agent/lock` yang tidak pernah dihapus. Acquire/release = commit fast-forward bertree kosong
-  dengan pesan `LOCKED|UNLOCKED <run_id> <iso-utc>` (`scripts/agent_lock.py`). Push tanpa force → dua run yang
-  berebut, salah satunya ditolak (compare-and-swap).
+- Lock = branch `agent/lock` yang tidak pernah dihapus. Acquire/release = commit fast-forward yang tree-nya
+  hanya berisi `vercel.json` `{"git": {"deploymentEnabled": false}}` (addendum Des 2026: tree kosong memicu
+  preview Vercel yang memakan slot branch Neon `preview/agent/lock`) dengan pesan
+  `LOCKED|UNLOCKED <run_id> <iso-utc>` (`scripts/agent_lock.py`). Push tanpa force → dua run yang berebut,
+  salah satunya ditolak (compare-and-swap).
 - Lock basi setelah 6 jam dan boleh diambil alih.
 - Pengaman kedua: setiap run punya **deadline** = run terjadwal berikutnya − 15 menit atau awal jam terlarang
   (`scripts/agent_preflight.py`), sehingga run tidak tumpang tindih walau lock gagal.
