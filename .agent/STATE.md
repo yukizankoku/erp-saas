@@ -56,6 +56,9 @@
 - #18 P1-17 bagian A (PR #84, merged 5 Des `f5f1a91`): `@erp/i18n`, `core/money.py`, `core/business_date.py`, `check_i18n_keys.py`. Bagian B terbuka.
 - #19 P1-18 design system & app shell (PR #85, merged 5 Des `2ca3673`): `packages/ui` (`@erp/ui`), app shell `web/`, router
   lazy per modul, katalog `/_catalog`, `docs/design/`. Menu statis `STATIC_MENU` (diganti API #100). #19 ditutup.
+- #71 P1-11b (PR #116, merged 17 Des `02b9d8f`): lampiran pakai `require_permission` (`core.attachments.view`/`create`)
+  + izin induk (`org.company.view`/`edit`, DataScope); jalur attachment_id 404 seragam; router di `app/modules/attachments/`;
+  `FAIL_CLOSED_PLACEHOLDERS` kosong; ADR 0009 addendum. Sisa follow-up #69: `stat`/HEAD storage, kuota saat restore (belum ada issue).
 - #87 (PR #89) GC lampiran — `enqueue_gc_for_active_tenants` **belum dipanggil penjadwal**; #88 (PR #90) prune `auth_throttles` via dispatch outbox.
 - #21 B1 (PR #106, merged 9 Des `40b49a8`): saved view (`SavedViewStore` localStorage), group by, lookup referensi. Sisa #21: panel nyata, metadata backend, Recycle Bin UI.
 - #17 B web (PR #108, merged 10 Des `d73621f`): lonceng top bar (polling 60 dtk, stop pada 404/403 → aman sebelum #104),
@@ -74,10 +77,6 @@
   `0015` disambung ke `0014` → **head develop = `0015`**. Bagian B (web klien bertipe) terbuka di #17.
 
 ## Dalam review / menunggu
-- **PR #116** (#71 P1-11b): lampiran pakai `require_permission` (`core.attachments.view`/`create`) + izin induk
-  (`org.company.view`/`edit`, DataScope); jalur attachment_id 404 seragam; router pindah ke `app/modules/attachments/`;
-  `FAIL_CLOSED_PLACEHOLDERS` kosong; ADR 0009 addendum. Security PWN 2 putaran (semua diperbaiki). Lokal 889 hijau.
-  Merge oleh agent bila CI hijau. Sisa follow-up #69: `stat`/HEAD port storage, kuota saat restore (belum ada issue).
 - **PR #94** (#13 bagian A, `needs-po`): library `backend/app/framework/imx/` — export CSV/XLSX ter-escape (formula
   injection, `allowed` wajib/`ALL_COLUMNS`), template XLSX (dropdown, contoh, Petunjuk), reader file tak tepercaya (zip bomb,
   defusedxml wajib, batas ukuran/baris/kolom/sel), validasi per baris (angka dibatasi anti-DoS), `run_import` dry-run/
@@ -102,7 +101,7 @@
 3. #65 P1-05b (undangan, profil, API role/scope) — kini tak terblokir. Catatan: `create_membership(role_ids=...)` belum memakai guard
    eskalasi — undangan dengan role wajib memanggil `_guard_within_actor`; nit terbuka: non-Owner bisa menangguhkan /
    mengubah scope Owner yang bukan Owner terakhir (tanyakan PO).
-4. PR #116 (#71) → merge bila CI hijau. Follow-up auth: peringatan login perangkat baru. Penjadwal GC lampiran → gerbang PO.
+4. Follow-up auth: peringatan login perangkat baru. Penjadwal GC lampiran → gerbang PO.
 5. #18 sisa B (route kurs, business_date di transaksi); #72 sisa; #26 signup; #21/#22/#23 (cek #82).
 Migrasi Neon berikutnya: push `origin/develop` ke `ops/db-migrate` (fast-forward) → PO approve.
 
