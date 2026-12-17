@@ -4,8 +4,10 @@ Service tidak commit (transaksi pemanggil). Tanpa float: semua `Decimal`.
 """
 
 from collections.abc import Collection
+from dataclasses import dataclass
 from datetime import date
 from decimal import ROUND_HALF_EVEN, Decimal, InvalidOperation
+from typing import Literal
 from uuid import UUID
 
 import sqlalchemy as sa
@@ -15,7 +17,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.money import round_money
 from app.core.tenancy.context import get_context
 from app.core.tenancy.session import ensure_tenant_bound
-from app.framework.errors import CompanyAccessDenied, PermissionDenied
+from app.framework.errors import CompanyAccessDenied, InvalidInput, PermissionDenied
 from app.framework.repository import UNIQUE_VIOLATION, Page, TenantRepository
 from app.modules.currency.errors import InvalidRate, RateNotFound, UnknownCurrency
 from app.modules.currency.models import RATE_SOURCES, RATE_TYPES, Currency, ExchangeRate
@@ -24,6 +26,8 @@ from app.modules.currency.permissions import CURRENCY_CONFIGURE, CURRENCY_VIEW
 RATE_QUANTUM = Decimal(1).scaleb(-10)  # NUMERIC(20,10)
 MAX_RATE = Decimal(10) ** 10  # 10 digit bulat
 ONE = Decimal(1)
+MAX_LIST_PAGE = 10_000
+MAX_LIST_PAGE_SIZE = 200
 
 
 def quantize_rate(value: Decimal) -> Decimal:
@@ -32,6 +36,27 @@ def quantize_rate(value: Decimal) -> Decimal:
 
 def _code(value: str) -> str:
     return value.strip().upper()
+
+
+RateLevel = Literal["tenant", "company"]
+
+
+@dataclass(frozen=True)
+class RateFilter:
+    """Filter daftar kurs (semua opsional, digabung AND). Kode mata uang dinormalisasi upper.
+
+    `currency`: baris yang `from` ATAU `to`-nya kode ini. `level`: `tenant` = company NULL,
+    `company` = company terisi. `company_id` mempersempit ke satu company (scope dicek service).
+    """
+
+    from_currency: str | None = None
+    to_currency: str | None = None
+    currency: str | None = None
+    rate_type: str | None = None
+    company_id: UUID | None = None
+    level: RateLevel | None = None
+    date_from: date | None = None
+    date_to: date | None = None
 
 
 class RateRepository(TenantRepository[ExchangeRate]):
@@ -59,6 +84,43 @@ class RateRepository(TenantRepository[ExchangeRate]):
         elif scope.visible_companies:
             allowed = sa.or_(allowed, m.company_id.in_(scope.visible_companies))
         return stmt.where(allowed)
+
+    async def list_filtered(
+        self, flt: RateFilter, *, page: int = 1, page_size: int = 50
+    ) -> Page[ExchangeRate]:
+        """Daftar kurs ter-filter di atas `select()` (scope tetap berlaku), terbaru dulu."""
+        await ensure_tenant_bound(self.session)
+        m = self.model
+        conds: list[sa.ColumnElement[bool]] = []
+        if flt.from_currency is not None:
+            conds.append(m.from_currency == flt.from_currency)
+        if flt.to_currency is not None:
+            conds.append(m.to_currency == flt.to_currency)
+        if flt.currency is not None:
+            conds.append(sa.or_(m.from_currency == flt.currency, m.to_currency == flt.currency))
+        if flt.rate_type is not None:
+            conds.append(m.rate_type == flt.rate_type)
+        if flt.company_id is not None:
+            conds.append(m.company_id == flt.company_id)
+        if flt.level == "tenant":
+            conds.append(m.company_id.is_(None))
+        elif flt.level == "company":
+            conds.append(m.company_id.is_not(None))
+        if flt.date_from is not None:
+            conds.append(m.rate_date >= flt.date_from)
+        if flt.date_to is not None:
+            conds.append(m.rate_date <= flt.date_to)
+        stmt = (
+            self.select()
+            .where(*conds)
+            .order_by(m.rate_date.desc(), m.id.desc())
+            .offset((page - 1) * page_size)
+            .limit(page_size + 1)
+        )
+        rows = (await self.session.scalars(stmt)).all()
+        return Page(
+            items=rows[:page_size], page=page, page_size=page_size, has_more=len(rows) > page_size
+        )
 
     async def find_exact(
         self,
@@ -211,11 +273,43 @@ class CurrencyService:
     # --- baca ---
 
     async def list_rates(
-        self, *, permissions: Collection[str], page: int = 1, page_size: int = 50
+        self,
+        *,
+        permissions: Collection[str],
+        page: int = 1,
+        page_size: int = 50,
+        flt: RateFilter | None = None,
     ) -> Page[ExchangeRate]:
+        """Daftar kurs terlihat (scope), urut `rate_date` lalu id menurun.
+
+        Filter tak valid → `InvalidInput` (422 `request.invalid`): jenis kurs salah,
+        `date_from` > `date_to`, `company_id` dengan `level=tenant`. `company_id` di luar scope →
+        `CompanyAccessDenied` (403, sama dengan lookup) — bukan daftar kosong diam-diam.
+        """
         if CURRENCY_VIEW not in permissions:
             raise PermissionDenied()
-        return await self.rates.list(page=page, page_size=page_size)
+        if not 1 <= page <= MAX_LIST_PAGE or not 1 <= page_size <= MAX_LIST_PAGE_SIZE:
+            raise InvalidInput()
+        flt = flt or RateFilter()
+        if flt.rate_type is not None and flt.rate_type not in RATE_TYPES:
+            raise InvalidInput()
+        if flt.date_from and flt.date_to and flt.date_from > flt.date_to:
+            raise InvalidInput()
+        if flt.company_id is not None:
+            if flt.level == "tenant":
+                raise InvalidInput()
+            self._check_company_scope(flt.company_id, write=False)
+        flt = RateFilter(
+            from_currency=_code(flt.from_currency) if flt.from_currency else None,
+            to_currency=_code(flt.to_currency) if flt.to_currency else None,
+            currency=_code(flt.currency) if flt.currency else None,
+            rate_type=flt.rate_type,
+            company_id=flt.company_id,
+            level=flt.level,
+            date_from=flt.date_from,
+            date_to=flt.date_to,
+        )
+        return await self.rates.list_filtered(flt, page=page, page_size=page_size)
 
     async def get_rate(
         self,
