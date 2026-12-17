@@ -1,7 +1,7 @@
 # STATE — status terkini proyek
 > Diperbarui setiap checkpoint oleh PM Agent. Maks. 150 baris; ganti isi lama, jangan menumpuk riwayat.
 
-**Diperbarui:** 2026-12-18 00:25 WIB (run 2026-12-18T0011, Jumat — kuota tak terbaca — mode hemat; #18 filter kurs → PR #119)
+**Diperbarui:** 2026-12-18 00:40 WIB (run 2026-12-18T0011, Jumat — kuota tak terbaca — mode hemat; #18 filter kurs → PR #119)
 **Fase aktif:** 1 — Platform Inti · **Mode:** active
 **Batas pemakaian:** berhenti bila mingguan ≥ 65% Sen–Jum; Sab–Min WIB s.d. 100% (keputusan PO 25 Nov). Terakhir: mingguan 6% (30 Nov 20:42 WIB).
 
@@ -78,10 +78,9 @@
 - #18 route kurs (PR #118, merged 17 Des `349c2f9`): `/api/v1/currency/{currencies,rates,rates/lookup}` + `PUT /rates`
   (upsert, `configure`); rate/amount string desimal (angka JSON → 422); company ≠ `X-Company-Id` → 422; 4 IsolationSpec.
   Sisa #18: filter list kurs, business_date di transaksi, preferensi bahasa user di server.
-- #18 filter kurs (PR #119): `GET /currency/rates` + `from`/`to`/`currency`/`rate_type`/`company_id`/`level`/`date_from`/
+- #18 filter kurs (PR #119, merged 18 Des `481b167`): `GET /currency/rates` + `from`/`to`/`currency`/`rate_type`/`company_id`/`level`/`date_from`/
   `date_to`, urut `rate_date` desc. company di luar scope → 403, ≠ `X-Company-Id` → 422. QA PASS-WITH-NITS (nit test ditambah).
-  Merge bila CI hijau (dicek akhir run 18 Des 00:xx; bila belum → run berikutnya). Sisa #18: business_date di transaksi,
-  preferensi bahasa user di server.
+  Sisa #18 (kembali `status:ready`): business_date di transaksi, preferensi bahasa user di server.
 
 ## Dalam review / menunggu
 - **PR #94** (#13 bagian A, `needs-po`): library `backend/app/framework/imx/` — export CSV/XLSX ter-escape (formula
@@ -109,7 +108,7 @@
    eskalasi — undangan dengan role wajib memanggil `_guard_within_actor`; nit terbuka: non-Owner bisa menangguhkan /
    mengubah scope Owner yang bukan Owner terakhir (tanyakan PO).
 4. Follow-up auth: peringatan login perangkat baru. Penjadwal GC lampiran → gerbang PO.
-5. #18 sisa (business_date di transaksi, preferensi bahasa user di server; PR #119 filter kurs); #72 sisa; #26 signup; #21/#22/#23 (cek #82).
+5. #18 sisa (business_date di transaksi, preferensi bahasa user di server; filter kurs selesai PR #119); #72 sisa; #26 signup; #21/#22/#23 (cek #82).
 Migrasi Neon berikutnya: push `origin/develop` ke `ops/db-migrate` (fast-forward) → PO approve.
 
 ## Keputusan PO (4 Des 2026, chat)
