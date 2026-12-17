@@ -6,7 +6,7 @@ gagal). Pengecualian hanya untuk rute publik/terautentikasi-tanpa-tenant/interna
 """
 
 from collections.abc import Awaitable, Callable
-from datetime import time
+from datetime import date, time, timedelta
 from uuid import UUID
 
 import sqlalchemy as sa
@@ -18,8 +18,11 @@ from app.core.ids import uuid7
 from app.core.modules.manifest import MenuItem, ModuleManifest
 from app.core.modules.registry import ModuleRegistry
 from app.core.tenancy.context import tenant_context
+from app.core.tenancy.scope import DataScope
 from app.framework.attachments.repository import AttachmentRepository
 from app.framework.attachments.service import final_key, upload_key
+from app.modules.currency.permissions import CURRENCY_CONFIGURE, CURRENCY_VIEW
+from app.modules.currency.service import CurrencyService
 from app.modules.notifications.models import (
     Notification,
     NotificationPreference,
@@ -563,5 +566,81 @@ SPECS.update(
         ("PUT", f"{_NTF}/preferences"): _ntf_put_preferences(),
         ("GET", f"{_NTF}/quiet-hours"): _ntf_get_quiet(),
         ("PUT", f"{_NTF}/quiet-hours"): _ntf_put_quiet(),
+    }
+)
+
+
+# ------------------------------------------------------------------ mata uang & kurs (#18)
+_CUR = "/api/v1/currency"
+_CUR_PERMS = frozenset({CURRENCY_VIEW, CURRENCY_CONFIGURE})
+
+
+def _fresh_day() -> date:
+    return date(2000, 1, 1) + timedelta(days=uuid7().int % 20_000)
+
+
+async def _seed_rate(env: SeedEnv, day: date, rate: str = "16000") -> UUID:
+    async with env.factory() as session:
+        with tenant_context(env.tenant_id, user_id=env.world.owner_id, scope=DataScope(all=True)):
+            row = await CurrencyService(session).set_rate(
+                "USD", "IDR", day, rate, permissions=_CUR_PERMS
+            )
+            await session.commit()
+            return row.id
+
+
+async def _currencies_seed(env: SeedEnv) -> Call:
+    # Katalog mata uang GLOBAL (bukan data tenant): tenant B melihat isi yang sama, tanpa data A.
+    return Call("GET", f"{_CUR}/currencies")
+
+
+async def _rates_list_seed(env: SeedEnv) -> Call:
+    return Call("GET", f"{_CUR}/rates", ids=(str(await _seed_rate(env, _fresh_day())),))
+
+
+def _rates_put_spec() -> IsolationSpec:
+    state: list[tuple[date, UUID]] = []
+
+    async def seed(env: SeedEnv) -> Call:
+        day = _fresh_day()
+        state.append((day, await _seed_rate(env, day, "16000")))
+        body = {"from_currency": "USD", "to_currency": "IDR", "rate_date": day.isoformat(),
+                "rate": "99999"}  # fmt: skip
+        return Call("PUT", f"{_CUR}/rates", json=body)
+
+    async def intact(env: SeedEnv) -> bool:
+        sql = "SELECT version, rate FROM exchange_rates WHERE tenant_id = :t AND id = :i"
+        async with env.admin.connect() as conn:
+            row = (await conn.execute(text(sql), {"t": env.tenant_id, "i": state[-1][1]})).one()
+        return bool(row.version == 1 and str(row.rate).startswith("16000"))
+
+    return IsolationSpec(
+        seed=seed, intact=intact, cross_tenant="own_tenant", own_table="exchange_rates"
+    )
+
+
+async def _rates_lookup_seed(env: SeedEnv) -> Call:
+    day = _fresh_day()
+    await _seed_rate(env, day)
+    return Call("GET", f"{_CUR}/rates/lookup",
+                params={"from": "USD", "to": "IDR", "on_date": day.isoformat()})  # fmt: skip
+
+
+async def _catalog_intact(env: SeedEnv) -> bool:
+    async with env.admin.connect() as conn:  # katalog global tak berubah oleh panggilan tenant B
+        return bool(await conn.scalar(text("SELECT active FROM currencies WHERE code = 'USD'")))
+
+
+SPECS.update(
+    {
+        ("GET", f"{_CUR}/currencies"): IsolationSpec(
+            seed=_currencies_seed, cross_tenant="self", intact=_catalog_intact
+        ),
+        ("GET", f"{_CUR}/rates"): IsolationSpec(seed=_rates_list_seed, cross_tenant="empty"),
+        ("PUT", f"{_CUR}/rates"): _rates_put_spec(),
+        # Tenant B tak punya kurs pada tanggal itu → 422 `currency.rate_not_found` (bukan data A).
+        ("GET", f"{_CUR}/rates/lookup"): IsolationSpec(
+            seed=_rates_lookup_seed, cross_tenant="reference_invalid"
+        ),
     }
 )
