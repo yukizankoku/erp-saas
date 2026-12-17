@@ -24,7 +24,7 @@ from app.modules.currency.schemas import (
     RateSet,
     RateType,
 )
-from app.modules.currency.service import CurrencyService
+from app.modules.currency.service import CurrencyService, RateFilter, RateLevel
 from app.modules.iam.access import AccessContext, match_active_company, require_permission
 
 router = APIRouter(prefix="/currency", tags=["currency"])
@@ -44,12 +44,39 @@ async def list_currencies(
     return [CurrencyRead.model_validate(c) for c in rows]
 
 
+Code = Annotated[str | None, Query(pattern=CURRENCY_PATTERN)]
+
+
 @router.get("/rates", response_model=RatePage)
 async def list_rates(
-    access: View, session: Session, page: PageNo = 1, page_size: PageSize = 50
+    access: View,
+    session: Session,
+    page: PageNo = 1,
+    page_size: PageSize = 50,
+    from_currency: Annotated[str | None, Query(alias="from", pattern=CURRENCY_PATTERN)] = None,
+    to_currency: Annotated[str | None, Query(alias="to", pattern=CURRENCY_PATTERN)] = None,
+    currency: Code = None,
+    rate_type: RateType | None = None,
+    company_id: UUID | None = None,
+    level: RateLevel | None = None,
+    date_from: date | None = None,
+    date_to: date | None = None,
 ) -> RatePage:
+    """Daftar kurs terlihat, terbaru dulu. Filter opsional (AND); `currency` = from ATAU to."""
+    if company_id is not None:
+        match_active_company(access, company_id)
+    flt = RateFilter(
+        from_currency=from_currency,
+        to_currency=to_currency,
+        currency=currency,
+        rate_type=rate_type,
+        company_id=company_id,
+        level=level,
+        date_from=date_from,
+        date_to=date_to,
+    )
     result = await CurrencyService(session).list_rates(
-        permissions=access.permissions, page=page, page_size=page_size
+        permissions=access.permissions, page=page, page_size=page_size, flt=flt
     )
     return RatePage(
         items=[RateRead.model_validate(r) for r in result.items],

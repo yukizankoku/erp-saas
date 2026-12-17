@@ -378,7 +378,10 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** List Rates */
+        /**
+         * List Rates
+         * @description Daftar kurs terlihat, terbaru dulu. Filter opsional (AND); `currency` = from ATAU to.
+         */
         get: operations["list_rates_api_v1_currency_rates_get"];
         /** Set Rate */
         put: operations["set_rate_api_v1_currency_rates_put"];
@@ -2230,6 +2233,14 @@ export interface operations {
             query?: {
                 page?: number;
                 page_size?: number;
+                from?: string | null;
+                to?: string | null;
+                currency?: string | null;
+                rate_type?: ("transaction" | "tax") | null;
+                company_id?: string | null;
+                level?: ("tenant" | "company") | null;
+                date_from?: string | null;
+                date_to?: string | null;
             };
             header?: {
                 "X-Company-Id"?: string | null;

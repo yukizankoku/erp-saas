@@ -238,3 +238,95 @@ async def test_active_company_header(
         f"{API}/rates/lookup", params={**q, "company_id": str(world.company_y)}, headers=ax
     )
     assert wrong.status_code == 422
+
+
+async def test_list_rates_filters(
+    app: Any, client: httpx.AsyncClient, admin_engine: AsyncEngine, world: World
+) -> None:
+    h = await _hdr(app, client, admin_engine, world, [VIEW, CONF])
+    ids: dict[str, str] = {}
+    for key, body in {
+        "usd_may": _body("2032-05-01", "16000"),
+        "usd_jun": _body("2032-06-01", "16100"),
+        "usd_tax": _body("2032-06-01", "16200", rate_type="tax"),
+        "eur_jun": {**_body("2032-06-02", "17000"), "from_currency": "EUR"},
+        "sgd_usd": {**_body("2032-06-03", "0.75"), "from_currency": "SGD", "to_currency": "USD"},
+        "usd_x": _body("2032-06-01", "16300", company_id=str(world.company_x)),
+    }.items():
+        r = await client.put(f"{API}/rates", json=body, headers=h)
+        assert r.status_code == 200, r.text
+        ids[key] = r.json()["id"]
+
+    async def listed(**params: str) -> list[str]:
+        r = await client.get(
+            f"{API}/rates", params={"date_from": "2032-01-01", **params}, headers=h
+        )
+        assert r.status_code == 200, r.text
+        return [ids_by_value[i["id"]] for i in r.json()["items"] if i["id"] in ids_by_value]
+
+    ids_by_value = {v: k for k, v in ids.items()}
+    # urut tanggal menurun
+    assert (await listed())[0] == "sgd_usd"
+    assert set(await listed(**{"from": "usd"})) == {"usd_may", "usd_jun", "usd_tax", "usd_x"}
+    assert set(await listed(to="USD")) == {"sgd_usd"}
+    assert set(await listed(currency="usd")) == {
+        "usd_may", "usd_jun", "usd_tax", "usd_x", "sgd_usd"
+    }  # fmt: skip
+    assert set(await listed(rate_type="tax")) == {"usd_tax"}
+    assert set(await listed(level="company")) == {"usd_x"}
+    assert "usd_x" not in await listed(level="tenant")
+    assert set(await listed(company_id=str(world.company_x))) == {"usd_x"}
+    assert (
+        set(await listed(**{"from": "USD", "date_from": "2032-05-15", "date_to": "2032-05-31"}))
+        == set()
+    )
+    assert set(await listed(**{"from": "USD", "date_to": "2032-05-31"})) == {"usd_may"}
+
+    assert set(await listed(to="usd")) == {"sgd_usd"}
+    # tanggal sama → id menurun; paginasi has_more
+    same_day = await listed(**{"from": "USD", "date_from": "2032-06-01", "date_to": "2032-06-01"})
+    assert same_day == sorted(same_day, key=lambda k: ids[k], reverse=True) and len(same_day) == 3
+    params = {"from": "USD", "date_from": "2032-01-01", "page_size": "2"}
+    p1 = (await client.get(f"{API}/rates", params=params, headers=h)).json()
+    p2 = (await client.get(f"{API}/rates", params={**params, "page": "2"}, headers=h)).json()
+    assert p1["has_more"] and not p2["has_more"]
+    assert len(p1["items"]) == 2 and len(p2["items"]) == 2
+    assert not {i["id"] for i in p1["items"]} & {i["id"] for i in p2["items"]}
+
+    for bad in (
+        {"page": "0"},
+        {"page_size": "201"},
+        {"rate_type": "spot"},
+        {"from": "US"},
+        {"currency": "1234"},
+        {"level": "branch"},
+        {"date_from": "2032-06-02", "date_to": "2032-06-01"},
+        {"level": "tenant", "company_id": str(world.company_x)},
+    ):
+        r = await client.get(f"{API}/rates", params=bad, headers=h)
+        assert r.status_code == 422, (bad, r.text)
+
+
+async def test_list_rates_company_filter_scope(
+    app: Any, client: httpx.AsyncClient, admin_engine: AsyncEngine, world: World
+) -> None:
+    only_x = await _hdr(
+        app, client, admin_engine, world, [VIEW], scopes=[ScopeSpec(world.company_x)]
+    )
+    own = await client.get(
+        f"{API}/rates", params={"company_id": str(world.company_x)}, headers=only_x
+    )
+    assert own.status_code == 200
+    other = await client.get(
+        f"{API}/rates", params={"company_id": str(world.company_y)}, headers=only_x
+    )
+    assert other.status_code == 403
+    ax = await _hdr(
+        app, client, admin_engine, world, [VIEW], **{"X-Company-Id": str(world.company_x)}
+    )
+    mismatch = await client.get(
+        f"{API}/rates", params={"company_id": str(world.company_y)}, headers=ax
+    )
+    assert (mismatch.status_code, mismatch.json()["code"]) == (422, "request.invalid")
+    same = await client.get(f"{API}/rates", params={"company_id": str(world.company_x)}, headers=ax)
+    assert same.status_code == 200
