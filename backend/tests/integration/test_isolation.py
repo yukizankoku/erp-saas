@@ -31,6 +31,7 @@ from app.modules.org.services import WarehouseService
 from tests.integration.iam_helpers import World, build_world
 from tests.integration.test_attachments import att_tables  # noqa: F401
 from tests.integration.test_auth import _client, auth_tables  # noqa: F401
+from tests.integration.test_currency import currency_tables  # noqa: F401
 from tests.integration.test_iam import iam_tables  # noqa: F401
 from tests.integration.test_module_enablement import mod_tables  # noqa: F401
 from tests.integration.test_org import org_tables  # noqa: F401
@@ -57,6 +58,7 @@ def factory(
     iam_tables: None,  # noqa: F811
     mod_tables: None,  # noqa: F811
     att_tables: None,  # noqa: F811
+    currency_tables: None,  # noqa: F811
 ) -> Factory:
     return session_factory
 
