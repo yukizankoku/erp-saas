@@ -282,7 +282,20 @@ async def test_list_rates_filters(
     )
     assert set(await listed(**{"from": "USD", "date_to": "2032-05-31"})) == {"usd_may"}
 
+    assert set(await listed(to="usd")) == {"sgd_usd"}
+    # tanggal sama → id menurun; paginasi has_more
+    same_day = await listed(**{"from": "USD", "date_from": "2032-06-01", "date_to": "2032-06-01"})
+    assert same_day == sorted(same_day, key=lambda k: ids[k], reverse=True) and len(same_day) == 3
+    params = {"from": "USD", "date_from": "2032-01-01", "page_size": "2"}
+    p1 = (await client.get(f"{API}/rates", params=params, headers=h)).json()
+    p2 = (await client.get(f"{API}/rates", params={**params, "page": "2"}, headers=h)).json()
+    assert p1["has_more"] and not p2["has_more"]
+    assert len(p1["items"]) == 2 and len(p2["items"]) == 2
+    assert not {i["id"] for i in p1["items"]} & {i["id"] for i in p2["items"]}
+
     for bad in (
+        {"page": "0"},
+        {"page_size": "201"},
         {"rate_type": "spot"},
         {"from": "US"},
         {"currency": "1234"},
@@ -315,3 +328,5 @@ async def test_list_rates_company_filter_scope(
         f"{API}/rates", params={"company_id": str(world.company_y)}, headers=ax
     )
     assert (mismatch.status_code, mismatch.json()["code"]) == (422, "request.invalid")
+    same = await client.get(f"{API}/rates", params={"company_id": str(world.company_x)}, headers=ax)
+    assert same.status_code == 200
