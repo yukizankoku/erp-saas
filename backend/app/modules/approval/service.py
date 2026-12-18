@@ -1,0 +1,812 @@
+"""`ApprovalService`: konfigurasi alur + engine persetujuan (ADR 0018 §2-§6).
+
+Service TIDAK commit (transaksi milik pemanggil). Notifikasi baru boleh dikirim setelah commit:
+aksi mengembalikan `ApprovalOutcome`; pemanggil memanggil `await service.dispatch(outcome)`
+sesudah commit (ADR 0017). Urutan kunci baris tetap: dokumen -> request.
+"""
+
+from collections.abc import Mapping
+from dataclasses import dataclass, field
+from datetime import UTC, datetime
+from decimal import Decimal
+from typing import Any
+from uuid import UUID
+
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm.exc import StaleDataError
+
+from app.core.tenancy.context import current_user_id
+from app.core.tenancy.session import ensure_tenant_bound
+from app.framework.approval import (
+    ApprovalSpec,
+    engine_transition,
+    model_for,
+    spec_of,
+)
+from app.framework.audit.recorder import record_event
+from app.framework.errors import PermissionDenied, RecordConflict, RecordNotFound
+from app.framework.record import BaseRecord
+from app.framework.repository import TenantRepository
+from app.modules.approval import events as ev
+from app.modules.approval import resolvers
+from app.modules.approval.conditions import condition_fields, evaluate, validate_condition
+from app.modules.approval.errors import (
+    ApproverTypeUnavailable,
+    CommentInvalid,
+    DocumentTypeUnknown,
+    FlowInvalid,
+    IdempotencyMismatch,
+    NoRoute,
+    NotApprover,
+    NotPending,
+    NotSubmittable,
+    ReasonRequired,
+    SelfApproval,
+    StaleLevel,
+    VersionImmutable,
+)
+from app.modules.approval.models import (
+    MAX_COMMENT,
+    ApprovalAction,
+    ApprovalFlow,
+    ApprovalFlowLevel,
+    ApprovalFlowRoute,
+    ApprovalFlowVersion,
+    ApprovalRequest,
+)
+from app.modules.approval.repositories import (
+    ActionRepository,
+    FlowRepository,
+    LevelRepository,
+    RequestRepository,
+    RouteRepository,
+    VersionRepository,
+)
+from app.modules.iam.services import (
+    active_user_of_membership,
+    member_display_names,
+    role_is_active,
+)
+from app.modules.notifications.service import NotificationService
+
+MIN_REASON = 3
+SUBMITTABLE = ("draft", "returned")
+
+
+@dataclass(frozen=True, slots=True)
+class PendingNotification:
+    event_type: str
+    recipients: tuple[UUID, ...]
+    payload: dict[str, Any]
+    link: str | None = None
+
+
+@dataclass(slots=True)
+class ApprovalOutcome:
+    """Hasil aksi. `request` = None bila dokumen disetujui otomatis (tanpa alur yang cocok)."""
+
+    request: ApprovalRequest | None
+    document_status: str
+    notifications: list[PendingNotification] = field(default_factory=list)
+    replayed: bool = False
+
+
+class _DocumentRepository(TenantRepository[Any]):
+    """Akses dokumen ber-`__approval__` apa pun lewat registry (query ter-scope tenant/scope)."""
+
+    def __init__(self, session: AsyncSession, model: type[BaseRecord]) -> None:
+        super().__init__(session)
+        self.model = model
+
+    async def locked(self, document_id: UUID) -> Any | None:
+        await ensure_tenant_bound(self.session)
+        stmt = (
+            self.select()
+            .where(self.model.id == document_id)
+            .with_for_update()
+            .execution_options(populate_existing=True)
+        )
+        return (await self.session.scalars(stmt)).one_or_none()
+
+
+def _jsonable(value: object) -> object:
+    if isinstance(value, Decimal | UUID):
+        return str(value)
+    if isinstance(value, list | tuple | set | frozenset):
+        return [_jsonable(v) for v in value]
+    return value
+
+
+def _actor() -> UUID:
+    user_id = current_user_id()
+    if user_id is None:
+        raise PermissionDenied()
+    return user_id
+
+
+def _clean_text(value: str | None, *, minimum: int) -> str | None:
+    text = (value or "").strip()
+    if len(text) > MAX_COMMENT:
+        raise CommentInvalid()
+    return text if len(text) >= minimum and text else None
+
+
+class ApprovalService:
+    def __init__(self, session: AsyncSession, notifier: NotificationService | None = None) -> None:
+        self.session = session
+        self._notifier = notifier
+        self.flows = FlowRepository(session)
+        self.versions = VersionRepository(session)
+        self.routes = RouteRepository(session)
+        self.levels = LevelRepository(session)
+        self.requests = RequestRepository(session)
+        self.actions = ActionRepository(session)
+
+    # =============================================================== konfigurasi alur
+    @staticmethod
+    async def _create[T: BaseRecord](repo: TenantRepository[T], values: Mapping[str, Any]) -> T:
+        try:
+            return await repo.create(values)
+        except IntegrityError as exc:  # unik (urutan/prioritas/versi ganda) -> 409
+            raise RecordConflict() from exc
+
+    async def create_flow(
+        self, document_type: str, name: str, *, company_id: UUID | None = None
+    ) -> ApprovalFlow:
+        if model_for(document_type) is None:
+            raise DocumentTypeUnknown()
+        for existing in await self.flows.candidates(document_type, company_id):
+            if existing.company_id == company_id:
+                raise RecordConflict()
+        # Flow nonaktif tetap menempati slot unik; cek lewat DB bila ada.
+        try:
+            return await self.flows.create(
+                {
+                    "document_type": document_type,
+                    "name": name,
+                    "company_id": company_id,
+                    "is_active": True,
+                }
+            )
+        except IntegrityError as exc:
+            raise RecordConflict() from exc
+
+    async def create_draft_version(self, flow_id: UUID) -> ApprovalFlowVersion:
+        """Draf baru (satu draf per flow), disalin dari versi terbit terakhir bila ada."""
+        flow = await self.flows.get(flow_id)
+        if flow is None:
+            raise RecordNotFound()
+        versions = await self.versions.for_flow(flow_id)
+        for v in versions:
+            if v.status == "draft":
+                return v
+        source = next((v for v in reversed(versions) if v.status == "published"), None)
+        if source is None and versions:
+            source = versions[-1]
+        draft = await self._create(
+            self.versions,
+            {
+                "flow_id": flow_id,
+                "version_no": max((v.version_no for v in versions), default=0) + 1,
+                "status": "draft",
+            },
+        )
+        if source is not None:
+            for route in await self.routes.for_version(source.id):
+                new_route = await self._create(
+                    self.routes,
+                    {
+                        "version_id": draft.id,
+                        "priority": route.priority,
+                        "name": route.name,
+                        "condition": route.condition,
+                    },
+                )
+                for level in await self.levels.for_route(route.id):
+                    await self._create(
+                        self.levels,
+                        {
+                            "route_id": new_route.id,
+                            "level_no": level.level_no,
+                            "name": level.name,
+                            "approver_type": level.approver_type,
+                            "approver_membership_id": level.approver_membership_id,
+                            "approver_role_id": level.approver_role_id,
+                            "approver_ref": level.approver_ref,
+                        },
+                    )
+        return draft
+
+    async def _draft(self, version_id: UUID) -> ApprovalFlowVersion:
+        version = await self.versions.locked(version_id)
+        if version is None:
+            raise RecordNotFound()
+        if version.status != "draft":
+            raise VersionImmutable()
+        return version
+
+    async def add_route(
+        self,
+        version_id: UUID,
+        *,
+        name: str,
+        priority: int,
+        condition: Mapping[str, Any] | None = None,
+    ) -> ApprovalFlowRoute:
+        await self._draft(version_id)
+        normalized = validate_condition(condition) if condition is not None else None
+        if normalized is None and any(
+            r.condition is None for r in await self.routes.for_version(version_id)
+        ):
+            raise FlowInvalid()  # maksimal satu route default per versi
+        return await self._create(
+            self.routes,
+            {
+                "version_id": version_id,
+                "name": name,
+                "priority": priority,
+                "condition": normalized,
+            },
+        )
+
+    async def add_level(
+        self,
+        route_id: UUID,
+        *,
+        level_no: int,
+        name: str,
+        approver_type: str,
+        membership_id: UUID | None = None,
+        role_id: UUID | None = None,
+        ref: str | None = None,
+    ) -> ApprovalFlowLevel:
+        route = await self.routes.get(route_id)
+        if route is None:
+            raise RecordNotFound()
+        await self._draft(route.version_id)
+        sources = {"user": membership_id, "role": role_id}
+        if approver_type in sources:
+            if sources[approver_type] is None or ref is not None:
+                raise FlowInvalid()
+            if (membership_id is not None) + (role_id is not None) != 1:
+                raise FlowInvalid()
+        elif approver_type in ("position", "supervisor"):
+            if not ref or membership_id is not None or role_id is not None:
+                raise FlowInvalid()
+        else:
+            raise FlowInvalid()
+        return await self._create(
+            self.levels,
+            {
+                "route_id": route_id,
+                "level_no": level_no,
+                "name": name,
+                "approver_type": approver_type,
+                "approver_membership_id": membership_id,
+                "approver_role_id": role_id,
+                "approver_ref": ref,
+            },
+        )
+
+    async def _ensure_approver_active(self, level: ApprovalFlowLevel) -> None:
+        active = True
+        if level.approver_type == "user" and level.approver_membership_id is not None:
+            active = (
+                await active_user_of_membership(self.session, level.approver_membership_id)
+                is not None
+            )
+        elif level.approver_type == "role" and level.approver_role_id is not None:
+            active = await role_is_active(self.session, level.approver_role_id)
+        if not active:
+            raise FlowInvalid()
+
+    async def publish(self, version_id: UUID) -> ApprovalFlowVersion:
+        """Validasi penuh lalu terbitkan; versi terbit sebelumnya menjadi `retired`."""
+        actor = _actor()
+        version = await self._draft(version_id)
+        flow = await self.flows.get(version.flow_id)
+        if flow is None:
+            raise RecordNotFound()
+        routes = await self.routes.for_version(version_id)
+        # Fail-closed: tepat satu route default agar dokumen tak pernah "lolos" tanpa jalur.
+        if sum(1 for r in routes if r.condition is None) != 1:
+            raise FlowInvalid()
+        for route in routes:
+            if route.condition is not None:
+                validate_condition(route.condition)
+            levels = await self.levels.for_route(route.id)
+            if not levels or [lv.level_no for lv in levels] != list(range(1, len(levels) + 1)):
+                raise FlowInvalid()
+            if any(not resolvers.is_available(lv.approver_type) for lv in levels):
+                raise ApproverTypeUnavailable()
+            for lv in levels:  # approver user/role harus aktif & ada saat publish
+                await self._ensure_approver_active(lv)
+        try:
+            previous = await self.versions.published(flow.id)
+            if previous is not None:
+                previous.status = "retired"
+                await self.session.flush()  # bebaskan unik parsial "satu terbit per flow"
+            version.status = "published"
+            version.published_at = datetime.now(UTC)
+            version.published_by = actor
+            await self.session.flush()
+        except (IntegrityError, StaleDataError) as exc:  # publish bersamaan pada flow yang sama
+            raise RecordConflict() from exc
+        return version
+
+    # =============================================================== engine: submit
+    async def submit(self, document_type: str, document_id: UUID) -> ApprovalOutcome:
+        actor = _actor()
+        model = model_for(document_type)
+        spec = spec_of(model)
+        if model is None or spec is None:
+            raise DocumentTypeUnknown()
+        doc = await _DocumentRepository(self.session, model).locked(document_id)
+        if doc is None:
+            raise RecordNotFound()
+        status = getattr(doc, spec.status_column)
+        if status == "pending":  # submit ganda: kembalikan instance yang ada
+            existing = await self.requests.pending_for(document_type, document_id)
+            if existing is not None:
+                return ApprovalOutcome(existing, status, replayed=True)
+        if status not in SUBMITTABLE:
+            raise NotSubmittable()
+        company_id: UUID | None = getattr(doc, spec.company_column, None)
+
+        picked = await self._select_route(spec, doc, company_id)
+        if picked is None:  # tanpa flow/route cocok -> disetujui otomatis, tercatat audit
+            await self._set_status(doc, spec, "approved")
+            await record_event(
+                self.session,
+                "status_change",
+                entity_type=document_type,
+                entity_id=document_id,
+                company_id=company_id,
+                details={"approval": "not_required", "approval_action": "submit"},
+            )
+            return ApprovalOutcome(None, "approved")
+        version, route, levels, context = picked
+        request = await self.requests.create(
+            {
+                "document_type": document_type,
+                "document_id": document_id,
+                "company_id": company_id,
+                "flow_version_id": version.id,
+                "route_id": route.id,
+                "status": "pending",
+                "current_level": 1,
+                "level_count": len(levels),
+                "submitted_by": actor,
+                "submitted_at": datetime.now(UTC),
+                "context_snapshot": context,
+                "route_snapshot": [self._level_snapshot(lv) for lv in levels],
+            }
+        )
+        await self._set_status(doc, spec, "pending")
+        await self._log(request, "submit", actor, level_no=None, comment=None, key=None)
+        await self._audit(request, "status_change", "submit", actor, level_no=None, comment=None)
+        outcome = ApprovalOutcome(request, "pending")
+        await self._notify_requested(outcome, request, spec, doc, actor)
+        return outcome
+
+    async def _select_route(
+        self, spec: ApprovalSpec, doc: Any, company_id: UUID | None
+    ) -> (
+        tuple[ApprovalFlowVersion, ApprovalFlowRoute, list[ApprovalFlowLevel], dict[str, Any]]
+        | None
+    ):
+        ever_published = False
+        for flow in await self.flows.candidates(spec.document_type, company_id):
+            if flow.company_id is not None and flow.company_id != company_id:
+                continue
+            versions = await self.versions.for_flow(flow.id)
+            ever_published = ever_published or any(v.status != "draft" for v in versions)
+            version = next((v for v in versions if v.status == "published"), None)
+            if not flow.is_active or version is None:
+                continue
+            routes = await self.routes.for_version(version.id)
+            wanted: set[str] = set()
+            for r in routes:
+                if r.condition is not None:
+                    wanted |= condition_fields(r.condition)
+            context = self._build_context(spec, doc, wanted)
+            chosen = next(
+                (r for r in routes if r.condition is not None and evaluate(r.condition, context)),
+                None,
+            ) or next((r for r in routes if r.condition is None), None)
+            if chosen is None:
+                raise NoRoute()  # fail-closed: flow terbit tetapi tak ada jalur cocok
+            levels = await self.levels.for_route(chosen.id)
+            if not levels:
+                raise FlowInvalid()
+            snapshot = {k: _jsonable(v) for k, v in context.items() if k in wanted}
+            return version, chosen, levels, snapshot
+        if ever_published:
+            raise NoRoute()  # alur pernah terbit tetapi kini nonaktif/tanpa versi terbit
+        return None  # tidak pernah ada alur untuk jenis dokumen ini -> disetujui otomatis
+
+    @staticmethod
+    def _build_context(spec: ApprovalSpec, doc: Any, wanted: set[str]) -> dict[str, Any]:
+        context: dict[str, Any] = {
+            name: getattr(doc, attr, None) for name, attr in spec.context.items()
+        }
+        context.setdefault("company_id", getattr(doc, spec.company_column, None))
+        hook = getattr(doc, "approval_context", None)
+        if callable(hook):
+            context.update(hook())
+        custom = getattr(doc, "custom_fields", None) or {}
+        for name in wanted:
+            if name.startswith("custom."):
+                context[name] = custom.get(name[len("custom.") :])
+        return context
+
+    @staticmethod
+    def _level_snapshot(level: ApprovalFlowLevel) -> dict[str, Any]:
+        return {
+            "level_no": level.level_no,
+            "name": level.name,
+            "approver_type": level.approver_type,
+            "membership_id": str(level.approver_membership_id)
+            if level.approver_membership_id
+            else None,
+            "role_id": str(level.approver_role_id) if level.approver_role_id else None,
+            "ref": level.approver_ref,
+        }
+
+    # =============================================================== engine: keputusan
+    async def approve(
+        self,
+        request_id: UUID,
+        *,
+        expected_level: int,
+        comment: str | None = None,
+        idempotency_key: UUID | None = None,
+    ) -> ApprovalOutcome:
+        text = _clean_text(comment, minimum=0)
+        return await self._decide(request_id, "approve", expected_level, text, idempotency_key)
+
+    async def reject(
+        self,
+        request_id: UUID,
+        *,
+        expected_level: int,
+        reason: str,
+        idempotency_key: UUID | None = None,
+    ) -> ApprovalOutcome:
+        text = _clean_text(reason, minimum=MIN_REASON)
+        if text is None:
+            raise ReasonRequired()
+        return await self._decide(request_id, "reject", expected_level, text, idempotency_key)
+
+    async def return_for_revision(
+        self,
+        request_id: UUID,
+        *,
+        expected_level: int,
+        reason: str,
+        idempotency_key: UUID | None = None,
+    ) -> ApprovalOutcome:
+        text = _clean_text(reason, minimum=MIN_REASON)
+        if text is None:
+            raise ReasonRequired()
+        return await self._decide(request_id, "return", expected_level, text, idempotency_key)
+
+    async def _open(self, request_id: UUID) -> tuple[ApprovalRequest, Any, ApprovalSpec]:
+        """Kunci dokumen lalu request (urutan tetap). Tidak ada/tenant lain/di luar scope = 404."""
+        peek = await self.requests.get(request_id)
+        if peek is None:
+            raise RecordNotFound()
+        model = model_for(peek.document_type)
+        spec = spec_of(model)
+        if model is None or spec is None:
+            raise DocumentTypeUnknown()
+        doc = await _DocumentRepository(self.session, model).locked(peek.document_id)
+        if doc is None:
+            raise RecordNotFound()
+        request = await self.requests.locked(request_id)
+        if request is None:
+            raise RecordNotFound()
+        return request, doc, spec
+
+    async def _replay(
+        self,
+        key: UUID | None,
+        request: ApprovalRequest,
+        action: str,
+        actor: UUID,
+        level_no: int,
+        comment: str | None,
+    ) -> ApprovalOutcome | None:
+        if key is None:
+            return None
+        prior = await self.actions.by_key(key)
+        if prior is None:
+            return None
+        if (
+            prior.request_id != request.id
+            or prior.action != action
+            or prior.actor_user_id != actor
+            or prior.level_no != level_no
+            or (prior.comment or None) != comment
+        ):
+            raise IdempotencyMismatch()
+        return ApprovalOutcome(request, request_document_status(request), replayed=True)
+
+    async def _authorize_actor(
+        self, request: ApprovalRequest, doc: Any, spec: ApprovalSpec, actor: UUID
+    ) -> None:
+        level = self._current_level(request)
+        approvers = await resolvers.resolve_approvers(
+            self.session, level, self._doc_scope(spec, doc)
+        )
+        if actor not in approvers:
+            raise NotApprover()
+        if actor in (request.submitted_by, getattr(doc, "created_by", None)):
+            raise SelfApproval()
+        for prior in await self.actions.for_request(request.id):
+            if prior.action == "approve" and prior.actor_user_id == actor:
+                raise SelfApproval()  # empat mata: tak boleh dua jenjang oleh orang yang sama
+
+    @staticmethod
+    def _doc_scope(spec: ApprovalSpec, doc: Any) -> resolvers.DocScope:
+        """Company/cabang/gudang dokumen (via `__scope_columns__`, cadangan: `ApprovalSpec`)."""
+        cols: Mapping[str, str] = getattr(type(doc), "__scope_columns__", {})
+        company = getattr(doc, cols.get("company", spec.company_column), None)
+        branch_attr = cols.get("branch") or spec.context.get("branch_id")
+        branch = getattr(doc, branch_attr, None) if branch_attr else None
+        wh_attr = cols.get("warehouse")
+        warehouse = getattr(doc, wh_attr, None) if wh_attr else None
+        return resolvers.DocScope(company, branch, warehouse)
+
+    @staticmethod
+    def _current_level(request: ApprovalRequest) -> dict[str, Any]:
+        for level in request.route_snapshot:
+            if level["level_no"] == request.current_level:
+                return dict(level)
+        raise FlowInvalid()
+
+    async def _decide(
+        self,
+        request_id: UUID,
+        action: str,
+        expected_level: int,
+        comment: str | None,
+        key: UUID | None,
+    ) -> ApprovalOutcome:
+        actor = _actor()
+        request, doc, spec = await self._open(request_id)
+        replay = await self._replay(key, request, action, actor, expected_level, comment)
+        if replay is not None:
+            return replay
+        if request.status != "pending":
+            raise NotPending()
+        if expected_level != request.current_level:
+            raise StaleLevel()
+        await self._authorize_actor(request, doc, spec, actor)
+
+        level_no = request.current_level
+        await self._log(request, action, actor, level_no=level_no, comment=comment, key=key)
+        now = datetime.now(UTC)
+        outcome = ApprovalOutcome(request, "pending")
+        if action == "approve":
+            if level_no >= request.level_count:
+                request.status = "approved"
+                request.decided_at = now
+                await self._set_status(doc, spec, "approved")
+                outcome.document_status = "approved"
+                await self._notify_submitter(outcome, ev.APPROVED, request, spec, doc, actor)
+            else:
+                request.current_level = level_no + 1
+                await self.session.flush()
+                await self._notify_requested(outcome, request, spec, doc, actor)
+            audit_action, label = "approve", "approve"
+        elif action == "reject":
+            request.status = "rejected"
+            request.decided_at = now
+            await self._set_status(doc, spec, "rejected")
+            outcome.document_status = "rejected"
+            await self._notify_submitter(outcome, ev.REJECTED, request, spec, doc, actor)
+            audit_action, label = "reject", "reject"
+        else:
+            request.status = "returned"
+            request.decided_at = now
+            await self._set_status(doc, spec, "returned")
+            outcome.document_status = "returned"
+            await self._notify_submitter(outcome, ev.RETURNED, request, spec, doc, actor)
+            audit_action, label = "status_change", "return"
+        await self.session.flush()
+        await self._audit(request, audit_action, label, actor, level_no=level_no, comment=comment)
+        return outcome
+
+    async def comment(self, request_id: UUID, text: str) -> ApprovalOutcome:
+        actor = _actor()
+        body = _clean_text(text, minimum=1)
+        if body is None:
+            raise CommentInvalid()
+        request, doc, spec = await self._open(request_id)
+        if request.status != "pending":
+            raise NotPending()
+        prior = await self.actions.for_request(request.id)
+        acted = {a.actor_user_id for a in prior if a.action in ("approve", "reject", "return")}
+        allowed = actor == request.submitted_by or actor in acted
+        if not allowed:
+            for level in request.route_snapshot:
+                if actor in await resolvers.resolve_approvers(
+                    self.session, level, self._doc_scope(spec, doc)
+                ):
+                    allowed = True
+                    break
+        if not allowed:
+            raise NotApprover()
+        await self._log(
+            request, "comment", actor, level_no=request.current_level, comment=body, key=None
+        )
+        await self._audit(
+            request, "status_change", "comment", actor, level_no=request.current_level, comment=body
+        )
+        outcome = ApprovalOutcome(request, request_document_status(request))
+        recipients = {request.submitted_by, *acted} - {actor}
+        await self._push(outcome, ev.COMMENTED, recipients, request, spec, doc, actor)
+        return outcome
+
+    async def cancel(self, request_id: UUID) -> ApprovalOutcome:
+        actor = _actor()
+        request, doc, spec = await self._open(request_id)
+        if actor != request.submitted_by:
+            raise NotApprover()
+        if request.status != "pending":
+            raise NotPending()
+        request.status = "cancelled"
+        request.decided_at = datetime.now(UTC)
+        await self._set_status(doc, spec, "draft")  # kembali bisa diedit & diajukan ulang
+        await self._log(
+            request, "cancel", actor, level_no=request.current_level, comment=None, key=None
+        )
+        await self._audit(
+            request, "status_change", "cancel", actor, level_no=request.current_level, comment=None
+        )
+        return ApprovalOutcome(request, "draft")
+
+    async def history(self, document_type: str, document_id: UUID) -> list[ApprovalAction]:
+        model = model_for(document_type)
+        if model is None:
+            raise DocumentTypeUnknown()
+        # Visibilitas aktor (tenant/company/scope) atas dokumen dicek lebih dulu.
+        if await _DocumentRepository(self.session, model).get(document_id) is None:
+            raise RecordNotFound()
+        stmt = self.requests.select().where(
+            ApprovalRequest.document_type == document_type,
+            ApprovalRequest.document_id == document_id,
+        )
+        ids = [r.id for r in (await self.session.scalars(stmt)).all()]
+        return await self.actions.for_requests(ids)
+
+    # =============================================================== internal
+    async def _set_status(self, doc: Any, spec: ApprovalSpec, status: str) -> None:
+        with engine_transition():
+            setattr(doc, spec.status_column, status)
+            await self.session.flush()
+
+    async def _log(
+        self,
+        request: ApprovalRequest,
+        action: str,
+        actor: UUID,
+        *,
+        level_no: int | None,
+        comment: str | None,
+        key: UUID | None,
+    ) -> None:
+        try:
+            await self.actions.create(
+                {
+                    "request_id": request.id,
+                    "level_no": level_no,
+                    "action": action,
+                    "actor_user_id": actor,
+                    "comment": comment,
+                    "idempotency_key": key,
+                }
+            )
+        except IntegrityError as exc:  # balapan kunci idempotensi lintas request
+            raise IdempotencyMismatch() from exc
+
+    async def _audit(
+        self,
+        request: ApprovalRequest,
+        audit_action: str,
+        label: str,
+        actor: UUID,
+        *,
+        level_no: int | None,
+        comment: str | None,
+    ) -> None:
+        await record_event(
+            self.session,
+            audit_action,
+            entity_type=request.document_type,
+            entity_id=request.document_id,
+            company_id=request.company_id,
+            actor_user_id=actor,
+            details={
+                "request_id": str(request.id),
+                "level_no": level_no,
+                "approval_action": label,
+                "comment_len": len(comment) if comment else 0,
+            },
+        )
+
+    async def _payload(
+        self, request: ApprovalRequest, spec: ApprovalSpec, doc: Any, actor: UUID
+    ) -> tuple[dict[str, Any], str | None]:
+        names = await member_display_names(self.session, [actor])
+        label = getattr(doc, spec.label_column, None) if spec.label_column else None
+        payload = {
+            "document_type": spec.document_type,
+            "document_label": str(label) if label else str(doc.id),
+            "actor_name": names.get(actor, ""),
+            "request_id": str(request.id),
+        }
+        link = spec.link.format(id=doc.id) if spec.link else None
+        return payload, link
+
+    async def _push(
+        self,
+        outcome: ApprovalOutcome,
+        event_type: str,
+        recipients: set[UUID],
+        request: ApprovalRequest,
+        spec: ApprovalSpec,
+        doc: Any,
+        actor: UUID,
+    ) -> None:
+        if not recipients:
+            return
+        payload, link = await self._payload(request, spec, doc, actor)
+        outcome.notifications.append(
+            PendingNotification(event_type, tuple(sorted(recipients)), payload, link)
+        )
+
+    async def _notify_submitter(
+        self,
+        outcome: ApprovalOutcome,
+        event_type: str,
+        request: ApprovalRequest,
+        spec: ApprovalSpec,
+        doc: Any,
+        actor: UUID,
+    ) -> None:
+        await self._push(outcome, event_type, {request.submitted_by}, request, spec, doc, actor)
+
+    async def _notify_requested(
+        self,
+        outcome: ApprovalOutcome,
+        request: ApprovalRequest,
+        spec: ApprovalSpec,
+        doc: Any,
+        actor: UUID,
+    ) -> None:
+        level = self._current_level(request)
+        approvers = await resolvers.resolve_approvers(
+            self.session, level, self._doc_scope(spec, doc)
+        )
+        # Submitter/pembuat dilarang memutuskan -> tak perlu diminta menyetujui.
+        approvers -= {request.submitted_by}
+        creator = getattr(doc, "created_by", None)
+        if creator is not None:
+            approvers.discard(creator)
+        await self._push(outcome, ev.REQUESTED, approvers, request, spec, doc, actor)
+
+    async def dispatch(self, outcome: ApprovalOutcome) -> None:
+        """Kirim notifikasi. WAJIB setelah commit aksi (ADR 0017); commit lagi sesudahnya."""
+        if outcome.replayed or not outcome.notifications:
+            return
+        if self._notifier is None:
+            raise RuntimeError("ApprovalService.dispatch requires a NotificationService")
+        for n in outcome.notifications:
+            await self._notifier.notify(n.event_type, n.recipients, n.payload, link=n.link)
+
+
+def request_document_status(request: ApprovalRequest) -> str:
+    return {"cancelled": "draft"}.get(request.status, request.status)

@@ -1,7 +1,7 @@
 import { lazy } from "react";
 import type { ComponentType, LazyExoticComponent, ReactElement } from "react";
 
-import NotFound from "./pages/NotFound";
+import MenuRoute from "./pages/MenuRoute";
 
 /** Lazy-load per modul: tiap entri jadi chunk sendiri. Kunci = segmen pertama path. */
 const modules: Record<string, LazyExoticComponent<ComponentType>> = {
@@ -23,6 +23,7 @@ const SelectTenant = lazy(() => import("./pages/auth/SelectTenant"));
 const Sessions = lazy(() => import("./pages/auth/Sessions"));
 const Notifications = lazy(() => import("./pages/Notifications"));
 const NotificationPreferences = lazy(() => import("./pages/NotificationPreferences"));
+const RecycleBin = lazy(() => import("./pages/RecycleBin"));
 const Home = lazy(() => import("./pages/Home"));
 
 /** Halaman dev yang sengaja tidak memerlukan login. */
@@ -34,8 +35,9 @@ export function renderRoute(path: string): ReactElement {
   if (path === "/select-tenant") return <SelectTenant />;
   if (path === "/account/sessions") return <Sessions />;
   if (path === "/notifications") return <Notifications />;
+  if (path === "/recycle-bin") return <RecycleBin />;
   if (path === "/notifications/preferences") return <NotificationPreferences />;
   const seg = path.split("/")[1] ?? "";
-  const Page = path === "/" ? Home : (modules[seg] ?? NotFound);
+  const Page = path === "/" ? Home : (modules[seg] ?? MenuRoute);
   return <Page />;
 }

@@ -35,6 +35,7 @@ from app.core.tenancy.context import current_user_id, get_context, require_tenan
 from app.core.tenancy.session import ensure_tenant_bound
 from app.framework.audit.recorder import PURGE_INFO_KEY
 from app.framework.errors import (
+    InvalidInput,
     PermissionDenied,
     ProblemError,
     PurgeBlocked,
@@ -56,6 +57,7 @@ UNIQUE_VIOLATION = "23505"
 FOREIGN_KEY_VIOLATION = "23503"
 DEFAULT_PAGE_SIZE = 50
 MAX_PAGE_SIZE = 200
+MAX_WINDOW = 5000  # page * page_size maksimum (listing global menggabung di memori)
 PURGE_JOB_NAME = "recycle.purge_expired"
 
 
@@ -151,6 +153,14 @@ def _parents(model: type[BaseRecord]) -> list[tuple[type[BaseRecord], str]]:
     return out
 
 
+def _company_of(record: BaseRecord) -> UUID | None:
+    """Company pemilik: kolom `company_id`, atau id record sendiri bila tabelnya `companies`."""
+    if getattr(type(record), "__tablename__", None) == "companies":
+        return record.id
+    value = getattr(record, "company_id", None)
+    return value if isinstance(value, UUID) else None
+
+
 def is_posted(record: BaseRecord) -> bool:
     hook = getattr(record, "is_posted", None)
     if callable(hook):
@@ -221,6 +231,7 @@ class DeletedRecord:
     deleted_by: UUID | None
     delete_batch_id: UUID | None
     purge_at: datetime | None  # None = dikecualikan dari purge (retensi legal)
+    company_id: UUID | None = None  # company pemilik record (None = tenant-wide / tanpa company)
 
 
 @dataclass(frozen=True, slots=True)
@@ -354,6 +365,7 @@ class RecycleBinService:
             deleted_by=record.deleted_by,
             delete_batch_id=record.delete_batch_id,
             purge_at=None if exempt else deleted_at + self.retention,
+            company_id=_company_of(record),
         )
 
     async def list_deleted(
@@ -374,6 +386,8 @@ class RecycleBinService:
             raise ValueError("page must be >= 1")
         if not 1 <= page_size <= MAX_PAGE_SIZE:
             raise ValueError(f"page_size must be between 1 and {MAX_PAGE_SIZE}")
+        if page * page_size > MAX_WINDOW:
+            raise InvalidInput()  # 422 `request.invalid`: batasi memori/DB listing (DoS)
         await ensure_tenant_bound(self.session)
         models = recyclable_models()
         if entity_type is not None:

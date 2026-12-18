@@ -1,12 +1,12 @@
 """Endpoint `/api/v1/attachments/*` (CORE-ATT-01..04). Controller tipis.
 
-`get_tenant_scope` WAJIB menetapkan konteks tenant+user (setelah autentikasi) dan sesi transaksi
-yang sama; implementasi bawaan menolak semua request (fail-closed).
-TODO(#64, P1-05): ganti dengan dependency auth (`get_current_principal` → keanggotaan tenant) +
-`require_permission`; sampai itu ada, endpoint tidak dapat dipakai di produksi.
+Izin dua lapis (ADR 0009 addendum): `core.attachments.view` (daftar, unduh) /
+`core.attachments.create` (minta upload, confirm) lewat `require_permission`, lalu checker induk
+(`ParentAccessRegistry`) mensyaratkan permission modul induk dan `DataScope`.
+`require_permission` menetapkan konteks tenant+user dan sesi transaksi yang sama.
 """
 
-from collections.abc import AsyncIterator
+from collections.abc import Awaitable, Callable
 from typing import Annotated
 from uuid import UUID
 
@@ -18,7 +18,6 @@ from app.core.db import get_session
 from app.core.ports.providers import get_storage
 from app.core.ports.storage import ObjectStorage
 from app.framework.attachments.access import ParentAccessRegistry, parent_access
-from app.framework.attachments.errors import ParentForbidden
 from app.framework.attachments.schemas import (
     AttachmentOut,
     DownloadResponse,
@@ -27,35 +26,37 @@ from app.framework.attachments.schemas import (
     UploadTarget,
 )
 from app.framework.attachments.service import AttachmentService
+from app.modules.attachments.permissions import ATTACHMENTS_CREATE, ATTACHMENTS_VIEW
+from app.modules.iam.access import AccessContext, require_permission
 
 router = APIRouter(prefix="/attachments", tags=["attachments"])
-
-
-async def get_tenant_scope() -> AsyncIterator[None]:
-    """Dependency `async def` pembuka `tenant_context(...)`; default: ditolak (deny-by-default)."""
-    raise ParentForbidden()
-    yield  # pragma: no cover
 
 
 def get_parent_access() -> ParentAccessRegistry:
     return parent_access
 
 
-async def get_attachment_service(
-    _scope: Annotated[None, Depends(get_tenant_scope)],
-    session: Annotated[AsyncSession, Depends(get_session)],
-    storage: Annotated[ObjectStorage, Depends(get_storage)],
-    settings: Annotated[Settings, Depends(get_settings)],
-    registry: Annotated[ParentAccessRegistry, Depends(get_parent_access)],
-) -> AttachmentService:
-    return AttachmentService(session, storage, settings, registry)
+def _service_for(code: str) -> Callable[..., Awaitable[AttachmentService]]:
+    """Dependency service dengan permission lampiran `code` (lapis 1; lapis 2 = checker induk)."""
+
+    async def dependency(
+        access: Annotated[AccessContext, Depends(require_permission(code, company="optional"))],
+        session: Annotated[AsyncSession, Depends(get_session)],
+        storage: Annotated[ObjectStorage, Depends(get_storage)],
+        settings: Annotated[Settings, Depends(get_settings)],
+        registry: Annotated[ParentAccessRegistry, Depends(get_parent_access)],
+    ) -> AttachmentService:
+        return AttachmentService(session, storage, settings, access, registry)
+
+    return dependency
 
 
-Service = Annotated[AttachmentService, Depends(get_attachment_service)]
+ReadService = Annotated[AttachmentService, Depends(_service_for(ATTACHMENTS_VIEW))]
+WriteService = Annotated[AttachmentService, Depends(_service_for(ATTACHMENTS_CREATE))]
 
 
 @router.post("/uploads", response_model=UploadResponse, status_code=status.HTTP_201_CREATED)
-async def request_upload(body: UploadRequest, service: Service) -> UploadResponse:
+async def request_upload(body: UploadRequest, service: WriteService) -> UploadResponse:
     ticket = await service.request_upload(
         body.parent_model, body.parent_id, body.filename, body.size_bytes
     )
@@ -70,7 +71,7 @@ async def request_upload(body: UploadRequest, service: Service) -> UploadRespons
 
 
 @router.post("/{attachment_id}/confirm", response_model=AttachmentOut)
-async def confirm_upload(attachment_id: UUID, service: Service) -> AttachmentOut:
+async def confirm_upload(attachment_id: UUID, service: WriteService) -> AttachmentOut:
     attachment = await service.confirm_upload(attachment_id)
     await service.session.commit()
     return AttachmentOut.model_validate(attachment)
@@ -78,7 +79,7 @@ async def confirm_upload(attachment_id: UUID, service: Service) -> AttachmentOut
 
 @router.get("", response_model=list[AttachmentOut])
 async def list_attachments(
-    service: Service,
+    service: ReadService,
     parent_model: Annotated[str, Query(min_length=1, max_length=64)],
     parent_id: UUID,
     page: Annotated[int, Query(ge=1)] = 1,
@@ -89,7 +90,7 @@ async def list_attachments(
 
 
 @router.get("/{attachment_id}/download-url", response_model=DownloadResponse)
-async def download_url(attachment_id: UUID, service: Service) -> DownloadResponse:
+async def download_url(attachment_id: UUID, service: ReadService) -> DownloadResponse:
     link = await service.download_url(attachment_id)
     return DownloadResponse(
         url=link.url.url, expires_at=link.url.expires_at, filename=link.filename

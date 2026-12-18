@@ -120,7 +120,11 @@ export interface paths {
         delete?: never;
         options?: never;
         head?: never;
-        patch?: never;
+        /**
+         * Update Me
+         * @description Ubah profil sendiri (nama, bahasa, zona waktu); tanpa parameter id → hanya diri sendiri.
+         */
+        patch: operations["update_me_api_v1_auth_me_patch"];
         trace?: never;
     };
     "/api/v1/auth/mfa/recovery-codes/regenerate": {
@@ -346,6 +350,61 @@ export interface paths {
          * @description Tenant (keanggotaan aktif) milik user sendiri; tidak butuh tenant aktif.
          */
         get: operations["list_tenants_api_v1_auth_tenants_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/currency/currencies": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Currencies */
+        get: operations["list_currencies_api_v1_currency_currencies_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/currency/rates": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Rates
+         * @description Daftar kurs terlihat, terbaru dulu. Filter opsional (AND); `currency` = from ATAU to.
+         */
+        get: operations["list_rates_api_v1_currency_rates_get"];
+        /** Set Rate */
+        put: operations["set_rate_api_v1_currency_rates_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/currency/rates/lookup": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Lookup Rate */
+        get: operations["lookup_rate_api_v1_currency_rates_lookup_get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -671,6 +730,60 @@ export interface paths {
         patch: operations["update_warehouse_api_v1_org_warehouses__warehouse_id__patch"];
         trace?: never;
     };
+    "/api/v1/recycle-bin": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Deleted
+         * @description Record terhapus yang boleh dilihat aktor (company aktif + scope data), terbaru dulu.
+         */
+        get: operations["list_deleted_api_v1_recycle_bin_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/recycle-bin/{model}/{record_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Purge */
+        delete: operations["purge_api_v1_recycle_bin__model___record_id__delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/recycle-bin/{model}/{record_id}/restore": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Restore */
+        post: operations["restore_api_v1_recycle_bin__model___record_id__restore_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -924,6 +1037,17 @@ export interface components {
             /** Timezone */
             timezone?: string | null;
         };
+        /** CurrencyRead */
+        CurrencyRead: {
+            /** Active */
+            active: boolean;
+            /** Code */
+            code: string;
+            /** Minor Unit */
+            minor_unit: number;
+            /** Name */
+            name: string;
+        };
         /** DatabaseHealthResponse */
         DatabaseHealthResponse: {
             /** Database */
@@ -932,6 +1056,40 @@ export interface components {
             latency_ms?: number | null;
             /** Status */
             status: string;
+        };
+        /** DeletedItem */
+        DeletedItem: {
+            /** Company Id */
+            company_id: string | null;
+            /**
+             * Deleted At
+             * Format: date-time
+             */
+            deleted_at: string;
+            /** Deleted By */
+            deleted_by: string | null;
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Label */
+            label: string | null;
+            /** Model */
+            model: string;
+            /** Purge At */
+            purge_at: string | null;
+        };
+        /** DeletedPage */
+        DeletedPage: {
+            /** Has More */
+            has_more: boolean;
+            /** Items */
+            items: components["schemas"]["DeletedItem"][];
+            /** Page */
+            page: number;
+            /** Page Size */
+            page_size: number;
         };
         /** DownloadResponse */
         DownloadResponse: {
@@ -1228,10 +1386,136 @@ export interface components {
              */
             timezone: string;
         };
+        /** RateLookup */
+        RateLookup: {
+            /** Amount */
+            amount?: string | null;
+            /** Company Id */
+            company_id: string | null;
+            /** Converted */
+            converted?: string | null;
+            /** From Currency */
+            from_currency: string;
+            /**
+             * On Date
+             * Format: date
+             */
+            on_date: string;
+            /** Rate */
+            rate: string;
+            /**
+             * Rate Type
+             * @enum {string}
+             */
+            rate_type: "transaction" | "tax";
+            /** To Currency */
+            to_currency: string;
+        };
+        /** RatePage */
+        RatePage: {
+            /** Has More */
+            has_more: boolean;
+            /** Items */
+            items: components["schemas"]["RateRead"][];
+            /** Page */
+            page: number;
+            /** Page Size */
+            page_size: number;
+        };
+        /** RateRead */
+        RateRead: {
+            /** Company Id */
+            company_id: string | null;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /** From Currency */
+            from_currency: string;
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Rate */
+            rate: string;
+            /**
+             * Rate Date
+             * Format: date
+             */
+            rate_date: string;
+            /** Rate Type */
+            rate_type: string;
+            /** Source */
+            source: string;
+            /** To Currency */
+            to_currency: string;
+            /**
+             * Updated At
+             * Format: date-time
+             */
+            updated_at: string;
+            /** Version */
+            version: number;
+        };
+        /**
+         * RateSet
+         * @description Body upsert kurs: kunci unik = (company, from, to, rate_type, rate_date).
+         */
+        RateSet: {
+            /** Company Id */
+            company_id?: string | null;
+            /** From Currency */
+            from_currency: string;
+            /** Rate */
+            rate: string;
+            /**
+             * Rate Date
+             * Format: date
+             */
+            rate_date: string;
+            /**
+             * Rate Type
+             * @default transaction
+             * @enum {string}
+             */
+            rate_type: "transaction" | "tax";
+            /**
+             * Source
+             * @default manual
+             * @enum {string}
+             */
+            source: "manual" | "import";
+            /** To Currency */
+            to_currency: string;
+        };
         /** RefreshRequest */
         RefreshRequest: {
             /** Refresh Token */
             refresh_token?: string | null;
+        };
+        /** RestoreResult */
+        RestoreResult: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Model */
+            model: string;
+            /** Restored */
+            restored: components["schemas"]["RestoredRef"][];
+        };
+        /** RestoredRef */
+        RestoredRef: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Model */
+            model: string;
         };
         /** SessionOut */
         SessionOut: {
@@ -1347,6 +1631,22 @@ export interface components {
              * Format: uuid
              */
             id: string;
+            /** Locale */
+            locale?: string | null;
+            /** Timezone */
+            timezone?: string | null;
+        };
+        /**
+         * UserProfileUpdate
+         * @description PATCH /auth/me: field yang tidak dikirim tidak diubah; `locale`/`timezone` null = reset.
+         */
+        UserProfileUpdate: {
+            /** Full Name */
+            full_name?: string | null;
+            /** Locale */
+            locale?: ("id" | "en") | null;
+            /** Timezone */
+            timezone?: string | null;
         };
         /** ValidationError */
         ValidationError: {
@@ -1443,7 +1743,9 @@ export interface operations {
                 page?: number;
                 page_size?: number;
             };
-            header?: never;
+            header?: {
+                "X-Company-Id"?: string | null;
+            };
             path?: never;
             cookie?: never;
         };
@@ -1472,7 +1774,9 @@ export interface operations {
     request_upload_api_v1_attachments_uploads_post: {
         parameters: {
             query?: never;
-            header?: never;
+            header?: {
+                "X-Company-Id"?: string | null;
+            };
             path?: never;
             cookie?: never;
         };
@@ -1505,7 +1809,9 @@ export interface operations {
     confirm_upload_api_v1_attachments__attachment_id__confirm_post: {
         parameters: {
             query?: never;
-            header?: never;
+            header?: {
+                "X-Company-Id"?: string | null;
+            };
             path: {
                 attachment_id: string;
             };
@@ -1536,7 +1842,9 @@ export interface operations {
     download_url_api_v1_attachments__attachment_id__download_url_get: {
         parameters: {
             query?: never;
-            header?: never;
+            header?: {
+                "X-Company-Id"?: string | null;
+            };
             path: {
                 attachment_id: string;
             };
@@ -1631,6 +1939,39 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["UserOut"];
+                };
+            };
+        };
+    };
+    update_me_api_v1_auth_me_patch: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UserProfileUpdate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UserOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };
@@ -2013,6 +2354,154 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["TenantOut"][];
+                };
+            };
+        };
+    };
+    list_currencies_api_v1_currency_currencies_get: {
+        parameters: {
+            query?: {
+                include_inactive?: boolean;
+            };
+            header?: {
+                "X-Company-Id"?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CurrencyRead"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_rates_api_v1_currency_rates_get: {
+        parameters: {
+            query?: {
+                page?: number;
+                page_size?: number;
+                from?: string | null;
+                to?: string | null;
+                currency?: string | null;
+                rate_type?: ("transaction" | "tax") | null;
+                company_id?: string | null;
+                level?: ("tenant" | "company") | null;
+                date_from?: string | null;
+                date_to?: string | null;
+            };
+            header?: {
+                "X-Company-Id"?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RatePage"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    set_rate_api_v1_currency_rates_put: {
+        parameters: {
+            query?: never;
+            header?: {
+                "X-Company-Id"?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RateSet"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RateRead"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    lookup_rate_api_v1_currency_rates_lookup_get: {
+        parameters: {
+            query: {
+                from: string;
+                to: string;
+                on_date: string;
+                rate_type?: "transaction" | "tax";
+                company_id?: string | null;
+                amount?: string | null;
+            };
+            header?: {
+                "X-Company-Id"?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RateLookup"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };
@@ -2878,6 +3367,107 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["WarehouseRead"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_deleted_api_v1_recycle_bin_get: {
+        parameters: {
+            query?: {
+                model?: string | null;
+                page?: number;
+                page_size?: number;
+            };
+            header?: {
+                "X-Company-Id"?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DeletedPage"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    purge_api_v1_recycle_bin__model___record_id__delete: {
+        parameters: {
+            query?: never;
+            header?: {
+                "X-Company-Id"?: string | null;
+            };
+            path: {
+                model: string;
+                record_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    restore_api_v1_recycle_bin__model___record_id__restore_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                "X-Company-Id"?: string | null;
+            };
+            path: {
+                model: string;
+                record_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RestoreResult"];
                 };
             };
             /** @description Validation Error */

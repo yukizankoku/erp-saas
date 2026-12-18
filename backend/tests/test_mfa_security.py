@@ -244,16 +244,6 @@ def test_mfa_error_messages_exist_in_both_languages() -> None:
 # ------------------------------------------------------------------------- guard & migrasi
 
 
-# TODO #71: rute lampiran sementara tertutup oleh dependency fail-closed (`get_tenant_scope`),
-# belum memakai principal; hapus dari daftar saat integrasi require_permission selesai.
-ATTACHMENT_UNAUTH = {
-    ("POST", "/api/v1/attachments/uploads"),
-    ("POST", "/api/v1/attachments/{attachment_id}/confirm"),
-    ("GET", "/api/v1/attachments"),
-    ("GET", "/api/v1/attachments/{attachment_id}/download-url"),
-}
-
-
 def test_every_authenticated_route_requires_full_principal_except_allowlist() -> None:
     from fastapi.routing import APIRoute, iter_route_contexts
 
@@ -283,6 +273,7 @@ def test_every_authenticated_route_requires_full_principal_except_allowlist() ->
     assert setup_ok == {
         ("POST", f"{p}/logout"),
         ("GET", f"{p}/me"),
+        ("PATCH", f"{p}/me"),
         ("GET", f"{p}/mfa/status"),
         ("POST", f"{p}/mfa/totp/setup"),
         ("POST", f"{p}/mfa/totp/activate"),
@@ -297,7 +288,6 @@ def test_every_authenticated_route_requires_full_principal_except_allowlist() ->
         ("GET", "/api/v1/health"),
         ("GET", "/api/v1/health/db"),
         ("POST", "/api/internal/email-outbox/dispatch"),
-        *ATTACHMENT_UNAUTH,
     }
 
 

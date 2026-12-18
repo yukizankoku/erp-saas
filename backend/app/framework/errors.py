@@ -428,6 +428,155 @@ _MESSAGES: dict[str, dict[str, tuple[str, str]]] = {
             "The reset period cannot be changed once the series has issued numbers.",
         ),
     },
+    "record.approval_pending": {
+        "id": (
+            "Dokumen menunggu persetujuan",
+            "Dokumen yang sedang menunggu persetujuan tidak dapat diubah atau dihapus.",
+        ),
+        "en": (
+            "Document awaiting approval",
+            "A document awaiting approval cannot be edited or deleted.",
+        ),
+    },
+    "record.approval_status_protected": {
+        "id": (
+            "Status persetujuan dilindungi",
+            "Status persetujuan hanya dapat diubah oleh alur persetujuan.",
+        ),
+        "en": (
+            "Approval status protected",
+            "The approval status can only be changed by the approval workflow.",
+        ),
+    },
+    "approval.no_route": {
+        "id": (
+            "Tidak ada jalur persetujuan",
+            "Alur persetujuan ada tetapi tidak ada jalur yang cocok atau alur tidak aktif. "
+            "Hubungi administrator.",
+        ),
+        "en": (
+            "No approval route",
+            "An approval flow exists but no route matches or the flow is inactive. "
+            "Contact an administrator.",
+        ),
+    },
+    "approval.version_immutable": {
+        "id": (
+            "Versi alur terkunci",
+            "Versi alur persetujuan yang sudah terbit tidak dapat diubah. Buat versi draf baru.",
+        ),
+        "en": (
+            "Flow version locked",
+            "A published approval flow version cannot be changed. Create a new draft version.",
+        ),
+    },
+    "approval.stale_level": {
+        "id": (
+            "Jenjang sudah berubah",
+            "Jenjang persetujuan sudah berpindah. Muat ulang dokumen lalu coba lagi.",
+        ),
+        "en": (
+            "Level already changed",
+            "The approval level has moved on. Reload the document and try again.",
+        ),
+    },
+    "approval.not_pending": {
+        "id": (
+            "Persetujuan tidak lagi menunggu",
+            "Permintaan persetujuan ini sudah diputuskan atau dibatalkan.",
+        ),
+        "en": (
+            "Approval no longer pending",
+            "This approval request has already been decided or cancelled.",
+        ),
+    },
+    "approval.idempotency_mismatch": {
+        "id": (
+            "Kunci idempotensi bentrok",
+            "Kunci idempotensi ini sudah dipakai untuk permintaan yang berbeda.",
+        ),
+        "en": (
+            "Idempotency key conflict",
+            "This idempotency key was already used for a different request.",
+        ),
+    },
+    "approval.not_approver": {
+        "id": ("Bukan approver", "Anda bukan approver yang berwenang pada jenjang ini."),
+        "en": ("Not an approver", "You are not an authorized approver at this level."),
+    },
+    "approval.self_approval": {
+        "id": (
+            "Tidak boleh menyetujui sendiri",
+            "Pengaju dan pembuat dokumen tidak boleh memutuskan persetujuannya, dan approver "
+            "tidak boleh bertindak dua kali pada permintaan yang sama.",
+        ),
+        "en": (
+            "Self-approval not allowed",
+            "The submitter and document creator cannot decide the approval, and an approver "
+            "cannot act twice on the same request.",
+        ),
+    },
+    "approval.reason_required": {
+        "id": (
+            "Alasan wajib diisi",
+            "Alasan wajib diisi (minimal 3 karakter) untuk menolak atau mengembalikan dokumen.",
+        ),
+        "en": (
+            "Reason required",
+            "A reason (at least 3 characters) is required to reject or return a document.",
+        ),
+    },
+    "approval.comment_invalid": {
+        "id": ("Komentar tidak valid", "Komentar wajib diisi dan paling banyak 2000 karakter."),
+        "en": ("Invalid comment", "The comment is required and must be at most 2000 characters."),
+    },
+    "approval.approver_type_unavailable": {
+        "id": (
+            "Tipe approver belum tersedia",
+            "Tipe approver jabatan/atasan belum tersedia. Gunakan pengguna atau role.",
+        ),
+        "en": (
+            "Approver type unavailable",
+            "Position/supervisor approvers are not available yet. Use a user or a role.",
+        ),
+    },
+    "approval.flow_invalid": {
+        "id": (
+            "Alur persetujuan tidak valid",
+            "Definisi alur persetujuan tidak lengkap atau tidak konsisten.",
+        ),
+        "en": (
+            "Invalid approval flow",
+            "The approval flow definition is incomplete or inconsistent.",
+        ),
+    },
+    "approval.condition_invalid": {
+        "id": (
+            "Kondisi cabang tidak valid",
+            "Kondisi cabang memakai field, operator, atau nilai yang tidak diizinkan.",
+        ),
+        "en": (
+            "Invalid branch condition",
+            "The branch condition uses a field, operator or value that is not allowed.",
+        ),
+    },
+    "approval.document_type_unknown": {
+        "id": (
+            "Jenis dokumen tidak dikenal",
+            "Jenis dokumen ini belum terdaftar untuk persetujuan.",
+        ),
+        "en": ("Unknown document type", "This document type is not registered for approval."),
+    },
+    "approval.not_submittable": {
+        "id": (
+            "Dokumen tidak dapat diajukan",
+            "Hanya dokumen berstatus draf atau dikembalikan yang dapat diajukan.",
+        ),
+        "en": (
+            "Document cannot be submitted",
+            "Only draft or returned documents can be submitted.",
+        ),
+    },
 }
 
 
@@ -523,6 +672,20 @@ class RecordPostedLocked(RecordError):
     """Record bertanda terposting (`__posted_statuses__`) tidak boleh dihapus (PRD §7.7 REC-06)."""
 
     code = "record.posted_locked"
+    status_code = 422
+
+
+class RecordApprovalPending(RecordError):
+    """Dokumen `pending` approval terkunci (APV-05): 409 karena sementara, bukan permanen."""
+
+    code = "record.approval_pending"
+    status_code = 409
+
+
+class ApprovalStatusProtected(RecordError):
+    """`approval_status` hanya boleh diubah engine approval (bukan lewat repository/ORM biasa)."""
+
+    code = "record.approval_status_protected"
     status_code = 422
 
 

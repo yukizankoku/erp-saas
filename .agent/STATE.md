@@ -1,7 +1,7 @@
 # STATE — status terkini proyek
 > Diperbarui setiap checkpoint oleh PM Agent. Maks. 150 baris; ganti isi lama, jangan menumpuk riwayat.
 
-**Diperbarui:** 2026-12-16 00:40 WIB (run 2026-12-16T0011, Rabu — kuota tak terbaca — mode hemat; PR #98 disambung ulang)
+**Diperbarui:** 2026-12-19 01:05 WIB (run 2026-12-19T0011, Sabtu — kuota tak terbaca, mode normal akhir pekan; PR #122 merged, #16 approval berjalan)
 **Fase aktif:** 1 — Platform Inti · **Mode:** active
 **Batas pemakaian:** berhenti bila mingguan ≥ 65% Sen–Jum; Sab–Min WIB s.d. 100% (keputusan PO 25 Nov). Terakhir: mingguan 6% (30 Nov 20:42 WIB).
 
@@ -56,6 +56,9 @@
 - #18 P1-17 bagian A (PR #84, merged 5 Des `f5f1a91`): `@erp/i18n`, `core/money.py`, `core/business_date.py`, `check_i18n_keys.py`. Bagian B terbuka.
 - #19 P1-18 design system & app shell (PR #85, merged 5 Des `2ca3673`): `packages/ui` (`@erp/ui`), app shell `web/`, router
   lazy per modul, katalog `/_catalog`, `docs/design/`. Menu statis `STATIC_MENU` (diganti API #100). #19 ditutup.
+- #71 P1-11b (PR #116, merged 17 Des `02b9d8f`): lampiran pakai `require_permission` (`core.attachments.view`/`create`)
+  + izin induk (`org.company.view`/`edit`, DataScope); jalur attachment_id 404 seragam; router di `app/modules/attachments/`;
+  `FAIL_CLOSED_PLACEHOLDERS` kosong; ADR 0009 addendum. Sisa follow-up #69: `stat`/HEAD storage, kuota saat restore (belum ada issue).
 - #87 (PR #89) GC lampiran — `enqueue_gc_for_active_tenants` **belum dipanggil penjadwal**; #88 (PR #90) prune `auth_throttles` via dispatch outbox.
 - #21 B1 (PR #106, merged 9 Des `40b49a8`): saved view (`SavedViewStore` localStorage), group by, lookup referensi. Sisa #21: panel nyata, metadata backend, Recycle Bin UI.
 - #17 B web (PR #108, merged 10 Des `d73621f`): lonceng top bar (polling 60 dtk, stop pada 404/403 → aman sebelum #104),
@@ -72,34 +75,47 @@
 - #17 A backend (PR #104, merged 15 Des `da7b906`): notifikasi/preferensi/jam tenang (RLS FORCE, runtime S/I/U),
   `notify()` + email via outbox, API `/api/v1/notifications` (8 IsolationSpec, mode harness `self`), ADR 0017. Migrasi
   `0015` disambung ke `0014` → **head develop = `0015`**. Bagian B (web klien bertipe) terbuka di #17.
+- #18 route kurs (PR #118, merged 17 Des `349c2f9`): `/api/v1/currency/{currencies,rates,rates/lookup}` + `PUT /rates`
+  (upsert, `configure`); rate/amount string desimal (angka JSON → 422); company ≠ `X-Company-Id` → 422; 4 IsolationSpec.
+  Sisa #18: filter list kurs, business_date di transaksi, preferensi bahasa user di server.
+- #18 filter kurs (PR #119, merged 18 Des `481b167`): `GET /currency/rates` + `from`/`to`/`currency`/`rate_type`/`company_id`/`level`/`date_from`/
+  `date_to`, urut `rate_date` desc. company di luar scope → 403, ≠ `X-Company-Id` → 422. QA PASS-WITH-NITS (nit test ditambah).
+  Sisa #18 (kembali `status:ready`): business_date di transaksi, preferensi bahasa user di server.
+
+- #8 B web (PR #121, merged 18 Des `a944681`): shell memakai `GET /modules/menu`. Nit: ikon manifest belum di `icons.tsx`.
+- #65 profil + #18 bahasa server (PR #122, merged 19 Des `5670b18`): `PATCH /api/v1/auth/me` (full_name NFC tanpa Cc/Cf/Zl/Zp,
+  locale id|en, timezone IANA via dep `tzdata`; null = reset), migrasi `0016` (users.locale/timezone) → **head develop = `0016`**,
+  security_event `profile_updated`, web sinkron (antrean PATCH). Security PWN 2 putaran. #65 sisa: undangan, aktif/nonaktif, foto, API role/scope.
 
 ## Dalam review / menunggu
+- **#16 approval engine bagian A** (branch `feat/16-approval-engine`, belum PR): ADR 0018, migrasi `0017` (down `0016`), modul
+  `approval/`, hook `__approval__` (409 `record.approval_pending`). Lokal 996 test hijau. Security putaran 1 FAIL (status bisa
+  ditulis langsung, auto-approve fail-open, scope approver, TOCTOU publish) → perbaikan berjalan. Pertanyaan PO di ADR 0018.
 - **PR #94** (#13 bagian A, `needs-po`): library `backend/app/framework/imx/` — export CSV/XLSX ter-escape (formula
   injection, `allowed` wajib/`ALL_COLUMNS`), template XLSX (dropdown, contoh, Petunjuk), reader file tak tepercaya (zip bomb,
   defusedxml wajib, batas ukuran/baris/kolom/sel), validasi per baris (angka dibatasi anti-DoS), `run_import` dry-run/
   all-or-nothing/skip-errors, file error. Dep `openpyxl`, `defusedxml`. ADR 0015. Tanpa migrasi/route. Security FAIL→
-  PASS-WITH-NITS (2 putaran). `test` hijau; **terblokir:** `pyproject.toml` memicu `smoke` → Neon branch limit. Bagian B (route, job,
+  PASS-WITH-NITS (2 putaran). **Disambung ulang 16 Des** (`3412a11`, konflik errors.py: imx.* + entri develop digabung); lokal 947 test hijau; **CI hijau semua termasuk `smoke`** — blokir Neon teratasi. Bagian B (route, job,
   lampiran, dynamic fields, IsolationSpec) tetap di #13.
 - **PR #82** (#14 dynamic fields, `needs-po`): `custom_field_definitions` (RLS FORCE, tanpa DELETE), override company,
   nilai kanonik JSONB, 422 per field, visibilitas per role, GIN `jsonb_path_ops` (tanpa LEAKPROOF, ADR 0014 §6).
-  **Disambung ulang 15 Des** (`a3a9b03`): migrasi `0013` down `0015` → bila merged **head = `0013`**. Lokal 924 test hijau;
+  **Disambung ulang 19 Des** (`ac44170`): migrasi `0013` down `0016` → bila merged **head = `0013`** (approval `0017` perlu disambung). Lokal 983 test hijau;
   CI hijau (termasuk `smoke`). Security PASS-WITH-NITS (2 putaran). Merge menunggu PO (label `needs-po`).
 - **PR #98** (#9 bagian B1, `needs-po`, **ditumpuk di atas #74**): API audit read-only `GET /api/v1/audit/records/{type}/{id}`
   & `/audit/events` (filter, kursor), `core.audit.view`, batas company fail-closed di service (`visible_company_ids`),
   validasi tanggal 1970–9000/entity_type/action → 422, 2 IsolationSpec, ADR 0010 addendum B. Tanpa migrasi. Security
   PWN 2 putaran (semua temuan diperbaiki). `InvalidInput` ditambah di errors.py (= versi #97 → konflik kecil saat merge).
-  **Disambung ulang 16 Des** (merge develop: `InvalidInput` pakai versi develop, test pakai `mod_tables`, batas action =
-  `len(ACTIONS)`); lokal 898 test hijau. Cek CI. Sisa #9: login per tenant, retensi per paket, metrik gagal audit logout,
+  **Disambung ulang 19 Des** (`ad5c09f`, konflik main.py/specs.py; fixture att/currency); lokal 932 test hijau, CI hijau. Sisa #9: login per tenant, retensi per paket, metrik gagal audit logout,
   saring entity_type per izin modul.
 
 ## Berikutnya (urutan)
-1. Sambung ulang PR tersisa ke develop: #94 (cek `smoke`). #82 & #98 selesai disambung (cek CI). Satu PR per run mode hemat.
-2. Frontend: ganti `STATIC_MENU` dengan `GET /modules/menu` (#100 sudah merged).
+1. Semua PR `needs-po` (#82, #94, #98) sinkron develop & CI hijau — tunggu keputusan merge PO. Lanjut tugas backlog.
+2. Frontend: ikon manifest di `icons.tsx`; halaman nyata untuk rute menu (org, iam, kurs, modul, penomoran, recycle bin, audit).
 3. #65 P1-05b (undangan, profil, API role/scope) — kini tak terblokir. Catatan: `create_membership(role_ids=...)` belum memakai guard
    eskalasi — undangan dengan role wajib memanggil `_guard_within_actor`; nit terbuka: non-Owner bisa menangguhkan /
    mengubah scope Owner yang bukan Owner terakhir (tanyakan PO).
-4. #71 lampiran → `require_permission` (kini tak terblokir). Follow-up auth: peringatan login perangkat baru. Penjadwal GC lampiran → gerbang PO.
-5. #18 sisa B (route kurs, business_date di transaksi); #72 sisa; #26 signup; #21/#22/#23 (cek #82).
+4. Follow-up auth: peringatan login perangkat baru. Penjadwal GC lampiran → gerbang PO.
+5. #18 sisa (business_date di transaksi, preferensi bahasa user di server; filter kurs selesai PR #119); #72 sisa; #26 signup; #21/#22/#23 (cek #82).
 Migrasi Neon berikutnya: push `origin/develop` ke `ops/db-migrate` (fast-forward) → PO approve.
 
 ## Keputusan PO (4 Des 2026, chat)
@@ -116,7 +132,7 @@ Migrasi Neon berikutnya: push `origin/develop` ke `ops/db-migrate` (fast-forward
 - Penyedia email production: **Resend** → #59. `db-production` Required reviewers aktif.
 
 ## Menunggu PO
-- PR #82: disambung ulang ke head `0015`, CI hijau semua — siap diputuskan PO (merge). PR #98: disambung ulang 16 Des. PR #94: perlu sambung ulang.
+- PR #82: disambung ulang ke head `0015`, CI hijau semua — siap diputuskan PO (merge). PR #98: disambung ulang 16 Des, CI hijau. PR #94: disambung ulang 16 Des, CI hijau (smoke ok).
 - Migrasi Neon produksi `0006 → head` setelah PR migrasi merged (push `ops/db-migrate`, PO approve).
 - HOLD (jangan diingatkan): Resend (domain, secret, `MAILER_BACKEND`, `OUTBOX_DISPATCH_SECRET`) & penjadwal outbox.
 

@@ -25,11 +25,10 @@ akses lintas tenant, dan penyalahgunaan penyimpanan.
    application/octet-stream`, `X-Content-Type-Options: nosniff`. Adapter yang tak bisa memaksakannya wajib menolak.
 5. **Akses induk:** `ParentAccessRegistry` (deny-by-default: model tak terdaftar = `attachment.parent_forbidden` 403).
    Checker memuat induk lewat repository tenant-scoped (induk tak ada / tenant lain / soft-deleted = 404). Contoh:
-   `org.company` (`app/modules/org/attachments.py`). TODO #64: `require_permission` per `action` read/write.
+   `org.company` (`app/modules/org/attachments.py`). Izin induk: lihat Addendum #71.
 6. **Soft delete:** `soft_delete_for_parent` / `restore_for_parent` (batch id induk) untuk dipanggil P1-10; lampiran
    terhapus tak terlihat, tak masuk kuota. Tenant lain tak terpengaruh (RLS + filter).
-7. **Router** `/api/v1/attachments/*`: dependency `get_tenant_scope` bawaan menolak semua request (fail-closed) sampai
-   autentikasi + resolusi tenant (P1-05) tersedia.
+7. **Router** `/api/v1/attachments/*` (`app/modules/attachments/controllers.py`): `require_permission`, lihat Addendum #71.
 
 ## Konsekuensi
 - `confirm_upload` membaca seluruh objek (<= batas, default 25 MB) ke memori; port belum punya baca-rentang. Adapter
@@ -39,3 +38,18 @@ akses lintas tenant, dan penyalahgunaan penyimpanan.
 
 ## Alternatif
 Deteksi lewat `python-magic`/libmagic (dependensi native, ditolak); inline preview gambar (ditunda; wajib domain terpisah).
+
+## Addendum (#71): model izin dua lapis
+- **Lapis 1 (lampiran):** `core.attachments.view` (daftar, unduh) dan `core.attachments.create` (minta upload, confirm),
+  didaftarkan modul `attachments` (ADR 0008 §3; kosakata aksi tertutup, jadi `create`, bukan `manage`). Dipasang lewat
+  `require_permission` (company `optional`); `get_tenant_scope` placeholder dihapus.
+- **Lapis 2 (induk):** `ParentAccessChecker.check(session, parent_id, action, caller)` menerima izin pemanggil
+  (`Caller`: `permissions` + `scope`, dipenuhi `AccessContext`; framework tak mengimpor `app.modules.*`). Checker
+  `org.company`: read -> `org.company.view`, write -> `org.company.edit`. Urutan: permission dulu (`permission.denied` 403,
+  induk tidak dimuat, sehingga upload/daftar tak membocorkan keberadaan induk), lalu muat induk tenant-scoped, lalu `DataScope.can_access_company`;
+  tak ada / tenant lain / di luar scope -> 404 yang sama. Confirm (write) dan unduh (read) memeriksa induk dari
+  `attachment_id` dengan aksi masing-masing, SEBELUM `FOR UPDATE`/status; di jalur ini tanpa izin induk dipetakan ke
+  404 sehingga lampiran ada (pending/ready) tak dapat dibedakan dari id acak. Upload/daftar tetap 403.
+- `X-Company-Id` aktif TIDAK membatasi lampiran (`__active_company_filter__=False`); batasnya `DataScope` + izin induk.
+  Model induk tak terdaftar = 403 `attachment.parent_forbidden` (setelah lapis 1).
+- Akses efektif = lapis 1 DAN lapis 2. Modul induk lain meniru checker `org.company`.

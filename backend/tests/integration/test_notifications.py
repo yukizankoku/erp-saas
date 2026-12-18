@@ -418,14 +418,17 @@ async def test_api_preferences_and_quiet_hours_roundtrip(
     u2, e2 = await _member(admin_engine, world.tenant_id)
     h1, h2 = await _auth(api, u1, e1, world.tenant_id), await _auth(api, u2, e2, world.tenant_id)
     prefs = (await client.get("/api/v1/notifications/preferences", headers=h1)).json()["items"]
-    assert prefs[0]["event_type"] == EVENT and prefs[0]["email"] is True
+    pick = next(p for p in prefs if p["event_type"] == EVENT)
+    assert pick["email"] is True
     body = {"items": [{"event_type": EVENT, "in_app": True, "email": False}]}
     assert (
         await client.put("/api/v1/notifications/preferences", json=body, headers=h1)
     ).status_code == 200
     again = (await client.get("/api/v1/notifications/preferences", headers=h1)).json()["items"]
     other = (await client.get("/api/v1/notifications/preferences", headers=h2)).json()["items"]
-    assert again[0]["email"] is False and other[0]["email"] is True  # per user
+    again_pick = next(p for p in again if p["event_type"] == EVENT)
+    other_pick = next(p for p in other if p["event_type"] == EVENT)
+    assert again_pick["email"] is False and other_pick["email"] is True  # per user
     bad = {"items": [{"event_type": "tidak.ada", "in_app": True, "email": True}]}
     assert (
         await client.put("/api/v1/notifications/preferences", json=bad, headers=h1)

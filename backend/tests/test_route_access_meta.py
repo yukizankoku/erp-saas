@@ -17,7 +17,6 @@ from app.core.iam.markers import (
     public_endpoint,
 )
 from app.core.iam.registry import registry
-from app.framework.attachments import router as attachments_router
 from app.framework.attachments.errors import ParentForbidden
 from app.main import create_app
 from app.modules.auth.controllers import get_current_principal, get_principal_allow_setup
@@ -52,9 +51,8 @@ NON_API_ROUTE_ALLOWLIST: dict[str, str] = {
 # Dependency penutup (selalu menolak) untuk rute yang dibuat sebelum RBAC ada. Rute yang
 # memakainya boleh tanpa penanda akses sampai diganti `require_permission`. Tambah hanya dengan
 # issue tindak lanjut.
-FAIL_CLOSED_PLACEHOLDERS: dict[object, str] = {
-    attachments_router.get_tenant_scope: "lampiran (#69): integrasi require_permission menyusul",
-}
+# Kosong sejak lampiran memakai `require_permission` (#71).
+FAIL_CLOSED_PLACEHOLDERS: dict[object, str] = {}
 
 
 def _fail_closed(route: RouteContext) -> bool:
@@ -89,6 +87,7 @@ def route_markers(route: RouteContext) -> list[tuple[str, str | None]]:
 SETUP_PRINCIPAL_ALLOWLIST: dict[tuple[str, str], str] = {
     ("POST", "/api/v1/auth/logout"): "keluar sesi",
     ("GET", "/api/v1/auth/me"): "profil akun sendiri",
+    ("PATCH", "/api/v1/auth/me"): "ubah profil sendiri (nama, bahasa, zona waktu)",
     ("GET", "/api/v1/auth/mfa/status"): "status MFA sendiri",
     ("POST", "/api/v1/auth/mfa/totp/setup"): "pendaftaran MFA",
     ("POST", "/api/v1/auth/mfa/totp/activate"): "aktivasi MFA",
@@ -250,5 +249,6 @@ def test_meta_test_flags_websocket_mount_and_add_route() -> None:
 
 
 async def test_fail_closed_placeholders_always_deny() -> None:
-    with pytest.raises(ParentForbidden):
-        await anext(attachments_router.get_tenant_scope())
+    for dependency in FAIL_CLOSED_PLACEHOLDERS:
+        with pytest.raises(ParentForbidden):
+            await anext(dependency())  # type: ignore[operator]
