@@ -49,6 +49,10 @@ EXEMPT: dict[RouteKey, str] = {
     ("POST", f"{A}/mfa/verify"): f"{_PUBLIC}; dibatasi tantangan MFA hasil login (ADR 0007)",
     ("POST", f"{A}/logout"): _AUTH_USER_SCOPED,
     ("GET", f"{A}/me"): _AUTH_USER_SCOPED,
+    ("PATCH", f"{A}/me"): (
+        "terautentikasi tanpa tenant; hanya mengubah `principal.user_id` (tanpa parameter id); "
+        "isolasi antar-user: test_auth.test_patch_me_changes_only_own_profile"
+    ),
     ("GET", f"{A}/sessions"): _AUTH_USER_SCOPED,
     ("DELETE", f"{A}/sessions/{{session_id}}"): _AUTH_USER_SCOPED,
     ("GET", f"{A}/mfa/status"): _AUTH_USER_SCOPED,
