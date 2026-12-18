@@ -405,6 +405,28 @@ _MESSAGES: dict[str, dict[str, tuple[str, str]]] = {
             "A document awaiting approval cannot be edited or deleted.",
         ),
     },
+    "record.approval_status_protected": {
+        "id": (
+            "Status persetujuan dilindungi",
+            "Status persetujuan hanya dapat diubah oleh alur persetujuan.",
+        ),
+        "en": (
+            "Approval status protected",
+            "The approval status can only be changed by the approval workflow.",
+        ),
+    },
+    "approval.no_route": {
+        "id": (
+            "Tidak ada jalur persetujuan",
+            "Alur persetujuan ada tetapi tidak ada jalur yang cocok atau alur tidak aktif. "
+            "Hubungi administrator.",
+        ),
+        "en": (
+            "No approval route",
+            "An approval flow exists but no route matches or the flow is inactive. "
+            "Contact an administrator.",
+        ),
+    },
     "approval.version_immutable": {
         "id": (
             "Versi alur terkunci",
@@ -614,6 +636,13 @@ class RecordApprovalPending(RecordError):
 
     code = "record.approval_pending"
     status_code = 409
+
+
+class ApprovalStatusProtected(RecordError):
+    """`approval_status` hanya boleh diubah engine approval (bukan lewat repository/ORM biasa)."""
+
+    code = "record.approval_status_protected"
+    status_code = 422
 
 
 class RecycleEntityUnknown(RecordError):

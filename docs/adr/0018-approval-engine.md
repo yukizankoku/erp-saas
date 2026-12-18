@@ -74,6 +74,16 @@ Divalidasi Pydantic (`extra="forbid"`) saat simpan & publish; dievaluasi oleh fu
   (fallback otomatis ke role lain bisa memberi wewenang yang tak dimaksud).
 - Penerima notifikasi `approval.requested` = hasil resolver level berjalan (maks `MAX_RECIPIENTS`).
 
+**Review keamanan putaran 1 (diterapkan):** (a) `approval_status` milik engine — `TenantRepository.create/update`
+menolak menulisnya (create hanya `draft`/NULL) dan listener `before_flush` menolak SEMUA perubahan/penyisipan status di
+luar `engine_transition()` (422 `record.approval_status_protected`); dokumen `pending` menolak ubah kolom bisnis
+walau di dalam engine; status tak termuat + ada perubahan = ditolak. (b) Akses approver dicocokkan dengan scope DOKUMEN
+(`scope_all`, company penuh, atau cabang/gudang dokumen), juga untuk penerima `approval.requested`; `history()` memeriksa
+visibilitas dokumen lebih dulu. (c) Baris versi dikunci `FOR UPDATE` saat ubah/publish; publish bersamaan → 409.
+(d) `approval_requests`: `app_runtime` hanya UPDATE kolom keputusan (status, current_level, decided_at + kolom sistem);
+FK komposit `(tenant_id, flow_version_id, route_id) → routes(tenant_id, version_id, id)`. (e) Komentar hanya saat `pending`;
+publish menolak approver user/role tak aktif/terhapus.
+
 ### 5. Hook Record Framework
 ```python
 class PurchaseOrder(BaseRecord, Base):
@@ -96,8 +106,11 @@ class PurchaseOrder(BaseRecord, Base):
   `approval_status` (+ kolom sistem) di dalam konteks engine (`contextvar` `_engine_transition`).
 - Transisi: `draft|returned → pending` (submit) → `approved` | `rejected` | `returned`. `rejected` final (tidak
   bisa diajukan ulang; buat dokumen baru/batal). `returned` = bisa diedit lalu submit ulang → **instance baru
-  dengan versi terbit terbaru**. Tanpa flow/route cocok → langsung `approved` + audit `status_change`
-  `{approval: "not_required"}` (lihat Pertanyaan PO).
+  dengan versi terbit terbaru**. Auto-approve (`approved` + audit `status_change` `{approval: "not_required"}`)
+  **hanya** bila tidak pernah ada versi terbit untuk `document_type` (flow tak ada / hanya draf). **Fail-closed:** bila
+  pernah ada versi terbit tetapi tak ada jalur cocok, flow dinonaktifkan (`is_active=false`), atau tak ada versi terbit
+  aktif → submit ditolak 422 `approval.no_route`. Publish mewajibkan **tepat satu** route default. Keputusan PO
+  (Pertanyaan 1) menunggu; default ini fail-closed.
 
 ### 6. Engine (`ApprovalService`, tidak commit — transaksi milik pemanggil)
 `submit(document_type, document_id)`, `approve(request_id, expected_level, comment=, idempotency_key=)`,

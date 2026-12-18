@@ -2,7 +2,8 @@
 
 Enam tabel tenant (BaseRecord) dengan RLS FORCE fail-closed. Hak `app_runtime` (dilewati bila role
 belum ada): SELECT, INSERT, UPDATE; `approval_actions` append-only (SELECT, INSERT). Tanpa
-DELETE/TRUNCATE (soft delete); `infra/sql/app_runtime.sql` mencabut ulang (idempoten).
+DELETE/TRUNCATE (soft delete); `approval_requests` hanya UPDATE per kolom keputusan;
+`infra/sql/app_runtime.sql` mencabut ulang (idempoten).
 
 Revision ID: 0017
 Revises: 0016
@@ -33,7 +34,11 @@ BEGIN
     REVOKE ALL ON approval_flows, approval_flow_versions, approval_flow_routes,
       approval_flow_levels, approval_requests, approval_actions FROM app_runtime;
     GRANT SELECT, INSERT, UPDATE ON approval_flows, approval_flow_versions,
-      approval_flow_routes, approval_flow_levels, approval_requests TO app_runtime;
+      approval_flow_routes, approval_flow_levels TO app_runtime;
+    -- Instance: hanya kolom keputusan yang boleh berubah (snapshot/dokumen/pengaju immutable).
+    GRANT SELECT, INSERT ON approval_requests TO app_runtime;
+    GRANT UPDATE (status, current_level, decided_at, updated_at, updated_by, version)
+      ON approval_requests TO app_runtime;
     GRANT SELECT, INSERT ON approval_actions TO app_runtime;
   END IF;
 END
@@ -201,6 +206,9 @@ def upgrade() -> None:
             ondelete="RESTRICT",
         ),
         sa.PrimaryKeyConstraint("id", name=op.f("pk_approval_flow_routes")),
+        sa.UniqueConstraint(
+            "tenant_id", "version_id", "id", name="uq_approval_flow_routes_tenant_id_version_id_id"
+        ),
         sa.UniqueConstraint("tenant_id", "id", name="uq_approval_flow_routes_tenant_id_id"),
     )
     op.create_index(
@@ -363,9 +371,13 @@ def upgrade() -> None:
             ondelete="RESTRICT",
         ),
         sa.ForeignKeyConstraint(
-            ["tenant_id", "route_id"],
-            ["approval_flow_routes.tenant_id", "approval_flow_routes.id"],
-            name=op.f("fk_approval_requests_tenant_id_approval_flow_routes"),
+            ["tenant_id", "flow_version_id", "route_id"],
+            [
+                "approval_flow_routes.tenant_id",
+                "approval_flow_routes.version_id",
+                "approval_flow_routes.id",
+            ],
+            name=op.f("fk_approval_requests_route_same_version"),
             ondelete="RESTRICT",
         ),
         sa.PrimaryKeyConstraint("id", name=op.f("pk_approval_requests")),

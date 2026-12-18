@@ -36,6 +36,7 @@ from app.modules.approval.errors import (
     DocumentTypeUnknown,
     FlowInvalid,
     IdempotencyMismatch,
+    NoRoute,
     NotApprover,
     NotPending,
     NotSubmittable,
@@ -61,7 +62,11 @@ from app.modules.approval.repositories import (
     RouteRepository,
     VersionRepository,
 )
-from app.modules.iam.services import member_display_names
+from app.modules.iam.services import (
+    active_user_of_membership,
+    member_display_names,
+    role_is_active,
+)
 from app.modules.notifications.service import NotificationService
 
 MIN_REASON = 3
@@ -213,7 +218,7 @@ class ApprovalService:
         return draft
 
     async def _draft(self, version_id: UUID) -> ApprovalFlowVersion:
-        version = await self.versions.get(version_id)
+        version = await self.versions.locked(version_id)
         if version is None:
             raise RecordNotFound()
         if version.status != "draft":
@@ -283,6 +288,18 @@ class ApprovalService:
             },
         )
 
+    async def _ensure_approver_active(self, level: ApprovalFlowLevel) -> None:
+        active = True
+        if level.approver_type == "user" and level.approver_membership_id is not None:
+            active = (
+                await active_user_of_membership(self.session, level.approver_membership_id)
+                is not None
+            )
+        elif level.approver_type == "role" and level.approver_role_id is not None:
+            active = await role_is_active(self.session, level.approver_role_id)
+        if not active:
+            raise FlowInvalid()
+
     async def publish(self, version_id: UUID) -> ApprovalFlowVersion:
         """Validasi penuh lalu terbitkan; versi terbit sebelumnya menjadi `retired`."""
         actor = _actor()
@@ -291,7 +308,8 @@ class ApprovalService:
         if flow is None:
             raise RecordNotFound()
         routes = await self.routes.for_version(version_id)
-        if not routes or sum(1 for r in routes if r.condition is None) > 1:
+        # Fail-closed: tepat satu route default agar dokumen tak pernah "lolos" tanpa jalur.
+        if sum(1 for r in routes if r.condition is None) != 1:
             raise FlowInvalid()
         for route in routes:
             if route.condition is not None:
@@ -301,14 +319,19 @@ class ApprovalService:
                 raise FlowInvalid()
             if any(not resolvers.is_available(lv.approver_type) for lv in levels):
                 raise ApproverTypeUnavailable()
-        previous = await self.versions.published(flow.id)
-        if previous is not None:
-            previous.status = "retired"
-            await self.session.flush()  # bebaskan unik parsial "satu terbit per flow"
-        version.status = "published"
-        version.published_at = datetime.now(UTC)
-        version.published_by = actor
-        await self.session.flush()
+            for lv in levels:  # approver user/role harus aktif & ada saat publish
+                await self._ensure_approver_active(lv)
+        try:
+            previous = await self.versions.published(flow.id)
+            if previous is not None:
+                previous.status = "retired"
+                await self.session.flush()  # bebaskan unik parsial "satu terbit per flow"
+            version.status = "published"
+            version.published_at = datetime.now(UTC)
+            version.published_by = actor
+            await self.session.flush()
+        except IntegrityError as exc:  # publish bersamaan pada flow yang sama
+            raise RecordConflict() from exc
         return version
 
     # =============================================================== engine: submit
@@ -372,11 +395,14 @@ class ApprovalService:
         tuple[ApprovalFlowVersion, ApprovalFlowRoute, list[ApprovalFlowLevel], dict[str, Any]]
         | None
     ):
+        ever_published = False
         for flow in await self.flows.candidates(spec.document_type, company_id):
             if flow.company_id is not None and flow.company_id != company_id:
                 continue
-            version = await self.versions.published(flow.id)
-            if version is None:
+            versions = await self.versions.for_flow(flow.id)
+            ever_published = ever_published or any(v.status != "draft" for v in versions)
+            version = next((v for v in versions if v.status == "published"), None)
+            if not flow.is_active or version is None:
                 continue
             routes = await self.routes.for_version(version.id)
             wanted: set[str] = set()
@@ -389,13 +415,15 @@ class ApprovalService:
                 None,
             ) or next((r for r in routes if r.condition is None), None)
             if chosen is None:
-                continue
+                raise NoRoute()  # fail-closed: flow terbit tetapi tak ada jalur cocok
             levels = await self.levels.for_route(chosen.id)
             if not levels:
                 raise FlowInvalid()
             snapshot = {k: _jsonable(v) for k, v in context.items() if k in wanted}
             return version, chosen, levels, snapshot
-        return None
+        if ever_published:
+            raise NoRoute()  # alur pernah terbit tetapi kini nonaktif/tanpa versi terbit
+        return None  # tidak pernah ada alur untuk jenis dokumen ini -> disetujui otomatis
 
     @staticmethod
     def _build_context(spec: ApprovalSpec, doc: Any, wanted: set[str]) -> dict[str, Any]:
@@ -508,7 +536,9 @@ class ApprovalService:
         self, request: ApprovalRequest, doc: Any, spec: ApprovalSpec, actor: UUID
     ) -> None:
         level = self._current_level(request)
-        approvers = await resolvers.resolve_approvers(self.session, level, request.company_id)
+        approvers = await resolvers.resolve_approvers(
+            self.session, level, self._doc_scope(spec, doc)
+        )
         if actor not in approvers:
             raise NotApprover()
         if actor in (request.submitted_by, getattr(doc, "created_by", None)):
@@ -516,6 +546,17 @@ class ApprovalService:
         for prior in await self.actions.for_request(request.id):
             if prior.action == "approve" and prior.actor_user_id == actor:
                 raise SelfApproval()  # empat mata: tak boleh dua jenjang oleh orang yang sama
+
+    @staticmethod
+    def _doc_scope(spec: ApprovalSpec, doc: Any) -> resolvers.DocScope:
+        """Company/cabang/gudang dokumen (via `__scope_columns__`, cadangan: `ApprovalSpec`)."""
+        cols: Mapping[str, str] = getattr(type(doc), "__scope_columns__", {})
+        company = getattr(doc, cols.get("company", spec.company_column), None)
+        branch_attr = cols.get("branch") or spec.context.get("branch_id")
+        branch = getattr(doc, branch_attr, None) if branch_attr else None
+        wh_attr = cols.get("warehouse")
+        warehouse = getattr(doc, wh_attr, None) if wh_attr else None
+        return resolvers.DocScope(company, branch, warehouse)
 
     @staticmethod
     def _current_level(request: ApprovalRequest) -> dict[str, Any]:
@@ -583,13 +624,15 @@ class ApprovalService:
         if body is None:
             raise CommentInvalid()
         request, doc, spec = await self._open(request_id)
+        if request.status != "pending":
+            raise NotPending()
         prior = await self.actions.for_request(request.id)
         acted = {a.actor_user_id for a in prior if a.action in ("approve", "reject", "return")}
         allowed = actor == request.submitted_by or actor in acted
         if not allowed:
             for level in request.route_snapshot:
                 if actor in await resolvers.resolve_approvers(
-                    self.session, level, request.company_id
+                    self.session, level, self._doc_scope(spec, doc)
                 ):
                     allowed = True
                     break
@@ -625,7 +668,12 @@ class ApprovalService:
         return ApprovalOutcome(request, "draft")
 
     async def history(self, document_type: str, document_id: UUID) -> list[ApprovalAction]:
-        await ensure_tenant_bound(self.session)
+        model = model_for(document_type)
+        if model is None:
+            raise DocumentTypeUnknown()
+        # Visibilitas aktor (tenant/company/scope) atas dokumen dicek lebih dulu.
+        if await _DocumentRepository(self.session, model).get(document_id) is None:
+            raise RecordNotFound()
         stmt = self.requests.select().where(
             ApprovalRequest.document_type == document_type,
             ApprovalRequest.document_id == document_id,
@@ -739,7 +787,9 @@ class ApprovalService:
         actor: UUID,
     ) -> None:
         level = self._current_level(request)
-        approvers = await resolvers.resolve_approvers(self.session, level, request.company_id)
+        approvers = await resolvers.resolve_approvers(
+            self.session, level, self._doc_scope(spec, doc)
+        )
         # Submitter/pembuat dilarang memutuskan -> tak perlu diminta menyetujui.
         approvers -= {request.submitted_by}
         creator = getattr(doc, "created_by", None)

@@ -17,12 +17,14 @@ from app.modules.approval.models import (
 class FlowRepository(TenantRepository[ApprovalFlow]):
     model = ApprovalFlow
 
-    async def candidates(self, document_type: str, company_id: UUID | None) -> list[ApprovalFlow]:
-        """Flow aktif: company dokumen dulu, lalu `company_id IS NULL` (urutan evaluasi)."""
+    async def candidates(
+        self, document_type: str, company_id: UUID | None, *, active_only: bool = False
+    ) -> list[ApprovalFlow]:
+        """Flow untuk jenis dokumen: company spesifik dulu, lalu `company_id IS NULL`."""
         await ensure_tenant_bound(self.session)
-        stmt = self.select().where(
-            ApprovalFlow.document_type == document_type, ApprovalFlow.is_active.is_(True)
-        )
+        stmt = self.select().where(ApprovalFlow.document_type == document_type)
+        if active_only:
+            stmt = stmt.where(ApprovalFlow.is_active.is_(True))
         rows = list((await self.session.scalars(stmt)).all())
         return sorted(rows, key=lambda f: 0 if f.company_id is not None else 1)
 
@@ -38,6 +40,17 @@ class VersionRepository(TenantRepository[ApprovalFlowVersion]):
             .order_by(ApprovalFlowVersion.version_no)
         )
         return list((await self.session.scalars(stmt)).all())
+
+    async def locked(self, version_id: UUID) -> ApprovalFlowVersion | None:
+        """`SELECT ... FOR UPDATE` baris versi (serialisasi ubah/publish)."""
+        await ensure_tenant_bound(self.session)
+        stmt = (
+            self.select()
+            .where(ApprovalFlowVersion.id == version_id)
+            .with_for_update()
+            .execution_options(populate_existing=True)
+        )
+        return (await self.session.scalars(stmt)).one_or_none()
 
     async def published(self, flow_id: UUID) -> ApprovalFlowVersion | None:
         await ensure_tenant_bound(self.session)

@@ -32,6 +32,7 @@ ConditionInvalid = _make(
 DocumentTypeUnknown = _make(
     "DocumentTypeUnknown", "approval.document_type_unknown", 422, "Jenis dokumen tak terdaftar."
 )
+NoRoute = _make("NoRoute", "approval.no_route", 422, "Flow ada tetapi tak ada jalur cocok.")
 NotSubmittable = _make(
     "NotSubmittable", "approval.not_submittable", 409, "Status tak bisa diajukan."
 )
@@ -44,6 +45,7 @@ __all__ = [
     "DocumentTypeUnknown",
     "FlowInvalid",
     "IdempotencyMismatch",
+    "NoRoute",
     "NotApprover",
     "NotPending",
     "NotSubmittable",

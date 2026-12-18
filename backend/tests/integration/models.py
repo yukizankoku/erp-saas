@@ -159,6 +159,7 @@ class ApprovalDoc(BaseRecord, IntegrationBase):
 
     __tablename__ = "rls_test_approval_docs"
     __table_args__ = (Index("ix_rls_test_approval_docs_tenant_id_number", "tenant_id", "number"),)
+    __scope_columns__: ClassVar[dict[str, str]] = {"company": "company_id", "branch": "branch_id"}
     __approval__ = ApprovalSpec(
         document_type="test.approval_doc",
         context={

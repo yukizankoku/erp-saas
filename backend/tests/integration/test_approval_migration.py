@@ -35,7 +35,7 @@ async def test_up_down_up_rls_and_runtime_grants(clean_db: AsyncEngine) -> None:
                 {"t": table},
             )
             assert rls == 1, table
-            expected_update = table != "approval_actions"  # log append-only
+            expected_update = table not in ("approval_actions", "approval_requests")
             grants = (
                 await conn.execute(
                     text(
@@ -48,6 +48,29 @@ async def test_up_down_up_rls_and_runtime_grants(clean_db: AsyncEngine) -> None:
                 )
             ).one()
             assert tuple(grants) == (True, expected_update, False, False), table
+            if table == "approval_requests":  # UPDATE per kolom keputusan saja
+                cols = {
+                    col: await conn.scalar(
+                        text("SELECT has_column_privilege(:r, 'approval_requests', :c, 'UPDATE')"),
+                        {"r": ROLE, "c": col},
+                    )
+                    for col in (
+                        "status",
+                        "current_level",
+                        "decided_at",
+                        "document_id",
+                        "route_snapshot",
+                        "submitted_by",
+                    )
+                }
+                assert cols == {
+                    "status": True,
+                    "current_level": True,
+                    "decided_at": True,
+                    "document_id": False,
+                    "route_snapshot": False,
+                    "submitted_by": False,
+                }
     async with clean_db.begin() as conn:
         await conn.run_sync(run, command.downgrade, "0016")
         for table in TABLES:

@@ -29,7 +29,7 @@ from sqlalchemy.orm.exc import StaleDataError
 from app.core.ids import uuid7
 from app.core.tenancy.context import get_context, require_tenant_id
 from app.core.tenancy.session import ensure_tenant_bound
-from app.framework.approval import ensure_not_approval_locked
+from app.framework.approval import ensure_not_approval_locked, ensure_status_not_written
 from app.framework.audit import recorder as _audit_recorder  # noqa: F401  # after_flush listener
 from app.framework.errors import (
     RecordConflict,
@@ -106,6 +106,7 @@ class TenantRepository[T: BaseRecord]:
     async def create(self, values: Mapping[str, Any]) -> T:
         """Buat record; `id` boleh dari klien (offline), kolom sistem selalu dari framework."""
         self._check_values(values, allow_id=True)
+        ensure_status_not_written(self.model, values, creating=True)
         tenant_id = await ensure_tenant_bound(self.session)
         self.check_write_scope(lambda attr: values.get(attr))
         record = self.model()
@@ -141,6 +142,7 @@ class TenantRepository[T: BaseRecord]:
     async def update(self, id: UUID, values: Mapping[str, Any], *, expected_version: int) -> T:
         """Ubah record bila versinya masih `expected_version` (If-Match); versi lalu naik 1."""
         self._check_values(values, allow_id=False)
+        ensure_status_not_written(self.model, values, creating=False)
         record = await self._get_for_write(id, expected_version)
         self.check_write_scope(
             lambda attr: values[attr] if attr in values else getattr(record, attr)

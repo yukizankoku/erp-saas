@@ -5,6 +5,7 @@ mendaftarkannya lewat `register_resolver` tanpa migrasi): publish ditolak 422; t
 """
 
 from collections.abc import Awaitable, Callable, Mapping
+from dataclasses import dataclass
 from typing import Any
 from uuid import UUID
 
@@ -12,8 +13,18 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.modules.iam.services import active_user_of_membership, members_with_role
 
-# (session, level snapshot, company_id dokumen) -> user_id approver yang sah saat ini
-Resolver = Callable[[AsyncSession, Mapping[str, Any], UUID | None], Awaitable[set[UUID]]]
+
+@dataclass(frozen=True, slots=True)
+class DocScope:
+    """Dimensi scope dokumen: approver wajib bisa melihat dokumen ini (company penuh / cabang)."""
+
+    company_id: UUID | None
+    branch_id: UUID | None = None
+    warehouse_id: UUID | None = None
+
+
+# (session, level snapshot, scope dokumen) -> user_id approver yang sah saat ini
+Resolver = Callable[[AsyncSession, Mapping[str, Any], DocScope], Awaitable[set[UUID]]]
 
 _RESOLVERS: dict[str, Resolver] = {}
 
@@ -27,27 +38,33 @@ def is_available(approver_type: str) -> bool:
 
 
 async def resolve_approvers(
-    session: AsyncSession, level: Mapping[str, Any], company_id: UUID | None
+    session: AsyncSession, level: Mapping[str, Any], scope: DocScope
 ) -> set[UUID]:
     resolver = _RESOLVERS.get(str(level.get("approver_type")))
     if resolver is None:
         return set()  # tanpa resolver = tanpa approver sah (tidak ada fallback)
-    return await resolver(session, level, company_id)
+    return await resolver(session, level, scope)
 
 
-async def _user(
-    session: AsyncSession, level: Mapping[str, Any], company_id: UUID | None
-) -> set[UUID]:
+async def _user(session: AsyncSession, level: Mapping[str, Any], scope: DocScope) -> set[UUID]:
     user_id = await active_user_of_membership(
-        session, UUID(str(level["membership_id"])), company_id=company_id
+        session,
+        UUID(str(level["membership_id"])),
+        company_id=scope.company_id,
+        branch_id=scope.branch_id,
+        warehouse_id=scope.warehouse_id,
     )
     return {user_id} if user_id is not None else set()
 
 
-async def _role(
-    session: AsyncSession, level: Mapping[str, Any], company_id: UUID | None
-) -> set[UUID]:
-    return await members_with_role(session, UUID(str(level["role_id"])), company_id=company_id)
+async def _role(session: AsyncSession, level: Mapping[str, Any], scope: DocScope) -> set[UUID]:
+    return await members_with_role(
+        session,
+        UUID(str(level["role_id"])),
+        company_id=scope.company_id,
+        branch_id=scope.branch_id,
+        warehouse_id=scope.warehouse_id,
+    )
 
 
 register_resolver("user", _user)

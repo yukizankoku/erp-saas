@@ -16,7 +16,14 @@ from app.core.adapters.jobs import MemoryJobQueue
 from app.core.adapters.realtime import MemoryRealtime
 from app.core.ids import uuid7
 from app.core.tenancy.context import tenant_context
-from app.framework.errors import RecordApprovalPending, RecordNotFound
+from app.core.tenancy.scope import DataScope
+from app.framework.approval import engine_transition
+from app.framework.errors import (
+    ApprovalStatusProtected,
+    RecordApprovalPending,
+    RecordConflict,
+    RecordNotFound,
+)
 from app.modules.approval import errors as err
 from app.modules.approval.models import ApprovalAction, ApprovalFlowLevel, ApprovalRequest
 from app.modules.approval.service import ApprovalOutcome, ApprovalService
@@ -141,12 +148,15 @@ class Setup:
                     membership_id=self.director_member,
                 )
 
-    async def doc(self, amount: Decimal, creator: UUID | None = None) -> UUID:
+    async def doc(
+        self, amount: Decimal, creator: UUID | None = None, branch_id: UUID | None = None
+    ) -> UUID:
         async with act(self.factory, self.tenant_id, creator or self.submitter) as s:
             doc = await ApprovalDocRepository(s).create(
                 {
                     "number": f"PO-{uuid4().hex[:6]}",
                     "company_id": self.world.company_x,
+                    "branch_id": branch_id,
                     "total_amount": amount,
                 }
             )
@@ -734,3 +744,311 @@ async def test_runtime_role_cannot_update_or_delete_action_log(
         assert rows and all(isinstance(r, ApprovalAction) for r in rows)
         assert (await s.scalars(select(ApprovalRequest))).all()
         assert (await s.scalars(select(ApprovalFlowLevel))).all()
+
+
+# ------------------------------------------------------------------ review keamanan putaran 1
+async def test_approval_status_is_engine_owned(env: Setup) -> None:
+    await env.flow()
+    async with act(env.factory, env.tenant_id, env.submitter) as s:
+        repo = ApprovalDocRepository(s)
+        for bad in ("approved", "pending", "rejected"):
+            with pytest.raises(ApprovalStatusProtected) as info:
+                await repo.create(
+                    {"number": "X", "company_id": env.world.company_x, "approval_status": bad}
+                )
+            assert info.value.code == "record.approval_status_protected"
+        ok = await repo.create({"number": "X", "approval_status": "draft"})
+        # update dari draft ke approved lewat repository ditolak
+        with pytest.raises(ApprovalStatusProtected):
+            await repo.update(ok.id, {"approval_status": "approved"}, expected_version=ok.version)
+        # ORM langsung: draft -> approved ditolak listener; objek baru berstatus approved juga.
+        ok.approval_status = "approved"
+        with pytest.raises(ApprovalStatusProtected):
+            await s.flush()
+        await s.rollback()
+        s.add(ApprovalDoc(number="Y", approval_status="approved"))
+        with pytest.raises(ApprovalStatusProtected):
+            await s.flush()
+        await s.rollback()
+
+    # rejected / returned -> approved ditolak, lewat repository maupun ORM.
+    for action in ("reject", "return"):
+        doc_id = await env.doc(Decimal("1"))
+        sub = await env.submit(doc_id)
+        assert sub.request is not None
+        await env.decide(env.mgr1, sub.request.id, action, reason="alasan jelas")
+        async with act(env.factory, env.tenant_id, env.submitter) as s:
+            repo = ApprovalDocRepository(s)
+            row = await repo.get(doc_id)
+            assert row is not None
+            with pytest.raises(ApprovalStatusProtected):
+                await repo.update(
+                    doc_id, {"approval_status": "approved"}, expected_version=row.version
+                )
+            row.approval_status = "approved"
+            with pytest.raises(ApprovalStatusProtected):
+                await s.flush()
+            await s.rollback()
+        assert await env.doc_status(doc_id) == ("rejected" if action == "reject" else "returned")
+
+
+async def test_engine_transition_still_rejects_business_edits_on_pending(env: Setup) -> None:
+    await env.flow()
+    doc_id = await env.doc(Decimal("1"))
+    await env.submit(doc_id)
+    async with act(env.factory, env.tenant_id, env.submitter) as s:
+        row = await s.get(ApprovalDoc, doc_id)
+        assert row is not None
+        with engine_transition():
+            row.total_amount = Decimal("999")  # ubah nominal diam-diam
+            with pytest.raises(RecordApprovalPending):
+                await s.flush()
+        await s.rollback()
+        row = await s.get(ApprovalDoc, doc_id)
+        assert row is not None
+        s.expire(row, ["approval_status"])  # status tak termuat -> fail-closed
+        row.title = "x"
+        with pytest.raises(RecordApprovalPending):
+            await s.flush()
+        await s.rollback()
+
+
+async def test_fail_closed_when_flow_exists_but_no_route(
+    env: Setup, admin_engine: AsyncEngine
+) -> None:
+    # Flow yang tak pernah terbit (hanya draf) = tak ada alur -> disetujui otomatis.
+    async with act(env.factory, env.tenant_id, env.submitter) as s:
+        svc = ApprovalService(s)
+        flow = await svc.create_flow(DOC, "PO")
+        await svc.create_draft_version(flow.id)
+        await s.commit()
+    auto = await env.submit(await env.doc(Decimal("1")))
+    assert auto.request is None and auto.document_status == "approved"
+    async with admin_engine.begin() as conn:
+        await conn.execute(
+            text("DELETE FROM approval_flow_versions WHERE tenant_id = :t"), {"t": env.tenant_id}
+        )
+        await conn.execute(
+            text("DELETE FROM approval_flows WHERE tenant_id = :t"), {"t": env.tenant_id}
+        )
+    flow_id = await env.flow()
+    # Publish tanpa route default ditolak.
+    async with act(env.factory, env.tenant_id, env.submitter) as s:
+        svc = ApprovalService(s)
+        version = await svc.create_draft_version(flow_id)
+        for r in await svc.routes.for_version(version.id):
+            r.condition = {"field": "amount", "op": "gt", "value": "1"}
+        await s.flush()
+        with pytest.raises(err.FlowInvalid):
+            await svc.publish(version.id)
+        await s.rollback()
+    # Alur dinonaktifkan setelah pernah terbit -> submit ditolak, bukan auto-approve.
+    async with admin_engine.begin() as conn:
+        await conn.execute(
+            text("UPDATE approval_flows SET is_active = false WHERE tenant_id = :t"),
+            {"t": env.tenant_id},
+        )
+    doc_id = await env.doc(Decimal("1"))
+    with pytest.raises(err.NoRoute) as info:
+        await env.submit(doc_id)
+    assert info.value.status_code == 422 and info.value.code == "approval.no_route"
+    assert await env.doc_status(doc_id) == "draft"
+    # Alur aktif + terbit tetapi route default hilang (data rusak) -> fail-closed.
+    async with admin_engine.begin() as conn:
+        await conn.execute(
+            text("UPDATE approval_flows SET is_active = true WHERE tenant_id = :t"),
+            {"t": env.tenant_id},
+        )
+        await conn.execute(
+            text(
+                "UPDATE approval_flow_routes SET condition = CAST(:c AS jsonb) WHERE tenant_id = :t"
+            ),
+            {"t": env.tenant_id, "c": '{"field":"amount","op":"gt","value":"1000000000"}'},
+        )
+    with pytest.raises(err.NoRoute):
+        await env.submit(doc_id)
+
+
+async def restrict(env: Setup, member_id: UUID, scopes: list[iam.ScopeSpec]) -> None:
+    async with adm(env.admin, env.tenant_id) as s:
+        member = await s.get(iam.Membership, member_id)
+        assert member is not None
+        member.scope_all = False
+        await iam.set_scopes(s, actor_id=None, membership_id=member_id, scopes=scopes)
+        await s.commit()
+
+
+async def test_approver_scope_must_cover_document_branch(env: Setup) -> None:
+    w = env.world
+    await env.flow(small_levels=["user"])
+    await restrict(env, env.director_member, [iam.ScopeSpec(w.company_x, w.branch_b)])
+    sub = await env.submit(await env.doc(Decimal("1"), branch_id=w.branch_a))
+    assert sub.request is not None
+    await env.dispatch(sub, env.submitter)
+    assert await self_notified(env, "approval.requested") == set()  # direktur tak melihat cabang A
+    with pytest.raises(err.NotApprover):
+        await env.decide(env.director, sub.request.id)
+    # Scope cabang yang sama -> sah; company penuh -> sah.
+    await restrict(env, env.director_member, [iam.ScopeSpec(w.company_x, w.branch_a)])
+    done = await env.decide(env.director, sub.request.id)
+    assert done.document_status == "approved"
+    sub2 = await env.submit(await env.doc(Decimal("1"), branch_id=w.branch_b))
+    assert sub2.request is not None
+    with pytest.raises(err.NotApprover):
+        await env.decide(env.director, sub2.request.id)
+    await restrict(env, env.director_member, [iam.ScopeSpec(w.company_x)])
+    assert (await env.decide(env.director, sub2.request.id)).document_status == "approved"
+
+
+async def test_requested_notification_only_to_approvers_who_see_document(env: Setup) -> None:
+    w = env.world
+    await env.flow()
+    await restrict(env, env.mgr2_member, [iam.ScopeSpec(w.company_x, w.branch_b)])
+    sub = await env.submit(await env.doc(Decimal("1"), branch_id=w.branch_a))
+    await env.dispatch(sub, env.submitter)
+    assert await self_notified(env, "approval.requested") == {env.mgr1}
+
+
+async def test_history_requires_document_visibility(env: Setup) -> None:
+    w = env.world
+    await env.flow()
+    doc_id = await env.doc(Decimal("1"), branch_id=w.branch_a)
+    await env.submit(doc_id)
+    async with act(env.factory, env.tenant_id, env.mgr1) as s:
+        assert [a.action for a in await ApprovalService(s).history(DOC, doc_id)] == ["submit"]
+        with pytest.raises(RecordNotFound):
+            await ApprovalService(s).history(DOC, uuid4())
+    async with factory_scope(env, DataScope.from_rows([(w.company_y, None, None)])) as s:
+        with pytest.raises(RecordNotFound):
+            await ApprovalService(s).history(DOC, doc_id)
+    async with factory_scope(env, DataScope.from_rows([(w.company_x, w.branch_b, None)])) as s:
+        with pytest.raises(RecordNotFound):
+            await ApprovalService(s).history(DOC, doc_id)
+    async with factory_scope(env, DataScope.from_rows([(w.company_x, None, None)])) as s:
+        assert len(await ApprovalService(s).history(DOC, doc_id)) == 1
+
+
+@asynccontextmanager
+async def factory_scope(env: Setup, scope: DataScope) -> AsyncIterator[AsyncSession]:
+    async with env.factory() as session:
+        with tenant_context(env.tenant_id, user_id=env.mgr1, scope=scope):
+            yield session
+
+
+async def test_concurrent_publish_yields_conflict(env: Setup) -> None:
+    async with act(env.factory, env.tenant_id, env.submitter) as s:
+        svc = ApprovalService(s)
+        flow = await svc.create_flow(DOC, "PO")
+        version = await svc.create_draft_version(flow.id)
+        route = await svc.add_route(version.id, name="d", priority=1)
+        await svc.add_level(
+            route.id, level_no=1, name="L1", approver_type="role", role_id=env.role_id
+        )
+        await s.commit()
+        version_id = version.id
+
+    async def attempt() -> object:
+        try:
+            async with act(env.factory, env.tenant_id, env.submitter) as s:
+                out = await ApprovalService(s).publish(version_id)
+                await s.commit()
+                return out
+        except err.ApprovalError as exc:
+            return exc
+        except RecordConflict as exc:
+            return exc
+
+    results = await asyncio.gather(attempt(), attempt())
+    errors = [r for r in results if isinstance(r, Exception)]
+    assert len(errors) == 1 and getattr(errors[0], "status_code", None) == 409
+    assert (
+        await env.scalar(
+            "SELECT count(*) FROM approval_flow_versions "
+            "WHERE tenant_id = :t AND status = 'published'"
+        )
+        == 1
+    )
+
+
+async def test_comment_on_finished_request_rejected(env: Setup) -> None:
+    await env.flow()
+    sub = await env.submit(await env.doc(Decimal("1")))
+    assert sub.request is not None
+    await env.decide(env.mgr1, sub.request.id)
+    async with act(env.factory, env.tenant_id, env.mgr1) as s:
+        with pytest.raises(err.NotPending) as info:
+            await ApprovalService(s).comment(sub.request.id, "terlambat")
+        assert info.value.status_code == 409
+
+
+async def test_publish_rejects_inactive_or_deleted_approvers(env: Setup) -> None:
+    async def try_publish() -> None:
+        async with act(env.factory, env.tenant_id, env.submitter) as s:
+            svc = ApprovalService(s)
+            flow = await svc.create_flow(
+                DOC, f"PO-{uuid4().hex[:4]}", company_id=env.world.company_y
+            )
+            version = await svc.create_draft_version(flow.id)
+            route = await svc.add_route(version.id, name="d", priority=1)
+            await env._levels(svc, route.id, kinds)
+            try:
+                await svc.publish(version.id)
+            finally:
+                await s.rollback()
+
+    kinds = ["user"]
+    await try_publish()  # aktif -> lolos
+    async with adm(env.admin, env.tenant_id) as s:
+        await iam.set_member_status(
+            s, actor_id=None, membership_id=env.director_member, status="inactive"
+        )
+        await s.commit()
+    with pytest.raises(err.FlowInvalid):
+        await try_publish()
+    kinds = ["role"]
+    await try_publish()
+    async with env.admin.begin() as conn:
+        await conn.execute(
+            text("UPDATE iam_roles SET deleted_at = now() WHERE id = :r"), {"r": env.role_id}
+        )
+    with pytest.raises(err.FlowInvalid):
+        await try_publish()
+
+
+async def test_request_route_must_belong_to_request_version(
+    env: Setup, admin_engine: AsyncEngine
+) -> None:
+    flow_id = await env.flow()
+    sub = await env.submit(await env.doc(Decimal("1")))
+    assert sub.request is not None
+    async with act(env.factory, env.tenant_id, env.submitter) as s:
+        svc = ApprovalService(s)
+        draft = await svc.create_draft_version(flow_id)  # salinan route versi 2
+        other_route = (await svc.routes.for_version(draft.id))[0].id
+        await s.commit()
+    with pytest.raises(DBAPIError):
+        async with admin_engine.begin() as conn:
+            await conn.execute(
+                text("UPDATE approval_requests SET route_id = :r WHERE id = :i"),
+                {"r": other_route, "i": sub.request.id},
+            )
+
+
+async def test_runtime_role_can_only_update_decision_columns(env: Setup) -> None:
+    await env.flow()
+    sub = await env.submit(await env.doc(Decimal("1")))
+    assert sub.request is not None
+    for column, value in (
+        ("route_snapshot", "'[]'::jsonb"),
+        ("submitted_by", ":u"),
+        ("document_id", ":u"),
+        ("flow_version_id", ":u"),
+    ):
+        async with act(env.factory, env.tenant_id, env.submitter) as s:
+            await s.connection()
+            with pytest.raises(DBAPIError):
+                await s.execute(
+                    text(f"UPDATE approval_requests SET {column} = {value}"),  # noqa: S608
+                    {"u": uuid4()} if ":u" in value else {},
+                )
+            await s.rollback()

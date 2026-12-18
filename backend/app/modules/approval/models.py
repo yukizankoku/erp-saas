@@ -8,10 +8,12 @@ from sqlalchemy import (
     Boolean,
     CheckConstraint,
     DateTime,
+    ForeignKeyConstraint,
     Index,
     Integer,
     String,
     Text,
+    UniqueConstraint,
     Uuid,
     text,
 )
@@ -90,6 +92,8 @@ class ApprovalFlowRoute(BaseRecord, Base):
     __tablename__ = "approval_flow_routes"
     __table_args__ = (
         tenant_fk("approval_flow_versions", "version_id", ondelete="RESTRICT"),
+        # Target FK komposit instance: route wajib milik versi yang sama (ADR 0018 §2).
+        UniqueConstraint("tenant_id", "version_id", "id"),
         CheckConstraint("priority >= 0", name="priority"),
         Index(
             "uq_approval_flow_routes_version_id_priority",
@@ -158,7 +162,16 @@ class ApprovalRequest(BaseRecord, Base):
     __table_args__ = (
         tenant_fk("companies", "company_id", ondelete="RESTRICT"),
         tenant_fk("approval_flow_versions", "flow_version_id", ondelete="RESTRICT"),
-        tenant_fk("approval_flow_routes", "route_id", ondelete="RESTRICT"),
+        ForeignKeyConstraint(
+            ["tenant_id", "flow_version_id", "route_id"],
+            [
+                "approval_flow_routes.tenant_id",
+                "approval_flow_routes.version_id",
+                "approval_flow_routes.id",
+            ],
+            name="fk_approval_requests_route_same_version",
+            ondelete="RESTRICT",
+        ),
         CheckConstraint(_in("status", REQUEST_STATUSES), name="status"),
         CheckConstraint("current_level >= 1 AND current_level <= level_count", name="level_range"),
         Index(
