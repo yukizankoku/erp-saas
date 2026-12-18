@@ -83,8 +83,8 @@
   Sisa #18 (kembali `status:ready`): business_date di transaksi, preferensi bahasa user di server.
 
 ## Dalam review / menunggu
-- **PR #121** (#8 B sisi web): shell memakai `GET /modules/menu` (sanitasi, 404 → STATIC_MENU, error lain → Beranda saja,
-  `MenuRoute` placeholder untuk daun menu server). QA PASS-WITH-NITS. Merge bila CI hijau (status Vercel `pending` diabaikan).
+- #8 B web (PR #121, merged 18 Des `a944681`): shell memakai `GET /modules/menu` (sanitasi, 404 → STATIC_MENU, error lain → Beranda saja,
+  `MenuRoute` placeholder untuk daun menu server). QA PASS-WITH-NITS.
   Nit: ikon manifest belum ada di `web/src/shell/icons.tsx` (fallback `box`).
 - **PR #94** (#13 bagian A, `needs-po`): library `backend/app/framework/imx/` — export CSV/XLSX ter-escape (formula
   injection, `allowed` wajib/`ALL_COLUMNS`), template XLSX (dropdown, contoh, Petunjuk), reader file tak tepercaya (zip bomb,
