@@ -141,6 +141,97 @@ async def active_member_contacts(
     return {row.user_id: row.email for row in await session.execute(stmt)}
 
 
+async def member_display_names(session: AsyncSession, user_ids: Iterable[UUID]) -> dict[UUID, str]:
+    """`user_id -> nama lengkap` untuk member tenant konteks (API publik; notifikasi/approval)."""
+    ids = list(dict.fromkeys(user_ids))
+    if not ids:
+        return {}
+    tenant_id = await ensure_tenant_bound(session)
+    stmt = (
+        sa.select(Membership.user_id, User.full_name)
+        .join(User, User.id == Membership.user_id)
+        .where(
+            Membership.tenant_id == tenant_id,
+            Membership.deleted_at.is_(None),
+            Membership.user_id.in_(ids),
+        )
+    )
+    return {row.user_id: row.full_name for row in await session.execute(stmt)}
+
+
+def _company_access_clause(company_id: UUID | None) -> list[sa.ColumnElement[bool]]:
+    """Syarat akses company (ADR 0008 §6): `scope_all` atau punya baris scope pada company itu."""
+    if company_id is None:
+        return []
+    has_scope = (
+        sa.select(sa.literal(1))
+        .where(
+            MembershipScope.tenant_id == Membership.tenant_id,
+            MembershipScope.membership_id == Membership.id,
+            MembershipScope.company_id == company_id,
+            MembershipScope.deleted_at.is_(None),
+        )
+        .exists()
+    )
+    return [sa.or_(Membership.scope_all.is_(True), has_scope)]
+
+
+async def members_with_role(
+    session: AsyncSession, role_id: UUID, *, company_id: UUID | None = None
+) -> set[UUID]:
+    """`user_id` member AKTIF pemegang role `role_id` kini (opsional: punya akses `company_id`).
+
+    API publik untuk modul lain (mis. approval): role terhapus / member nonaktif tidak muncul.
+    """
+    tenant_id = await ensure_tenant_bound(session)
+    stmt = (
+        sa.select(Membership.user_id)
+        .join(
+            MembershipRole,
+            sa.and_(
+                MembershipRole.tenant_id == Membership.tenant_id,
+                MembershipRole.membership_id == Membership.id,
+            ),
+        )
+        .join(
+            Role,
+            sa.and_(Role.tenant_id == MembershipRole.tenant_id, Role.id == MembershipRole.role_id),
+        )
+        .join(User, User.id == Membership.user_id)
+        .where(
+            Membership.tenant_id == tenant_id,
+            Membership.deleted_at.is_(None),
+            Membership.status == "active",
+            MembershipRole.deleted_at.is_(None),
+            MembershipRole.role_id == role_id,
+            Role.deleted_at.is_(None),
+            User.is_active.is_(True),
+            *_company_access_clause(company_id),
+        )
+    )
+    return set((await session.scalars(stmt)).all())
+
+
+async def active_user_of_membership(
+    session: AsyncSession, membership_id: UUID, *, company_id: UUID | None = None
+) -> UUID | None:
+    """`user_id` bila membership itu aktif (dan punya akses `company_id`), selain itu `None`."""
+    tenant_id = await ensure_tenant_bound(session)
+    stmt = (
+        sa.select(Membership.user_id)
+        .join(User, User.id == Membership.user_id)
+        .where(
+            Membership.tenant_id == tenant_id,
+            Membership.id == membership_id,
+            Membership.deleted_at.is_(None),
+            Membership.status == "active",
+            User.is_active.is_(True),
+            *_company_access_clause(company_id),
+        )
+    )
+    return await session.scalar(stmt)
+
+
 # ------------------------------------------------------------------------------- guard (§9)
 # Pelanggaran → 403 `permission.denied` (tanpa rincian). `actor_id=None` = kode sistem
 # (provisioning/migrasi), yang tidak terkena guard "diri sendiri" / "hanya Owner".
