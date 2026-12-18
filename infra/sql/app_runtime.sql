@@ -85,6 +85,10 @@ BEGIN
   IF to_regclass('public.tenant_modules') IS NOT NULL THEN
     REVOKE DELETE, TRUNCATE ON public.tenant_modules FROM app_runtime;
   END IF;
+  -- Definisi field kustom (migrasi 0013, ADR 0014): tanpa DELETE (soft delete; key terhapus dicadangkan).
+  IF to_regclass('public.custom_field_definitions') IS NOT NULL THEN
+    REVOKE DELETE, TRUNCATE ON public.custom_field_definitions FROM app_runtime;
+  END IF;
   -- Mata uang (migrasi 0014, ADR 0016): `currencies` global, hanya SELECT; kurs tanpa DELETE (soft delete).
   IF to_regclass('public.currencies') IS NOT NULL THEN
     REVOKE INSERT, UPDATE, DELETE, TRUNCATE ON public.currencies FROM app_runtime;
@@ -170,6 +174,10 @@ BEGIN
   IF COALESCE(has_table_privilege('app_runtime', to_regclass('public.tenant_modules'),
                                   'DELETE, TRUNCATE'), false) THEN
     RAISE EXCEPTION 'app_runtime can still DELETE/TRUNCATE public.tenant_modules';
+  END IF;
+  IF COALESCE(has_table_privilege('app_runtime', to_regclass('public.custom_field_definitions'),
+                                  'DELETE, TRUNCATE'), false) THEN
+    RAISE EXCEPTION 'app_runtime can still DELETE/TRUNCATE public.custom_field_definitions';
   END IF;
   IF COALESCE(has_table_privilege('app_runtime', to_regclass('public.notifications'),
                                   'DELETE, TRUNCATE'), false)

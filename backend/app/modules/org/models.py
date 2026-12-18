@@ -28,6 +28,16 @@ from app.modules.currency import models as _currency_models  # noqa: F401  (FK c
 NOT_DELETED = text("deleted_at IS NULL")
 
 
+def custom_fields_gin(table: str) -> Index:
+    """Satu GIN `jsonb_path_ops` per tabel customizable (ADR 0014 §6): filter `@>` field kustom."""
+    return Index(
+        f"ix_{table}_custom_fields",
+        "custom_fields",
+        postgresql_using="gin",
+        postgresql_ops={"custom_fields": "jsonb_path_ops"},
+    )
+
+
 class Tenant(Base):
     """Tabel global. Role runtime hanya SELECT (lihat migrasi); tulis lewat role owner/platform."""
 
@@ -42,6 +52,7 @@ class Tenant(Base):
 
 class Company(BaseRecord, Base):
     __tablename__ = "companies"
+    __custom_fields_model__: ClassVar[str] = "org.company"
     __recyclable__ = True
     __recycle_search__ = ("code", "legal_name")
     __recycle_permissions__: ClassVar[dict[str, str]] = {
@@ -54,6 +65,7 @@ class Company(BaseRecord, Base):
     # Audit (ADR 0010 §6): kunci storage & NPWP tak ditulis nilainya ke audit_log.
     __audit_redact__: ClassVar[frozenset[str]] = frozenset({"logo_key", "npwp"})
     __table_args__ = (
+        custom_fields_gin("companies"),
         ForeignKeyConstraint(["tenant_id"], ["tenants.id"], ondelete="RESTRICT"),
         ForeignKeyConstraint(["functional_currency"], ["currencies.code"], ondelete="RESTRICT"),
         Index(
@@ -83,6 +95,7 @@ class Company(BaseRecord, Base):
 
 class Branch(BaseRecord, Base):
     __tablename__ = "branches"
+    __custom_fields_model__: ClassVar[str] = "org.branch"
     __recyclable__ = True
     __recycle_search__ = ("code", "name")
     __recycle_permissions__: ClassVar[dict[str, str]] = {
@@ -91,6 +104,7 @@ class Branch(BaseRecord, Base):
     }
     __scope_columns__: ClassVar[dict[str, str]] = {"company": "company_id", "branch": "id"}
     __table_args__ = (
+        custom_fields_gin("branches"),
         tenant_fk("companies", "company_id", ondelete="RESTRICT"),
         # Target FK komposit warehouses → branches (menjamin gudang & cabang satu company).
         UniqueConstraint("tenant_id", "company_id", "id"),
@@ -113,6 +127,7 @@ class Branch(BaseRecord, Base):
 
 class Warehouse(BaseRecord, Base):
     __tablename__ = "warehouses"
+    __custom_fields_model__: ClassVar[str] = "org.warehouse"
     __recyclable__ = True
     __recycle_search__ = ("code", "name")
     __recycle_permissions__: ClassVar[dict[str, str]] = {
@@ -125,6 +140,7 @@ class Warehouse(BaseRecord, Base):
         "warehouse": "id",
     }
     __table_args__ = (
+        custom_fields_gin("warehouses"),
         tenant_fk("companies", "company_id", ondelete="RESTRICT"),
         # FK 3 kolom: branch wajib satu company; branch_id NULL melewati FK (MATCH SIMPLE).
         # Target FK komposit iam_membership_scopes → warehouses (gudang & company konsisten).

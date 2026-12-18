@@ -28,6 +28,7 @@ from app.modules.iam.tenant_access import IamTenantAccess
 from app.modules.notifications.controllers import router as notifications_router
 from app.modules.org.attachments import register_attachment_access
 from app.modules.org.controllers import router as org_router
+from app.modules.org.custom_fields import register_custom_fields
 from app.modules.recycle.controllers import router as recycle_router
 from app.modules.registry import (
     module_registry,
@@ -66,6 +67,7 @@ def create_app() -> FastAPI:
     logger.info("modules loaded: %s", ", ".join(module_registry.topological_order()))
     warn_unsafe_backends(settings)
     register_attachment_access()
+    register_custom_fields()
     # Titik rakit: `auth` memakai port keanggotaan yang diimplementasikan `iam` (ADR 0008 §1).
     app.state.tenant_access = IamTenantAccess()
     app.include_router(auth_router, prefix=settings.api_prefix)
