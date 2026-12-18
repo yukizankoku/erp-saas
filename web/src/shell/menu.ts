@@ -1,5 +1,5 @@
 /** Bentuk mengikuti `MenuNode` backend (`menu_for`, modul enablement). `label` = kunci i18n.
- *  Nanti diganti respons API tanpa mengubah komponen. */
+ *  Sumber utama kini `GET /modules/menu` (`MenuContext`); `STATIC_MENU` = cadangan bila endpoint belum ada / dev tanpa login. */
 export interface MenuNode {
   key: string;
   label: string;

@@ -1,11 +1,12 @@
 """Registry `ParentAccessChecker`: siapa boleh mengakses lampiran suatu induk (deny-by-default).
 
 Setiap modul mendaftarkan checker untuk model induknya (`parent_model`, mis. `org.company`).
-Model yang tidak terdaftar ditolak (`ParentForbidden`). Checker memuat induk lewat repository
-tenant-scoped: induk tak ada / milik tenant lain / sudah soft delete → `RecordNotFound`.
-
-TODO(#64, P1-05): checker harus memanggil `require_permission(...)` bila RBAC merged; argumen
-`action` ("read" | "write") disiapkan untuk memetakannya ke permission `<model>.read/.update`.
+Model yang tidak terdaftar ditolak (`ParentForbidden`). Izin dua lapis (ADR 0009 addendum): router
+sudah mensyaratkan permission lampiran (`core.attachments.*`); checker induk menambah syarat
+permission modul induk (mis. `org.company.view` untuk "read", `org.company.edit` untuk "write").
+Urutan wajib checker: (1) permission induk dulu → `PermissionDenied` (403) tanpa memuat induk,
+sehingga tak ada oracle keberadaan induk; (2) muat induk lewat repository tenant-scoped; (3) cek
+`DataScope` pemanggil. Induk tak ada / tenant lain / soft delete / di luar scope → `RecordNotFound`.
 """
 
 from typing import Literal, Protocol
@@ -13,15 +14,29 @@ from uuid import UUID
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.tenancy.scope import DataScope
 from app.framework.attachments.errors import ParentForbidden
 
 Action = Literal["read", "write"]
 MAX_PARENT_MODEL_LENGTH = 64
 
 
+class Caller(Protocol):
+    """Izin pemanggil (dipenuhi `AccessContext` IAM tanpa framework mengimpor `app.modules.*`)."""
+
+    @property
+    def permissions(self) -> frozenset[str]: ...
+
+    @property
+    def scope(self) -> DataScope: ...
+
+
 class ParentAccessChecker(Protocol):
-    async def check(self, session: AsyncSession, parent_id: UUID, action: Action) -> None:
-        """Diam = boleh; `RecordNotFound` bila induk tak terlihat; `ParentForbidden` = ditolak."""
+    async def check(
+        self, session: AsyncSession, parent_id: UUID, action: Action, caller: Caller
+    ) -> None:
+        """Diam = boleh; `PermissionDenied` = tanpa izin induk; `RecordNotFound` = tak terlihat;
+        `ParentForbidden` = ditolak."""
         ...
 
 
@@ -43,12 +58,17 @@ class ParentAccessRegistry:
         return parent_model in self._checkers
 
     async def check(
-        self, session: AsyncSession, parent_model: str, parent_id: UUID, action: Action
+        self,
+        session: AsyncSession,
+        parent_model: str,
+        parent_id: UUID,
+        action: Action,
+        caller: Caller,
     ) -> None:
         checker = self._checkers.get(parent_model)
         if checker is None:
             raise ParentForbidden()
-        await checker.check(session, parent_id, action)
+        await checker.check(session, parent_id, action, caller)
 
 
 # Registry proses; modul mendaftar saat startup (lihat `app/modules/org/attachments.py`).

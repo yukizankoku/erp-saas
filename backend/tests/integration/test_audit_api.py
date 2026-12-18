@@ -15,7 +15,9 @@ from app.framework.audit.models import ACTIONS
 from app.framework.audit.recorder import record_event
 from app.modules.iam.services import ScopeSpec
 from tests.integration.iam_helpers import World, add_member, tenant_headers
+from tests.integration.test_attachments import att_tables  # noqa: F401
 from tests.integration.test_auth import auth_tables  # noqa: F401
+from tests.integration.test_currency import currency_tables  # noqa: F401
 from tests.integration.test_iam import iam_tables  # noqa: F401
 from tests.integration.test_isolation import env, factory, worlds  # noqa: F401
 from tests.integration.test_module_enablement import mod_tables  # noqa: F401

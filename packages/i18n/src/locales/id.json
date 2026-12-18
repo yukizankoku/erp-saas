@@ -293,5 +293,19 @@
   "notifications.quiet.start": "Mulai",
   "notifications.quiet.end": "Selesai",
   "notifications.quiet.clear": "Kosongkan jam tenang",
-  "notifications.quiet.both": "Isi jam mulai dan selesai bersamaan, atau kosongkan keduanya."
+  "notifications.quiet.both": "Isi jam mulai dan selesai bersamaan, atau kosongkan keduanya.",
+  "menu.audit.log": "Log Audit",
+  "menu.notifications.preferences": "Preferensi Notifikasi",
+  "menu.org": "Organisasi",
+  "menu.org.company": "Perusahaan",
+  "menu.org.branch": "Cabang",
+  "menu.org.warehouse": "Gudang",
+  "menu.recycle.bin": "Recycle Bin",
+  "menu.currency.rates": "Kurs Mata Uang",
+  "menu.enablement.modules": "Modul",
+  "menu.iam": "Pengguna & Akses",
+  "menu.iam.member": "Anggota",
+  "menu.iam.role": "Peran",
+  "menu.numbering.series": "Penomoran Dokumen",
+  "menu.dev": "Pengembang"
 }

@@ -1,7 +1,7 @@
 import { lazy } from "react";
 import type { ComponentType, LazyExoticComponent, ReactElement } from "react";
 
-import NotFound from "./pages/NotFound";
+import MenuRoute from "./pages/MenuRoute";
 
 /** Lazy-load per modul: tiap entri jadi chunk sendiri. Kunci = segmen pertama path. */
 const modules: Record<string, LazyExoticComponent<ComponentType>> = {
@@ -36,6 +36,6 @@ export function renderRoute(path: string): ReactElement {
   if (path === "/notifications") return <Notifications />;
   if (path === "/notifications/preferences") return <NotificationPreferences />;
   const seg = path.split("/")[1] ?? "";
-  const Page = path === "/" ? Home : (modules[seg] ?? NotFound);
+  const Page = path === "/" ? Home : (modules[seg] ?? MenuRoute);
   return <Page />;
 }

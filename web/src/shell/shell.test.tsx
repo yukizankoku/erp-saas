@@ -18,6 +18,8 @@ const ctrlK = () => fireEvent.keyDown(document, { key: "k", ctrlKey: true });
 async function setup() {
   const r = render(<App />);
   await screen.findByRole("heading", { level: 1 });
+  // Menu server (mock 404) → jatuh ke STATIC_MENU secara asinkron.
+  await screen.findByRole("button", { name: /^Penjualan/ });
   return r;
 }
 
