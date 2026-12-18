@@ -45,6 +45,7 @@ from app.modules.auth.schemas import (
     TenantOut,
     TokenResponse,
     UserOut,
+    UserProfileUpdate,
 )
 from app.modules.auth.services import (
     IssuedTokens,
@@ -231,6 +232,15 @@ async def logout(
 @router.get("/me", response_model=UserOut, dependencies=[Depends(authenticated_only)])
 async def me(principal: SetupPrincipal, service: Service) -> UserOut:
     return UserOut.model_validate(await service.current_user(principal))
+
+
+@router.patch("/me", response_model=UserOut, dependencies=[Depends(authenticated_only)])
+async def update_me(
+    body: UserProfileUpdate, principal: SetupPrincipal, service: Service
+) -> UserOut:
+    """Ubah profil sendiri (nama, bahasa, zona waktu); tanpa parameter id → hanya diri sendiri."""
+    user = await service.update_profile(principal, body.model_dump(exclude_unset=True))
+    return UserOut.model_validate(user)
 
 
 @router.post(

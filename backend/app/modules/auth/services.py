@@ -472,6 +472,22 @@ class AuthService:
             raise Unauthenticated()
         return user
 
+    async def update_profile(self, principal: Principal, changes: dict[str, Any]) -> User:
+        """Ubah profil user sendiri (`full_name`, `locale`, `timezone`); hanya kunci yang ada.
+
+        `users` global (bukan BaseRecord): tidak diaudit otomatis; hanya `updated_at` diperbarui.
+        """
+        user = await self.current_user(principal)
+        allowed = {"full_name", "locale", "timezone"}
+        for key, value in changes.items():
+            if key in allowed:
+                setattr(user, key, value)
+        if changes:
+            user.updated_at = datetime.now(UTC)
+        await self.session.commit()
+        await self.session.refresh(user)
+        return user
+
     # ------------------------------------------------------------------ tenant (ADR 0008 §4)
 
     async def switch_tenant(

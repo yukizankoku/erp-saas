@@ -1,11 +1,13 @@
 """Schema API autentikasi. Password memakai `SecretStr` (repr disamarkan) tanpa batasan Pydantic:
 batas panjang dicek di service agar error 422 Pydantic tidak pernah memantulkan isi password."""
 
+import unicodedata
 from datetime import datetime
 from typing import Literal
 from uuid import UUID
+from zoneinfo import available_timezones
 
-from pydantic import BaseModel, ConfigDict, Field, SecretStr, model_validator
+from pydantic import BaseModel, ConfigDict, Field, SecretStr, field_validator, model_validator
 
 ClientKind = Literal["web", "mobile"]
 
@@ -60,6 +62,41 @@ class UserOut(BaseModel):
     id: UUID
     email: str
     full_name: str
+    locale: str | None = None
+    timezone: str | None = None
+
+
+class UserProfileUpdate(_Strict):
+    """PATCH /auth/me: field yang tidak dikirim tidak diubah; `locale`/`timezone` null = reset."""
+
+    full_name: str | None = Field(default=None, min_length=1, max_length=200)
+    locale: Literal["id", "en"] | None = None
+    timezone: str | None = Field(default=None, max_length=64)
+
+    @field_validator("full_name", mode="before")
+    @classmethod
+    def _clean_name(cls, value: object) -> object:
+        if value is None:
+            return value
+        if not isinstance(value, str):
+            raise ValueError("must be a string")
+        value = value.strip()
+        if any(unicodedata.category(ch) == "Cc" for ch in value):
+            raise ValueError("control characters are not allowed")
+        return value
+
+    @field_validator("timezone")
+    @classmethod
+    def _check_timezone(cls, value: str | None) -> str | None:
+        if value is not None and value not in available_timezones():
+            raise ValueError("unknown IANA time zone")
+        return value
+
+    @model_validator(mode="after")
+    def _no_null_name(self) -> "UserProfileUpdate":
+        if "full_name" in self.model_fields_set and self.full_name is None:
+            raise ValueError("full_name cannot be null")
+        return self
 
 
 class TokenResponse(BaseModel):

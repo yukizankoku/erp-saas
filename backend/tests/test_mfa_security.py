@@ -273,6 +273,7 @@ def test_every_authenticated_route_requires_full_principal_except_allowlist() ->
     assert setup_ok == {
         ("POST", f"{p}/logout"),
         ("GET", f"{p}/me"),
+        ("PATCH", f"{p}/me"),
         ("GET", f"{p}/mfa/status"),
         ("POST", f"{p}/mfa/totp/setup"),
         ("POST", f"{p}/mfa/totp/activate"),
