@@ -523,6 +523,142 @@ async def test_cannot_see_or_revoke_sessions_of_other_users(
         assert (await bob.get("/api/v1/auth/me", headers=_bearer(b))).status_code == 200
 
 
+async def test_patch_me_changes_only_own_profile(app: Any, ip: str, factory: Factory) -> None:
+    async with _client(app, ip) as alice, _client(app, ip) as bob:
+        a = await _login(alice, await _new_user(factory))
+        b = await _login(bob, await _new_user(factory))
+        out = await alice.patch(
+            "/api/v1/auth/me",
+            headers=_bearer(a),
+            json={"full_name": "  Alice  ", "locale": "en", "timezone": "Asia/Jakarta"},
+        )
+        assert out.status_code == 200, out.text
+        assert out.json()["full_name"] == "Alice"
+        assert out.json()["locale"] == "en" and out.json()["timezone"] == "Asia/Jakarta"
+        other = (await bob.get("/api/v1/auth/me", headers=_bearer(b))).json()
+        assert other["full_name"] == "U" and other["locale"] is None and other["timezone"] is None
+        # id di body tidak dikenali → 422 (tidak ada jalur mengubah user lain)
+        bad = await alice.patch(
+            "/api/v1/auth/me", headers=_bearer(a), json={"id": other["id"], "locale": "id"}
+        )
+        assert bad.status_code == 422
+
+
+async def test_patch_me_partial_and_reset(app: Any, ip: str, factory: Factory) -> None:
+    async with _client(app, ip) as http:
+        login = await _login(http, await _new_user(factory))
+        h = _bearer(login)
+        await http.patch("/api/v1/auth/me", headers=h, json={"locale": "en", "timezone": "UTC"})
+        me = (await http.patch("/api/v1/auth/me", headers=h, json={"full_name": "Baru"})).json()
+        assert me["full_name"] == "Baru" and me["locale"] == "en" and me["timezone"] == "UTC"
+        me = (await http.patch("/api/v1/auth/me", headers=h, json={"timezone": None})).json()
+        assert me["timezone"] is None and me["locale"] == "en"
+        me = (await http.patch("/api/v1/auth/me", headers=h, json={"locale": None})).json()
+        assert me["locale"] is None and me["full_name"] == "Baru"
+        assert (await http.patch("/api/v1/auth/me", headers=h, json={})).status_code == 200
+        got = (await http.get("/api/v1/auth/me", headers=h)).json()
+        assert got["full_name"] == "Baru" and got["locale"] is None
+
+
+@pytest.mark.parametrize(
+    "payload",
+    [
+        {"locale": "fr"},
+        {"locale": ""},
+        {"timezone": "Mars/Olympus"},
+        {"timezone": ""},
+        {"full_name": ""},
+        {"full_name": "   "},
+        {"full_name": None},
+        {"full_name": "a\x00b"},
+        {"full_name": "a\nb"},
+        {"full_name": "evil\u202egnp.exe"},
+        {"full_name": "a\u200bb"},
+        {"full_name": "a\u2028b"},
+        {"timezone": "localtime"},
+        {"timezone": "posixrules"},
+        {"timezone": "Factory"},
+        {"full_name": "x" * 201},
+        {"email": "x@example.com"},
+        {"is_active": False},
+    ],
+)
+async def test_patch_me_rejects_invalid(
+    app: Any, ip: str, factory: Factory, payload: dict[str, Any]
+) -> None:
+    async with _client(app, ip) as http:
+        login = await _login(http, await _new_user(factory))
+        out = await http.patch("/api/v1/auth/me", headers=_bearer(login), json=payload)
+        assert out.status_code == 422, out.text
+
+
+async def test_patch_me_accepts_alias_and_normalizes_name(
+    app: Any, ip: str, factory: Factory
+) -> None:
+    async with _client(app, ip) as http:
+        login = await _login(http, await _new_user(factory))
+        out = await http.patch(
+            "/api/v1/auth/me",
+            headers=_bearer(login),
+            json={"timezone": "US/Pacific", "full_name": "Cafe\u0301"},
+        )
+        assert out.status_code == 200, out.text
+        assert out.json()["timezone"] == "US/Pacific" and out.json()["full_name"] == "Caf\u00e9"
+
+
+async def test_patch_me_logs_only_changed_field_names(
+    app: Any, ip: str, factory: Factory, admin_engine: AsyncEngine
+) -> None:
+    email = await _new_user(factory)
+    async with _client(app, ip) as http:
+        h = _bearer(await _login(http, email))
+        await http.patch(
+            "/api/v1/auth/me", headers=h, json={"locale": "en", "full_name": "Rahasia"}
+        )
+        await http.patch("/api/v1/auth/me", headers=h, json={"locale": "en"})  # tanpa perubahan
+    events = [d for e, d in await _events(admin_engine, email) if e == "profile_updated"]
+    assert events == [{"fields": ["full_name", "locale"]}]
+
+
+async def test_patch_me_rejected_after_session_revoked_or_user_disabled(
+    app: Any, ip: str, factory: Factory, admin_engine: AsyncEngine
+) -> None:
+    async with _client(app, ip) as http:
+        email = await _new_user(factory)
+        h = _bearer(await _login(http, email))
+        assert (await http.post("/api/v1/auth/logout", headers=h)).status_code == 204
+        assert (
+            await http.patch("/api/v1/auth/me", headers=h, json={"locale": "en"})
+        ).status_code == 401
+
+        email2 = await _new_user(factory)
+        h2 = _bearer(await _login(http, email2))
+        async with admin_engine.begin() as conn:
+            await conn.execute(
+                text("UPDATE users SET is_active = false WHERE email = :e"), {"e": email2}
+            )
+        assert (
+            await http.patch("/api/v1/auth/me", headers=h2, json={"locale": "en"})
+        ).status_code == 401
+
+
+async def test_users_locale_check_constraint_rejects_other_values(
+    factory: Factory, admin_engine: AsyncEngine
+) -> None:
+    email = await _new_user(factory)
+    async with admin_engine.connect() as conn:
+        with pytest.raises(DBAPIError, match="ck_users_locale"):
+            await conn.execute(
+                text("UPDATE users SET locale = 'fr' WHERE email = :e"), {"e": email}
+            )
+
+
+async def test_patch_me_requires_auth(app: Any, ip: str, factory: Factory) -> None:
+    async with _client(app, ip) as http:
+        out = await http.patch("/api/v1/auth/me", json={"locale": "en"})
+        assert out.status_code == 401
+
+
 async def test_logout_revokes_session_and_clears_cookie(
     client: httpx.AsyncClient, factory: Factory, admin_engine: AsyncEngine
 ) -> None:

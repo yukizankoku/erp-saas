@@ -76,5 +76,7 @@ typing-inspection==0.4.5
     #   fastapi
     #   pydantic
     #   pydantic-settings
+tzdata==2026.6
+    # via erp-backend
 uvicorn==0.54.0
     # via erp-backend
