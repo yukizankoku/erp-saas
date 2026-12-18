@@ -151,6 +151,14 @@ def _parents(model: type[BaseRecord]) -> list[tuple[type[BaseRecord], str]]:
     return out
 
 
+def _company_of(record: BaseRecord) -> UUID | None:
+    """Company pemilik: kolom `company_id`, atau id record sendiri bila tabelnya `companies`."""
+    if getattr(type(record), "__tablename__", None) == "companies":
+        return record.id
+    value = getattr(record, "company_id", None)
+    return value if isinstance(value, UUID) else None
+
+
 def is_posted(record: BaseRecord) -> bool:
     hook = getattr(record, "is_posted", None)
     if callable(hook):
@@ -221,6 +229,7 @@ class DeletedRecord:
     deleted_by: UUID | None
     delete_batch_id: UUID | None
     purge_at: datetime | None  # None = dikecualikan dari purge (retensi legal)
+    company_id: UUID | None = None  # company pemilik record (None = tenant-wide / tanpa company)
 
 
 @dataclass(frozen=True, slots=True)
@@ -354,6 +363,7 @@ class RecycleBinService:
             deleted_by=record.deleted_by,
             delete_batch_id=record.delete_batch_id,
             purge_at=None if exempt else deleted_at + self.retention,
+            company_id=_company_of(record),
         )
 
     async def list_deleted(

@@ -43,6 +43,7 @@ class Tenant(Base):
 class Company(BaseRecord, Base):
     __tablename__ = "companies"
     __recyclable__ = True
+    __recycle_search__ = ("code", "legal_name")
     __recycle_permissions__: ClassVar[dict[str, str]] = {
         "view": "org.company.view",
         "delete": "org.company.delete",
@@ -83,6 +84,7 @@ class Company(BaseRecord, Base):
 class Branch(BaseRecord, Base):
     __tablename__ = "branches"
     __recyclable__ = True
+    __recycle_search__ = ("code", "name")
     __recycle_permissions__: ClassVar[dict[str, str]] = {
         "view": "org.branch.view",
         "delete": "org.branch.delete",
@@ -112,6 +114,7 @@ class Branch(BaseRecord, Base):
 class Warehouse(BaseRecord, Base):
     __tablename__ = "warehouses"
     __recyclable__ = True
+    __recycle_search__ = ("code", "name")
     __recycle_permissions__: ClassVar[dict[str, str]] = {
         "view": "org.warehouse.view",
         "delete": "org.warehouse.delete",
