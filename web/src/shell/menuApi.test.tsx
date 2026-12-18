@@ -83,6 +83,14 @@ describe("menu shell dari server", () => {
     expect(await screen.findByRole("heading", { level: 1, name: /tidak ditemukan|404/i })).toBeInTheDocument();
   });
 
+  it("404 (endpoint belum ada) → STATIC_MENU", async () => {
+    vi.stubGlobal("fetch", mockApi({ "POST /api/v1/auth/refresh": () => jsonResponse(200, TOKEN) }));
+    render(<App />);
+    await screen.findByRole("heading", { level: 1 });
+    const nav = screen.getByRole("navigation", { name: /menu/i });
+    expect(await within(nav).findByText("Penjualan")).toBeInTheDocument();
+  });
+
   it("403 → hanya Beranda (tanpa menu statis)", async () => {
     vi.stubGlobal("fetch", mockApi({
       "POST /api/v1/auth/refresh": () => jsonResponse(200, TOKEN),
