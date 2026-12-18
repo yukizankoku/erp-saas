@@ -71,6 +71,7 @@ from app.modules.iam.services import (
 from app.modules.notifications.service import NotificationService
 
 MIN_REASON = 3
+INBOX_SCAN_LIMIT = 1000
 SUBMITTABLE = ("draft", "returned")
 
 
@@ -90,6 +91,24 @@ class ApprovalOutcome:
     document_status: str
     notifications: list[PendingNotification] = field(default_factory=list)
     replayed: bool = False
+
+
+@dataclass(frozen=True, slots=True)
+class RouteTree:
+    route: ApprovalFlowRoute
+    levels: list[ApprovalFlowLevel]
+
+
+@dataclass(frozen=True, slots=True)
+class VersionTree:
+    version: ApprovalFlowVersion
+    routes: list[RouteTree]
+
+
+@dataclass(frozen=True, slots=True)
+class FlowTree:
+    flow: ApprovalFlow
+    versions: list[VersionTree]
 
 
 class _DocumentRepository(TenantRepository[Any]):
@@ -667,6 +686,73 @@ class ApprovalService:
             request, "status_change", "cancel", actor, level_no=request.current_level, comment=None
         )
         return ApprovalOutcome(request, "draft")
+
+    # =============================================================== baca (HTTP B1)
+    async def flow_tree(self, flow_id: UUID) -> "FlowTree":
+        """Flow + semua versi + route + level (404 bila tak ada/tenant lain/di luar scope)."""
+        flow = await self.flows.get(flow_id)
+        if flow is None:
+            raise RecordNotFound()
+        versions: list[VersionTree] = []
+        for version in await self.versions.for_flow(flow_id):
+            routes: list[RouteTree] = []
+            for route in await self.routes.for_version(version.id):
+                routes.append(RouteTree(route, await self.levels.for_route(route.id)))
+            versions.append(VersionTree(version, routes))
+        return FlowTree(flow, versions)
+
+    async def get_request(self, request_id: UUID) -> tuple[ApprovalRequest, list[ApprovalAction]]:
+        """Request + log aksi. Dokumen induk wajib terlihat bagi aktor (tenant/company/scope)."""
+        request = await self.requests.get(request_id)
+        if request is None:
+            raise RecordNotFound()
+        model = model_for(request.document_type)
+        if (
+            model is None
+            or await _DocumentRepository(self.session, model).get(request.document_id) is None
+        ):
+            raise RecordNotFound()
+        return request, await self.actions.for_request(request.id)
+
+    async def inbox(
+        self, *, page: int, page_size: int
+    ) -> tuple[list[tuple[ApprovalRequest, str | None, str | None]], bool]:
+        """Request `pending` yang SAAT INI boleh diputuskan aktor: (request, label, link), has_more.
+
+        Memakai aturan yang sama dengan aksi (`_authorize_actor`: resolver level berjalan,
+        bukan pengaju/pembuat, empat mata). Dokumen di luar scope aktor dilewati. Pemindaian
+        dibatasi `INBOX_SCAN_LIMIT` baris pending terlama agar biaya terbatas (fail-closed:
+        sisanya tidak ditampilkan).
+        """
+        actor = _actor()
+        stmt = (
+            self.requests.select()
+            .where(ApprovalRequest.status == "pending")
+            .order_by(ApprovalRequest.submitted_at, ApprovalRequest.id)
+            .limit(INBOX_SCAN_LIMIT)
+        )
+        await ensure_tenant_bound(self.session)
+        wanted = page * page_size + 1
+        found: list[tuple[ApprovalRequest, str | None, str | None]] = []
+        for request in (await self.session.scalars(stmt)).all():
+            model = model_for(request.document_type)
+            spec = spec_of(model)
+            if model is None or spec is None:
+                continue
+            doc = await _DocumentRepository(self.session, model).get(request.document_id)
+            if doc is None:
+                continue
+            try:
+                await self._authorize_actor(request, doc, spec, actor)
+            except (NotApprover, SelfApproval, FlowInvalid):
+                continue
+            label = getattr(doc, spec.label_column, None) if spec.label_column else None
+            link = spec.link.format(id=doc.id) if spec.link else None
+            found.append((request, str(label) if label else None, link))
+            if len(found) >= wanted:
+                break
+        start = (page - 1) * page_size
+        return found[start : start + page_size], len(found) > start + page_size
 
     async def history(self, document_type: str, document_id: UUID) -> list[ApprovalAction]:
         model = model_for(document_type)

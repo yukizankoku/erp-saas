@@ -19,6 +19,7 @@ from app.core.tenancy import session as _tenancy_session  # noqa: F401
 from app.framework.attachments import gc as _attachments_gc  # noqa: F401  (daftar job handler)
 from app.framework.audit.middleware import AuditContextMiddleware
 from app.framework.errors import register_record_error_handlers
+from app.modules.approval.controllers import router as approval_router
 from app.modules.attachments.controllers import router as attachments_router
 from app.modules.auth.controllers import client_ip
 from app.modules.auth.controllers import router as auth_router
@@ -69,6 +70,7 @@ def create_app() -> FastAPI:
     # Titik rakit: `auth` memakai port keanggotaan yang diimplementasikan `iam` (ADR 0008 §1).
     app.state.tenant_access = IamTenantAccess()
     app.include_router(auth_router, prefix=settings.api_prefix)
+    app.include_router(approval_router, prefix=settings.api_prefix)
     app.include_router(attachments_router, prefix=settings.api_prefix)
     app.include_router(org_router, prefix=settings.api_prefix)
     app.include_router(currency_router, prefix=settings.api_prefix)

@@ -1,0 +1,302 @@
+# ruff: noqa: F811
+"""API HTTP `/api/v1/approval/*` (PostgreSQL+RLS): konfigurasi -> submit (service) -> inbox -> aksi.
+
+Isolasi lintas-tenant per rute diuji harness (`tests/isolation/specs.py`); di sini fungsional.
+"""
+
+from decimal import Decimal
+from typing import Any
+from uuid import UUID, uuid4
+
+import httpx
+import pytest
+from sqlalchemy.ext.asyncio import AsyncEngine
+
+from app.modules.approval.service import ApprovalService
+from app.modules.iam import services as iam
+from tests.integration.iam_helpers import World, add_member, new_user, tenant_headers
+from tests.integration.models import ApprovalDoc, ApprovalDocRepository
+from tests.integration.test_approval import DOC, Factory, act, adm
+from tests.integration.test_auth import auth_tables  # noqa: F401
+from tests.integration.test_iam import app, client, iam_tables, world  # noqa: F401
+from tests.integration.test_org import org_tables  # noqa: F401
+
+API = "/api/v1/approval"
+VIEW, APPROVE, CONF = "core.approval.view", "core.approval.approve", "core.approval.configure"
+BIG = Decimal("50000001")
+
+
+@pytest.fixture
+def factory(session_factory: Factory, iam_tables: None, org_tables: None) -> Factory:
+    return session_factory
+
+
+class Cast:
+    """Satu tenant: admin konfigurasi, pengaju, dua manager (role), direktur, orang luar."""
+
+    async def build(
+        self, app: Any, client: httpx.AsyncClient, admin: AsyncEngine, world: World
+    ) -> "Cast":
+        self.admin, self.app, self.client, self.world = admin, app, client, world
+        self.tenant_id = world.tenant_id
+        self.admin_user, self.admin_h = await self.member([VIEW, CONF])
+        self.submitter, self.submitter_h = await self.member([VIEW])
+        self.mgr1, self.mgr1_h, _, role = await self.member([VIEW, APPROVE], full=True)
+        assert role is not None
+        self.role_id = role
+        self.mgr2, self.mgr2_h = await self.role_member(role)
+        self.director, self.director_h, self.director_member, _ = await self.member(
+            [VIEW, APPROVE], full=True
+        )
+        self.stranger, self.stranger_h = await self.member([VIEW, APPROVE])
+        return self
+
+    async def member(self, perms: list[str], *, full: bool = False) -> Any:
+        user_id, email, member_id, role_id = await add_member(
+            self.admin, self.tenant_id, permissions=perms, scope_all=True
+        )
+        h = await tenant_headers(self.app, self.client, user_id, email, self.tenant_id)
+        return (user_id, h, member_id, role_id) if full else (user_id, h)
+
+    async def role_member(self, role_id: UUID) -> tuple[UUID, dict[str, str]]:
+        user_id, email = await new_user(self.admin)
+        async with adm(self.admin, self.tenant_id) as s:
+            await iam.create_membership(s, user_id=user_id, scope_all=True, role_ids=[role_id])
+            await s.commit()
+        return user_id, await tenant_headers(self.app, self.client, user_id, email, self.tenant_id)
+
+    async def post(self, h: dict[str, str], path: str, body: Any = None) -> httpx.Response:
+        return await self.client.post(f"{API}{path}", json=body, headers=h)
+
+    async def configure(self) -> UUID:
+        """Flow lewat HTTP: > 50 jt = role lalu direktur; selain itu = role saja."""
+        h = self.admin_h
+        flow = (await self.post(h, "/flows", {"document_type": DOC, "name": "PO"})).json()
+        version = (await self.post(h, f"/flows/{flow['id']}/versions")).json()
+        big_cond = {"field": "amount", "op": "gt", "value": "50000000"}
+        big = (
+            await self.post(
+                h,
+                f"/versions/{version['id']}/routes",
+                {"name": "Besar", "priority": 10, "condition": big_cond},
+            )
+        ).json()
+        default = (
+            await self.post(h, f"/versions/{version['id']}/routes", {"name": "D", "priority": 99})
+        ).json()
+        role = {"approver_type": "role", "role_id": str(self.role_id)}
+        user = {"approver_type": "user", "membership_id": str(self.director_member)}
+        for route, levels in ((big, [role, user]), (default, [role])):
+            for no, spec in enumerate(levels, start=1):
+                r = await self.post(
+                    h, f"/routes/{route['id']}/levels", {"level_no": no, "name": f"L{no}", **spec}
+                )
+                assert r.status_code == 201, r.text
+        published = await self.post(h, f"/versions/{version['id']}/publish")
+        assert published.status_code == 200, published.text
+        return UUID(flow["id"])
+
+    async def submit(self, amount: Decimal, creator: UUID | None = None) -> tuple[UUID, UUID]:
+        who = creator or self.submitter
+        async with act(self.factory, self.tenant_id, who) as s:
+            doc = await ApprovalDocRepository(s).create(
+                {
+                    "number": f"PO-{uuid4().hex[:6]}",
+                    "company_id": self.world.company_x,
+                    "total_amount": amount,
+                }
+            )
+            await s.commit()
+        async with act(self.factory, self.tenant_id, who) as s:
+            outcome = await ApprovalService(s).submit(DOC, doc.id)
+            await s.commit()
+        assert outcome.request is not None
+        return outcome.request.id, doc.id
+
+
+@pytest.fixture
+async def cast(
+    app: Any,
+    client: httpx.AsyncClient,
+    admin_engine: AsyncEngine,
+    world: World,
+    factory: Factory,
+) -> Cast:
+    c = Cast()
+    c.factory = factory
+    return await c.build(app, client, admin_engine, world)
+
+
+async def _status(cast: Cast, doc_id: UUID) -> str:
+    async with act(cast.factory, cast.tenant_id, cast.admin_user) as s:
+        row = await ApprovalDocRepository(s).get(doc_id)
+        assert row is not None
+        return row.approval_status
+
+
+async def test_config_permissions_and_detail(cast: Cast) -> None:
+    c = cast.client
+    assert (await c.get(f"{API}/flows")).status_code == 401
+    body = {"document_type": DOC, "name": "PO"}
+    assert (await cast.post(cast.submitter_h, "/flows", body)).status_code == 403  # view saja
+    flow_id = await cast.configure()
+    listing = (await c.get(f"{API}/flows", headers=cast.submitter_h)).json()
+    assert [f["id"] for f in listing["items"]] == [str(flow_id)]
+    detail = (await c.get(f"{API}/flows/{flow_id}", headers=cast.submitter_h)).json()
+    version = detail["versions"][0]
+    assert version["status"] == "published" and len(version["routes"]) == 2
+    assert sorted(len(r["levels"]) for r in version["routes"]) == [1, 2]
+    # duplikat flow = 409; jenis dokumen tak dikenal / body liar = 422; publish ulang = 409
+    assert (await cast.post(cast.admin_h, "/flows", body)).status_code == 409
+    bad = await cast.post(cast.admin_h, "/flows", {"document_type": "x.y", "name": "N"})
+    assert (bad.status_code, bad.json()["code"]) == (422, "approval.document_type_unknown")
+    assert (await cast.post(cast.admin_h, "/flows", {**body, "zzz": 1})).status_code == 422
+    again = await cast.post(cast.admin_h, f"/versions/{version['id']}/publish")
+    assert (again.status_code, again.json()["code"]) == (409, "approval.version_immutable")
+    missing = await c.get(f"{API}/flows/{uuid4()}", headers=cast.admin_h)
+    assert missing.status_code == 404
+
+
+async def test_big_amount_needs_two_levels_via_inbox(cast: Cast) -> None:
+    await cast.configure()
+    big_req, big_doc = await cast.submit(BIG)
+    small_req, small_doc = await cast.submit(Decimal("50000000"))
+    c = cast.client
+
+    box = (await c.get(f"{API}/inbox", headers=cast.mgr1_h)).json()
+    assert {i["id"] for i in box["items"]} == {str(big_req), str(small_req)}
+    assert all(i["current_level"] == 1 and i["document_label"] for i in box["items"])
+    for h in (cast.submitter_h, cast.stranger_h, cast.director_h):  # bukan approver level 1
+        assert (await c.get(f"{API}/inbox", headers=h)).json()["items"] == []
+    page = (await c.get(f"{API}/inbox", params={"page_size": 1}, headers=cast.mgr1_h)).json()
+    assert len(page["items"]) == 1 and page["has_more"] is True
+
+    done = await cast.post(cast.mgr1_h, f"/requests/{small_req}/approve", {"expected_level": 1})
+    assert done.status_code == 200 and done.json()["document_status"] == "approved"
+    assert await _status(cast, small_doc) == "approved"
+
+    step = await cast.post(
+        cast.mgr2_h, f"/requests/{big_req}/approve", {"expected_level": 1, "comment": "ok"}
+    )
+    assert step.json()["document_status"] == "pending" and step.json()["current_level"] == 2
+    # mgr1 sudah di level 1 -> tidak lagi di inbox mgr; kini inbox direktur
+    assert (await c.get(f"{API}/inbox", headers=cast.mgr1_h)).json()["items"] == []
+    inbox = (await c.get(f"{API}/inbox", headers=cast.director_h)).json()
+    assert [i["id"] for i in inbox["items"]] == [str(big_req)]
+    stale = await cast.post(cast.director_h, f"/requests/{big_req}/approve", {"expected_level": 1})
+    assert (stale.status_code, stale.json()["code"]) == (409, "approval.stale_level")
+    final = await cast.post(cast.director_h, f"/requests/{big_req}/approve", {"expected_level": 2})
+    assert final.json()["document_status"] == "approved"
+    assert await _status(cast, big_doc) == "approved"
+    again = await cast.post(cast.director_h, f"/requests/{big_req}/approve", {"expected_level": 2})
+    assert (again.status_code, again.json()["code"]) == (409, "approval.not_pending")
+
+    detail = (await c.get(f"{API}/requests/{big_req}", headers=cast.submitter_h)).json()
+    assert detail["status"] == "approved" and len(detail["levels"]) == 2
+    assert [a["action"] for a in detail["actions"]] == ["submit", "approve", "approve"]
+    assert "membership_id" not in str(detail["levels"])
+    hist = await c.get(
+        f"{API}/history",
+        params={"document_type": DOC, "document_id": str(big_doc)},
+        headers=cast.submitter_h,
+    )
+    assert [a["action"] for a in hist.json()["actions"]] == ["submit", "approve", "approve"]
+
+
+async def test_reject_requires_reason_and_denies_non_approver(cast: Cast) -> None:
+    await cast.configure()
+    req, doc = await cast.submit(Decimal("10"))
+    path = f"/requests/{req}/reject"
+    for reason in ("", "  ", "ab"):
+        r = await cast.post(cast.mgr1_h, path, {"expected_level": 1, "reason": reason})
+        assert (r.status_code, r.json()["code"]) == (422, "approval.reason_required")
+    assert (await cast.post(cast.mgr1_h, path, {"expected_level": 1})).status_code == 422
+    # permission approve diperlukan (submitter hanya view); bukan approver sah = 403
+    assert (
+        await cast.post(cast.submitter_h, path, {"expected_level": 1, "reason": "xyz"})
+    ).status_code == 403
+    denied = await cast.post(cast.stranger_h, path, {"expected_level": 1, "reason": "alasan"})
+    assert (denied.status_code, denied.json()["code"]) == (403, "approval.not_approver")
+    assert (
+        await cast.post(cast.stranger_h, f"/requests/{req}/approve", {"expected_level": 1})
+    ).status_code == 403
+    assert await _status(cast, doc) == "pending"
+    ok = await cast.post(cast.mgr1_h, path, {"expected_level": 1, "reason": "harga salah"})
+    assert ok.status_code == 200 and ok.json()["document_status"] == "rejected"
+    assert await _status(cast, doc) == "rejected"
+
+
+async def test_return_comment_cancel_and_idempotency(cast: Cast) -> None:
+    await cast.configure()
+    req, doc = await cast.submit(Decimal("10"))
+    c = cast.client
+    assert (
+        await cast.post(cast.stranger_h, f"/requests/{req}/comment", {"text": "hai"})
+    ).status_code == 403
+    assert (
+        await cast.post(cast.mgr1_h, f"/requests/{req}/comment", {"text": ""})
+    ).status_code == 422
+    ok = await cast.post(cast.submitter_h, f"/requests/{req}/comment", {"text": "mohon cepat"})
+    assert ok.status_code == 200
+    # hanya pengaju yang boleh membatalkan
+    assert (await cast.post(cast.mgr1_h, f"/requests/{req}/cancel")).status_code == 403
+    cancelled = await cast.post(cast.submitter_h, f"/requests/{req}/cancel")
+    assert cancelled.json()["request_status"] == "cancelled"
+    assert await _status(cast, doc) == "draft"
+
+    req2, doc2 = await cast.submit(Decimal("10"))
+    key = str(uuid4())
+    h = {**cast.mgr1_h, "Idempotency-Key": key}
+    body = {"expected_level": 1, "reason": "perbaiki harga"}
+    first = await c.post(f"{API}/requests/{req2}/return", json=body, headers=h)
+    assert first.json()["document_status"] == "returned" and first.json()["replayed"] is False
+    replay = await c.post(f"{API}/requests/{req2}/return", json=body, headers=h)
+    assert replay.status_code == 200 and replay.json()["replayed"] is True
+    assert await _status(cast, doc2) == "returned"
+
+
+async def test_self_approval_denied_and_pending_doc_locked(cast: Cast) -> None:
+    await cast.configure()
+    # mgr1 (pemegang role approver) membuat & mengajukan sendiri -> tak boleh menyetujui
+    req, doc = await cast.submit(Decimal("10"), creator=cast.mgr1)
+    r = await cast.post(cast.mgr1_h, f"/requests/{req}/approve", {"expected_level": 1})
+    assert (r.status_code, r.json()["code"]) == (403, "approval.self_approval")
+    assert (await c_inbox_ids(cast, cast.mgr1_h)) == []
+    assert (await c_inbox_ids(cast, cast.mgr2_h)) == [str(req)]
+    # dokumen menunggu tidak bisa diedit (409) lewat repository
+    from app.framework.errors import RecordApprovalPending
+
+    async with act(cast.factory, cast.tenant_id, cast.mgr1) as s:
+        repo = ApprovalDocRepository(s)
+        row = await s.get(ApprovalDoc, doc)
+        assert row is not None
+        with pytest.raises(RecordApprovalPending):
+            await repo.update(doc, {"title": "x"}, expected_version=row.version)
+
+
+async def c_inbox_ids(cast: Cast, h: dict[str, str]) -> list[str]:
+    body = (await cast.client.get(f"{API}/inbox", headers=h)).json()
+    return [i["id"] for i in body["items"]]
+
+
+async def test_history_requires_visible_document(cast: Cast) -> None:
+    await cast.configure()
+    _, doc = await cast.submit(Decimal("10"))
+    params = {"document_type": DOC, "document_id": str(doc)}
+    c = cast.client
+    assert (await c.get(f"{API}/history", params=params)).status_code == 401
+    ok = await c.get(f"{API}/history", params=params, headers=cast.stranger_h)
+    assert ok.status_code == 200  # view + dokumen terlihat (scope penuh)
+    none = await c.get(
+        f"{API}/history", params={**params, "document_id": str(uuid4())}, headers=cast.stranger_h
+    )
+    assert none.status_code == 404
+    unknown = await c.get(
+        f"{API}/history", params={**params, "document_type": "no.such"}, headers=cast.stranger_h
+    )
+    assert unknown.status_code == 422
+    # approve tanpa view tidak cukup untuk riwayat
+    approve_only = await cast.member([APPROVE])
+    assert (
+        await c.get(f"{API}/history", params=params, headers=approve_only[1])
+    ).status_code == 403

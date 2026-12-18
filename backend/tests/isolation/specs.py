@@ -5,8 +5,9 @@ gagal). Pengecualian hanya untuk rute publik/terautentikasi-tanpa-tenant/interna
 `require_permission` tidak bisa dikecualikan — wajib `IsolationSpec` dengan `seed`.
 """
 
-from collections.abc import Awaitable, Callable
-from datetime import date, time, timedelta
+from collections.abc import AsyncIterator, Awaitable, Callable
+from contextlib import asynccontextmanager
+from datetime import UTC, date, datetime, time, timedelta
 from uuid import UUID
 
 import sqlalchemy as sa
@@ -19,8 +20,15 @@ from app.core.modules.manifest import MenuItem, ModuleManifest
 from app.core.modules.registry import ModuleRegistry
 from app.core.tenancy.context import tenant_context
 from app.core.tenancy.scope import DataScope
+from app.framework.approval import engine_transition
 from app.framework.attachments.repository import AttachmentRepository
 from app.framework.attachments.service import final_key, upload_key
+from app.modules.approval.permissions import (
+    APPROVAL_APPROVE,
+    APPROVAL_VIEW,
+)
+from app.modules.approval.repositories import RequestRepository
+from app.modules.approval.service import ApprovalService
 from app.modules.currency.permissions import CURRENCY_CONFIGURE, CURRENCY_VIEW
 from app.modules.currency.service import CurrencyService
 from app.modules.notifications.models import (
@@ -32,6 +40,7 @@ from app.modules.org.schemas import BranchCreate, CompanyCreate, WarehouseCreate
 from app.modules.org.services import BranchService, CompanyService, WarehouseService
 from app.modules.registry import MANIFESTS
 from tests.integration.iam_helpers import new_user, tenant_session
+from tests.integration.models import ApprovalDoc, ApprovalDocRepository
 from tests.isolation.harness import Call, IsolationSpec, RouteKey, SeedEnv
 
 A = "/api/v1/auth"
@@ -728,5 +737,272 @@ SPECS.update(
         ("GET", _REC): _rec_list(),
         ("POST", f"{_REC}/{{model}}/{{record_id}}/restore"): _rec_restore(),
         ("DELETE", f"{_REC}/{{model}}/{{record_id}}"): _rec_purge(),
+    }
+)
+
+
+# ------------------------------------------------------------------ approval (#16, B1)
+_APR = "/api/v1/approval"
+_APR_DOC = "test.approval_doc"
+_apr_level_no = iter(range(2, 10_000))
+
+
+@asynccontextmanager
+async def _apr_session(env: SeedEnv) -> AsyncIterator[AsyncSession]:
+    async with env.factory() as session:
+        with tenant_context(env.tenant_id, user_id=env.world.owner_id, scope=DataScope(all=True)):
+            yield session
+
+
+async def _membership_of(env: SeedEnv, user_id: UUID) -> UUID:
+    async with env.admin.connect() as conn:
+        row = await conn.execute(
+            text("SELECT id FROM iam_memberships WHERE user_id = :u AND tenant_id = :t"),
+            {"u": user_id, "t": env.tenant_id},
+        )
+        return UUID(str(row.scalar_one()))
+
+
+async def _apr_flow(env: SeedEnv) -> UUID:
+    """Flow `test.approval_doc` terbit milik tenant A (idempoten; approver level = owner)."""
+    async with _apr_session(env) as session:
+        svc = ApprovalService(session)
+        for flow in await svc.flows.candidates(_APR_DOC, None):
+            return flow.id
+        flow = await svc.create_flow(_APR_DOC, "Iso")
+        draft = await svc.create_draft_version(flow.id)
+        route = await svc.add_route(draft.id, name="Default", priority=99)
+        await svc.add_level(
+            route.id,
+            level_no=1,
+            name="L1",
+            approver_type="user",
+            membership_id=await _membership_of(env, env.world.owner_id),
+        )
+        await svc.publish(draft.id)
+        await session.commit()
+        return flow.id
+
+
+async def _apr_draft(env: SeedEnv) -> tuple[UUID, UUID]:
+    """(flow_id, draf versi) milik tenant A; draf = salinan versi terbit (valid untuk publish)."""
+    flow_id = await _apr_flow(env)
+    async with _apr_session(env) as session:
+        draft = await ApprovalService(session).create_draft_version(flow_id)
+        await session.commit()
+        return flow_id, draft.id
+
+
+async def _apr_count(env: SeedEnv, sql: str, **params: object) -> int:
+    async with env.admin.connect() as conn:
+        return int(await conn.scalar(text(sql), {"t": env.tenant_id, **params}) or 0)
+
+
+async def _apr_counts(env: SeedEnv) -> tuple[int, int, int]:
+    tables = ("approval_flow_versions", "approval_flow_routes", "approval_flow_levels")
+    counts = [
+        await _apr_count(env, f"SELECT count(*) FROM {t} WHERE tenant_id = :t")  # noqa: S608
+        for t in tables
+    ]
+    return counts[0], counts[1], counts[2]
+
+
+async def _apr_request(env: SeedEnv, *, submitter_is_caller: bool = False) -> tuple[UUID, UUID]:
+    """(request_id, document_id) `pending` level 1 di tenant A.
+
+    Seed kontrol (`env.user_id`): pemanggil = approver level 1 (atau pengaju bila
+    `submitter_is_caller`); seed serangan: approver/pengaju = owner.
+    """
+    flow_id = await _apr_flow(env)
+    owner = env.world.owner_id
+    caller = env.user_id or owner
+    submitter = caller if submitter_is_caller else owner
+    approver_member = await _membership_of(env, caller)
+    async with _apr_session(env) as session:
+        svc = ApprovalService(session)
+        tree = await svc.flow_tree(flow_id)
+        version = next(v for v in tree.versions if v.version.status == "published")
+        doc = await ApprovalDocRepository(session).create(
+            {
+                "number": f"PO-{uuid7().hex[:6]}",
+                "company_id": env.world.company_x,
+                "total_amount": 1,
+            }
+        )
+        request = await RequestRepository(session).create(
+            {
+                "document_type": _APR_DOC,
+                "document_id": doc.id,
+                "company_id": env.world.company_x,
+                "flow_version_id": version.version.id,
+                "route_id": version.routes[0].route.id,
+                "status": "pending",
+                "current_level": 1,
+                "level_count": 1,
+                "submitted_by": submitter,
+                "submitted_at": datetime.now(UTC),
+                "context_snapshot": {},
+                "route_snapshot": [
+                    {
+                        "level_no": 1,
+                        "name": "L1",
+                        "approver_type": "user",
+                        "membership_id": str(approver_member),
+                        "role_id": None,
+                        "ref": None,
+                    }
+                ],
+            }
+        )
+        row = await session.get(ApprovalDoc, doc.id)
+        assert row is not None
+        with engine_transition():
+            row.approval_status = "pending"
+            await session.flush()
+        await session.commit()
+        return request.id, doc.id
+
+
+async def _apr_pending(env: SeedEnv, request_id: UUID) -> bool:
+    return (
+        await _apr_count(
+            env,
+            "SELECT count(*) FROM approval_requests WHERE tenant_id = :t AND id = :i "
+            "AND status = 'pending' AND current_level = 1 AND decided_at IS NULL",
+            i=request_id,
+        )
+        == 1
+    )
+
+
+def _apr_request_spec(
+    method: str,
+    suffix: str,
+    body: dict[str, object] | None,
+    perm: str,
+    *,
+    submitter_is_caller: bool = False,
+) -> IsolationSpec:
+    """Rute mutasi atas request: seed pending baru; `intact` = request A tetap pending."""
+    seeded: list[UUID] = []
+
+    async def seed(env: SeedEnv) -> Call:
+        request_id, _ = await _apr_request(env, submitter_is_caller=submitter_is_caller)
+        if env.user_id is None:
+            seeded.append(request_id)
+        return Call(method, f"{_APR}/requests/{request_id}{suffix}", json=body)
+
+    async def intact(env: SeedEnv) -> bool:
+        return await _apr_pending(env, seeded[-1])
+
+    return IsolationSpec(seed=seed, intact=intact, extra_permissions=(perm,))
+
+
+def _apr_flows_post() -> IsolationSpec:
+    async def seed(env: SeedEnv) -> Call:
+        return Call("POST", f"{_APR}/flows", json={"document_type": _APR_DOC, "name": "Baru"})
+
+    async def intact(env: SeedEnv) -> bool:  # tenant B membuat flow di tenant B, bukan A
+        return (
+            await _apr_count(env, "SELECT count(*) FROM approval_flows WHERE tenant_id = :t") == 0
+        )
+
+    return IsolationSpec(
+        seed=seed, intact=intact, cross_tenant="own_tenant", own_table="approval_flows"
+    )
+
+
+def _apr_draft_spec(method: str, kind: str) -> IsolationSpec:
+    """versions/routes/levels/publish: target = draf tenant A; `intact` = tak ada perubahan."""
+    state: list[tuple[UUID, UUID, tuple[int, int, int]]] = []
+
+    async def seed(env: SeedEnv) -> Call:
+        flow_id, draft_id = await _apr_draft(env)
+        if env.user_id is None:
+            state.append((flow_id, draft_id, await _apr_counts(env)))
+        if kind == "versions":
+            return Call(method, f"{_APR}/flows/{flow_id}/versions")
+        if kind == "routes":
+            condition = {"field": "amount", "op": "gt", "value": "1"}
+            body = {"name": "R", "priority": 100 + next(_apr_level_no), "condition": condition}
+            return Call(method, f"{_APR}/versions/{draft_id}/routes", json=body)
+        if kind == "levels":
+            async with _apr_session(env) as session:
+                route = (await ApprovalService(session).routes.for_version(draft_id))[0]
+            body = {
+                "level_no": next(_apr_level_no) % 48 + 2,
+                "name": "X",
+                "approver_type": "user",
+                "membership_id": str(await _membership_of(env, env.world.owner_id)),
+            }
+            return Call(method, f"{_APR}/routes/{route.id}/levels", json=body)
+        return Call(method, f"{_APR}/versions/{draft_id}/publish")
+
+    async def intact(env: SeedEnv) -> bool:
+        _, draft_id, baseline = state[-1]
+        status = await _apr_count(
+            env,
+            "SELECT count(*) FROM approval_flow_versions "
+            "WHERE tenant_id = :t AND id = :d AND status = 'draft'",
+            d=draft_id,
+        )
+        return status == 1 and await _apr_counts(env) == baseline
+
+    return IsolationSpec(seed=seed, intact=intact, extra_permissions=())
+
+
+async def _apr_flows_list(env: SeedEnv) -> Call:
+    return Call("GET", f"{_APR}/flows", ids=(str(await _apr_flow(env)),))
+
+
+async def _apr_flow_get(env: SeedEnv) -> Call:
+    return Call("GET", f"{_APR}/flows/{await _apr_flow(env)}")
+
+
+async def _apr_inbox(env: SeedEnv) -> Call:
+    request_id, _ = await _apr_request(env)
+    return Call("GET", f"{_APR}/inbox", ids=(str(request_id),))
+
+
+async def _apr_request_get(env: SeedEnv) -> Call:
+    request_id, _ = await _apr_request(env)
+    return Call("GET", f"{_APR}/requests/{request_id}")
+
+
+async def _apr_history(env: SeedEnv) -> Call:
+    _, doc_id = await _apr_request(env)
+    return Call(
+        "GET", f"{_APR}/history", params={"document_type": _APR_DOC, "document_id": str(doc_id)}
+    )
+
+
+_RSN = {"expected_level": 1, "reason": "alasan uji"}
+SPECS.update(
+    {
+        ("GET", f"{_APR}/flows"): IsolationSpec(seed=_apr_flows_list, cross_tenant="empty"),
+        ("POST", f"{_APR}/flows"): _apr_flows_post(),
+        ("GET", f"{_APR}/flows/{{flow_id}}"): IsolationSpec(seed=_apr_flow_get),
+        ("POST", f"{_APR}/flows/{{flow_id}}/versions"): _apr_draft_spec("POST", "versions"),
+        ("POST", f"{_APR}/versions/{{version_id}}/routes"): _apr_draft_spec("POST", "routes"),
+        ("POST", f"{_APR}/routes/{{route_id}}/levels"): _apr_draft_spec("POST", "levels"),
+        ("POST", f"{_APR}/versions/{{version_id}}/publish"): _apr_draft_spec("POST", "publish"),
+        ("GET", f"{_APR}/inbox"): IsolationSpec(seed=_apr_inbox, cross_tenant="empty"),
+        ("GET", f"{_APR}/requests/{{request_id}}"): IsolationSpec(seed=_apr_request_get),
+        ("POST", f"{_APR}/requests/{{request_id}}/approve"): _apr_request_spec(
+            "POST", "/approve", {"expected_level": 1}, APPROVAL_APPROVE
+        ),
+        ("POST", f"{_APR}/requests/{{request_id}}/reject"): _apr_request_spec(
+            "POST", "/reject", _RSN, APPROVAL_APPROVE
+        ),
+        ("POST", f"{_APR}/requests/{{request_id}}/return"): _apr_request_spec(
+            "POST", "/return", _RSN, APPROVAL_APPROVE
+        ),
+        ("POST", f"{_APR}/requests/{{request_id}}/comment"): _apr_request_spec(
+            "POST", "/comment", {"text": "catatan"}, APPROVAL_VIEW, submitter_is_caller=True
+        ),
+        ("POST", f"{_APR}/requests/{{request_id}}/cancel"): _apr_request_spec(
+            "POST", "/cancel", None, APPROVAL_VIEW, submitter_is_caller=True
+        ),
+        ("GET", f"{_APR}/history"): IsolationSpec(seed=_apr_history),
     }
 )
