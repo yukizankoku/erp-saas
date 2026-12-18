@@ -1,0 +1,2 @@
+# False positive generic-api-key: argumen fungsi `key, exclude_parent=record.id` (PR #129), bukan secret.
+399e0db6f9c70af4f4502252bd94cdf70228e195:backend/app/framework/recycle.py:generic-api-key:625

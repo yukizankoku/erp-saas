@@ -595,6 +595,7 @@ class RecycleBinService:
         """
         from app.framework.attachments.repository import AttachmentRepository  # lokal: melingkar
 
+        attachments = AttachmentRepository(self.session)
         model = type(record)
         parent_model: str | None = getattr(model, "__attachment_parent__", None)
         keys: list[str] = []
@@ -602,10 +603,10 @@ class RecycleBinService:
             value = getattr(record, column, None)
             if not value:
                 continue
-            key = str(value)
+            candidate = str(value)
             # Hanya kunci berprefiks kolom (milik record ini), tak dirujuk lampiran hidup maupun
             # record hidup lain (logo bersama); selain itu dilewati (kunci tak ditulis ke log).
-            if not storage_key_allowed(model, column, record.id, key):
+            if not storage_key_allowed(model, column, record.id, candidate):
                 logger.warning(
                     "recycle purge: storage key outside column prefix, skipped (%s)", column
                 )
@@ -615,19 +616,18 @@ class RecycleBinService:
                 sa.select(model.id)
                 .where(
                     model.tenant_id == require_tenant_id(),
-                    col == key,
+                    col == candidate,
                     model.id != record.id,
                     model.deleted_at.is_(None),
                 )
                 .limit(1)
             )
-            if shared is not None or await AttachmentRepository(self.session).key_in_use(
-                key, exclude_parent=record.id
-            ):
+            in_use = await attachments.key_in_use(candidate, exclude_parent=record.id)
+            if shared is not None or in_use:
                 logger.warning("recycle purge: storage key still referenced, skipped (%s)", column)
                 continue
-            keys.append(key)
-        foreign = await AttachmentRepository(self.session).purge_for_parent(
+            keys.append(candidate)
+        foreign = await attachments.purge_for_parent(
             parent_model, record.id, tuple(keys) if parent_model else ()
         )
         if foreign or (keys and parent_model is None):
