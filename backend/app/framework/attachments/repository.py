@@ -8,7 +8,12 @@ import sqlalchemy as sa
 from app.core.ids import uuid7
 from app.core.tenancy.context import current_user_id, require_tenant_id
 from app.core.tenancy.session import ensure_tenant_bound
-from app.framework.attachments.models import STATUS_PENDING, STATUS_READY, Attachment
+from app.framework.attachments.models import (
+    STATUS_PENDING,
+    STATUS_READY,
+    STATUS_REJECTED,
+    Attachment,
+)
 from app.framework.repository import (
     DEFAULT_PAGE_SIZE,
     MAX_PAGE_SIZE,
@@ -117,6 +122,57 @@ class AttachmentRepository(TenantRepository[Attachment]):
             )
             .execution_options(synchronize_session="fetch")
         )
+
+    async def purge_for_parent(
+        self, parent_model: str | None, parent_id: UUID, storage_keys: tuple[str, ...] = ()
+    ) -> list[str]:
+        """Purge induk (Recycle Bin, #125): tandai SEMUA lampiran induk `rejected` (alasan
+        `parent_purged`, tetap soft-deleted) agar GC (`gc.py`) menghapus objeknya setelah commit;
+        `storage_keys` (mis. `companies.logo_key`) dijadwalkan lewat baris `rejected` baru.
+
+        Mengembalikan `parent_model` asing yang ditemukan: kosong = aman. `parent_model` None atau
+        tak cocok dengan lampiran yang ada → tak ada yang diubah; pemanggil WAJIB menolak purge
+        (fail-closed). Tanpa DELETE baris (`app_runtime` tak punya hak itu); tanpa I/O storage.
+        """
+        tenant_id = await ensure_tenant_bound(self.session)
+        rows = (
+            await self.session.scalars(
+                sa.select(Attachment)
+                .where(Attachment.tenant_id == tenant_id, Attachment.parent_id == parent_id)
+                .with_for_update()
+                .execution_options(populate_existing=True)
+            )
+        ).all()
+        foreign = sorted({r.parent_model for r in rows if r.parent_model != parent_model})
+        if foreign:
+            return foreign
+        now = datetime.now(UTC)
+        for row in rows:
+            row.status = STATUS_REJECTED
+            row.reject_reason = "parent_purged"
+            if row.deleted_at is None:
+                row.deleted_at = now
+                row.deleted_by = current_user_id()
+        if storage_keys:
+            assert parent_model is not None
+            for key in storage_keys:
+                self.session.add(
+                    Attachment(
+                        tenant_id=tenant_id,
+                        parent_model=parent_model,
+                        parent_id=parent_id,
+                        storage_key=key,
+                        filename="purged-object",
+                        size_bytes=1,
+                        uploaded_by=current_user_id() or UUID(int=0),
+                        status=STATUS_REJECTED,
+                        reject_reason="parent_purged",
+                        deleted_at=now,
+                        deleted_by=current_user_id(),
+                    )
+                )
+        await self.session.flush()
+        return []
 
     @staticmethod
     def _parent_clause(parent_model: str, parent_id: UUID) -> tuple[sa.ColumnElement[bool], ...]:

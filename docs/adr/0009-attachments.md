@@ -53,3 +53,9 @@ Deteksi lewat `python-magic`/libmagic (dependensi native, ditolak); inline previ
 - `X-Company-Id` aktif TIDAK membatasi lampiran (`__active_company_filter__=False`); batasnya `DataScope` + izin induk.
   Model induk tak terdaftar = 403 `attachment.parent_forbidden` (setelah lapis 1).
 - Akses efektif = lapis 1 DAN lapis 2. Modul induk lain meniru checker `org.company`.
+
+## Addendum (#125): purge induk
+Purge Recycle Bin (ADR 0013) menandai lampiran induk `rejected` (`parent_purged`) dalam transaksi purge; GC
+(`gc.py`) menghapus objeknya, termasuk `storage_key` untuk objek terjadwal di luar skema lampiran (mis. logo
+company). Model induk wajib mendeklarasikan `__attachment_parent__` (= kunci registry checker), bila tidak purge
+record ber-lampiran ditolak.

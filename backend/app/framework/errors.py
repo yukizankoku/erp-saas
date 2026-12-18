@@ -289,6 +289,17 @@ _MESSAGES: dict[str, dict[str, tuple[str, str]]] = {
             "This record type does not allow permanent deletion by the application.",
         ),
     },
+    "recycle.purge_attachments_unmapped": {
+        "id": (
+            "Penghapusan permanen ditolak",
+            "Data ini memiliki lampiran yang tak bisa dibersihkan otomatis; hubungi administrator.",
+        ),
+        "en": (
+            "Permanent deletion refused",
+            "This record has attachments that cannot be cleaned up automatically; "
+            "contact an administrator.",
+        ),
+    },
     "recycle.purge_blocked": {
         "id": (
             "Penghapusan permanen terblokir",
@@ -679,6 +690,13 @@ class PurgeUnsupported(RecordError):
     """Role aplikasi tak punya hak DELETE pada tabel ini."""
 
     code = "recycle.purge_unsupported"
+    status_code = 422
+
+
+class PurgeAttachmentsUnmapped(RecordError):
+    """Record punya lampiran tetapi model belum memetakan `__attachment_parent__` (fail-closed)."""
+
+    code = "recycle.purge_attachments_unmapped"
     status_code = 422
 
 
