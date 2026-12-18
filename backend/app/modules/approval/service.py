@@ -14,6 +14,7 @@ from uuid import UUID
 
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm.exc import StaleDataError
 
 from app.core.tenancy.context import current_user_id
 from app.core.tenancy.session import ensure_tenant_bound
@@ -330,7 +331,7 @@ class ApprovalService:
             version.published_at = datetime.now(UTC)
             version.published_by = actor
             await self.session.flush()
-        except IntegrityError as exc:  # publish bersamaan pada flow yang sama
+        except (IntegrityError, StaleDataError) as exc:  # publish bersamaan pada flow yang sama
             raise RecordConflict() from exc
         return version
 
