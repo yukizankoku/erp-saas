@@ -20,7 +20,7 @@ from app.core.config import Settings
 from app.core.ids import uuid7
 from app.core.ports.storage import ObjectStorage, PresignedUrl, tenant_key
 from app.core.tenancy.context import current_user_id
-from app.framework.attachments.access import ParentAccessRegistry, parent_access
+from app.framework.attachments.access import Action, Caller, ParentAccessRegistry, parent_access
 from app.framework.attachments.errors import (
     AttachmentRejected,
     FileTooLarge,
@@ -42,7 +42,7 @@ from app.framework.attachments.models import (
     Attachment,
 )
 from app.framework.attachments.repository import AttachmentRepository
-from app.framework.errors import RecordNotFound
+from app.framework.errors import PermissionDenied, RecordNotFound
 from app.framework.repository import Page
 
 # Klien selalu mengunggah sebagai biner opak; tipe sebenarnya ditentukan server saat konfirmasi.
@@ -67,11 +67,13 @@ class AttachmentService:
         session: AsyncSession,
         storage: ObjectStorage,
         settings: Settings,
+        caller: Caller,
         registry: ParentAccessRegistry = parent_access,
     ) -> None:
         self.session = session
         self.storage = storage
         self.settings = settings
+        self.caller = caller
         self.registry = registry
         self.attachments = AttachmentRepository(session)
 
@@ -81,7 +83,7 @@ class AttachmentService:
         user_id = current_user_id()
         if user_id is None:
             raise ParentForbidden()
-        await self.registry.check(self.session, parent_model, parent_id, "write")
+        await self.registry.check(self.session, parent_model, parent_id, "write", self.caller)
         if size_bytes <= 0 or size_bytes > self.settings.attachment_max_bytes:
             raise FileTooLarge()
         used = await self.attachments.used_bytes(
@@ -114,12 +116,13 @@ class AttachmentService:
         return UploadTicket(attachment, upload)
 
     async def confirm_upload(self, attachment_id: UUID) -> Attachment:
+        # Izin induk dicek SEBELUM `FOR UPDATE`/status: pemanggil tanpa izin tak membedakan
+        # lampiran ada (pending/ready/rejected) dari tak ada → 404 seragam.
+        visible = await self._get(attachment_id)
+        await self._check_parent(visible, "write")
         attachment = await self.attachments.get_for_update(attachment_id)  # serial per baris
         if attachment is None:
             raise RecordNotFound()
-        await self.registry.check(
-            self.session, attachment.parent_model, attachment.parent_id, "write"
-        )
         if attachment.status == STATUS_READY:
             return attachment  # idempoten
         if attachment.status == STATUS_REJECTED:
@@ -166,11 +169,9 @@ class AttachmentService:
 
     async def download_url(self, attachment_id: UUID) -> DownloadLink:
         attachment = await self._get(attachment_id)
+        await self._check_parent(attachment, "read")
         if attachment.status != STATUS_READY:
             raise RecordNotFound()
-        await self.registry.check(
-            self.session, attachment.parent_model, attachment.parent_id, "read"
-        )
         # Disposition `attachment` SELALU + tipe opak + nosniff: tak ada rendering inline,
         # sekalipun isi lolos deteksi (HTML/SVG tak pernah lolos; ini sabuk pengaman kedua).
         url = await self.storage.presigned_download_url(
@@ -187,7 +188,7 @@ class AttachmentService:
     async def list_for_parent(
         self, parent_model: str, parent_id: UUID, *, page: int = 1, page_size: int = 50
     ) -> Page[Attachment]:
-        await self.registry.check(self.session, parent_model, parent_id, "read")
+        await self.registry.check(self.session, parent_model, parent_id, "read", self.caller)
         return await self.attachments.list_for_parent(
             parent_model, parent_id, page=page, page_size=page_size
         )
@@ -197,6 +198,15 @@ class AttachmentService:
         if attachment is None:  # tak ada / tenant lain / induknya soft-deleted → sama
             raise RecordNotFound()
         return attachment
+
+    async def _check_parent(self, attachment: Attachment, action: Action) -> None:
+        """Cek induk dari `attachment_id`: tanpa izin induk = 404 (sama dengan tak ada)."""
+        try:
+            await self.registry.check(
+                self.session, attachment.parent_model, attachment.parent_id, action, self.caller
+            )
+        except (PermissionDenied, ParentForbidden):
+            raise RecordNotFound() from None
 
     async def _reject(self, attachment: Attachment, reason: str) -> None:
         await self.storage.delete(attachment.storage_key)

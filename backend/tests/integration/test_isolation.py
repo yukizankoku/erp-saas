@@ -19,7 +19,7 @@ from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 from app.core.adapters.mailer import MemoryMailer
 from app.core.db import get_session
 from app.core.ids import uuid7
-from app.core.ports.providers import get_access_token_codec, get_mailer
+from app.core.ports.providers import get_access_token_codec, get_mailer, get_storage
 from app.core.security.tokens import AccessTokenCodec
 from app.core.tenancy.context import tenant_context
 from app.main import create_app
@@ -29,7 +29,9 @@ from app.modules.org.repositories import WarehouseRepository
 from app.modules.org.schemas import WarehouseCreate
 from app.modules.org.services import WarehouseService
 from tests.integration.iam_helpers import World, build_world
+from tests.integration.test_attachments import att_tables  # noqa: F401
 from tests.integration.test_auth import _client, auth_tables  # noqa: F401
+from tests.integration.test_currency import currency_tables  # noqa: F401
 from tests.integration.test_iam import iam_tables  # noqa: F401
 from tests.integration.test_module_enablement import mod_tables  # noqa: F401
 from tests.integration.test_org import org_tables  # noqa: F401
@@ -43,7 +45,7 @@ from tests.isolation.harness import (
     inventory,
     run_isolation,
 )
-from tests.isolation.specs import ISO_REGISTRY, SPECS
+from tests.isolation.specs import ISO_REGISTRY, ISO_STORAGE, SPECS
 
 Factory = async_sessionmaker[AsyncSession]
 WH_VIEW = "org.warehouse.view"
@@ -55,6 +57,8 @@ def factory(
     session_factory: Factory,
     iam_tables: None,  # noqa: F811
     mod_tables: None,  # noqa: F811
+    att_tables: None,  # noqa: F811
+    currency_tables: None,  # noqa: F811
 ) -> Factory:
     return session_factory
 
@@ -68,6 +72,7 @@ def _make_app(factory: Factory) -> Any:
 
     application.dependency_overrides[get_session] = _session
     application.dependency_overrides[get_mailer] = lambda: MemoryMailer()
+    application.dependency_overrides[get_storage] = lambda: ISO_STORAGE
     application.dependency_overrides[get_module_registry] = lambda: ISO_REGISTRY
     application.dependency_overrides[get_access_token_codec] = lambda: AccessTokenCodec(
         "t" * 48, 900

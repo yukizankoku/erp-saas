@@ -3,14 +3,13 @@
 import asyncio
 from collections.abc import AsyncIterator, Callable, Iterator
 from contextlib import asynccontextmanager
+from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from typing import Any
 from uuid import UUID
 
-import httpx
 import pytest
 from alembic import command
-from fastapi import FastAPI
 from sqlalchemy import Connection, select, text
 from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import (
@@ -22,13 +21,11 @@ from sqlalchemy.ext.asyncio import (
 from sqlalchemy.pool import NullPool
 
 from app.core.adapters.storage import MemoryStorage, UrlSigner
-from app.core.config import Settings, get_settings
-from app.core.db import get_session
+from app.core.config import Settings
 from app.core.ids import uuid7
 from app.core.ports.jobs import job_handlers
-from app.core.ports.providers import get_storage
 from app.core.tenancy.context import require_tenant_id, tenant_context
-from app.framework.attachments import router as att_router
+from app.core.tenancy.scope import DataScope
 from app.framework.attachments.access import ParentAccessRegistry
 from app.framework.attachments.errors import (
     AttachmentRejected,
@@ -51,7 +48,7 @@ from app.framework.attachments.service import (
     restore_for_parent,
     soft_delete_for_parent,
 )
-from app.framework.errors import RecordNotFound, register_record_error_handlers
+from app.framework.errors import RecordNotFound
 from app.modules.org.attachments import PARENT_MODEL, CompanyAttachmentAccess
 from app.modules.org.schemas import CompanyCreate
 from app.modules.org.services import CompanyService, create_tenant
@@ -123,10 +120,20 @@ async def scope(factory: Factory, tenant: UUID, user: UUID) -> AsyncIterator[Asy
             await session.commit()
 
 
+@dataclass(frozen=True)
+class FakeCaller:
+    permissions: frozenset[str] = frozenset({"org.company.view", "org.company.edit"})
+    scope: DataScope = field(default_factory=lambda: DataScope(all=True))
+
+
 def svc(
-    session: AsyncSession, storage: MemoryStorage, registry: ParentAccessRegistry, **kw: Any
+    session: AsyncSession,
+    storage: MemoryStorage,
+    registry: ParentAccessRegistry,
+    caller: FakeCaller | None = None,
+    **kw: Any,
 ) -> AttachmentService:
-    return AttachmentService(session, storage, settings(**kw), registry)
+    return AttachmentService(session, storage, settings(**kw), caller or FakeCaller(), registry)
 
 
 async def make_company(factory: Factory, tenant: UUID, user: UUID) -> UUID:
@@ -229,12 +236,13 @@ async def test_other_tenant_and_user_cannot_download(
     deny = ParentAccessRegistry()
 
     class Deny:
-        async def check(self, session: Any, parent_id: UUID, action: str) -> None:
+        async def check(self, session: Any, parent_id: UUID, action: str, caller: Any) -> None:
             raise ParentForbidden()
 
     deny.register(PARENT_MODEL, Deny())
     async with scope(factory, a, uuid7()) as s:
-        with pytest.raises(ParentForbidden):
+        # Jalur attachment_id: ditolak checker = 404 (sama dengan tak ada, tanpa oracle).
+        with pytest.raises(RecordNotFound):
             await svc(s, storage, deny).download_url(att_id)
 
 
@@ -455,85 +463,6 @@ async def test_db_constraints(factory: Factory, admin_engine: AsyncEngine) -> No
                 ),
                 {"i": uuid7(), "t": tenant},
             )
-
-
-# --- Router (HTTP) -----------------------------------------------------------------------------
-
-
-@pytest.fixture
-def app(factory: Factory, storage: MemoryStorage, registry: ParentAccessRegistry) -> FastAPI:
-    app = FastAPI()
-    register_record_error_handlers(app)
-    app.include_router(att_router.router, prefix="/api/v1")
-
-    async def session_dep() -> AsyncIterator[AsyncSession]:
-        async with factory() as session:
-            yield session
-
-    app.dependency_overrides[get_session] = session_dep
-    app.dependency_overrides[get_storage] = lambda: storage
-    app.dependency_overrides[get_settings] = lambda: settings()
-    app.dependency_overrides[att_router.get_parent_access] = lambda: registry
-    return app
-
-
-async def test_router_denies_without_tenant_scope(app: FastAPI) -> None:
-    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://t") as c:
-        r = await c.post(
-            "/api/v1/attachments/uploads",
-            json={
-                "parent_model": PARENT_MODEL,
-                "parent_id": str(uuid7()),
-                "filename": "a.pdf",
-                "size_bytes": 3,
-            },
-        )
-    assert r.status_code == 403 and r.json()["code"] == "attachment.parent_forbidden"
-
-
-async def test_router_flow_and_errors(
-    app: FastAPI, factory: Factory, admin_engine: AsyncEngine, storage: MemoryStorage
-) -> None:
-    tenant, user = await new_tenant(admin_engine), uuid7()
-    parent = await make_company(factory, tenant, user)
-
-    async def scope_dep() -> AsyncIterator[None]:
-        with tenant_context(tenant, user_id=user):
-            yield
-
-    app.dependency_overrides[att_router.get_tenant_scope] = scope_dep
-    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://t") as c:
-        body = {
-            "parent_model": PARENT_MODEL,
-            "parent_id": str(parent),
-            "filename": "a.pdf",
-            "size_bytes": len(PDF),
-        }
-        r = await c.post("/api/v1/attachments/uploads", json=body)
-        assert r.status_code == 201, r.text
-        data = r.json()
-        att_id = data["attachment"]["id"]
-        assert data["upload"]["method"] == "PUT" and "storage_key" not in data["attachment"]
-        # tanpa objek di storage → 409
-        assert (await c.post(f"/api/v1/attachments/{att_id}/confirm")).status_code == 409
-        with tenant_context(tenant):
-            key = f"t/{tenant}/attachments/{att_id}.upload"  # kunci unggahan sementara
-            await storage.put(key, PDF, "application/octet-stream")
-        r = await c.post(f"/api/v1/attachments/{att_id}/confirm")
-        assert r.status_code == 200 and r.json()["content_type"] == "application/pdf"
-        r = await c.get(
-            "/api/v1/attachments", params={"parent_model": PARENT_MODEL, "parent_id": str(parent)}
-        )
-        assert [a["id"] for a in r.json()] == [att_id]
-        r = await c.get(f"/api/v1/attachments/{att_id}/download-url")
-        assert r.status_code == 200 and r.json()["filename"] == "a.pdf"
-        # model induk tak terdaftar → 403; ukuran berlebih → 413
-        r = await c.post("/api/v1/attachments/uploads", json={**body, "parent_model": "x.y"})
-        assert r.status_code == 403
-        r = await c.post("/api/v1/attachments/uploads", json={**body, "size_bytes": 10**10})
-        assert r.status_code == 413 and r.json()["code"] == "attachment.too_large"
-        r = await c.post("/api/v1/attachments/uploads", json={**body, "tenant_id": str(uuid7())})
-        assert r.status_code == 422  # field sistem tak diterima dari klien
 
 
 class CountingStorage(MemoryStorage):

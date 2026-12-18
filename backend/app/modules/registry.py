@@ -11,6 +11,7 @@ from importlib import import_module
 from app.core.iam.registry import registry
 from app.core.modules.manifest import ModuleManifest
 from app.core.modules.registry import ManifestError, ModuleRegistry
+from app.modules.attachments.manifest import manifest as _attachments
 from app.modules.audit.manifest import manifest as _audit
 from app.modules.auth.manifest import manifest as _auth
 from app.modules.currency.manifest import manifest as _currency
@@ -33,6 +34,7 @@ MANIFESTS: tuple[ModuleManifest, ...] = (
     _recycle,
     _currency,
     _notifications,
+    _attachments,
 )
 
 

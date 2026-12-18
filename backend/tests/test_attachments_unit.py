@@ -123,7 +123,7 @@ def test_content_disposition_always_attachment_and_encoded() -> None:
 async def test_registry_is_deny_by_default() -> None:
     registry = ParentAccessRegistry()
     with pytest.raises(ParentForbidden):
-        await registry.check(None, "unknown.model", uuid7(), "read")  # type: ignore[arg-type]
+        await registry.check(None, "unknown.model", uuid7(), "read", None)  # type: ignore[arg-type]
 
 
 def test_registry_rejects_duplicates_and_bad_names() -> None:
