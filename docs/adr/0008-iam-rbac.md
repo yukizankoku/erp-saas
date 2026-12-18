@@ -263,3 +263,7 @@ dengan tenant / `switch-tenant` (#3B, §4).
   aktor `FOR SHARE`; 40P01/55P03 → 409 `record.version_conflict`. Karena aktor Owner aktif terkunci `FOR SHARE`, ia tidak
   bisa dinonaktifkan bersamaan, sehingga invarian "minimal satu Owner aktif" terjaga untuk jalur API.
 - Setiap perubahan menulis `security_events` (`iam.member.status_changed`) selain `audit_log` otomatis.
+- Perbaikan review (#128): aktor non-Owner hanya boleh mengubah status member yang izinnya ⊆ izin aktor (aktifkan maupun
+  tangguhkan); role aktor selalu dikunci `FOR SHARE` di `set_member_status` dan `assign_roles` (menggantikan cek Owner
+  tanpa kunci). Respons 403 (bukan 404) untuk target Owner mengungkap bahwa member itu Owner kepada pemegang
+  `iam.member.edit` di tenant yang sama; diterima (data itu sudah terlihat di dalam tenant yang sama, lintas tenant tetap 404).

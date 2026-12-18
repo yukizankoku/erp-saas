@@ -68,7 +68,7 @@ async def test_suspend_and_reactivate_member_with_events_and_audit(
     app: Any, client: httpx.AsyncClient, world: World, admin_engine: AsyncEngine
 ) -> None:
     admin_user, admin_email, *_ = await add_member(
-        admin_engine, world.tenant_id, permissions=[EDIT]
+        admin_engine, world.tenant_id, permissions=[EDIT, EXPORT]
     )
     _, _, target, _ = await add_member(admin_engine, world.tenant_id, permissions=[EXPORT])
     headers = await tenant_headers(app, client, admin_user, admin_email, world.tenant_id)
@@ -103,7 +103,7 @@ async def test_suspended_member_loses_tenant_access(
     app: Any, client: httpx.AsyncClient, world: World, admin_engine: AsyncEngine
 ) -> None:
     admin_user, admin_email, *_ = await add_member(
-        admin_engine, world.tenant_id, permissions=[EDIT]
+        admin_engine, world.tenant_id, permissions=[EDIT, EXPORT]
     )
     _, email, target, _ = await add_member(admin_engine, world.tenant_id, permissions=[EXPORT])
     headers = await tenant_headers(app, client, admin_user, admin_email, world.tenant_id)
@@ -206,3 +206,40 @@ async def test_member_status_is_tenant_isolated(
     assert await _status(admin_engine, target) == "active"
     missing = await client.post(f"{API}/{UUID(int=1)}/suspend", headers=headers)
     assert missing.status_code == 404
+
+
+async def test_non_owner_cannot_change_status_of_member_with_more_permissions(
+    app: Any, client: httpx.AsyncClient, world: World, admin_engine: AsyncEngine
+) -> None:
+    actor, email, *_ = await add_member(admin_engine, world.tenant_id, permissions=[EDIT])
+    _, _, richer, _ = await add_member(admin_engine, world.tenant_id, permissions=[EDIT, EXPORT])
+    _, _, equal, _ = await add_member(admin_engine, world.tenant_id, permissions=[EDIT])
+    headers = await tenant_headers(app, client, actor, email, world.tenant_id)
+    assert (await client.post(f"{API}/{richer}/suspend", headers=headers)).status_code == 403
+    async with admin_engine.begin() as conn:
+        await conn.execute(
+            text("UPDATE iam_memberships SET status = 'inactive' WHERE id = :m"), {"m": richer}
+        )
+    r = await client.post(f"{API}/{richer}/reactivate", headers=headers)
+    assert r.status_code == 403 and r.json()["code"] == "permission.denied"
+    assert await _status(admin_engine, richer) == "inactive"
+    # Izin setara/lebih sedikit tetap boleh.
+    assert (await client.post(f"{API}/{equal}/suspend", headers=headers)).status_code == 200
+
+
+async def test_suspended_member_cannot_switch_tenant(
+    app: Any, client: httpx.AsyncClient, world: World, admin_engine: AsyncEngine
+) -> None:
+    admin_user, admin_email, *_ = await add_member(
+        admin_engine, world.tenant_id, permissions=[EDIT, EXPORT]
+    )
+    _, email, target, _ = await add_member(admin_engine, world.tenant_id, permissions=[EXPORT])
+    headers = await tenant_headers(app, client, admin_user, admin_email, world.tenant_id)
+    login = await _login(client, email)
+    assert (await client.post(f"{API}/{target}/suspend", headers=headers)).status_code == 200
+    denied = await client.post(
+        "/api/v1/auth/switch-tenant",
+        headers={"Authorization": f"Bearer {login.json()['access_token']}"},
+        json={"tenant_id": str(world.tenant_id)},
+    )
+    assert denied.status_code == 403 and denied.json()["code"] == "tenant.access_denied"
