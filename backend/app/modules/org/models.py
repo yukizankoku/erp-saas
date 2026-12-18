@@ -54,6 +54,7 @@ class Company(BaseRecord, Base):
     __tablename__ = "companies"
     __custom_fields_model__: ClassVar[str] = "org.company"
     __recyclable__ = True
+    __recycle_search__ = ("code", "legal_name")
     __recycle_permissions__: ClassVar[dict[str, str]] = {
         "view": "org.company.view",
         "delete": "org.company.delete",
@@ -96,6 +97,7 @@ class Branch(BaseRecord, Base):
     __tablename__ = "branches"
     __custom_fields_model__: ClassVar[str] = "org.branch"
     __recyclable__ = True
+    __recycle_search__ = ("code", "name")
     __recycle_permissions__: ClassVar[dict[str, str]] = {
         "view": "org.branch.view",
         "delete": "org.branch.delete",
@@ -127,6 +129,7 @@ class Warehouse(BaseRecord, Base):
     __tablename__ = "warehouses"
     __custom_fields_model__: ClassVar[str] = "org.warehouse"
     __recyclable__ = True
+    __recycle_search__ = ("code", "name")
     __recycle_permissions__: ClassVar[dict[str, str]] = {
         "view": "org.warehouse.view",
         "delete": "org.warehouse.delete",

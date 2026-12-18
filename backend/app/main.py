@@ -29,6 +29,7 @@ from app.modules.notifications.controllers import router as notifications_router
 from app.modules.org.attachments import register_attachment_access
 from app.modules.org.controllers import router as org_router
 from app.modules.org.custom_fields import register_custom_fields
+from app.modules.recycle.controllers import router as recycle_router
 from app.modules.registry import (
     module_registry,
 )  # memuat+validasi manifest (fail fast); sebelum route
@@ -75,6 +76,7 @@ def create_app() -> FastAPI:
     app.include_router(currency_router, prefix=settings.api_prefix)
     app.include_router(modules_router, prefix=settings.api_prefix)
     app.include_router(notifications_router, prefix=settings.api_prefix)
+    app.include_router(recycle_router, prefix=settings.api_prefix)
     app.include_router(internal_router, prefix="/api")  # /api/internal/* (bukan versi publik)
 
     @app.get(

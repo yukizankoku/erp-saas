@@ -53,8 +53,34 @@ bentrok, dan hapus permanen hanya lewat jalur terkontrol (retensi, permission te
   `__posted_statuses__`, `__purge_exempt__` sesuai domain.
 - Listing global menggabung hasil per model di memori (cukup untuk bin; keyset lintas model ditunda).
 - Rollback downgrade `0012` memasang CHECK lama `NOT VALID` (baris `purge` yang ada tetap; RLS FORCE & append-only).
-- Ditunda: endpoint HTTP Recycle Bin (`require_permission` per route), penjadwal harian, retensi per tenant (tabel
+- Ditunda: penjadwal harian, retensi per tenant (tabel
   pengaturan tenant belum ada), REC-07 (versi sebelumnya, P2).
+
+## Addendum — kontrak API HTTP (issue #21)
+Router `app/modules/recycle/controllers.py`, prefix `/api/v1/recycle-bin`; company aktif lewat `X-Company-Id`, scope data
+aktor dipakai service (company/cabang di luar scope tak terlihat).
+- `GET /recycle-bin?model=&page=&page_size=` — `core.recycle.view` (+ izin view entitas; tanpa `model` = gabungan model
+  yang boleh dilihat). Item: `model` (nama tabel), `id`, `label` (kolom `__recycle_search__` pertama), `deleted_at`,
+  `deleted_by` (UUID), `company_id`, `purge_at` (null = dikecualikan). Paginasi `page`/`page_size` (maks 200) + `has_more`
+  (sama dengan currency; keyset lintas model tetap ditunda).
+- `POST /recycle-bin/{model}/{id}/restore` — `core.recycle.restore` + izin delete entitas (mis. `org.branch.delete`);
+  200 `{model,id,restored[]}` (anak sebatch ikut). Bentrok unique/induk terhapus = 409 (`recycle.restore_conflict`,
+  `recycle.parent_deleted`).
+- `DELETE /recycle-bin/{model}/{id}` — `core.recycle.purge` + izin delete entitas; 204; audit `purge`; 409/422 sesuai
+  keputusan 5.
+- `{model}` divalidasi allowlist (`get_model`): tak dikenal/tak recyclable = 404 `recycle.entity_unknown`; record
+  tenant lain / di luar scope / tak terhapus = 404 `record.not_found`. Tanpa izin = 403.
+- Model opt-in perlu `__recycle_search__` agar baris punya `label` (Company/Branch/Warehouse: `code` lalu nama).
+- Paginasi dibatasi `page * page_size <= 5000` (`MAX_WINDOW`); di atasnya 422 `request.invalid`. Listing menggabung
+  hasil per model di memori, jadi jendela dibatasi; pencarian lebih dalam lewat filter `model`.
+- Company terhapus tetap terlihat di bin walau `X-Company-Id` aktif (model `Company` memakai
+  `__active_company_filter__ = False`, scope data tetap berlaku) agar dapat dipulihkan.
+- Otorisasi berantai: izin dicek pada record yang dipilih (izin view/delete entitas induk); anak sebatch ikut
+  dipulihkan/dipurge tanpa cek izin entitas anak sendiri (anak adalah bagian agregat induk).
+- Batasan purge: purge **belum** membersihkan lampiran (`attachments`: `parent_model` adalah kunci registry
+  checker, belum dipetakan ke tabel; modul belum mendaftarkan checker) maupun objek storage lain seperti
+  `companies.logo_key`. Objek tersebut menjadi yatim sampai ada pemetaan model→`parent_model` dan hook GC
+  (`framework/attachments/gc.py`: tandai `rejected` agar objek dihapus) — tindak lanjut tanpa migrasi.
 
 ## Alternatif
 - Cascade otomatis dari semua FK: menghapus anak yang seharusnya memblokir (`RecordInUse`) → ditolak, eksplisit dipilih.
