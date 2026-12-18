@@ -31,7 +31,7 @@ from app.modules.notifications.models import (
 from app.modules.org.schemas import BranchCreate, CompanyCreate, WarehouseCreate
 from app.modules.org.services import BranchService, CompanyService, WarehouseService
 from app.modules.registry import MANIFESTS
-from tests.integration.iam_helpers import new_user, tenant_session
+from tests.integration.iam_helpers import add_member, new_user, tenant_session
 from tests.isolation.harness import Call, IsolationSpec, RouteKey, SeedEnv
 
 A = "/api/v1/auth"
@@ -728,5 +728,41 @@ SPECS.update(
         ("GET", _REC): _rec_list(),
         ("POST", f"{_REC}/{{model}}/{{record_id}}/restore"): _rec_restore(),
         ("DELETE", f"{_REC}/{{model}}/{{record_id}}"): _rec_purge(),
+    }
+)
+
+
+# ------------------------------------------------------------------ IAM: status member (#65)
+_IAM = "/api/v1/iam"
+
+
+def _member_status_spec(action: str, *, start: str, expected_after_attack: str) -> IsolationSpec:
+    """Member BARU di tenant A berstatus `start`; serangan B → 404 dan status tak berubah."""
+    holder: list[UUID] = []
+
+    async def seed(env: SeedEnv) -> Call:
+        _, _, member_id, _ = await add_member(env.admin, env.tenant_id, status=start)
+        if env.user_id is None:
+            holder.append(member_id)
+        return Call("POST", f"{_IAM}/members/{member_id}/{action}")
+
+    async def intact(env: SeedEnv) -> bool:
+        async with env.admin.connect() as conn:
+            row = await conn.execute(
+                text("SELECT status FROM iam_memberships WHERE id = :i"), {"i": holder[-1]}
+            )
+            return row.scalar_one() == expected_after_attack
+
+    return IsolationSpec(seed=seed, intact=intact)
+
+
+SPECS.update(
+    {
+        ("POST", f"{_IAM}/members/{{membership_id}}/suspend"): _member_status_spec(
+            "suspend", start="active", expected_after_attack="active"
+        ),
+        ("POST", f"{_IAM}/members/{{membership_id}}/reactivate"): _member_status_spec(
+            "reactivate", start="inactive", expected_after_attack="inactive"
+        ),
     }
 )

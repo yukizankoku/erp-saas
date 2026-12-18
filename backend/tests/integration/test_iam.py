@@ -31,6 +31,7 @@ from app.core.security.tokens import AccessTokenCodec
 from app.core.tenancy.context import tenant_context
 from app.core.tenancy.scope import DataScope
 from app.framework.errors import (
+    LastOwnerRequired,
     PermissionDenied,
     RecordNotFound,
     RecordReferenceInvalid,
@@ -730,11 +731,11 @@ async def test_last_owner_cannot_be_removed_or_deactivated(
     owner_role = await _owner_role_id(admin_engine, world.tenant_id)
     async with tenant_session(admin_engine, world.tenant_id) as session:
         owner_member = (await services.MembershipRepository(session).list()).items[0].id
-        with pytest.raises(PermissionDenied):
+        with pytest.raises(LastOwnerRequired):
             await services.assign_roles(
                 session, actor_id=None, membership_id=owner_member, role_ids=[]
             )
-        with pytest.raises(PermissionDenied):
+        with pytest.raises(LastOwnerRequired):
             await services.set_member_status(
                 session, actor_id=None, membership_id=owner_member, status="inactive"
             )

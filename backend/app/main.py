@@ -24,6 +24,7 @@ from app.modules.auth.controllers import client_ip
 from app.modules.auth.controllers import router as auth_router
 from app.modules.currency.controllers import router as currency_router
 from app.modules.enablement.controllers import router as modules_router
+from app.modules.iam.controllers import router as iam_router
 from app.modules.iam.tenant_access import IamTenantAccess
 from app.modules.notifications.controllers import router as notifications_router
 from app.modules.org.attachments import register_attachment_access
@@ -71,6 +72,7 @@ def create_app() -> FastAPI:
     app.include_router(auth_router, prefix=settings.api_prefix)
     app.include_router(attachments_router, prefix=settings.api_prefix)
     app.include_router(org_router, prefix=settings.api_prefix)
+    app.include_router(iam_router, prefix=settings.api_prefix)
     app.include_router(currency_router, prefix=settings.api_prefix)
     app.include_router(modules_router, prefix=settings.api_prefix)
     app.include_router(notifications_router, prefix=settings.api_prefix)

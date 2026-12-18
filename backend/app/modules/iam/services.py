@@ -16,7 +16,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.iam.registry import registry
 from app.core.tenancy.context import require_tenant_id
 from app.core.tenancy.session import ensure_tenant_bound
-from app.framework.errors import PermissionDenied, RecordNotFound
+from app.framework.errors import LastOwnerRequired, PermissionDenied, RecordNotFound
 from app.framework.repository import TenantRepository
 from app.modules.auth.models import SecurityEvent, User
 from app.modules.iam.models import (
@@ -271,27 +271,6 @@ async def active_user_of_membership(
 # ------------------------------------------------------------------------------- guard (§9)
 # Pelanggaran → 403 `permission.denied` (tanpa rincian). `actor_id=None` = kode sistem
 # (provisioning/migrasi), yang tidak terkena guard "diri sendiri" / "hanya Owner".
-async def _actor_is_owner(session: AsyncSession, actor_id: UUID | None) -> bool:
-    if actor_id is None:
-        return True
-    stmt = (
-        sa.select(sa.func.count())
-        .select_from(Membership)
-        .join(MembershipRole, MembershipRole.membership_id == Membership.id)
-        .join(Role, Role.id == MembershipRole.role_id)
-        .where(
-            Membership.user_id == actor_id,
-            Membership.status == "active",
-            Membership.deleted_at.is_(None),
-            MembershipRole.deleted_at.is_(None),
-            Role.deleted_at.is_(None),
-            Role.grants_all.is_(True),
-        )
-    )
-    await ensure_tenant_bound(session)
-    return bool(await session.scalar(stmt))
-
-
 async def _active_owner_membership_ids(session: AsyncSession) -> set[UUID]:
     await ensure_tenant_bound(session)
     stmt = (
@@ -309,6 +288,41 @@ async def _active_owner_membership_ids(session: AsyncSession) -> set[UUID]:
     return set((await session.scalars(stmt)).all())
 
 
+async def _is_owner_membership(session: AsyncSession, membership_id: UUID) -> bool:
+    """Member ber-role Owner (grants_all), apa pun statusnya (Owner nonaktif pun dilindungi)."""
+    await ensure_tenant_bound(session)
+    stmt = (
+        sa.select(sa.func.count())
+        .select_from(MembershipRole)
+        .join(Role, Role.id == MembershipRole.role_id)
+        .where(
+            MembershipRole.membership_id == membership_id,
+            MembershipRole.deleted_at.is_(None),
+            Role.deleted_at.is_(None),
+            Role.grants_all.is_(True),
+        )
+    )
+    return bool(await session.scalar(stmt))
+
+
+async def _guard_owner_target(
+    session: AsyncSession, actor_id: UUID | None, membership_id: UUID
+) -> None:
+    """Target Owner hanya oleh Owner; non-Owner hanya untuk member berizin ⊆ miliknya."""
+    if actor_id is None:
+        return
+    is_owner, _ = await _actor_permissions(session, actor_id)  # selalu kunci FOR SHARE
+    if is_owner:
+        return
+    if await _is_owner_membership(session, membership_id):
+        raise PermissionDenied()
+    # Non-Owner tidak boleh mengubah status member yang berizin lebih banyak (anti-eskalasi).
+    roles = await MembershipRoleRepository(session).for_membership(membership_id)
+    await _guard_within_actor(
+        session, actor_id, await _role_permissions(session, [r.role_id for r in roles])
+    )
+
+
 async def _owner_role_ids(session: AsyncSession, role_ids: Iterable[UUID]) -> set[UUID]:
     ids = set(role_ids)
     if not ids:
@@ -323,7 +337,7 @@ async def _owner_role_ids(session: AsyncSession, role_ids: Iterable[UUID]) -> se
 async def _guard_not_last_owner(session: AsyncSession, membership_id: UUID) -> None:
     owners = await _active_owner_membership_ids(session)
     if owners == {membership_id}:
-        raise PermissionDenied()  # tenant tidak boleh kehilangan Owner aktif terakhir
+        raise LastOwnerRequired()  # tenant tidak boleh kehilangan Owner aktif terakhir (409)
 
 
 def _guard_not_self(membership: Membership, actor_id: UUID | None) -> None:
@@ -490,7 +504,7 @@ async def assign_roles(
         _guard_not_self(membership, actor_id)
         owner_changed = await _owner_role_ids(session, changed)
         if owner_changed:
-            if not await _actor_is_owner(session, actor_id):
+            if actor_id is not None and not (await _actor_permissions(session, actor_id))[0]:
                 raise PermissionDenied()  # hanya Owner yang memberi/mencabut role Owner
             if owner_changed & current.keys() and not owner_changed & wanted:
                 await _guard_not_last_owner(session, membership_id)
@@ -524,9 +538,11 @@ async def set_scopes(
 ) -> None:
     """Ganti baris scope member (dan opsional `scope_all`); audit memuat sebelum/sesudah."""
     members = MembershipRepository(session)
+    await _lock_target(session, Membership, membership_id)
     membership = await members.get(membership_id)
     if membership is None:
         raise RecordNotFound()
+    await _guard_owner_target(session, actor_id, membership_id)
     repo = MembershipScopeRepository(session)
     wanted = {spec.key(): spec for spec in scopes}
     current = {
@@ -577,12 +593,17 @@ async def set_scopes(
 async def set_member_status(
     session: AsyncSession, *, actor_id: UUID | None, membership_id: UUID, status: str
 ) -> Membership:
+    """Aktifkan/nonaktifkan member. Aktor ≠ target; target Owner hanya oleh Owner; Owner aktif
+    terakhir tidak boleh dinonaktifkan (409). `actor_id=None` = kode sistem."""
     if status not in MEMBERSHIP_STATUSES:
         raise ValueError(f"invalid membership status: {status!r}")
     repo = MembershipRepository(session)
+    await _lock_target(session, Membership, membership_id)  # urutan lock: target → aktor
     membership = await repo.get(membership_id)
     if membership is None:
         raise RecordNotFound()
+    _guard_not_self(membership, actor_id)
+    await _guard_owner_target(session, actor_id, membership_id)
     before = membership.status
     if before == status:
         return membership
