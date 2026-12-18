@@ -59,3 +59,4 @@ Purge Recycle Bin (ADR 0013) menandai lampiran induk `rejected` (`parent_purged`
 (`gc.py`) menghapus objeknya, termasuk `storage_key` untuk objek terjadwal di luar skema lampiran (mis. logo
 company). Model induk wajib mendeklarasikan `__attachment_parent__` (= kunci registry checker), bila tidak purge
 record ber-lampiran ditolak.
+Syarat: TTL presigned URL unduh harus lebih pendek daripada retensi GC `rejected` (7 hari).

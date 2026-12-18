@@ -11,6 +11,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.tenancy.context import get_context
+from app.framework.attachments.service import soft_delete_for_parent
 from app.framework.errors import (
     CodeConflict,
     InvalidInput,
@@ -19,6 +20,7 @@ from app.framework.errors import (
     RecordReferenceInvalid,
     ScopeDenied,
 )
+from app.framework.recycle import storage_key_allowed
 from app.framework.repository import UNIQUE_VIOLATION, Page
 from app.modules.org.models import Branch, Company, Tenant, Warehouse
 from app.modules.org.repositories import BranchRepository, CompanyRepository, WarehouseRepository
@@ -49,6 +51,15 @@ def _is_unique_violation(exc: IntegrityError) -> bool:
     return getattr(exc.orig, "sqlstate", None) == UNIQUE_VIOLATION
 
 
+ATTACHMENT_PARENT = "org.company"
+
+
+def _check_logo_key(company_id: UUID, key: str | None) -> None:
+    """`logo_key` bebas dari klien: wajib di bawah `t/<tenant>/logos/<company_id>/` (#125)."""
+    if key is not None and not storage_key_allowed(Company, "logo_key", company_id, key):
+        raise InvalidInput()
+
+
 class CompanyService:
     def __init__(self, session: AsyncSession) -> None:
         self.session = session
@@ -67,11 +78,13 @@ class CompanyService:
 
     async def create(self, data: CompanyCreate) -> Company:
         try:
-            return await self.companies.create(data.model_dump())
+            company = await self.companies.create(data.model_dump())
         except IntegrityError as exc:
             if _is_unique_violation(exc):
                 raise CodeConflict() from exc
             raise
+        _check_logo_key(company.id, company.logo_key)  # id baru diketahui setelah create
+        return company
 
     async def _require_full_company(self, company_id: UUID) -> None:
         """Tulis profil/pengaturan company hanya untuk scope penuh company (fail-closed)."""
@@ -88,9 +101,11 @@ class CompanyService:
         self, company_id: UUID, data: CompanyUpdate, *, expected_version: int
     ) -> Company:
         await self._require_full_company(company_id)
+        values = data.model_dump(exclude_unset=True)
+        _check_logo_key(company_id, values.get("logo_key"))
         try:
             return await self.companies.update(
-                company_id, data.model_dump(exclude_unset=True), expected_version=expected_version
+                company_id, values, expected_version=expected_version
             )
         except IntegrityError as exc:
             if _is_unique_violation(exc):
@@ -102,7 +117,10 @@ class CompanyService:
             company_id
         ) or await self.warehouses.has_any_for_company(company_id):
             raise RecordInUse()
-        return await self.companies.soft_delete(company_id, expected_version=expected_version)
+        batch = await self.companies.soft_delete(company_id, expected_version=expected_version)
+        # Lampiran company ikut tersembunyi (satu batch; restore memulihkannya).
+        await soft_delete_for_parent(self.session, ATTACHMENT_PARENT, company_id, batch_id=batch)
+        return batch
 
     async def get_settings(self, company_id: UUID) -> dict[str, Any]:
         return dict((await self.get(company_id)).settings)

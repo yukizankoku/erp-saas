@@ -150,11 +150,16 @@ class AttachmentRepository(TenantRepository[Attachment]):
         for row in rows:
             row.status = STATUS_REJECTED
             row.reject_reason = "parent_purged"
+            # UU PDP: metadata pribadi dikosongkan; baris tinggal jejak teknis untuk GC objek.
+            row.filename = "purged"
+            row.sha256 = None
+            row.content_type = None
             if row.deleted_at is None:
                 row.deleted_at = now
                 row.deleted_by = current_user_id()
         if storage_keys:
-            assert parent_model is not None
+            if parent_model is None:
+                raise ValueError("parent_model required to schedule storage keys")
             for key in storage_keys:
                 self.session.add(
                     Attachment(
@@ -162,7 +167,7 @@ class AttachmentRepository(TenantRepository[Attachment]):
                         parent_model=parent_model,
                         parent_id=parent_id,
                         storage_key=key,
-                        filename="purged-object",
+                        filename="purged",
                         size_bytes=1,
                         uploaded_by=current_user_id() or UUID(int=0),
                         status=STATUS_REJECTED,
@@ -173,6 +178,22 @@ class AttachmentRepository(TenantRepository[Attachment]):
                 )
         await self.session.flush()
         return []
+
+    async def key_in_use(self, key: str, *, exclude_parent: UUID) -> bool:
+        """Apakah `key` dirujuk lampiran hidup (belum dihapus/ditolak) milik induk lain."""
+        tenant_id = await ensure_tenant_bound(self.session)
+        stmt = (
+            sa.select(Attachment.id)
+            .where(
+                Attachment.tenant_id == tenant_id,
+                Attachment.storage_key == key,
+                Attachment.parent_id != exclude_parent,
+                Attachment.deleted_at.is_(None),
+                Attachment.status != STATUS_REJECTED,
+            )
+            .limit(1)
+        )
+        return (await self.session.scalar(stmt)) is not None
 
     @staticmethod
     def _parent_clause(parent_model: str, parent_id: UUID) -> tuple[sa.ColumnElement[bool], ...]:

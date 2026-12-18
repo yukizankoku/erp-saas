@@ -35,7 +35,7 @@ from sqlalchemy.orm.exc import StaleDataError
 
 from app.core.iam.registry import registry
 from app.core.ports.jobs import JobQueue, job_handlers
-from app.core.ports.storage import InvalidStorageKey, assert_tenant_owned
+from app.core.ports.storage import InvalidStorageKey, assert_tenant_owned, tenant_key
 from app.core.tenancy.context import current_user_id, get_context, require_tenant_id
 from app.core.tenancy.session import ensure_tenant_bound
 from app.framework.audit.recorder import PURGE_INFO_KEY
@@ -157,6 +157,19 @@ def _parents(model: type[BaseRecord]) -> list[tuple[type[BaseRecord], str]]:
             if element.column.name == "id" and element.parent.name != "tenant_id":
                 out.append((parent, mapper.get_property_by_column(element.parent).key))
     return out
+
+
+def storage_key_allowed(model: type[BaseRecord], column: str, record_id: UUID, key: str) -> bool:
+    """Kunci milik tenant konteks & berprefiks `__storage_key_prefixes__[column]` (fail-closed)."""
+    template: str | None = getattr(model, "__storage_key_prefixes__", {}).get(column)
+    if template is None:
+        return False
+    try:
+        prefix = tenant_key(*template.format(id=record_id).strip("/").split("/")) + "/"
+        assert_tenant_owned(key)
+    except InvalidStorageKey:
+        return False
+    return key.startswith(prefix) and len(key) > len(prefix)
 
 
 def _company_of(record: BaseRecord) -> UUID | None:
@@ -589,11 +602,31 @@ class RecycleBinService:
             value = getattr(record, column, None)
             if not value:
                 continue
-            try:
-                keys.append(assert_tenant_owned(str(value)))
-            except InvalidStorageKey:
-                # Bukan milik tenant ini: tak boleh dihapus lintas tenant; tak ada yang dijadwalkan.
-                logger.warning("recycle purge: storage key not tenant-owned, skipped (%s)", column)
+            key = str(value)
+            # Hanya kunci berprefiks kolom (milik record ini), tak dirujuk lampiran hidup maupun
+            # record hidup lain (logo bersama); selain itu dilewati (kunci tak ditulis ke log).
+            if not storage_key_allowed(model, column, record.id, key):
+                logger.warning(
+                    "recycle purge: storage key outside column prefix, skipped (%s)", column
+                )
+                continue
+            col = getattr(model, column)
+            shared = await self.session.scalar(
+                sa.select(model.id)
+                .where(
+                    model.tenant_id == require_tenant_id(),
+                    col == key,
+                    model.id != record.id,
+                    model.deleted_at.is_(None),
+                )
+                .limit(1)
+            )
+            if shared is not None or await AttachmentRepository(self.session).key_in_use(
+                key, exclude_parent=record.id
+            ):
+                logger.warning("recycle purge: storage key still referenced, skipped (%s)", column)
+                continue
+            keys.append(key)
         foreign = await AttachmentRepository(self.session).purge_for_parent(
             parent_model, record.id, tuple(keys) if parent_model else ()
         )
