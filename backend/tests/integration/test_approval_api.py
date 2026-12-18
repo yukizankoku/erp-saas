@@ -14,6 +14,7 @@ from sqlalchemy.ext.asyncio import AsyncEngine
 
 from app.modules.approval.service import ApprovalService
 from app.modules.iam import services as iam
+from app.modules.iam.services import ScopeSpec
 from tests.integration.iam_helpers import World, add_member, new_user, tenant_headers
 from tests.integration.models import ApprovalDoc, ApprovalDocRepository
 from tests.integration.test_approval import DOC, Factory, act, adm
@@ -300,3 +301,79 @@ async def test_history_requires_visible_document(cast: Cast) -> None:
     assert (
         await c.get(f"{API}/history", params=params, headers=approve_only[1])
     ).status_code == 403
+
+
+async def _scoped(cast: Cast, company_id: UUID, perms: list[str]) -> dict[str, str]:
+    user_id, email, *_ = await add_member(
+        cast.admin, cast.tenant_id, permissions=perms, scopes=[ScopeSpec(company_id)]
+    )
+    return await tenant_headers(cast.app, cast.client, user_id, email, cast.tenant_id)
+
+
+async def test_cross_company_scope_on_configuration(cast: Cast) -> None:
+    c = cast.client
+    wide = await cast.configure()  # alur tenant-wide
+    h = cast.admin_h
+    flow_x = (
+        await cast.post(
+            h,
+            "/flows",
+            {"document_type": DOC, "name": "X", "company_id": str(cast.world.company_x)},
+        )
+    ).json()["id"]
+    draft_x = (await cast.post(h, f"/flows/{flow_x}/versions")).json()
+    route_x = (
+        await cast.post(h, f"/versions/{draft_x['id']}/routes", {"name": "D", "priority": 1})
+    ).json()
+    y = await _scoped(cast, cast.world.company_y, [VIEW, CONF, APPROVE])
+
+    listing = (await c.get(f"{API}/flows", headers=y)).json()
+    assert [f["id"] for f in listing["items"]] == [str(wide)]  # alur company X tak terlihat
+    assert (await c.get(f"{API}/flows/{flow_x}", headers=y)).status_code == 404
+    for path, body in (
+        (f"/flows/{flow_x}/versions", None),
+        (f"/versions/{draft_x['id']}/routes", {"name": "Z", "priority": 5}),
+        (
+            f"/routes/{route_x['id']}/levels",
+            {"level_no": 1, "name": "L", "approver_type": "role", "role_id": str(cast.role_id)},
+        ),
+        (f"/versions/{draft_x['id']}/publish", None),
+    ):
+        assert (await cast.post(y, path, body)).status_code == 404, path
+    # company di luar scope atau alur tenant-wide tanpa scope.all = 403
+    out = {"document_type": DOC, "name": "Y", "company_id": str(cast.world.company_x)}
+    assert (await cast.post(y, "/flows", out)).status_code == 403
+    assert (await cast.post(y, "/flows", {"document_type": DOC, "name": "W"})).status_code == 403
+    assert (await cast.post(y, f"/flows/{wide}/versions")).status_code == 403
+    wide_draft = (await cast.post(h, f"/flows/{wide}/versions")).json()
+    assert (await cast.post(y, f"/versions/{wide_draft['id']}/publish")).status_code == 403
+    route = wide_draft["routes"][0]["id"]
+    level = {"level_no": 9, "name": "L", "approver_type": "role", "role_id": str(cast.role_id)}
+    assert (await cast.post(y, f"/routes/{route}/levels", level)).status_code == 403
+    # approver id hanya untuk pemegang configure
+    seen = (await c.get(f"{API}/flows/{wide}", headers=cast.submitter_h)).json()
+    levels = [lv for r in seen["versions"][0]["routes"] for lv in r["levels"]]
+    assert levels and all(
+        lv["approver_role_id"] is None and lv["approver_membership_id"] is None for lv in levels
+    )
+    full = (await c.get(f"{API}/flows/{wide}", headers=cast.admin_h)).json()
+    assert any(lv["approver_role_id"] for r in full["versions"][0]["routes"] for lv in r["levels"])
+
+
+async def test_cross_company_scope_on_requests(cast: Cast) -> None:
+    await cast.configure()
+    req, doc = await cast.submit(Decimal("10"))  # dokumen company X
+    y = await _scoped(cast, cast.world.company_y, [VIEW, APPROVE])
+    c = cast.client
+    assert (await c.get(f"{API}/requests/{req}", headers=y)).status_code == 404
+    params = {"document_type": DOC, "document_id": str(doc)}
+    assert (await c.get(f"{API}/history", params=params, headers=y)).status_code == 404
+    assert (await c.get(f"{API}/inbox", headers=y)).json()["items"] == []
+    for action, body in (
+        ("approve", {"expected_level": 1}),
+        ("reject", {"expected_level": 1, "reason": "alasan"}),
+        ("comment", {"text": "hai"}),
+        ("cancel", None),
+    ):
+        assert (await cast.post(y, f"/requests/{req}/{action}", body)).status_code == 404, action
+    assert await _status(cast, doc) == "pending"

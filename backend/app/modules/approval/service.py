@@ -16,7 +16,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm.exc import StaleDataError
 
-from app.core.tenancy.context import current_user_id
+from app.core.tenancy.context import current_user_id, get_context
 from app.core.tenancy.session import ensure_tenant_bound
 from app.framework.approval import (
     ApprovalSpec,
@@ -25,7 +25,12 @@ from app.framework.approval import (
     spec_of,
 )
 from app.framework.audit.recorder import record_event
-from app.framework.errors import PermissionDenied, RecordConflict, RecordNotFound
+from app.framework.errors import (
+    CompanyAccessDenied,
+    PermissionDenied,
+    RecordConflict,
+    RecordNotFound,
+)
 from app.framework.record import BaseRecord
 from app.framework.repository import TenantRepository
 from app.modules.approval import events as ev
@@ -175,6 +180,7 @@ class ApprovalService:
     ) -> ApprovalFlow:
         if model_for(document_type) is None:
             raise DocumentTypeUnknown()
+        self._check_write_scope(company_id)
         for existing in await self.flows.candidates(document_type, company_id):
             if existing.company_id == company_id:
                 raise RecordConflict()
@@ -196,6 +202,7 @@ class ApprovalService:
         flow = await self.flows.get(flow_id)
         if flow is None:
             raise RecordNotFound()
+        self._check_write_scope(flow.company_id)
         versions = await self.versions.for_flow(flow_id)
         for v in versions:
             if v.status == "draft":
@@ -237,10 +244,26 @@ class ApprovalService:
                     )
         return draft
 
+    @staticmethod
+    def _check_write_scope(company_id: UUID | None) -> None:
+        """Tulis konfigurasi: tenant-wide (company NULL) wajib scope `all`; company wajib dalam
+        scope. Tanpa scope = ditolak (fail-closed). Pola `CurrencyService._check_company_scope`."""
+        ctx = get_context()
+        scope = ctx.scope if ctx is not None else None
+        if scope is None or (company_id is None and not scope.all):
+            raise CompanyAccessDenied()
+        if company_id is not None and not scope.can_access_company(company_id):
+            raise CompanyAccessDenied()
+
     async def _draft(self, version_id: UUID) -> ApprovalFlowVersion:
+        """Kunci versi draf. Flow induk wajib terlihat (scope; selain itu 404) dan boleh ditulis."""
         version = await self.versions.locked(version_id)
         if version is None:
             raise RecordNotFound()
+        flow = await self.flows.get(version.flow_id)
+        if flow is None:
+            raise RecordNotFound()
+        self._check_write_scope(flow.company_id)
         if version.status != "draft":
             raise VersionImmutable()
         return version
@@ -553,7 +576,12 @@ class ApprovalService:
         return ApprovalOutcome(request, request_document_status(request), replayed=True)
 
     async def _authorize_actor(
-        self, request: ApprovalRequest, doc: Any, spec: ApprovalSpec, actor: UUID
+        self,
+        request: ApprovalRequest,
+        doc: Any,
+        spec: ApprovalSpec,
+        actor: UUID,
+        prior_actions: list[ApprovalAction] | None = None,
     ) -> None:
         level = self._current_level(request)
         approvers = await resolvers.resolve_approvers(
@@ -563,7 +591,9 @@ class ApprovalService:
             raise NotApprover()
         if actor in (request.submitted_by, getattr(doc, "created_by", None)):
             raise SelfApproval()
-        for prior in await self.actions.for_request(request.id):
+        if prior_actions is None:
+            prior_actions = await self.actions.for_request(request.id)
+        for prior in prior_actions:
             if prior.action == "approve" and prior.actor_user_id == actor:
                 raise SelfApproval()  # empat mata: tak boleh dua jenjang oleh orang yang sama
 
@@ -725,6 +755,7 @@ class ApprovalService:
         sisanya tidak ditampilkan).
         """
         actor = _actor()
+        # Saring di SQL (company aktif/scope via `RequestRepository.select`, status) sebelum batas.
         stmt = (
             self.requests.select()
             .where(ApprovalRequest.status == "pending")
@@ -732,18 +763,31 @@ class ApprovalService:
             .limit(INBOX_SCAN_LIMIT)
         )
         await ensure_tenant_bound(self.session)
+        candidates = list((await self.session.scalars(stmt)).all())
+        # Muat sekali: dokumen per jenis & log aksi semua request (tanpa N+1).
+        docs: dict[tuple[str, UUID], Any] = {}
+        for doc_type in {r.document_type for r in candidates}:
+            model = model_for(doc_type)
+            if model is None:
+                continue
+            ids = [r.document_id for r in candidates if r.document_type == doc_type]
+            repo = _DocumentRepository(self.session, model)
+            for doc in (await self.session.scalars(repo.select().where(model.id.in_(ids)))).all():
+                docs[(doc_type, doc.id)] = doc
+        by_request: dict[UUID, list[ApprovalAction]] = {}
+        for action in await self.actions.for_requests([r.id for r in candidates]):
+            by_request.setdefault(action.request_id, []).append(action)
         wanted = page * page_size + 1
         found: list[tuple[ApprovalRequest, str | None, str | None]] = []
-        for request in (await self.session.scalars(stmt)).all():
-            model = model_for(request.document_type)
-            spec = spec_of(model)
-            if model is None or spec is None:
-                continue
-            doc = await _DocumentRepository(self.session, model).get(request.document_id)
-            if doc is None:
+        for request in candidates:
+            doc = docs.get((request.document_type, request.document_id))
+            spec = spec_of(model_for(request.document_type))
+            if doc is None or spec is None:
                 continue
             try:
-                await self._authorize_actor(request, doc, spec, actor)
+                await self._authorize_actor(
+                    request, doc, spec, actor, by_request.get(request.id, [])
+                )
             except (NotApprover, SelfApproval, FlowInvalid):
                 continue
             label = getattr(doc, spec.label_column, None) if spec.label_column else None

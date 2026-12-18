@@ -19,7 +19,7 @@ from app.core.db import get_session
 from app.core.ports.jobs import JobQueue
 from app.core.ports.providers import get_job_queue, get_realtime
 from app.core.ports.realtime import Realtime
-from app.modules.approval.models import ApprovalAction, ApprovalRequest
+from app.modules.approval.models import ApprovalAction, ApprovalFlowLevel, ApprovalRequest
 from app.modules.approval.permissions import APPROVAL_APPROVE, APPROVAL_CONFIGURE, APPROVAL_VIEW
 from app.modules.approval.schemas import (
     ActionRead,
@@ -95,7 +95,16 @@ def _actions(rows: list[ApprovalAction]) -> list[ActionRead]:
     return [ActionRead.model_validate(a) for a in rows]
 
 
-def _flow_detail(tree: FlowTree) -> FlowDetail:
+def _level_read(level: ApprovalFlowLevel, show_approvers: bool) -> LevelRead:
+    """Id membership/role approver hanya untuk pemegang `configure` (selain itu null)."""
+    out = LevelRead.model_validate(level)
+    if not show_approvers:
+        out.approver_membership_id = None
+        out.approver_role_id = None
+    return out
+
+
+def _flow_detail(tree: FlowTree, *, show_approvers: bool) -> FlowDetail:
     base = FlowRead.model_validate(tree.flow)
     versions = [
         VersionRead(
@@ -110,7 +119,7 @@ def _flow_detail(tree: FlowTree) -> FlowDetail:
                     name=r.route.name,
                     priority=r.route.priority,
                     condition=r.route.condition,
-                    levels=[LevelRead.model_validate(lv) for lv in r.levels],
+                    levels=[_level_read(lv, show_approvers) for lv in r.levels],
                 )
                 for r in v.routes
             ],
@@ -166,8 +175,11 @@ async def create_flow(body: FlowCreate, access: Configure, service: Service) -> 
 
 
 @router.get("/flows/{flow_id}", response_model=FlowDetail)
-async def get_flow(flow_id: UUID, _: View, service: Service) -> FlowDetail:
-    return _flow_detail(await service.flow_tree(flow_id))
+async def get_flow(flow_id: UUID, access: View, service: Service) -> FlowDetail:
+    """Flow dalam scope user; id approver hanya terlihat bila punya `configure`."""
+    return _flow_detail(
+        await service.flow_tree(flow_id), show_approvers=APPROVAL_CONFIGURE in access.permissions
+    )
 
 
 @router.post("/flows/{flow_id}/versions", response_model=VersionRead, status_code=201)
@@ -176,7 +188,7 @@ async def create_draft_version(flow_id: UUID, _: Configure, service: Service) ->
     draft = await service.create_draft_version(flow_id)
     await service.session.commit()
     tree = await service.flow_tree(flow_id)
-    version = next(v for v in _flow_detail(tree).versions if v.id == draft.id)
+    version = next(v for v in _flow_detail(tree, show_approvers=True).versions if v.id == draft.id)
     return version
 
 
@@ -220,7 +232,7 @@ async def publish_version(version_id: UUID, _: Configure, service: Service) -> V
     flow_id = version.flow_id
     await service.session.commit()
     tree = await service.flow_tree(flow_id)
-    return next(v for v in _flow_detail(tree).versions if v.id == version_id)
+    return next(v for v in _flow_detail(tree, show_approvers=True).versions if v.id == version_id)
 
 
 # ------------------------------------------------------------------ inbox & detail

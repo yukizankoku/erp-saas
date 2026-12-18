@@ -223,12 +223,19 @@ Prefix `/api/v1/approval` (`controllers.py`, `schemas.py`; semua perintah lewat 
   `ApprovalService.submit` di dalam transaksinya sendiri (menjaga hak "ajukan" dan validasi dokumen di satu tempat).
 - **Concurrency/idempotensi:** `expected_level` di body (pengganti `If-Match`; basi = 409 `approval.stale_level`),
   `Idempotency-Key` (UUID) opsional pada approve/reject/return; ulang kunci sama = 200 `replayed=true`.
+- **Scope konfigurasi:** `FlowRepository`/`RequestRepository` memakai visibilitas company ala kurs (company NULL
+  terlihat; company hanya bila dalam scope user dan sama dengan `X-Company-Id` aktif; tanpa scope = hanya tenant-wide).
+  Semua mutasi (versi/route/level/publish) memeriksa flow induk: di luar scope = 404 seragam. Tulis alur tenant-wide
+  wajib `scope.all`; alur company wajib company dalam scope; selain itu 403 `company.access_denied`. Pemilihan alur
+  saat submit tidak bergantung pada scope pengaju. `GET /flows*` hanya menampilkan alur terlihat; id approver
+  (`approver_membership_id`/`approver_role_id`) hanya dikembalikan bagi pemegang `configure` (selain itu null).
 - **Inbox:** request `pending` yang user boleh putuskan pada level berjalan, memakai aturan yang sama dengan aksi
-  (resolver saat aksi, bukan pengaju/pembuat, empat mata); dokumen di luar scope dilewati; paginasi `page/page_size`;
+  (resolver saat aksi, bukan pengaju/pembuat, empat mata); disaring di SQL (company aktif/scope, status) sebelum batas,
+  dokumen dan log aksi dimuat sekali (tanpa N+1); dokumen di luar scope dilewati; paginasi `page/page_size`;
   pemindaian dibatasi 1000 request pending terlama (sisanya tak tampil; fail-closed). Perlu indeks/kolom hasil
   resolusi bila volume membesar.
 - **Riwayat & detail request:** tanpa mekanisme izin-lihat dokumen induk lintas modul, aksesnya `view` + dokumen induk
-  ter-resolve lewat repository ber-scope (tenant, `X-Company-Id`, DataScope), fail-closed 404 seragam. Respons
-  tidak memuat id membership/role approver. Jenis dokumen tak terdaftar = 422.
+  ter-resolve lewat repository ber-scope (tenant, `X-Company-Id`, DataScope), fail-closed 404 seragam. Snapshot
+  level di request tidak memuat id membership/role approver. Jenis dokumen tak terdaftar = 422.
 - Error: 404 (tak ada/tenant lain/di luar scope), 403 (bukan approver, self-approval), 409 (stale/not pending/versi
   terbit/duplikat), 422 (alasan wajib, alur tak valid).
