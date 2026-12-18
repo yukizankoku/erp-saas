@@ -71,6 +71,16 @@ aktor dipakai service (company/cabang di luar scope tak terlihat).
 - `{model}` divalidasi allowlist (`get_model`): tak dikenal/tak recyclable = 404 `recycle.entity_unknown`; record
   tenant lain / di luar scope / tak terhapus = 404 `record.not_found`. Tanpa izin = 403.
 - Model opt-in perlu `__recycle_search__` agar baris punya `label` (Company/Branch/Warehouse: `code` lalu nama).
+- Paginasi dibatasi `page * page_size <= 5000` (`MAX_WINDOW`); di atasnya 422 `request.invalid`. Listing menggabung
+  hasil per model di memori, jadi jendela dibatasi; pencarian lebih dalam lewat filter `model`.
+- Company terhapus tetap terlihat di bin walau `X-Company-Id` aktif (model `Company` memakai
+  `__active_company_filter__ = False`, scope data tetap berlaku) agar dapat dipulihkan.
+- Otorisasi berantai: izin dicek pada record yang dipilih (izin view/delete entitas induk); anak sebatch ikut
+  dipulihkan/dipurge tanpa cek izin entitas anak sendiri (anak adalah bagian agregat induk).
+- Batasan purge: purge **belum** membersihkan lampiran (`attachments`: `parent_model` adalah kunci registry
+  checker, belum dipetakan ke tabel; modul belum mendaftarkan checker) maupun objek storage lain seperti
+  `companies.logo_key`. Objek tersebut menjadi yatim sampai ada pemetaan model→`parent_model` dan hook GC
+  (`framework/attachments/gc.py`: tandai `rejected` agar objek dihapus) — tindak lanjut tanpa migrasi.
 
 ## Alternatif
 - Cascade otomatis dari semua FK: menghapus anak yang seharusnya memblokir (`RecordInUse`) → ditolak, eksplisit dipilih.

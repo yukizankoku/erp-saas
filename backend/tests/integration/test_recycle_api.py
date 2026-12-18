@@ -176,3 +176,14 @@ async def test_purge_removes_row_and_writes_audit(
     async with admin_engine.connect() as conn:
         n = await conn.scalar(text("SELECT count(*) FROM branches WHERE id = :i"), {"i": target})
     assert n == 0
+
+
+async def test_pagination_window_is_capped(
+    app: Any, client: httpx.AsyncClient, admin_engine: AsyncEngine, world: World
+) -> None:
+    h = await _hdr(app, client, admin_engine, world, [VIEW, *ENTITY])
+    ok = await client.get(API, params={"page": 25, "page_size": 200}, headers=h)
+    assert ok.status_code == 200
+    for page, size in ((26, 200), (10_000, 200), (5001, 1)):
+        r = await client.get(API, params={"page": page, "page_size": size}, headers=h)
+        assert (r.status_code, r.json()["code"]) == (422, "request.invalid")

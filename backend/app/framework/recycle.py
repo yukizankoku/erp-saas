@@ -35,6 +35,7 @@ from app.core.tenancy.context import current_user_id, get_context, require_tenan
 from app.core.tenancy.session import ensure_tenant_bound
 from app.framework.audit.recorder import PURGE_INFO_KEY
 from app.framework.errors import (
+    InvalidInput,
     PermissionDenied,
     ProblemError,
     PurgeBlocked,
@@ -56,6 +57,7 @@ UNIQUE_VIOLATION = "23505"
 FOREIGN_KEY_VIOLATION = "23503"
 DEFAULT_PAGE_SIZE = 50
 MAX_PAGE_SIZE = 200
+MAX_WINDOW = 5000  # page * page_size maksimum (listing global menggabung di memori)
 PURGE_JOB_NAME = "recycle.purge_expired"
 
 
@@ -384,6 +386,8 @@ class RecycleBinService:
             raise ValueError("page must be >= 1")
         if not 1 <= page_size <= MAX_PAGE_SIZE:
             raise ValueError(f"page_size must be between 1 and {MAX_PAGE_SIZE}")
+        if page * page_size > MAX_WINDOW:
+            raise InvalidInput()  # 422 `request.invalid`: batasi memori/DB listing (DoS)
         await ensure_tenant_bound(self.session)
         models = recyclable_models()
         if entity_type is not None:

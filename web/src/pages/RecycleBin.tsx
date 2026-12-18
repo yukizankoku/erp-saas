@@ -1,6 +1,6 @@
 import { formatDateTime } from "@erp/i18n";
 import { Button, Dialog, DialogClose, DialogContent, Select, Table, Td, Th } from "@erp/ui";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { useAuth } from "../auth/AuthProvider";
 import { useErrorMessage } from "../auth/errors";
@@ -27,16 +27,22 @@ export default function RecycleBin() {
   const [busy, setBusy] = useState(false);
   const [restoreError, setRestoreError] = useState<string | null>(null);
   const [notice, setNotice] = useState(false);
+  const lastPage = useRef(1); // halaman yang terakhir diminta (untuk coba lagi)
+  const seq = useRef(0); // id request terbaru; respons basi (filter berganti) diabaikan
 
   const load = useCallback(
     async (nextPage: number) => {
+      const mine = ++seq.current;
+      lastPage.current = nextPage;
       try {
         const res = await api.list({ model, page: nextPage, pageSize: PAGE_SIZE });
+        if (mine !== seq.current) return;
         setItems((prev) => (nextPage > 1 && prev ? [...prev, ...res.items] : res.items));
         setPage(nextPage);
         setHasMore(res.has_more);
         setState("ok");
       } catch (e) {
+        if (mine !== seq.current) return;
         setState(isForbidden(e) ? "forbidden" : "error");
         setItems((prev) => prev ?? []);
       }
@@ -89,23 +95,26 @@ export default function RecycleBin() {
           {t("recycle.restored")}
         </p>
       ) : null}
+      {state === "error" ? (
+        <div role="alert" className="mb-2 flex items-center gap-2 text-danger">
+          {t("recycle.error")}
+          <Button variant="secondary" onClick={() => void load(lastPage.current)}>
+            {t("recycle.retry")}
+          </Button>
+        </div>
+      ) : null}
       {state === "forbidden" ? (
         <p role="alert" className="text-danger">
           {t("recycle.forbidden")}
         </p>
-      ) : state === "error" ? (
-        <div role="alert" className="flex items-center gap-2 text-danger">
-          {t("recycle.error")}
-          <Button variant="secondary" onClick={() => void load(1)}>
-            {t("recycle.retry")}
-          </Button>
-        </div>
       ) : items === null ? (
         <p role="status" className="text-muted">
           {t("page.loading")}
         </p>
       ) : items.length === 0 ? (
+        state === "error" ? null : (
         <p className="text-muted">{t("recycle.empty")}</p>
+        )
       ) : (
         <Table>
           <thead>
@@ -144,7 +153,7 @@ export default function RecycleBin() {
           </tbody>
         </Table>
       )}
-      {hasMore && state === "ok" ? (
+      {hasMore && state !== "forbidden" ? (
         <Button className="mt-3" variant="secondary" onClick={() => void load(page + 1)}>
           {t("recycle.load_more")}
         </Button>

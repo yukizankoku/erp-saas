@@ -96,3 +96,42 @@ describe("Recycle Bin", () => {
     expect(screen.getByRole("button", { name: "Coba lagi" })).toBeInTheDocument();
   });
 });
+
+describe("Recycle Bin: konkurensi & error", () => {
+  it("respons basi dari filter sebelumnya diabaikan", async () => {
+    let release: (() => void) | undefined;
+    const slow = new Promise<void>((r) => (release = r));
+    let n = 0;
+    setup({
+      [LIST]: (async (req: Request) => {
+        const model = new URL(req.url).searchParams.get("model");
+        if (model === null && n++ > 0) await slow; // panggilan "semua" kedua tertahan
+        return jsonResponse(200, { items: model === "branches" ? [B1] : [C1], page: 1, page_size: 50, has_more: false });
+      }) as unknown as (r: Request) => Response,
+    });
+    render(<App />);
+    await screen.findByText("<b>PT X</b>");
+    fireEvent.change(screen.getByLabelText("Jenis data"), { target: { value: "branches" } });
+    await screen.findByText("JKT");
+    fireEvent.change(screen.getByLabelText("Jenis data"), { target: { value: "" } });
+    fireEvent.change(screen.getByLabelText("Jenis data"), { target: { value: "branches" } });
+    release?.();
+    await screen.findByText("JKT");
+    expect(screen.queryByText("<b>PT X</b>")).toBeNull();
+  });
+
+  it("gagal muat lebih banyak tidak menyembunyikan daftar", async () => {
+    let calls = 0;
+    setup({
+      [LIST]: () => {
+        calls += 1;
+        return calls === 1 ? jsonResponse(200, { items: [B1], page: 1, page_size: 50, has_more: true }) : problem(500, "internal");
+      },
+    });
+    render(<App />);
+    await screen.findByText("JKT");
+    fireEvent.click(screen.getByRole("button", { name: "Muat lebih banyak" }));
+    expect(await screen.findByText(/Gagal memuat Recycle Bin/)).toBeInTheDocument();
+    expect(screen.getByText("JKT")).toBeInTheDocument();
+  });
+});
