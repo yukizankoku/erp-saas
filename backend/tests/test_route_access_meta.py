@@ -87,6 +87,7 @@ def route_markers(route: RouteContext) -> list[tuple[str, str | None]]:
 SETUP_PRINCIPAL_ALLOWLIST: dict[tuple[str, str], str] = {
     ("POST", "/api/v1/auth/logout"): "keluar sesi",
     ("GET", "/api/v1/auth/me"): "profil akun sendiri",
+    ("PATCH", "/api/v1/auth/me"): "ubah profil sendiri (nama, bahasa, zona waktu)",
     ("GET", "/api/v1/auth/mfa/status"): "status MFA sendiri",
     ("POST", "/api/v1/auth/mfa/totp/setup"): "pendaftaran MFA",
     ("POST", "/api/v1/auth/mfa/totp/activate"): "aktivasi MFA",

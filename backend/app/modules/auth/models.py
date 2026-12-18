@@ -46,6 +46,7 @@ def _now_column() -> Mapped[datetime]:
 
 class User(Base):
     __tablename__ = "users"
+    __table_args__ = (CheckConstraint("locale IS NULL OR locale IN ('id', 'en')", name="locale"),)
 
     id: Mapped[UUID] = mapped_column(Uuid, primary_key=True, default=uuid7)
     # Dinormalisasi aplikasi (strip + lowercase) sebelum disimpan/dicari.
@@ -55,6 +56,9 @@ class User(Base):
     is_active: Mapped[bool] = mapped_column(Boolean, server_default=text("true"))
     # Kebijakan MFA per user (ADR 0007); dibaca lewat `mfa_required_for` (P1-05: aturan role).
     mfa_required: Mapped[bool] = mapped_column(Boolean, server_default=text("false"))
+    # Preferensi profil; NULL = pakai default company/browser.
+    locale: Mapped[str | None] = mapped_column(String(10))
+    timezone: Mapped[str | None] = mapped_column(String(64))
     password_changed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     last_login_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     created_at: Mapped[datetime] = _now_column()

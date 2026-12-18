@@ -4,7 +4,7 @@ Tabel tenant `custom_field_definitions` (BaseRecord, RLS FORCE). `company_id` NU
 Grants `app_runtime` (dilewati bila role belum ada): SELECT, INSERT, UPDATE — tanpa DELETE/TRUNCATE
 (soft delete; key terhapus dicadangkan). `infra/sql/app_runtime.sql` mencabut ulang (idempoten).
 Satu indeks GIN `jsonb_path_ops` pada `custom_fields` tiap tabel customizable (filter `@>`); tanpa
-DDL dari runtime. (`down_revision` 0015: disambung ulang setelah 0012 s.d. 0015 merged, lihat ADR 0014.)
+DDL dari runtime. (`down_revision` 0016: disambung ulang setelah 0012 s.d. 0016 merged, lihat ADR 0014.)
 
 Revision ID: 0013
 Revises: 0011
@@ -20,7 +20,7 @@ from sqlalchemy.dialects import postgresql
 from app.core.tenancy.rls import disable_tenant_rls, enable_tenant_rls
 
 revision: str = "0013"
-down_revision: str | None = "0015"
+down_revision: str | None = "0016"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
