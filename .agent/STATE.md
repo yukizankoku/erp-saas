@@ -1,7 +1,7 @@
 # STATE — status terkini proyek
 > Diperbarui setiap checkpoint oleh PM Agent. Maks. 150 baris; ganti isi lama, jangan menumpuk riwayat.
 
-**Diperbarui:** 2026-12-18 00:40 WIB (run 2026-12-18T0011, Jumat — kuota tak terbaca — mode hemat; #18 filter kurs → PR #119)
+**Diperbarui:** 2026-12-18 18:40 WIB (run 2026-12-18T1811, Jumat — kuota tak terbaca — mode hemat; #8 menu web dari API → PR #121)
 **Fase aktif:** 1 — Platform Inti · **Mode:** active
 **Batas pemakaian:** berhenti bila mingguan ≥ 65% Sen–Jum; Sab–Min WIB s.d. 100% (keputusan PO 25 Nov). Terakhir: mingguan 6% (30 Nov 20:42 WIB).
 
@@ -83,6 +83,9 @@
   Sisa #18 (kembali `status:ready`): business_date di transaksi, preferensi bahasa user di server.
 
 ## Dalam review / menunggu
+- **PR #121** (#8 B sisi web): shell memakai `GET /modules/menu` (sanitasi, 404 → STATIC_MENU, error lain → Beranda saja,
+  `MenuRoute` placeholder untuk daun menu server). QA PASS-WITH-NITS. Merge bila CI hijau (status Vercel `pending` diabaikan).
+  Nit: ikon manifest belum ada di `web/src/shell/icons.tsx` (fallback `box`).
 - **PR #94** (#13 bagian A, `needs-po`): library `backend/app/framework/imx/` — export CSV/XLSX ter-escape (formula
   injection, `allowed` wajib/`ALL_COLUMNS`), template XLSX (dropdown, contoh, Petunjuk), reader file tak tepercaya (zip bomb,
   defusedxml wajib, batas ukuran/baris/kolom/sel), validasi per baris (angka dibatasi anti-DoS), `run_import` dry-run/
@@ -103,7 +106,7 @@
 
 ## Berikutnya (urutan)
 1. Semua PR `needs-po` (#82, #94, #98) sinkron develop & CI hijau — tunggu keputusan merge PO. Lanjut tugas backlog.
-2. Frontend: ganti `STATIC_MENU` dengan `GET /modules/menu` (#100 sudah merged).
+2. Frontend: ikon manifest di `icons.tsx`; halaman nyata untuk rute menu (org, iam, kurs, modul, penomoran, recycle bin, audit).
 3. #65 P1-05b (undangan, profil, API role/scope) — kini tak terblokir. Catatan: `create_membership(role_ids=...)` belum memakai guard
    eskalasi — undangan dengan role wajib memanggil `_guard_within_actor`; nit terbuka: non-Owner bisa menangguhkan /
    mengubah scope Owner yang bukan Owner terakhir (tanyakan PO).
