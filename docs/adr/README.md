@@ -20,3 +20,4 @@ ADR tidak diedit setelah diterima — keputusan baru yang menggantikan ditulis s
 | 0013 | Soft delete, Recycle Bin, restore & purge | Diusulkan |
 | 0014 | Dynamic fields (field kustom per tenant/company) | Diusulkan |
 | 0017 | Notifikasi in-app & email (bagian A: backend) | Diusulkan |
+| 0018 | Approval engine v1 (bagian A) | Diusulkan |

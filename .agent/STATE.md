@@ -1,7 +1,7 @@
 # STATE — status terkini proyek
 > Diperbarui setiap checkpoint oleh PM Agent. Maks. 150 baris; ganti isi lama, jangan menumpuk riwayat.
 
-**Diperbarui:** 2026-12-18 18:40 WIB (run 2026-12-18T1811, Jumat — kuota tak terbaca — mode hemat; #8 menu web dari API → PR #121)
+**Diperbarui:** 2026-12-19 01:05 WIB (run 2026-12-19T0011, Sabtu — kuota tak terbaca, mode normal akhir pekan; PR #122 merged, #16 approval berjalan)
 **Fase aktif:** 1 — Platform Inti · **Mode:** active
 **Batas pemakaian:** berhenti bila mingguan ≥ 65% Sen–Jum; Sab–Min WIB s.d. 100% (keputusan PO 25 Nov). Terakhir: mingguan 6% (30 Nov 20:42 WIB).
 
@@ -82,10 +82,15 @@
   `date_to`, urut `rate_date` desc. company di luar scope → 403, ≠ `X-Company-Id` → 422. QA PASS-WITH-NITS (nit test ditambah).
   Sisa #18 (kembali `status:ready`): business_date di transaksi, preferensi bahasa user di server.
 
+- #8 B web (PR #121, merged 18 Des `a944681`): shell memakai `GET /modules/menu`. Nit: ikon manifest belum di `icons.tsx`.
+- #65 profil + #18 bahasa server (PR #122, merged 19 Des `5670b18`): `PATCH /api/v1/auth/me` (full_name NFC tanpa Cc/Cf/Zl/Zp,
+  locale id|en, timezone IANA via dep `tzdata`; null = reset), migrasi `0016` (users.locale/timezone) → **head develop = `0016`**,
+  security_event `profile_updated`, web sinkron (antrean PATCH). Security PWN 2 putaran. #65 sisa: undangan, aktif/nonaktif, foto, API role/scope.
+
 ## Dalam review / menunggu
-- #8 B web (PR #121, merged 18 Des `a944681`): shell memakai `GET /modules/menu` (sanitasi, 404 → STATIC_MENU, error lain → Beranda saja,
-  `MenuRoute` placeholder untuk daun menu server). QA PASS-WITH-NITS.
-  Nit: ikon manifest belum ada di `web/src/shell/icons.tsx` (fallback `box`).
+- **#16 approval engine bagian A** (branch `feat/16-approval-engine`, belum PR): ADR 0018, migrasi `0017` (down `0016`), modul
+  `approval/`, hook `__approval__` (409 `record.approval_pending`). Lokal 996 test hijau. Security putaran 1 FAIL (status bisa
+  ditulis langsung, auto-approve fail-open, scope approver, TOCTOU publish) → perbaikan berjalan. Pertanyaan PO di ADR 0018.
 - **PR #94** (#13 bagian A, `needs-po`): library `backend/app/framework/imx/` — export CSV/XLSX ter-escape (formula
   injection, `allowed` wajib/`ALL_COLUMNS`), template XLSX (dropdown, contoh, Petunjuk), reader file tak tepercaya (zip bomb,
   defusedxml wajib, batas ukuran/baris/kolom/sel), validasi per baris (angka dibatasi anti-DoS), `run_import` dry-run/
@@ -94,14 +99,13 @@
   lampiran, dynamic fields, IsolationSpec) tetap di #13.
 - **PR #82** (#14 dynamic fields, `needs-po`): `custom_field_definitions` (RLS FORCE, tanpa DELETE), override company,
   nilai kanonik JSONB, 422 per field, visibilitas per role, GIN `jsonb_path_ops` (tanpa LEAKPROOF, ADR 0014 §6).
-  **Disambung ulang 15 Des** (`a3a9b03`): migrasi `0013` down `0015` → bila merged **head = `0013`**. Lokal 924 test hijau;
+  **Disambung ulang 19 Des** (`ac44170`): migrasi `0013` down `0016` → bila merged **head = `0013`** (approval `0017` perlu disambung). Lokal 983 test hijau;
   CI hijau (termasuk `smoke`). Security PASS-WITH-NITS (2 putaran). Merge menunggu PO (label `needs-po`).
 - **PR #98** (#9 bagian B1, `needs-po`, **ditumpuk di atas #74**): API audit read-only `GET /api/v1/audit/records/{type}/{id}`
   & `/audit/events` (filter, kursor), `core.audit.view`, batas company fail-closed di service (`visible_company_ids`),
   validasi tanggal 1970–9000/entity_type/action → 422, 2 IsolationSpec, ADR 0010 addendum B. Tanpa migrasi. Security
   PWN 2 putaran (semua temuan diperbaiki). `InvalidInput` ditambah di errors.py (= versi #97 → konflik kecil saat merge).
-  **Disambung ulang 16 Des** (merge develop: `InvalidInput` pakai versi develop, test pakai `mod_tables`, batas action =
-  `len(ACTIONS)`); lokal 898 test hijau. Cek CI. Sisa #9: login per tenant, retensi per paket, metrik gagal audit logout,
+  **Disambung ulang 19 Des** (`ad5c09f`, konflik main.py/specs.py; fixture att/currency); lokal 932 test hijau, CI hijau. Sisa #9: login per tenant, retensi per paket, metrik gagal audit logout,
   saring entity_type per izin modul.
 
 ## Berikutnya (urutan)
