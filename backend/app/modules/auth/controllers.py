@@ -236,10 +236,10 @@ async def me(principal: SetupPrincipal, service: Service) -> UserOut:
 
 @router.patch("/me", response_model=UserOut, dependencies=[Depends(authenticated_only)])
 async def update_me(
-    body: UserProfileUpdate, principal: SetupPrincipal, service: Service
+    body: UserProfileUpdate, principal: SetupPrincipal, service: Service, meta: Meta
 ) -> UserOut:
     """Ubah profil sendiri (nama, bahasa, zona waktu); tanpa parameter id → hanya diri sendiri."""
-    user = await service.update_profile(principal, body.model_dump(exclude_unset=True))
+    user = await service.update_profile(principal, body.model_dump(exclude_unset=True), meta)
     return UserOut.model_validate(user)
 
 

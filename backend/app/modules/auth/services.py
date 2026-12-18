@@ -472,18 +472,30 @@ class AuthService:
             raise Unauthenticated()
         return user
 
-    async def update_profile(self, principal: Principal, changes: dict[str, Any]) -> User:
+    async def update_profile(
+        self, principal: Principal, changes: dict[str, Any], meta: RequestMeta
+    ) -> User:
         """Ubah profil user sendiri (`full_name`, `locale`, `timezone`); hanya kunci yang ada.
 
         `users` global (bukan BaseRecord): tidak diaudit otomatis; hanya `updated_at` diperbarui.
         """
         user = await self.current_user(principal)
         allowed = {"full_name", "locale", "timezone"}
+        changed: list[str] = []
         for key, value in changes.items():
-            if key in allowed:
+            if key in allowed and getattr(user, key) != value:
                 setattr(user, key, value)
-        if changes:
+                changed.append(key)
+        if changed:
             user.updated_at = datetime.now(UTC)
+            # Hanya nama field (bukan nilai) → tidak ada data pribadi di log keamanan.
+            self._log(
+                "profile_updated",
+                meta,
+                user_id=user.id,
+                session_id=principal.session_id,
+                details={"fields": sorted(changed)},
+            )
         await self.session.commit()
         await self.session.refresh(user)
         return user

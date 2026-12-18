@@ -66,6 +66,13 @@ class UserOut(BaseModel):
     timezone: str | None = None
 
 
+# Himpunan zona IANA dihitung sekali (available_timezones() memindai berkas tz tiap panggilan).
+# `localtime`/`posixrules`/`Factory` ada di data tz tetapi bukan zona sungguhan.
+_NOT_REAL_ZONES = frozenset({"localtime", "posixrules", "Factory"})
+_VALID_TIMEZONES: frozenset[str] = frozenset(available_timezones()) - _NOT_REAL_ZONES
+_FORBIDDEN_NAME_CATEGORIES = frozenset({"Cc", "Cf", "Zl", "Zp"})
+
+
 class UserProfileUpdate(_Strict):
     """PATCH /auth/me: field yang tidak dikirim tidak diubah; `locale`/`timezone` null = reset."""
 
@@ -80,15 +87,15 @@ class UserProfileUpdate(_Strict):
             return value
         if not isinstance(value, str):
             raise ValueError("must be a string")
-        value = value.strip()
-        if any(unicodedata.category(ch) == "Cc" for ch in value):
-            raise ValueError("control characters are not allowed")
+        value = unicodedata.normalize("NFC", value).strip()
+        if any(unicodedata.category(ch) in _FORBIDDEN_NAME_CATEGORIES for ch in value):
+            raise ValueError("control or formatting characters are not allowed")
         return value
 
     @field_validator("timezone")
     @classmethod
     def _check_timezone(cls, value: str | None) -> str | None:
-        if value is not None and value not in available_timezones():
+        if value is not None and value not in _VALID_TIMEZONES:
             raise ValueError("unknown IANA time zone")
         return value
 

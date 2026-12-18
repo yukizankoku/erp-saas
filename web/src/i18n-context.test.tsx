@@ -115,6 +115,9 @@ describe("preferensi tersimpan di server (PATCH /auth/me)", () => {
     await waitFor(() => expect(localStorage.getItem("erp.locale")).toBe("en"));
     expect(localStorage.getItem("erp.timeZone")).toBe("UTC");
     expect(document.documentElement.lang).toBe("en");
+    // Nilai dari server tidak boleh memicu PATCH balik.
+    await new Promise((r) => setTimeout(r, 50));
+    expect(fetchFn.calls.some((c) => c.key === "PATCH /api/v1/auth/me")).toBe(false);
   });
 
   it("nilai server null tidak menimpa pilihan lokal", async () => {
@@ -148,6 +151,8 @@ describe("preferensi tersimpan di server (PATCH /auth/me)", () => {
     await waitFor(() => expect(fetchFn.calls.some((c) => c.key === "PATCH /api/v1/auth/me")).toBe(true));
     expect(fetchFn.calls.find((c) => c.key === "PATCH /api/v1/auth/me")?.body).toEqual({ timezone: "UTC" });
 
+    await new Promise((r) => setTimeout(r, 20));
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
     fail = true;
     await act(async () => {
       fireEvent.change(screen.getByLabelText("Bahasa"), { target: { value: "en" } });
@@ -155,5 +160,37 @@ describe("preferensi tersimpan di server (PATCH /auth/me)", () => {
     await waitFor(() => expect(fetchFn.calls.filter((c) => c.key === "PATCH /api/v1/auth/me")).toHaveLength(2));
     expect(fetchFn.calls.filter((c) => c.key === "PATCH /api/v1/auth/me")[1]?.body).toEqual({ locale: "en" });
     expect(localStorage.getItem("erp.locale")).toBe("en");
+    await waitFor(() => expect(warn).toHaveBeenCalled());
+    warn.mockRestore();
+  });
+
+  it("perubahan beruntun diserialisasi: satu PATCH in-flight, perubahan terakhir menang", async () => {
+    let release: (() => void) | undefined;
+    const gate = new Promise<void>((r) => (release = r));
+    let n = 0;
+    const fetchFn = mockApi({
+      "POST /api/v1/auth/refresh": () => jsonResponse(200, TOKEN),
+      "GET /api/v1/auth/sessions": () => jsonResponse(200, [SESSION]),
+      "PATCH /api/v1/auth/me": async () => {
+        if (n++ === 0) await gate;
+        return jsonResponse(200, TOKEN.user);
+      },
+    });
+    vi.stubGlobal("fetch", fetchFn);
+    window.history.pushState(null, "", "/account/sessions");
+    render(<App />);
+    await screen.findAllByText(/17\.30|17:30/);
+    fireEvent.click(screen.getByRole("button", { name: "Menu profil" }));
+    for (const tz of ["UTC", "Asia/Makassar", "Asia/Jayapura"]) {
+      await act(async () => {
+        fireEvent.change(screen.getByLabelText("Zona waktu"), { target: { value: tz } });
+      });
+    }
+    const patches = () => fetchFn.calls.filter((c) => c.key === "PATCH /api/v1/auth/me");
+    await waitFor(() => expect(patches()).toHaveLength(1));
+    release?.();
+    await waitFor(() => expect(patches()).toHaveLength(2));
+    expect(patches().map((c) => c.body)).toEqual([{ timezone: "UTC" }, { timezone: "Asia/Jayapura" }]);
+    expect(localStorage.getItem("erp.timeZone")).toBe("Asia/Jayapura");
   });
 });

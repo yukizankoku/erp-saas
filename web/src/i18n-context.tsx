@@ -71,13 +71,32 @@ export function I18nProvider({ children }: { children: ReactNode }) {
   });
 
   const syncRef = useRef<PrefsSync | null>(null);
+  // Antrian PATCH: perubahan digabung & dikirim berurutan (satu in-flight), sehingga perubahan
+  // terakhir selalu menang dan respons lama tidak pernah dipakai untuk menimpa state lokal.
+  const pendingRef = useRef<Parameters<PrefsSync>[0]>({});
+  const flushingRef = useRef(false);
   const pushToServer = useCallback((patch: Parameters<PrefsSync>[0]) => {
-    try {
-      // Gagal (jaringan/server) → pilihan tetap tersimpan lokal; tanpa crash.
-      void Promise.resolve(syncRef.current?.(patch)).catch(() => {});
-    } catch {
-      /* penyimpan melempar sinkron: abaikan */
-    }
+    pendingRef.current = { ...pendingRef.current, ...patch };
+    if (flushingRef.current) return;
+    flushingRef.current = true;
+    void (async () => {
+      try {
+        while (Object.keys(pendingRef.current).length > 0) {
+          const next = pendingRef.current;
+          pendingRef.current = {};
+          const sync = syncRef.current;
+          if (!sync) continue;
+          try {
+            await sync(next);
+          } catch (err) {
+            // Gagal (jaringan/server) → pilihan tetap tersimpan lokal; tanpa crash.
+            console.warn("Gagal menyimpan preferensi ke server", err);
+          }
+        }
+      } finally {
+        flushingRef.current = false;
+      }
+    })();
   }, []);
   const applyServerPrefs = useCallback<I18nValue["applyServerPrefs"]>((prefs) => {
     if (prefs.locale === "id" || prefs.locale === "en") {

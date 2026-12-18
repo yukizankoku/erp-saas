@@ -189,7 +189,8 @@ export function AuthProvider({ children, fetchFn }: { children: ReactNode; fetch
   useEffect(() => {
     if (status !== "authenticated") return;
     registerPrefsSync(async (patch) => {
-      await api.client.PATCH("/api/v1/auth/me", { body: patch });
+      const { error } = await api.client.PATCH("/api/v1/auth/me", { body: patch });
+      if (error) throw new Error("PATCH /auth/me gagal");
     });
     return () => registerPrefsSync(null);
   }, [status, api, registerPrefsSync]);
