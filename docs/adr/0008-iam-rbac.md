@@ -251,3 +251,15 @@ dengan tenant / `switch-tenant` (#3B, §4).
   (A mengubah B sambil B mengubah A) masih dapat deadlock.
 - Deadlock/lock timeout (SQLSTATE 40P01/55P03) dipetakan handler global ke 409 `record.version_conflict`
   (dapat diulang klien), bukan 500.
+
+## Addendum (#65): aktif/nonaktif member & pengaman Owner
+- API `POST /iam/members/{id}/suspend` dan `/reactivate` (permission `iam.member.edit`, idempoten) memanggil
+  `set_member_status`. Member `inactive` ditolak seketika: `_load_grant`/`is_active_member` hanya menerima
+  `status='active'` (token yang sudah terbit → 403 `tenant.access_denied`; login ke tenant ditolak; refresh membuang `tid`).
+- Guard di service (aktor `None` = sistem, dikecualikan): aktor tidak boleh mengubah status dirinya sendiri (403);
+  member ber-role Owner (status apa pun) hanya boleh diubah statusnya/scope-nya oleh Owner (403); tenant tidak boleh
+  kehilangan Owner aktif terakhir → 409 `iam.last_owner` (juga berlaku untuk pencopotan role Owner di `assign_roles`).
+- Penguncian mengikuti addendum #72: baris membership target `FOR UPDATE` lebih dulu (juga di `set_scopes`), lalu role
+  aktor `FOR SHARE`; 40P01/55P03 → 409 `record.version_conflict`. Karena aktor Owner aktif terkunci `FOR SHARE`, ia tidak
+  bisa dinonaktifkan bersamaan, sehingga invarian "minimal satu Owner aktif" terjaga untuk jalur API.
+- Setiap perubahan menulis `security_events` (`iam.member.status_changed`) selain `audit_log` otomatis.

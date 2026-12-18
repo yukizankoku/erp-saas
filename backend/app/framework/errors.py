@@ -219,6 +219,10 @@ _MESSAGES: dict[str, dict[str, tuple[str, str]]] = {
         "id": ("Izin tidak cukup", "Anda tidak memiliki izin untuk tindakan ini."),
         "en": ("Permission denied", "You do not have permission to perform this action."),
     },
+    "iam.last_owner": {
+        "id": ("Owner terakhir", "Tenant harus memiliki minimal satu Owner aktif."),
+        "en": ("Last Owner", "The tenant must keep at least one active Owner."),
+    },
     "company.access_denied": {
         "id": ("Akses company ditolak", "Company tidak valid atau di luar akses Anda."),
         "en": ("Company access denied", "The company is invalid or outside your access."),
@@ -708,6 +712,13 @@ class TenantAccessDenied(AccessError):
 class PermissionDenied(AccessError):
     code = "permission.denied"
     status_code = 403
+
+
+class LastOwnerRequired(ProblemError):
+    """Perubahan akan membuat tenant tanpa Owner aktif (ADR 0008 §9)."""
+
+    code = "iam.last_owner"
+    status_code = 409
 
 
 class CompanyAccessDenied(AccessError):
