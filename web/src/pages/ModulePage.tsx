@@ -1,12 +1,14 @@
 import { useI18n } from "../i18n-context";
 import { useRouter } from "../router";
-import { STATIC_MENU, findTrail } from "../shell/menu";
+import { findTrail } from "../shell/menu";
+import { useMenu } from "../shell/MenuContext";
 
 /** Halaman placeholder modul bisnis (diganti halaman nyata per modul di fase berikutnya). */
 export default function ModulePage() {
   const { t } = useI18n();
   const { path } = useRouter();
-  const node = findTrail(STATIC_MENU, path).at(-1);
+  const { menu } = useMenu();
+  const node = findTrail(menu, path).at(-1);
   const name = node ? t(node.label) : path;
   return (
     <div>

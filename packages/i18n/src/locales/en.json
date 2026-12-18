@@ -293,5 +293,19 @@
   "notifications.quiet.start": "Start",
   "notifications.quiet.end": "End",
   "notifications.quiet.clear": "Clear quiet hours",
-  "notifications.quiet.both": "Set both start and end, or leave both empty."
+  "notifications.quiet.both": "Set both start and end, or leave both empty.",
+  "menu.audit.log": "Audit Log",
+  "menu.notifications.preferences": "Notification Preferences",
+  "menu.org": "Organization",
+  "menu.org.company": "Companies",
+  "menu.org.branch": "Branches",
+  "menu.org.warehouse": "Warehouses",
+  "menu.recycle.bin": "Recycle Bin",
+  "menu.currency.rates": "Exchange Rates",
+  "menu.enablement.modules": "Modules",
+  "menu.iam": "Users & Access",
+  "menu.iam.member": "Members",
+  "menu.iam.role": "Roles",
+  "menu.numbering.series": "Document Numbering",
+  "menu.dev": "Developer"
 }

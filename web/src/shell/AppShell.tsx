@@ -7,8 +7,8 @@ import { useI18n } from "../i18n-context";
 import { useRouter } from "../router";
 import { Breadcrumb } from "./Breadcrumb";
 import { CommandPalette } from "./CommandPalette";
-import { STATIC_MENU } from "./menu";
 import type { MenuNode } from "./menu";
+import { MenuProvider, useServerMenu } from "./MenuContext";
 import { Sidebar } from "./Sidebar";
 import { TopBar, usePrefs } from "./TopBar";
 
@@ -18,7 +18,11 @@ try {
   /* lingkungan tanpa DOM penuh */
 }
 
-export function AppShell({ children, menu = STATIC_MENU }: { children: ReactNode; menu?: MenuNode[] }) {
+/** `menu` hanya untuk test/katalog; default = menu dari server (`useServerMenu`). */
+export function AppShell({ children, menu: menuOverride }: { children: ReactNode; menu?: MenuNode[] }) {
+  const server = useServerMenu();
+  const menuValue = menuOverride ? { menu: menuOverride, status: "ready" as const } : server;
+  const { menu } = menuValue;
   const { t } = useI18n();
   const { path } = useRouter();
   const auth = useOptionalAuth();
@@ -43,6 +47,7 @@ export function AppShell({ children, menu = STATIC_MENU }: { children: ReactNode
   }, [t]);
 
   return (
+    <MenuProvider value={menuValue}>
     <div className="flex h-dvh overflow-hidden bg-bg text-fg">
       <a href="#main" className="sr-only focus:not-sr-only focus:absolute focus:left-2 focus:top-2 focus:z-50 focus:rounded-md focus:bg-surface focus:px-3 focus:py-2">
         {t("shell.skip")}
@@ -69,5 +74,6 @@ export function AppShell({ children, menu = STATIC_MENU }: { children: ReactNode
       </div>
       <CommandPalette open={paletteOpen} onOpenChange={setPaletteOpen} menu={menu} prefs={prefs} />
     </div>
+    </MenuProvider>
   );
 }
