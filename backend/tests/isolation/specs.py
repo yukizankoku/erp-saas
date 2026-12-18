@@ -648,3 +648,85 @@ SPECS.update(
         ),
     }
 )
+
+
+# ------------------------------------------------------------------ Recycle Bin (#21)
+_REC = "/api/v1/recycle-bin"
+
+
+class _Deleted:
+    """Company terhapus yang dibuat seed serangan terakhir (dibaca `intact`)."""
+
+    def __init__(self) -> None:
+        self.id: UUID | None = None
+
+
+async def _seed_deleted_company(env: SeedEnv, holder: _Deleted) -> UUID:
+    async with env.factory() as session:
+        with tenant_context(env.tenant_id, user_id=env.world.owner_id, scope=DataScope(all=True)):
+            service = CompanyService(session)
+            company = await service.create(
+                CompanyCreate(code=f"RB{uuid7().hex[:10]}", legal_name="PT Recycle")
+            )
+            await service.soft_delete(company.id, expected_version=company.version)
+            await session.commit()
+            if env.user_id is None:
+                holder.id = company.id
+            return company.id
+
+
+async def _company_state(env: SeedEnv, holder: _Deleted) -> tuple[bool, bool]:
+    """(baris masih ada, masih terhapus) untuk company seed serangan."""
+    async with env.admin.connect() as conn:
+        row = (
+            await conn.execute(
+                text("SELECT deleted_at IS NOT NULL FROM companies WHERE id = :i"),
+                {"i": holder.id},
+            )
+        ).first()
+    return (row is not None, bool(row and row[0]))
+
+
+def _rec_list() -> IsolationSpec:
+    holder = _Deleted()
+
+    async def seed(env: SeedEnv) -> Call:
+        company_id = await _seed_deleted_company(env, holder)
+        return Call("GET", _REC, ids=(str(company_id),))
+
+    return IsolationSpec(seed=seed, cross_tenant="empty", extra_permissions=("org.company.view",))
+
+
+def _rec_restore() -> IsolationSpec:
+    holder = _Deleted()
+
+    async def seed(env: SeedEnv) -> Call:
+        company_id = await _seed_deleted_company(env, holder)
+        return Call("POST", f"{_REC}/companies/{company_id}/restore")
+
+    async def intact(env: SeedEnv) -> bool:
+        return await _company_state(env, holder) == (True, True)
+
+    return IsolationSpec(seed=seed, intact=intact, extra_permissions=("org.company.delete",))
+
+
+def _rec_purge() -> IsolationSpec:
+    holder = _Deleted()
+
+    async def seed(env: SeedEnv) -> Call:
+        company_id = await _seed_deleted_company(env, holder)
+        return Call("DELETE", f"{_REC}/companies/{company_id}")
+
+    async def intact(env: SeedEnv) -> bool:
+        return await _company_state(env, holder) == (True, True)
+
+    return IsolationSpec(seed=seed, intact=intact, extra_permissions=("org.company.delete",))
+
+
+SPECS.update(
+    {
+        ("GET", _REC): _rec_list(),
+        ("POST", f"{_REC}/{{model}}/{{record_id}}/restore"): _rec_restore(),
+        ("DELETE", f"{_REC}/{{model}}/{{record_id}}"): _rec_purge(),
+    }
+)
