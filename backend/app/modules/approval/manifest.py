@@ -12,6 +12,13 @@ manifest = ModuleManifest(
     permissions="app.modules.approval.permissions",
     menu=(
         MenuItem(
+            key="approval.inbox",
+            label="menu.approval.inbox",
+            order=5,
+            route="/approvals",
+            permission="core.approval.view",
+        ),
+        MenuItem(
             key="approval.flows",
             label="menu.approval.flows",
             order=95,
