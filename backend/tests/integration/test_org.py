@@ -3,6 +3,7 @@
 import asyncio
 from collections.abc import AsyncIterator, Iterator
 from contextlib import asynccontextmanager
+from datetime import UTC, date, datetime
 from importlib.util import module_from_spec, spec_from_file_location
 from pathlib import Path
 from typing import Any
@@ -283,6 +284,30 @@ async def test_branch_timezone_falls_back_to_company(
             b.id, BranchUpdate(timezone="Asia/Jayapura"), expected_version=b.version
         )
         assert await svc.effective_timezone(b) == "Asia/Jayapura"
+
+
+async def test_business_date_for_company_and_branch_override(
+    factory: Factory, admin_engine: AsyncEngine
+) -> None:
+    t = await new_tenant(admin_engine)
+    at = datetime(2026, 1, 15, 16, 30, tzinfo=UTC)  # 23:30 WIB
+    async with scope(factory, t) as s:
+        svc = BranchService(s)
+        wib = await CompanyService(s).create(company_data(timezone="Asia/Jakarta"))
+        wita = await CompanyService(s).create(company_data("WT", timezone="Asia/Makassar"))
+        assert await svc.business_date_for(wib.id, at=at) == date(2026, 1, 15)
+        assert await svc.business_date_for(wita.id, at=at) == date(2026, 1, 16)
+        b = await svc.create(BranchCreate(company_id=wib.id, code="B", name="n"))
+        assert await svc.business_date_for(wib.id, b.id, at=at) == date(2026, 1, 15)
+        b = await svc.update(
+            b.id, BranchUpdate(timezone="Asia/Makassar"), expected_version=b.version
+        )
+        assert await svc.business_date_for(wib.id, b.id, at=at) == date(2026, 1, 16)
+        with pytest.raises(RecordNotFound):
+            await svc.business_date_for(wita.id, b.id, at=at)
+        with pytest.raises(ValueError):
+            await svc.business_date_for(wib.id, at=datetime(2026, 1, 15, 16, 30))
+        assert isinstance(await svc.business_date_for(wib.id), date)
 
 
 async def test_company_settings_shallow_merge(factory: Factory, admin_engine: AsyncEngine) -> None:
