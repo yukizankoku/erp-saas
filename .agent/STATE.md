@@ -1,7 +1,7 @@
 # STATE — status terkini proyek
 > Diperbarui setiap checkpoint oleh PM Agent. Maks. 150 baris; ganti isi lama, jangan menumpuk riwayat.
 
-**Diperbarui:** 2026-12-20 05:50 WIB (run 2026-12-20T0511, Minggu — kuota tak terbaca, mode normal; PR #140 merged, #141 CI)
+**Diperbarui:** 2026-12-20 05:50 WIB (run 2026-12-20T0511, Minggu — kuota tak terbaca, mode normal; PR #140 #141 merged)
 **Fase aktif:** 1 — Platform Inti · **Mode:** active
 **Batas pemakaian:** berhenti bila mingguan ≥ 65% Sen–Jum; Sab–Min WIB s.d. 100% (keputusan PO 25 Nov). Terakhir: mingguan 6% (30 Nov 20:42 WIB).
 
@@ -64,7 +64,7 @@
   develop diverifikasi lokal: web 164 test + lint hijau. Head migrasi tetap `0017`.
 - **Run 0511 (20 Des):** #140 (`730f7f7`) halaman `/org/companies` (#3; daftar NPWP disamarkan, tambah/ubah PATCH+If-Match,
   `CompanyContext.reload()`; NPWP terisi tak bisa dikosongkan lewat UI). #141 `/org/branches` & `/org/warehouses` (#3; cabang opsional
-  di gudang, `branch_id` dikirim hanya bila berubah) — QA PWN, menunggu CI/merge. Tanpa hapus/filter (backend belum ada).
+  di gudang, `branch_id` dikirim hanya bila berubah; merged `3430c7b`). Tanpa hapus/filter (backend belum ada).
 
 ## Dalam review / menunggu
 - #72: sisa hanya item (4) keputusan PO (scope aktor saat beri role; rekomendasi Opsi A) → label `needs-po` (19 Des).
