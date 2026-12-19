@@ -1,7 +1,7 @@
 # STATE — status terkini proyek
 > Diperbarui setiap checkpoint oleh PM Agent. Maks. 150 baris; ganti isi lama, jangan menumpuk riwayat.
 
-**Diperbarui:** 2026-12-19 15:45 WIB (run 2026-12-19T1511, Sabtu — kuota tak terbaca, mode normal; squash-merge agent kembali berhasil: #127/#129/#130/#131/#132/#133 merged)
+**Diperbarui:** 2026-12-19 18:30 WIB (run 2026-12-19T1811, Sabtu — kuota tak terbaca, mode normal; PR #134 #18 & #135 #16 dibuka)
 **Fase aktif:** 1 — Platform Inti · **Mode:** active
 **Batas pemakaian:** berhenti bila mingguan ≥ 65% Sen–Jum; Sab–Min WIB s.d. 100% (keputusan PO 25 Nov). Terakhir: mingguan 6% (30 Nov 20:42 WIB).
 
@@ -55,6 +55,11 @@
   lokal pasca-merge: 1044 test backend, web 140 test, lint/mypy/build hijau. Head migrasi tetap `0017`.
 
 ## Dalam review / menunggu
+- **PR #134** (#18 sisa): `BranchService.business_date_for(company_id, branch_id=None, at=None)` (zona branch → company),
+  `core.business_date.business_date` kini menolak datetime naive (ValueError). Tanpa migrasi. Lokal 1045 test hijau.
+- **PR #135** (#16 sisa): `InboxItem.submitted_by_name` via `iam.member_display_names` (hanya member tenant), klien OpenAPI
+  diregenerasi, web tampilkan nama. Detail request belum kirim nama. Lokal backend+web hijau.
+- #72: sisa hanya item (4) keputusan PO (scope aktor saat beri role; rekomendasi Opsi A) → label `needs-po` (19 Des).
 - **PR #128** (#65, `needs-po` — model keamanan): `POST /iam/members/{id}/suspend|reactivate` (`iam.member.edit`), Owner
   hanya diubah Owner, Owner aktif terakhir 409 `iam.last_owner` (juga `assign_roles`, dulu 403), non-Owner tak bisa ubah
   status/scope member berizin lebih. Tanpa migrasi. Security PWN 2 putaran, CI hijau. Nit: test guard di set_member_scopes, ORDER BY lock.
@@ -97,6 +102,7 @@ Migrasi Neon berikutnya: push `origin/develop` ke `ops/db-migrate` (fast-forward
 
 ## Menunggu PO
 - PR #128 (#65 suspend member + guard Owner): Opsi A merge (rekomendasi) / B ubah perilaku.
+- #72 (4): batasi pemberian role ke scope aktor (Opsi A, rekomendasi) / terima & catat di ADR 0008 (Opsi B).
 - PR #82: disambung ulang ke head `0015`, CI hijau semua — siap diputuskan PO (merge). PR #98: disambung ulang 16 Des, CI hijau. PR #94: disambung ulang 16 Des, CI hijau (smoke ok).
 - Migrasi Neon produksi `0006 → head` setelah PR migrasi merged (push `ops/db-migrate`, PO approve).
 - HOLD (jangan diingatkan): Resend (domain, secret, `MAILER_BACKEND`, `OUTBOX_DISPATCH_SECRET`) & penjadwal outbox.
