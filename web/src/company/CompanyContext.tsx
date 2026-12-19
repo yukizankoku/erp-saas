@@ -16,9 +16,11 @@ interface CompanyValue {
   /** `hidden` = tanpa izin (403) atau endpoint tak ada (404): pemilih disembunyikan. */
   status: CompanyStatus;
   setCompany: (id: string) => void;
+  /** Muat ulang daftar company (mis. setelah membuat/mengubah company). */
+  reload: () => void;
 }
 
-const DEFAULT: CompanyValue = { companyId: undefined, companies: [], status: "idle", setCompany: () => {} };
+const DEFAULT: CompanyValue = { companyId: undefined, companies: [], status: "idle", setCompany: () => {}, reload: () => {} };
 const CompanyContext = createContext<CompanyValue>(DEFAULT);
 export const useCompany = (): CompanyValue => useContext(CompanyContext);
 
@@ -37,6 +39,7 @@ export function CompanyProvider({ children }: { children: ReactNode }) {
   const tenantId = auth?.activeTenantId ?? null;
   const [result, setResult] = useState<{ key: unknown; status: CompanyStatus; companies: Company[] } | null>(null);
   const [chosen, setChosen] = useState<string | null>(() => readActiveCompany(tenantId));
+  const [reloadTick, setReloadTick] = useState(0);
   const refreshRef = useRef(refresh);
   useEffect(() => {
     refreshRef.current = refresh;
@@ -63,7 +66,7 @@ export function CompanyProvider({ children }: { children: ReactNode }) {
     return () => {
       alive = false;
     };
-  }, [client, key]);
+  }, [client, key, reloadTick]);
 
   const loaded = result?.key === key ? result : null;
   const status: CompanyStatus = !client ? "idle" : (loaded?.status ?? "loading");
@@ -89,6 +92,7 @@ export function CompanyProvider({ children }: { children: ReactNode }) {
   }, [companyId]);
 
   const setCompany = useCallback((id: string) => setChosen(id), []);
-  const value = useMemo(() => ({ companyId, companies, status, setCompany }), [companyId, companies, status, setCompany]);
+  const reload = useCallback(() => setReloadTick((n) => n + 1), []);
+  const value = useMemo(() => ({ companyId, companies, status, setCompany, reload }), [companyId, companies, status, setCompany, reload]);
   return <CompanyContext.Provider value={value}>{children}</CompanyContext.Provider>;
 }

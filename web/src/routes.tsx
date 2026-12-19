@@ -26,6 +26,7 @@ const Notifications = lazy(() => import("./pages/Notifications"));
 const NotificationPreferences = lazy(() => import("./pages/NotificationPreferences"));
 const RecycleBin = lazy(() => import("./pages/RecycleBin"));
 const ExchangeRates = lazy(() => import("./pages/ExchangeRates"));
+const Companies = lazy(() => import("./pages/Companies"));
 const Modules = lazy(() => import("./pages/Modules"));
 const ApprovalFlows = lazy(() => import("./pages/ApprovalFlows"));
 const Approvals = lazy(() => import("./pages/Approvals"));
@@ -52,6 +53,7 @@ export function renderRoute(path: string): ReactElement {
   if (path === "/recycle-bin") return <RecycleBin />;
   if (path === "/settings/approval-flows") return <ApprovalFlows />;
   if (path === "/settings/modules") return <ModulesRoute />;
+  if (path === "/org/companies") return <Companies />;
   if (path === "/settings/exchange-rates") return <ExchangeRates />;
   if (path === "/org/branches") return <Branches />;
   if (path === "/org/warehouses") return <Warehouses />;
