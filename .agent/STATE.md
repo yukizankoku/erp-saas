@@ -1,7 +1,7 @@
 # STATE — status terkini proyek
 > Diperbarui setiap checkpoint oleh PM Agent. Maks. 150 baris; ganti isi lama, jangan menumpuk riwayat.
 
-**Diperbarui:** 2026-12-19 15:45 WIB (run 2026-12-19T1511, Sabtu — kuota tak terbaca, mode normal; squash-merge agent kembali berhasil: #127/#129/#130/#131/#132 merged)
+**Diperbarui:** 2026-12-19 15:45 WIB (run 2026-12-19T1511, Sabtu — kuota tak terbaca, mode normal; squash-merge agent kembali berhasil: #127/#129/#130/#131/#132/#133 merged)
 **Fase aktif:** 1 — Platform Inti · **Mode:** active
 **Batas pemakaian:** berhenti bila mingguan ≥ 65% Sen–Jum; Sab–Min WIB s.d. 100% (keputusan PO 25 Nov). Terakhir: mingguan 6% (30 Nov 20:42 WIB).
 
@@ -50,11 +50,11 @@
 - **Merged 19 Des (run 1511):** #130 ikon manifest (#8), #129 purge lampiran/logo (#125 ditutup; follow-up: hapus baris rejected
   oleh maintenance, GC logo lama saat update), #127 API approval (#16 B1; nit: scope.all buat alur company ≠ aktif), #131 halaman
   kurs `/settings/exchange-rates` (#18; form selalu tampil, belum filter company), #132 inbox approval `/approvals` + menu manifest
-  `approval.inbox` (#16 B2; pengaju tampil UUID pendek — API belum kirim nama; belum filter/`/history`). develop diverifikasi
+  `approval.inbox` (#16 B2; pengaju tampil UUID pendek — API belum kirim nama; belum filter/`/history`), #133 form alur `/settings/approval-flows` (#16; kondisi
+  route JSON mentah, level draf belum bisa diedit/hapus, daftar alur 1 halaman/100). develop diverifikasi
   lokal pasca-merge: 1044 test backend, web 140 test, lint/mypy/build hijau. Head migrasi tetap `0017`.
 
 ## Dalam review / menunggu
-- **feat/16-approval-flows-web** (run 1511, sub-agent): halaman `/settings/approval-flows` (form konfigurasi alur) — PR menyusul.
 - **PR #128** (#65, `needs-po` — model keamanan): `POST /iam/members/{id}/suspend|reactivate` (`iam.member.edit`), Owner
   hanya diubah Owner, Owner aktif terakhir 409 `iam.last_owner` (juga `assign_roles`, dulu 403), non-Owner tak bisa ubah
   status/scope member berizin lebih. Tanpa migrasi. Security PWN 2 putaran, CI hijau. Nit: test guard di set_member_scopes, ORDER BY lock.
@@ -77,7 +77,7 @@
 
 ## Berikutnya (urutan)
 1. PO putuskan #128, #82, #94, #98. Merge → sambung ulang yang lain.
-2. #16 sisa (form konfigurasi web sedang dikerjakan; tautan email, HR, admin-cancel, nama pengaju di API inbox); #65 sisa (undangan — wajib `_guard_within_actor`; aktif/nonaktif; Owner hanya oleh Owner).
+2. #16 sisa (tautan email, HR, admin-cancel, nama pengaju di API inbox); #65 sisa (undangan — wajib `_guard_within_actor`; aktif/nonaktif; Owner hanya oleh Owner).
 3. Frontend: halaman nyata rute menu (org, iam, modul, penomoran, audit).
 4. #18 sisa `business_date` di transaksi; #72 sisa; #26 signup; #22/#23 generator.
 Migrasi Neon berikutnya: push `origin/develop` ke `ops/db-migrate` (fast-forward) → PO approve.
