@@ -156,7 +156,11 @@ export default function Companies() {
         }
         setErrors(byField);
         if (Object.keys(byField).length === 0) setFormError(errorMessage(err));
-      } else setFormError(errorMessage(err));
+      } else {
+        setFormError(errorMessage(err));
+        // Versi basi: segarkan daftar agar "Ubah" berikutnya memakai versi terbaru.
+        if (editing && err instanceof ApiError && (err.status === 409 || err.status === 412)) void load(1);
+      }
     } finally {
       setBusy(false);
     }
