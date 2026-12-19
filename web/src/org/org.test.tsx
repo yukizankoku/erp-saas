@@ -1,0 +1,135 @@
+import { fireEvent, render, screen, within } from "@testing-library/react";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+
+import { seriousViolations } from "../axe";
+import { App } from "../App";
+import { jsonResponse, mockApi, problem, TOKEN } from "../auth/test-utils";
+import { maskNpwp } from "./api";
+
+const C1 = {
+  id: "0192a000-0000-7000-8000-000000000001",
+  version: 3,
+  code: "PT1",
+  legal_name: "PT Satu",
+  npwp: "012345678901234",
+  address: "Jl. A",
+  logo_key: null,
+  functional_currency: "IDR",
+  timezone: "Asia/Jakarta",
+  default_language: "id",
+  fiscal_year_start_month: 1,
+  settings: {},
+  created_at: "2026-12-01T03:00:00Z",
+  updated_at: "2026-12-01T03:00:00Z",
+};
+const LIST = "GET /api/v1/org/companies";
+const POST = "POST /api/v1/org/companies";
+const PATCH = `PATCH /api/v1/org/companies/${C1.id}`;
+
+function setup(handlers: Record<string, (r: Request) => Response> = {}) {
+  const f = mockApi({
+    "POST /api/v1/auth/refresh": () => jsonResponse(200, TOKEN),
+    [LIST]: () => jsonResponse(200, { items: [C1], page: 1, page_size: 50, has_more: false }),
+    ...handlers,
+  });
+  vi.stubGlobal("fetch", f);
+  window.history.pushState(null, "", "/org/companies");
+  return f;
+}
+const fillCreate = () => {
+  fireEvent.change(screen.getByLabelText("Kode"), { target: { value: "PT2" } });
+  fireEvent.change(screen.getByLabelText("Nama legal", { selector: "#co-form-legal_name" }), { target: { value: "PT Dua" } });
+  fireEvent.change(screen.getByLabelText(/^NPWP/), { target: { value: "01.234.567.8-901.234" } });
+  fireEvent.click(screen.getByRole("button", { name: "Simpan" }));
+};
+
+beforeEach(() => localStorage.clear());
+
+describe("Halaman perusahaan", () => {
+  it("maskNpwp menyisakan 4 digit terakhir", () => {
+    expect(maskNpwp("012345678901234")).toBe("***********1234");
+    expect(maskNpwp(null)).toBe("");
+  });
+
+  it("daftar menyamarkan NPWP dan lolos axe", async () => {
+    setup();
+    render(<App />);
+    expect(await screen.findByRole("heading", { level: 1, name: "Perusahaan" })).toBeInTheDocument();
+    expect(await screen.findByText("PT Satu")).toBeInTheDocument();
+    expect(screen.getByText("***********1234")).toBeInTheDocument();
+    expect(screen.queryByText("012345678901234")).toBeNull();
+    expect(await seriousViolations(document.body)).toEqual([]);
+  });
+
+  it("buat company mengirim POST dan memuat ulang daftar", async () => {
+    const f = setup({ [POST]: () => jsonResponse(201, { ...C1, code: "PT2" }) });
+    render(<App />);
+    await screen.findByText("PT Satu");
+    fillCreate();
+    expect(await screen.findByText("Perusahaan disimpan.")).toBeInTheDocument();
+    const post = f.calls.find((c) => c.key === POST);
+    expect(post?.body).toEqual({
+      code: "PT2",
+      legal_name: "PT Dua",
+      npwp: "01.234.567.8-901.234",
+      address: "",
+      functional_currency: "IDR",
+      timezone: "Asia/Jakarta",
+      default_language: "id",
+      fiscal_year_start_month: 1,
+    });
+    expect(f.calls.filter((c) => c.key === LIST).length).toBeGreaterThanOrEqual(3);
+  });
+
+  it("422 per field ditampilkan di field terkait", async () => {
+    setup({
+      [POST]: () =>
+        jsonResponse(422, { code: "request.invalid", title: "x", errors: [{ loc: ["body", "npwp"], msg: "bad", type: "value_error" }] }, "application/problem+json"),
+    });
+    render(<App />);
+    await screen.findByText("PT Satu");
+    fillCreate();
+    expect(await screen.findByText("Nilai tidak valid.")).toBeInTheDocument();
+    expect(screen.getByLabelText(/^NPWP/)).toHaveAttribute("aria-invalid", "true");
+  });
+
+  it("403 dan 409 pada simpan ditampilkan sebagai pesan umum", async () => {
+    setup({ [POST]: () => problem(403, "permission.denied") });
+    const first = render(<App />);
+    await screen.findByText("PT Satu");
+    fillCreate();
+    expect(await screen.findByText("Anda tidak memiliki izin untuk menyimpan perusahaan.")).toBeInTheDocument();
+    first.unmount();
+    setup({ [POST]: () => problem(409, "org.code_conflict") });
+    render(<App />);
+    await screen.findByText("PT Satu");
+    fillCreate();
+    expect(await screen.findByText(/Kode ini sudah digunakan/)).toBeInTheDocument();
+  });
+
+  it("ubah company mengirim PATCH berisi field yang berubah dengan If-Match", async () => {
+    let ifMatch: string | null = null;
+    const f = setup({
+      [PATCH]: (r) => {
+        ifMatch = r.headers.get("if-match");
+        return jsonResponse(200, { ...C1, version: 4, legal_name: "PT Satu Baru" });
+      },
+    });
+    render(<App />);
+    await screen.findByText("PT Satu");
+    fireEvent.click(await screen.findByRole("button", { name: "Ubah PT Satu" }));
+    const form = screen.getByRole("form", { name: "Ubah perusahaan" });
+    expect(within(form).getByLabelText(/^NPWP/)).toHaveValue("");
+    fireEvent.change(within(form).getByLabelText("Nama legal"), { target: { value: "PT Satu Baru" } });
+    fireEvent.click(within(form).getByRole("button", { name: "Simpan" }));
+    expect(await screen.findByText("Perusahaan disimpan.")).toBeInTheDocument();
+    expect(f.calls.find((c) => c.key === PATCH)?.body).toEqual({ legal_name: "PT Satu Baru" });
+    expect(ifMatch).toBe("3");
+  });
+
+  it("403 pada daftar", async () => {
+    setup({ [LIST]: () => problem(403, "permission.denied") });
+    render(<App />);
+    expect(await screen.findByText("Anda tidak memiliki izin untuk melihat perusahaan.")).toBeInTheDocument();
+  });
+});
