@@ -1,7 +1,7 @@
 # STATE — status terkini proyek
 > Diperbarui setiap checkpoint oleh PM Agent. Maks. 150 baris; ganti isi lama, jangan menumpuk riwayat.
 
-**Diperbarui:** 2026-12-19 18:30 WIB (run 2026-12-19T1811, Sabtu — kuota tak terbaca, mode normal; PR #134 #18 & #135 #16 merged)
+**Diperbarui:** 2026-12-20 00:30 WIB (run 2026-12-20T0011, Minggu — kuota tak terbaca, mode normal; PR #136 #137 #138 merged)
 **Fase aktif:** 1 — Platform Inti · **Mode:** active
 **Batas pemakaian:** berhenti bila mingguan ≥ 65% Sen–Jum; Sab–Min WIB s.d. 100% (keputusan PO 25 Nov). Terakhir: mingguan 6% (30 Nov 20:42 WIB).
 
@@ -57,6 +57,12 @@
   menolak datetime naive → **#18 ditutup**. #135 (`aaa313e`) `InboxItem.submitted_by_name` via `iam.member_display_names`
   (hanya member tenant). Sisa #16: nama di detail request, email, HR, admin-cancel, filter/`/history`.
 
+- **Merged 20 Des (run 0011):** #136 (`4f6e85a`) halaman `/settings/modules` (#8; toggle tenant/company, core terkunci, konfirmasi).
+  #137 (`9f906cf`) `submitted_by_name` di detail request + `actor_name` di aksi/`/history` + filter `document_type` inbox, web `/approvals`
+  (#16; nit: test campuran jenis, empty-state filter). #138 (`8797a58`) pemilih company nyata (`GET /org/companies`, simpan per tenant,
+  `X-Company-Id` global hanya origin sendiri, bukan auth/daftar company) (#3; nit: fetch ganda saat company pertama, pemilih cabang belum ada).
+  develop diverifikasi lokal: web 164 test + lint hijau. Head migrasi tetap `0017`.
+
 ## Dalam review / menunggu
 - #72: sisa hanya item (4) keputusan PO (scope aktor saat beri role; rekomendasi Opsi A) → label `needs-po` (19 Des).
 - **PR #128** (#65, `needs-po` — model keamanan): `POST /iam/members/{id}/suspend|reactivate` (`iam.member.edit`), Owner
@@ -81,8 +87,8 @@
 
 ## Berikutnya (urutan)
 1. PO putuskan #128, #82, #94, #98. Merge → sambung ulang yang lain.
-2. #16 sisa (tautan email, HR, admin-cancel, nama pengaju di API inbox); #65 sisa (undangan — wajib `_guard_within_actor`; aktif/nonaktif; Owner hanya oleh Owner).
-3. Frontend: halaman nyata rute menu (org, iam, modul, penomoran, audit).
+2. #16 sisa (tautan email, HR, admin-cancel); #65 sisa (undangan — wajib `_guard_within_actor`; aktif/nonaktif; Owner hanya oleh Owner).
+3. Frontend: halaman nyata rute menu (org companies/branches/warehouses, iam, penomoran — perlu API HTTP dulu, audit setelah #98); pemilih cabang nyata.
 4. #26 signup; #22/#23 generator (menunggu #14/PR #82); #21 list/form generik.
 Migrasi Neon berikutnya: push `origin/develop` ke `ops/db-migrate` (fast-forward) → PO approve.
 
