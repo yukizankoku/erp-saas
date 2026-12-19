@@ -24,7 +24,8 @@ const base = {
 const ITEM = { ...base, document_label: "SO-0001", link: "/sales/orders/1", submitted_by_name: "Budi Santoso" };
 const DETAIL = {
   ...base,
-  actions: [{ id: "a1", request_id: RID, level_no: 1, action: "approve", actor_user_id: USER, comment: "Oke level 1", created_at: "2026-12-02T03:00:00Z" }],
+  submitted_by_name: "Budi Santoso",
+  actions: [{ id: "a1", request_id: RID, level_no: 1, action: "approve", actor_user_id: USER, actor_name: "Siti Aminah", comment: "Oke level 1", created_at: "2026-12-02T03:00:00Z" }],
 };
 const RESULT = { request_id: RID, request_status: "pending", current_level: 3, document_status: "pending", replayed: false };
 const INBOX = "GET /api/v1/approval/inbox";
@@ -56,6 +57,33 @@ describe("Inbox approval", () => {
     expect(screen.getAllByText("Jenjang 2 dari 3").length).toBeGreaterThan(0);
     expect(await screen.findByText("Oke level 1")).toBeInTheDocument();
     expect(await seriousViolations(document.body)).toEqual([]);
+  });
+
+  it("detail menampilkan nama pengaju dan nama aktor, fallback UUID pendek", async () => {
+    setup({
+      [DET]: () =>
+        jsonResponse(200, {
+          ...DETAIL,
+          submitted_by_name: null,
+          actions: [
+            DETAIL.actions[0],
+            { ...DETAIL.actions[0], id: "a2", actor_user_id: "0192a000-0000-7000-8000-0000000000dd", actor_name: null, comment: null },
+          ],
+        }),
+    });
+    render(<App />);
+    expect(await screen.findByText("Siti Aminah")).toBeInTheDocument();
+    expect(screen.getAllByText("0192a000").length).toBeGreaterThanOrEqual(2);
+  });
+
+  it("filter jenis dokumen mengirim document_type ke inbox", async () => {
+    const f = setup();
+    render(<App />);
+    await screen.findByText("Oke level 1");
+    fireEvent.change(screen.getByLabelText("Jenis dokumen"), { target: { value: " sales.order " } });
+    fireEvent.click(screen.getByRole("button", { name: "Terapkan" }));
+    await waitFor(() => expect(f.calls.some((c) => c.key === INBOX && c.search.includes("document_type=sales.order"))).toBe(true));
+    expect(f.calls.filter((c) => c.key === INBOX)[0].search).not.toContain("document_type");
   });
 
   it("setujui mengirim expected_level dan Idempotency-Key, lalu memuat ulang", async () => {

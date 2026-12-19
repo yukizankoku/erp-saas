@@ -143,10 +143,12 @@ class ActionRead(BaseModel):
     actor_user_id: UUID
     comment: str | None
     created_at: datetime
+    actor_name: str | None = None
 
 
 class RequestDetail(RequestRead):
     actions: list[ActionRead]
+    submitted_by_name: str | None = None
 
 
 class InboxItem(RequestRead):
