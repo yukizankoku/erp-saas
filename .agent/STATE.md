@@ -1,7 +1,7 @@
 # STATE — status terkini proyek
 > Diperbarui setiap checkpoint oleh PM Agent. Maks. 150 baris; ganti isi lama, jangan menumpuk riwayat.
 
-**Diperbarui:** 2026-12-19 10:35 WIB (run 2026-12-19T1011, Sabtu — kuota tak terbaca, mode normal; merge #127 diblokir auto mode lagi; PR #130, #131 dibuka)
+**Diperbarui:** 2026-12-19 15:45 WIB (run 2026-12-19T1511, Sabtu — kuota tak terbaca, mode normal; squash-merge agent kembali berhasil: #127/#129/#130/#131/#132 merged)
 **Fase aktif:** 1 — Platform Inti · **Mode:** active
 **Batas pemakaian:** berhenti bila mingguan ≥ 65% Sen–Jum; Sab–Min WIB s.d. 100% (keputusan PO 25 Nov). Terakhir: mingguan 6% (30 Nov 20:42 WIB).
 
@@ -47,23 +47,17 @@
   tak ada flow), self-approval dilarang + empat mata, jabatan/atasan → 422. **Head develop = `0017`**. Sisa #16: bagian B (HTTP, email, HR).
 - #21 Recycle Bin (PR #124, merged 19 Des `1d12dd6`): `GET /recycle-bin`, `POST /{model}/{id}/restore`, `DELETE` purge, 3 IsolationSpec,
   halaman `/recycle-bin`. Batasan: purge meninggalkan lampiran/logo → #125 (wajib sebelum modul pertama memakai lampiran).
+- **Merged 19 Des (run 1511):** #130 ikon manifest (#8), #129 purge lampiran/logo (#125 ditutup; follow-up: hapus baris rejected
+  oleh maintenance, GC logo lama saat update), #127 API approval (#16 B1; nit: scope.all buat alur company ≠ aktif), #131 halaman
+  kurs `/settings/exchange-rates` (#18; form selalu tampil, belum filter company), #132 inbox approval `/approvals` + menu manifest
+  `approval.inbox` (#16 B2; pengaju tampil UUID pendek — API belum kirim nama; belum filter/`/history`). develop diverifikasi
+  lokal pasca-merge: 1044 test backend, web 140 test, lint/mypy/build hijau. Head migrasi tetap `0017`.
 
 ## Dalam review / menunggu
-- **PR #130** (#8 nit, CI hijau, siap merge): path SVG 10 ikon manifest di `web/src/shell/icons.tsx` + `hasIcon()` + test.
-- **PR #131** (#18, siap merge bila CI hijau): halaman `/settings/exchange-rates` (tabel+filter, upsert PUT, kurs string,
-  422 per field, 403). Batasan: form selalu tampil (belum ada izin per user di web), belum ada `X-Company-Id`/filter company.
-- **PR #127** (#16 B1, siap merge — **squash-merge agent diblokir auto mode routine**): API `/api/v1/approval` (flows/versions/
-  routes/levels/publish = `configure`; inbox/requests/history/comment/cancel = `view`; approve/reject/return = `approve`,
-  `expected_level` + `Idempotency-Key`). Scope company fail-closed di konfigurasi alur & request; id approver hanya untuk
-  `configure`; submit tak diekspos. 15 IsolationSpec. Tanpa migrasi. Security PWN 2 putaran, CI hijau. Nit: scope.all buat
-  alur company ≠ aktif; job harus pakai scope.all.
+- **feat/16-approval-flows-web** (run 1511, sub-agent): halaman `/settings/approval-flows` (form konfigurasi alur) — PR menyusul.
 - **PR #128** (#65, `needs-po` — model keamanan): `POST /iam/members/{id}/suspend|reactivate` (`iam.member.edit`), Owner
   hanya diubah Owner, Owner aktif terakhir 409 `iam.last_owner` (juga `assign_roles`, dulu 403), non-Owner tak bisa ubah
   status/scope member berizin lebih. Tanpa migrasi. Security PWN 2 putaran, CI hijau. Nit: test guard di set_member_scopes, ORDER BY lock.
-- **PR #129** (#125, siap merge bila CI hijau): purge menandai lampiran `rejected` + kosongkan metadata (filename/sha256),
-  logo dijadwalkan GC hanya bila berprefiks `t/<tid>/logos/<company_id>/` & tak dirujuk; `logo_key` divalidasi prefiks
-  (create dengan logo_key → 422). Fail-closed 422 `recycle.purge_attachments_unmapped`. `.gitleaksignore` (false positive).
-  Security PWN 2 putaran. Follow-up: hapus baris rejected oleh maintenance, GC logo lama saat update.
 - **PR #94** (#13 bagian A, `needs-po`): library `backend/app/framework/imx/` — export CSV/XLSX ter-escape (formula
   injection, `allowed` wajib/`ALL_COLUMNS`), template XLSX (dropdown, contoh, Petunjuk), reader file tak tepercaya (zip bomb,
   defusedxml wajib, batas ukuran/baris/kolom/sel), validasi per baris (angka dibatasi anti-DoS), `run_import` dry-run/
@@ -82,9 +76,9 @@
   saring entity_type per izin modul.
 
 ## Berikutnya (urutan)
-1. PO merge #127/#129/#130/#131 (merge agent diblokir auto mode routine; sambung ulang bila konflik i18n) & putuskan #128, #82, #94, #98. Merge → sambung ulang yang lain.
-2. #16 sisa (tautan email, form konfigurasi, HR, admin-cancel); #65 sisa (undangan — wajib `_guard_within_actor`; aktif/nonaktif; Owner hanya oleh Owner).
-3. Frontend: ikon manifest `icons.tsx`, halaman nyata rute menu (org, iam, kurs, modul, penomoran, audit). #125 sebelum lampiran dipakai.
+1. PO putuskan #128, #82, #94, #98. Merge → sambung ulang yang lain.
+2. #16 sisa (form konfigurasi web sedang dikerjakan; tautan email, HR, admin-cancel, nama pengaju di API inbox); #65 sisa (undangan — wajib `_guard_within_actor`; aktif/nonaktif; Owner hanya oleh Owner).
+3. Frontend: halaman nyata rute menu (org, iam, modul, penomoran, audit).
 4. #18 sisa `business_date` di transaksi; #72 sisa; #26 signup; #22/#23 generator.
 Migrasi Neon berikutnya: push `origin/develop` ke `ops/db-migrate` (fast-forward) → PO approve.
 
@@ -102,7 +96,6 @@ Migrasi Neon berikutnya: push `origin/develop` ke `ops/db-migrate` (fast-forward
 - Penyedia email production: **Resend** → #59. `db-production` Required reviewers aktif.
 
 ## Menunggu PO
-- Merge PR #127, #129, #130, #131 (squash-merge agent diblokir auto mode routine 19 Des, 2 run) — atau izinkan merge di routine.
 - PR #128 (#65 suspend member + guard Owner): Opsi A merge (rekomendasi) / B ubah perilaku.
 - PR #82: disambung ulang ke head `0015`, CI hijau semua — siap diputuskan PO (merge). PR #98: disambung ulang 16 Des, CI hijau. PR #94: disambung ulang 16 Des, CI hijau (smoke ok).
 - Migrasi Neon produksi `0006 → head` setelah PR migrasi merged (push `ops/db-migrate`, PO approve).
