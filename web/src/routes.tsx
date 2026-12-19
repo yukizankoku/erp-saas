@@ -25,6 +25,7 @@ const Notifications = lazy(() => import("./pages/Notifications"));
 const NotificationPreferences = lazy(() => import("./pages/NotificationPreferences"));
 const RecycleBin = lazy(() => import("./pages/RecycleBin"));
 const ExchangeRates = lazy(() => import("./pages/ExchangeRates"));
+const Modules = lazy(() => import("./pages/Modules"));
 const ApprovalFlows = lazy(() => import("./pages/ApprovalFlows"));
 const Approvals = lazy(() => import("./pages/Approvals"));
 const Home = lazy(() => import("./pages/Home"));
@@ -41,6 +42,7 @@ export function renderRoute(path: string): ReactElement {
   if (path === "/approvals") return <Approvals />;
   if (path === "/recycle-bin") return <RecycleBin />;
   if (path === "/settings/approval-flows") return <ApprovalFlows />;
+  if (path === "/settings/modules") return <Modules />;
   if (path === "/settings/exchange-rates") return <ExchangeRates />;
   if (path === "/notifications/preferences") return <NotificationPreferences />;
   const seg = path.split("/")[1] ?? "";
