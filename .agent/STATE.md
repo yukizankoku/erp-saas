@@ -1,7 +1,7 @@
 # STATE — status terkini proyek
 > Diperbarui setiap checkpoint oleh PM Agent. Maks. 150 baris; ganti isi lama, jangan menumpuk riwayat.
 
-**Diperbarui:** 2026-12-19 06:05 WIB (run 2026-12-19T0511, Sabtu — kuota tak terbaca, mode normal akhir pekan; PR #127, #128, #129 dibuka; merge diblokir auto mode)
+**Diperbarui:** 2026-12-19 10:35 WIB (run 2026-12-19T1011, Sabtu — kuota tak terbaca, mode normal; merge #127 diblokir auto mode lagi; PR #130, #131 dibuka)
 **Fase aktif:** 1 — Platform Inti · **Mode:** active
 **Batas pemakaian:** berhenti bila mingguan ≥ 65% Sen–Jum; Sab–Min WIB s.d. 100% (keputusan PO 25 Nov). Terakhir: mingguan 6% (30 Nov 20:42 WIB).
 
@@ -49,6 +49,9 @@
   halaman `/recycle-bin`. Batasan: purge meninggalkan lampiran/logo → #125 (wajib sebelum modul pertama memakai lampiran).
 
 ## Dalam review / menunggu
+- **PR #130** (#8 nit, CI hijau, siap merge): path SVG 10 ikon manifest di `web/src/shell/icons.tsx` + `hasIcon()` + test.
+- **PR #131** (#18, siap merge bila CI hijau): halaman `/settings/exchange-rates` (tabel+filter, upsert PUT, kurs string,
+  422 per field, 403). Batasan: form selalu tampil (belum ada izin per user di web), belum ada `X-Company-Id`/filter company.
 - **PR #127** (#16 B1, siap merge — **squash-merge agent diblokir auto mode routine**): API `/api/v1/approval` (flows/versions/
   routes/levels/publish = `configure`; inbox/requests/history/comment/cancel = `view`; approve/reject/return = `approve`,
   `expected_level` + `Idempotency-Key`). Scope company fail-closed di konfigurasi alur & request; id approver hanya untuk
@@ -79,7 +82,7 @@
   saring entity_type per izin modul.
 
 ## Berikutnya (urutan)
-1. PO merge #127/#129 (merge agent diblokir auto mode routine) & putuskan #128, #82, #94, #98. Merge → sambung ulang yang lain.
+1. PO merge #127/#129/#130/#131 (merge agent diblokir auto mode routine; sambung ulang bila konflik i18n) & putuskan #128, #82, #94, #98. Merge → sambung ulang yang lain.
 2. #16 sisa (tautan email, form konfigurasi, HR, admin-cancel); #65 sisa (undangan — wajib `_guard_within_actor`; aktif/nonaktif; Owner hanya oleh Owner).
 3. Frontend: ikon manifest `icons.tsx`, halaman nyata rute menu (org, iam, kurs, modul, penomoran, audit). #125 sebelum lampiran dipakai.
 4. #18 sisa `business_date` di transaksi; #72 sisa; #26 signup; #22/#23 generator.
@@ -99,7 +102,7 @@ Migrasi Neon berikutnya: push `origin/develop` ke `ops/db-migrate` (fast-forward
 - Penyedia email production: **Resend** → #59. `db-production` Required reviewers aktif.
 
 ## Menunggu PO
-- Merge PR #127 & #129 (siap; squash-merge agent diblokir auto mode routine 19 Des) — atau izinkan merge di routine.
+- Merge PR #127, #129, #130, #131 (squash-merge agent diblokir auto mode routine 19 Des, 2 run) — atau izinkan merge di routine.
 - PR #128 (#65 suspend member + guard Owner): Opsi A merge (rekomendasi) / B ubah perilaku.
 - PR #82: disambung ulang ke head `0015`, CI hijau semua — siap diputuskan PO (merge). PR #98: disambung ulang 16 Des, CI hijau. PR #94: disambung ulang 16 Des, CI hijau (smoke ok).
 - Migrasi Neon produksi `0006 → head` setelah PR migrasi merged (push `ops/db-migrate`, PO approve).
