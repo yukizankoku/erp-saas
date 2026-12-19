@@ -16,7 +16,7 @@ interface Pending {
 
 /**
  * Registry modul (#8): aktivasi per tenant dan per company aktif. `companyId` = company aktif
- * (web belum punya pemilih company nyata; tanpa itu kolom company tidak tampil). Backend otoritatif
+ * (dari pemilih company di TopBar; tanpa itu kolom company tidak tampil). Backend otoritatif
  * atas izin, dependensi, dan modul core.
  */
 export default function Modules({ companyId }: { companyId?: string }) {
