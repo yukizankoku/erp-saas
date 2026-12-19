@@ -199,7 +199,7 @@ export default function Approvals() {
               <tr key={r.id} aria-current={r.id === selectedId ? "true" : undefined}>
                 <Td>{r.document_label ?? `${r.document_type} ${shortId(r.document_id)}`}</Td>
                 <Td>{t("approvals.level_of", { level: r.current_level, total: r.level_count })}</Td>
-                <Td title={r.submitted_by}>{shortId(r.submitted_by)}</Td>
+                <Td title={r.submitted_by}>{r.submitted_by_name ?? shortId(r.submitted_by)}</Td>
                 <Td>{fmt(r.submitted_at)}</Td>
                 <Td>
                   <Button variant="secondary" onClick={() => select(r.id)} aria-label={t("approvals.open_for", { doc: r.document_label ?? r.document_type })}>

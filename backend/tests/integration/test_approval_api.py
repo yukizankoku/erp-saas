@@ -167,6 +167,7 @@ async def test_big_amount_needs_two_levels_via_inbox(cast: Cast) -> None:
     box = (await c.get(f"{API}/inbox", headers=cast.mgr1_h)).json()
     assert {i["id"] for i in box["items"]} == {str(big_req), str(small_req)}
     assert all(i["current_level"] == 1 and i["document_label"] for i in box["items"])
+    assert {i["submitted_by_name"] for i in box["items"]} == {"U"}
     for h in (cast.submitter_h, cast.stranger_h, cast.director_h):  # bukan approver level 1
         assert (await c.get(f"{API}/inbox", headers=h)).json()["items"] == []
     page = (await c.get(f"{API}/inbox", params={"page_size": 1}, headers=cast.mgr1_h)).json()
@@ -377,3 +378,10 @@ async def test_cross_company_scope_on_requests(cast: Cast) -> None:
     ):
         assert (await cast.post(y, f"/requests/{req}/{action}", body)).status_code == 404, action
     assert await _status(cast, doc) == "pending"
+
+
+async def test_inbox_requester_name_excludes_non_members(cast: Cast) -> None:
+    outsider, _ = await new_user(cast.admin)  # user valid, bukan member tenant ini
+    async with adm(cast.admin, cast.tenant_id) as s:
+        names = await iam.member_display_names(s, [cast.submitter, outsider])
+    assert names == {cast.submitter: "U"}

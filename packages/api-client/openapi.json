@@ -1342,6 +1342,17 @@
             "format": "uuid",
             "title": "Submitted By",
             "type": "string"
+          },
+          "submitted_by_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Submitted By Name"
           }
         },
         "required": [
