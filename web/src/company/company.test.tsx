@@ -53,9 +53,14 @@ describe("companyStore", () => {
   });
 
   it("header tidak dikirim ke endpoint auth maupun daftar company", () => {
-    expect(shouldSendCompanyHeader("http://x/api/v1/auth/refresh")).toBe(false);
-    expect(shouldSendCompanyHeader("http://x/api/v1/org/companies?page=1")).toBe(false);
-    expect(shouldSendCompanyHeader("http://x/api/v1/modules")).toBe(true);
+    const o = "http://x";
+    expect(shouldSendCompanyHeader("http://x/api/v1/auth/refresh", o)).toBe(false);
+    expect(shouldSendCompanyHeader("http://x/api/v1/org/companies?page=1", o)).toBe(false);
+    expect(shouldSendCompanyHeader("http://x/api/v1/modules", o)).toBe(true);
+    expect(shouldSendCompanyHeader("/api/v1/modules", o)).toBe(true);
+    expect(shouldSendCompanyHeader("/api/v1/org/companies/", o)).toBe(true);
+    expect(shouldSendCompanyHeader("https://evil.example/api/v1/modules", o)).toBe(false);
+    expect(shouldSendCompanyHeader("//evil.example/api/v1/modules", o)).toBe(false);
   });
 });
 

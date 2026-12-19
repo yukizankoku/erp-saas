@@ -29,8 +29,18 @@ export const setCurrentCompanyId = (id: string | null): void => {
   current = id;
 };
 
-/** Endpoint yang tidak boleh membawa header: auth, dan daftar company itu sendiri (pilihan basi tak boleh menggagalkannya). */
-export function shouldSendCompanyHeader(url: string): boolean {
-  const p = new URL(url, "http://x").pathname;
+/**
+ * Endpoint yang tidak boleh membawa header: origin lain, auth, dan daftar company itu sendiri
+ * (pilihan basi tak boleh menggagalkannya).
+ */
+export function shouldSendCompanyHeader(url: string, origin: string = window.location.origin): boolean {
+  let u: URL;
+  try {
+    u = new URL(url, origin);
+  } catch {
+    return false;
+  }
+  if (u.origin !== new URL(origin).origin) return false;
+  const p = u.pathname;
   return !p.startsWith("/api/v1/auth/") && p !== "/api/v1/org/companies";
 }
