@@ -1,7 +1,7 @@
 # STATE — status terkini proyek
 > Diperbarui setiap checkpoint oleh PM Agent. Maks. 150 baris; ganti isi lama, jangan menumpuk riwayat.
 
-**Diperbarui:** 2026-12-20 00:30 WIB (run 2026-12-20T0011, Minggu — kuota tak terbaca, mode normal; PR #136 #137 #138 merged)
+**Diperbarui:** 2026-12-20 05:50 WIB (run 2026-12-20T0511, Minggu — kuota tak terbaca, mode normal; PR #140 merged, #141 CI)
 **Fase aktif:** 1 — Platform Inti · **Mode:** active
 **Batas pemakaian:** berhenti bila mingguan ≥ 65% Sen–Jum; Sab–Min WIB s.d. 100% (keputusan PO 25 Nov). Terakhir: mingguan 6% (30 Nov 20:42 WIB).
 
@@ -62,6 +62,9 @@
   (#16; nit: test campuran jenis, empty-state filter). #138 (`8797a58`) pemilih company nyata (`GET /org/companies`, simpan per tenant,
   `X-Company-Id` global hanya origin sendiri, bukan auth/daftar company) (#3; nit: fetch ganda saat company pertama, pemilih cabang belum ada).
   develop diverifikasi lokal: web 164 test + lint hijau. Head migrasi tetap `0017`.
+- **Run 0511 (20 Des):** #140 (`730f7f7`) halaman `/org/companies` (#3; daftar NPWP disamarkan, tambah/ubah PATCH+If-Match,
+  `CompanyContext.reload()`; NPWP terisi tak bisa dikosongkan lewat UI). #141 `/org/branches` & `/org/warehouses` (#3; cabang opsional
+  di gudang, `branch_id` dikirim hanya bila berubah) — QA PWN, menunggu CI/merge. Tanpa hapus/filter (backend belum ada).
 
 ## Dalam review / menunggu
 - #72: sisa hanya item (4) keputusan PO (scope aktor saat beri role; rekomendasi Opsi A) → label `needs-po` (19 Des).
@@ -88,7 +91,8 @@
 ## Berikutnya (urutan)
 1. PO putuskan #128, #82, #94, #98. Merge → sambung ulang yang lain.
 2. #16 sisa (tautan email, HR, admin-cancel); #65 sisa (undangan — wajib `_guard_within_actor`; aktif/nonaktif; Owner hanya oleh Owner).
-3. Frontend: halaman nyata rute menu (org companies/branches/warehouses, iam, penomoran — perlu API HTTP dulu, audit setelah #98); pemilih cabang nyata.
+3. Frontend: halaman nyata rute menu (iam, penomoran — perlu API HTTP dulu, audit setelah #98); `settings`/logo company. Pemilih cabang
+   butuh desain konteks cabang di backend (belum ada `X-Branch-Id`) — perlu architect dulu.
 4. #26 signup; #22/#23 generator (menunggu #14/PR #82); #21 list/form generik.
 Migrasi Neon berikutnya: push `origin/develop` ke `ops/db-migrate` (fast-forward) → PO approve.
 
