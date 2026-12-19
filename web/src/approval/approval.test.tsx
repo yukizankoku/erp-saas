@@ -85,6 +85,34 @@ describe("Inbox approval", () => {
     fireEvent.change(screen.getByLabelText("Alasan / komentar"), { target: { value: "Harga tidak sesuai" } });
     fireEvent.click(screen.getByRole("button", { name: "Tolak" }));
     await waitFor(() => expect(count(f, act("reject"))).toBe(1));
+    expect(f.calls.find((c) => c.key === act("reject"))?.body).toEqual({ expected_level: 2, reason: "Harga tidak sesuai" });
+  });
+
+  it("kembalikan mengirim alasan, expected_level & Idempotency-Key", async () => {
+    let key: string | null = null;
+    const f = setup({
+      [act("return")]: (r) => {
+        key = r.headers.get("idempotency-key");
+        return jsonResponse(200, RESULT);
+      },
+    });
+    render(<App />);
+    await screen.findByText("Oke level 1");
+    fireEvent.change(screen.getByLabelText("Alasan / komentar"), { target: { value: "Lengkapi lampiran" } });
+    fireEvent.click(screen.getByRole("button", { name: "Kembalikan" }));
+    expect(await screen.findByText("Permintaan dikembalikan untuk revisi.")).toBeInTheDocument();
+    expect(key).toMatch(/^[0-9a-f-]{36}$/);
+    expect(f.calls.find((c) => c.key === act("return"))?.body).toEqual({ expected_level: 2, reason: "Lengkapi lampiran" });
+  });
+
+  it("403 pada komentar tidak menyembunyikan tombol keputusan", async () => {
+    setup({ [act("comment")]: () => problem(403, "approval.not_approver") });
+    render(<App />);
+    await screen.findByText("Oke level 1");
+    fireEvent.change(screen.getByLabelText("Alasan / komentar"), { target: { value: "Catatan" } });
+    fireEvent.click(screen.getByRole("button", { name: "Kirim komentar" }));
+    expect(await screen.findByText(/bukan approver sah/)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Setujui" })).toBeInTheDocument();
   });
 
   it("409 memuat ulang detail & inbox dengan pesan", async () => {

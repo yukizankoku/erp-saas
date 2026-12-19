@@ -28,6 +28,9 @@ export default function Approvals() {
   const selectedId = new URLSearchParams(search).get("id");
 
   const [items, setItems] = useState<InboxItem[] | null>(null);
+  // Item inbox yang pernah dimuat: label & tautan dokumen tetap tampil setelah item keluar dari inbox (mis. sesudah approve).
+  const seen = useRef(new Map<string, InboxItem>());
+  const [detailMeta, setDetailMeta] = useState<InboxItem | null>(null);
   const [page, setPage] = useState(1);
   const [hasMore, setHasMore] = useState(false);
   const [listState, setListState] = useState<"ok" | "forbidden" | "error">("ok");
@@ -47,6 +50,7 @@ export default function Approvals() {
       try {
         const res = await api.inbox(nextPage, PAGE_SIZE);
         if (mine !== seq.current) return;
+        for (const it of res.items) seen.current.set(it.id, it);
         setItems((prev) => (nextPage > 1 && prev ? [...prev, ...res.items] : res.items));
         setPage(nextPage);
         setHasMore(res.has_more);
@@ -60,6 +64,8 @@ export default function Approvals() {
     [api],
   );
 
+  const inFlight = useRef(false);
+
   const loadDetail = useCallback(
     async (id: string) => {
       const mine = ++dseq.current;
@@ -67,6 +73,7 @@ export default function Approvals() {
         const d = await api.detail(id);
         if (mine !== dseq.current) return;
         setDetail(d);
+        setDetailMeta(seen.current.get(id) ?? null);
         setDetailState(d ? "ok" : "error");
       } catch (e) {
         if (mine !== dseq.current) return;
@@ -101,7 +108,7 @@ export default function Approvals() {
   const actionName = (a: string) => (KNOWN_ACTION.includes(a) ? t(`approvals.action.${a}`) : a);
 
   const run = async (kind: Kind) => {
-    if (!detail || busy) return;
+    if (!detail || busy || inFlight.current) return;
     const text = note.trim();
     if ((kind === "reject" || kind === "return") && !isReasonValid(text)) {
       setNoteError(t("approvals.err.reason_required"));
@@ -113,6 +120,7 @@ export default function Approvals() {
     }
     setNoteError(null);
     setMessage(null);
+    inFlight.current = true;
     setBusy(true);
     const id = detail.id;
     const level = detail.current_level;
@@ -130,7 +138,7 @@ export default function Approvals() {
         setMessage({ tone: "error", text: t(err instanceof ApiError && err.code === "approval.idempotency_mismatch" ? "approvals.err.idempotency" : "approvals.err.stale") });
         await Promise.all([loadDetail(id), loadList(1)]);
       } else if (isStatus(err, 403)) {
-        setActionForbidden(true);
+        if (kind !== "comment") setActionForbidden(true);
         setMessage({ tone: "error", text: t("approvals.err.forbidden_action") });
       } else if (isStatus(err, 422)) {
         const fe = err instanceof ApiError ? err.fieldErrors : [];
@@ -140,10 +148,12 @@ export default function Approvals() {
         } else setMessage({ tone: "error", text: errorMessage(err) });
       } else setMessage({ tone: "error", text: errorMessage(err) });
     } finally {
+      inFlight.current = false;
       setBusy(false);
     }
   };
 
+  const metaFor = (id: string) => items?.find((i) => i.id === id) ?? (detailMeta?.id === id ? detailMeta : null);
   const pending = detail?.status === "pending";
   const canAct = pending && !actionForbidden;
 
@@ -186,7 +196,7 @@ export default function Approvals() {
           </thead>
           <tbody>
             {items.map((r) => (
-              <tr key={r.id} aria-selected={r.id === selectedId ? true : undefined}>
+              <tr key={r.id} aria-current={r.id === selectedId ? "true" : undefined}>
                 <Td>{r.document_label ?? `${r.document_type} ${shortId(r.document_id)}`}</Td>
                 <Td>{t("approvals.level_of", { level: r.current_level, total: r.level_count })}</Td>
                 <Td title={r.submitted_by}>{shortId(r.submitted_by)}</Td>
@@ -229,9 +239,9 @@ export default function Approvals() {
               <dl className="my-2 grid grid-cols-[max-content_1fr] gap-x-4 gap-y-1">
                 <dt className="text-muted">{t("approvals.col.document")}</dt>
                 <dd>
-                  {items?.find((i) => i.id === detail.id)?.document_label ?? `${detail.document_type} ${shortId(detail.document_id)}`}
+                  {metaFor(detail.id)?.document_label ?? `${detail.document_type} ${shortId(detail.document_id)}`}
                   {(() => {
-                    const link = safeLink(items?.find((i) => i.id === detail.id)?.link);
+                    const link = safeLink(metaFor(detail.id)?.link);
                     return link ? (
                       <>
                         {" "}
