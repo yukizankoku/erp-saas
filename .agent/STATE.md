@@ -1,7 +1,7 @@
 # STATE — status terkini proyek
 > Diperbarui setiap checkpoint oleh PM Agent. Maks. 150 baris; ganti isi lama, jangan menumpuk riwayat.
 
-**Diperbarui:** 2026-12-19 18:30 WIB (run 2026-12-19T1811, Sabtu — kuota tak terbaca, mode normal; PR #134 #18 & #135 #16 dibuka)
+**Diperbarui:** 2026-12-19 18:30 WIB (run 2026-12-19T1811, Sabtu — kuota tak terbaca, mode normal; PR #134 #18 & #135 #16 merged)
 **Fase aktif:** 1 — Platform Inti · **Mode:** active
 **Batas pemakaian:** berhenti bila mingguan ≥ 65% Sen–Jum; Sab–Min WIB s.d. 100% (keputusan PO 25 Nov). Terakhir: mingguan 6% (30 Nov 20:42 WIB).
 
@@ -53,12 +53,11 @@
   `approval.inbox` (#16 B2; pengaju tampil UUID pendek — API belum kirim nama; belum filter/`/history`), #133 form alur `/settings/approval-flows` (#16; kondisi
   route JSON mentah, level draf belum bisa diedit/hapus, daftar alur 1 halaman/100). develop diverifikasi
   lokal pasca-merge: 1044 test backend, web 140 test, lint/mypy/build hijau. Head migrasi tetap `0017`.
+- **Merged 19 Des (run 1811):** #134 (`e330309`) `BranchService.business_date_for` (zona branch → company), `business_date`
+  menolak datetime naive → **#18 ditutup**. #135 (`aaa313e`) `InboxItem.submitted_by_name` via `iam.member_display_names`
+  (hanya member tenant). Sisa #16: nama di detail request, email, HR, admin-cancel, filter/`/history`.
 
 ## Dalam review / menunggu
-- **PR #134** (#18 sisa): `BranchService.business_date_for(company_id, branch_id=None, at=None)` (zona branch → company),
-  `core.business_date.business_date` kini menolak datetime naive (ValueError). Tanpa migrasi. Lokal 1045 test hijau.
-- **PR #135** (#16 sisa): `InboxItem.submitted_by_name` via `iam.member_display_names` (hanya member tenant), klien OpenAPI
-  diregenerasi, web tampilkan nama. Detail request belum kirim nama. Lokal backend+web hijau.
 - #72: sisa hanya item (4) keputusan PO (scope aktor saat beri role; rekomendasi Opsi A) → label `needs-po` (19 Des).
 - **PR #128** (#65, `needs-po` — model keamanan): `POST /iam/members/{id}/suspend|reactivate` (`iam.member.edit`), Owner
   hanya diubah Owner, Owner aktif terakhir 409 `iam.last_owner` (juga `assign_roles`, dulu 403), non-Owner tak bisa ubah
@@ -84,7 +83,7 @@
 1. PO putuskan #128, #82, #94, #98. Merge → sambung ulang yang lain.
 2. #16 sisa (tautan email, HR, admin-cancel, nama pengaju di API inbox); #65 sisa (undangan — wajib `_guard_within_actor`; aktif/nonaktif; Owner hanya oleh Owner).
 3. Frontend: halaman nyata rute menu (org, iam, modul, penomoran, audit).
-4. #18 sisa `business_date` di transaksi; #72 sisa; #26 signup; #22/#23 generator.
+4. #26 signup; #22/#23 generator (menunggu #14/PR #82); #21 list/form generik.
 Migrasi Neon berikutnya: push `origin/develop` ke `ops/db-migrate` (fast-forward) → PO approve.
 
 ## Keputusan PO (4 Des 2026, chat)
