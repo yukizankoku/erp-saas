@@ -478,7 +478,7 @@
   "approval_flows.route.name": "Nama route",
   "approval_flows.route.priority": "Prioritas (0-10000)",
   "approval_flows.route.condition": "Kondisi (JSON, kosongkan untuk route default)",
-  "approval_flows.route.condition_hint": "Hanya satu route default per versi.",
+  "approval_flows.route.condition_hint": "Hanya satu route default per versi. Kondisi: {\"field\": \"amount\", \"op\": \"gt\", \"value\": \"50000000\"}; gabungkan dengan {\"all\": [...]}, {\"any\": [...]}, atau {\"not\": {...}}. Field: amount, company_id, branch_id, department_id, category_ids, custom.<kode>. Op: eq, ne, gt, gte, lt, lte, in, not_in, between, is_empty, contains_any.",
   "approval_flows.route.submit": "Tambah route",
   "approval_flows.level.title": "Tambah jenjang",
   "approval_flows.level.route": "Route",

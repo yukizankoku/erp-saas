@@ -478,7 +478,7 @@
   "approval_flows.route.name": "Route name",
   "approval_flows.route.priority": "Priority (0-10000)",
   "approval_flows.route.condition": "Condition (JSON, leave empty for default route)",
-  "approval_flows.route.condition_hint": "Only one default route per version.",
+  "approval_flows.route.condition_hint": "Only one default route per version. Condition: {\"field\": \"amount\", \"op\": \"gt\", \"value\": \"50000000\"}; combine with {\"all\": [...]}, {\"any\": [...]}, or {\"not\": {...}}. Fields: amount, company_id, branch_id, department_id, category_ids, custom.<code>. Ops: eq, ne, gt, gte, lt, lte, in, not_in, between, is_empty, contains_any.",
   "approval_flows.route.submit": "Add route",
   "approval_flows.level.title": "Add level",
   "approval_flows.level.route": "Route",

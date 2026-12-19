@@ -303,6 +303,11 @@ export default function ApprovalFlows() {
         {pendingPublish ? (
           <DialogContent title={t("approval_flows.publish.title")} description={t("approval_flows.publish.body", { no: pendingPublish.version_no })}>
             <div className="flex justify-end gap-2 p-4">
+              {publishError ? (
+                <p role="alert" className="mr-auto text-danger">
+                  {publishError}
+                </p>
+              ) : null}
               <DialogClose asChild>
                 <Button>{t("common.cancel")}</Button>
               </DialogClose>
@@ -501,7 +506,7 @@ function RouteForm({ api, versionId, onForbidden, onDone }: { api: ReturnType<ty
         {(p) => <Input {...p} inputMode="numeric" value={form.priority} onChange={(e) => setForm((f) => ({ ...f, priority: e.target.value }))} />}
       </Field>
       <Field id={id("condition")} label={t("approval_flows.route.condition")} error={s.errors.condition}>
-        {(p) => <Input {...p} autoComplete="off" spellCheck={false} placeholder='{"amount_gte": "1000000"}' value={form.condition} onChange={(e) => setForm((f) => ({ ...f, condition: e.target.value }))} />}
+        {(p) => <Input {...p} autoComplete="off" spellCheck={false} placeholder='{"field": "amount", "op": "gt", "value": "50000000"}' value={form.condition} onChange={(e) => setForm((f) => ({ ...f, condition: e.target.value }))} />}
       </Field>
       <p className="text-muted">{t("approval_flows.route.condition_hint")}</p>
       <FormError msg={s.formError} />
