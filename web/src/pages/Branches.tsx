@@ -210,7 +210,7 @@ export default function Branches() {
         </div>
         <div className="flex flex-col gap-1">
           <label htmlFor="branch-form-address">{t("org.branch.form.address")}</label>
-          <Input id="branch-form-address" maxLength={500} autoComplete="off" value={form.address} onChange={setF("address")} {...inv("address")} />
+          <Input id="branch-form-address" autoComplete="off" value={form.address} onChange={setF("address")} {...inv("address")} />
           {fieldErr("address")}
         </div>
         <div className="flex flex-col gap-1">

@@ -48,7 +48,7 @@ export interface BranchInput {
 export interface WarehouseInput {
   code: string;
   name: string;
-  branch_id: string | null;
+  branch_id?: string | null;
 }
 
 const empty = (pageSize: number) => ({ items: [], page: 1, page_size: pageSize, has_more: false });

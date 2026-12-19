@@ -43,6 +43,8 @@ export default function Warehouses() {
   useEffect(() => {
     if (!companyId) return;
     let alive = true;
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- jangan tampilkan cabang company sebelumnya
+    setBranches([]);
     // Tanpa izin lihat cabang (403) dropdown kosong; gudang tetap bisa dikelola tanpa cabang.
     listAllBranches(branchApi, companyId).then(
       (b) => alive && setBranches(b),
@@ -111,7 +113,13 @@ export default function Warehouses() {
     if (!form.name.trim()) next.name = t("org.warehouse.err.required");
     setErrors(next);
     if (Object.keys(next).length > 0) return;
-    const body = { code: form.code.trim(), name: form.name.trim(), branch_id: form.branch_id || null };
+    const body: { code: string; name: string; branch_id?: string | null } = {
+      code: form.code.trim(),
+      name: form.name.trim(),
+      branch_id: form.branch_id || null,
+    };
+    // Ubah: kirim branch_id hanya bila berubah (cabang lama yang sudah dihapus tidak memblokir edit lain).
+    if (editing && body.branch_id === (editing.branch_id ?? null)) delete body.branch_id;
     setBusy(true);
     try {
       if (editing) await api.update(companyId, editing, body);
@@ -221,6 +229,9 @@ export default function Warehouses() {
           <label htmlFor="wh-form-branch_id">{t("org.warehouse.form.branch")}</label>
           <Select id="wh-form-branch_id" value={form.branch_id} onChange={setF("branch_id")} {...inv("branch_id")}>
             <option value="">{t("org.warehouse.form.no_branch")}</option>
+            {form.branch_id && !branches.some((b) => b.id === form.branch_id) && (
+              <option value={form.branch_id}>{form.branch_id.slice(0, 8)}</option>
+            )}
             {branches.map((b) => (
               <option key={b.id} value={b.id}>
                 {b.code} — {b.name}
