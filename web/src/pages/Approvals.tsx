@@ -1,0 +1,335 @@
+import { ApiError } from "@erp/api-client";
+import { formatDateTime } from "@erp/i18n";
+import { Badge, Button, Table, Td, Th } from "@erp/ui";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+
+import { createApprovalApi, isReasonValid, isStatus, newIdempotencyKey } from "../approval/api";
+import type { InboxItem, RequestDetail } from "../approval/api";
+import { useAuth } from "../auth/AuthProvider";
+import { useErrorMessage } from "../auth/errors";
+import { useI18n } from "../i18n-context";
+import { safeLink } from "../notifications/api";
+import { useRouter } from "../router";
+
+const PAGE_SIZE = 25;
+type Kind = "approve" | "reject" | "return" | "comment";
+const KNOWN_STATUS = ["pending", "approved", "rejected", "returned", "cancelled"];
+const KNOWN_ACTION = ["submit", "approve", "reject", "return", "comment", "cancel"];
+const shortId = (id: string) => id.slice(0, 8);
+
+/** Inbox approval (PRD §7.9): daftar menunggu aksi + detail + setujui/tolak/kembalikan/komentar. Backend otoritatif. */
+export default function Approvals() {
+  const { t, locale, timeZone } = useI18n();
+  const fmt = (iso: string) => formatDateTime(iso, timeZone, locale);
+  const errorMessage = useErrorMessage();
+  const { api: client } = useAuth();
+  const api = useMemo(() => createApprovalApi(client), [client]);
+  const { search, navigate } = useRouter();
+  const selectedId = new URLSearchParams(search).get("id");
+
+  const [items, setItems] = useState<InboxItem[] | null>(null);
+  // Item inbox yang pernah dimuat: label & tautan dokumen tetap tampil setelah item keluar dari inbox (mis. sesudah approve).
+  const seen = useRef(new Map<string, InboxItem>());
+  const [detailMeta, setDetailMeta] = useState<InboxItem | null>(null);
+  const [page, setPage] = useState(1);
+  const [hasMore, setHasMore] = useState(false);
+  const [listState, setListState] = useState<"ok" | "forbidden" | "error">("ok");
+  const [detail, setDetail] = useState<RequestDetail | null>(null);
+  const [detailState, setDetailState] = useState<"loading" | "ok" | "forbidden" | "error">("loading");
+  const [note, setNote] = useState("");
+  const [noteError, setNoteError] = useState<string | null>(null);
+  const [actionForbidden, setActionForbidden] = useState(false);
+  const [message, setMessage] = useState<{ tone: "ok" | "error"; text: string } | null>(null);
+  const [busy, setBusy] = useState(false);
+  const seq = useRef(0);
+  const dseq = useRef(0);
+
+  const loadList = useCallback(
+    async (nextPage: number) => {
+      const mine = ++seq.current;
+      try {
+        const res = await api.inbox(nextPage, PAGE_SIZE);
+        if (mine !== seq.current) return;
+        for (const it of res.items) seen.current.set(it.id, it);
+        setItems((prev) => (nextPage > 1 && prev ? [...prev, ...res.items] : res.items));
+        setPage(nextPage);
+        setHasMore(res.has_more);
+        setListState("ok");
+      } catch (e) {
+        if (mine !== seq.current) return;
+        setListState(isStatus(e, 403) ? "forbidden" : "error");
+        setItems((prev) => prev ?? []);
+      }
+    },
+    [api],
+  );
+
+  const inFlight = useRef(false);
+
+  const loadDetail = useCallback(
+    async (id: string) => {
+      const mine = ++dseq.current;
+      try {
+        const d = await api.detail(id);
+        if (mine !== dseq.current) return;
+        setDetail(d);
+        setDetailMeta(seen.current.get(id) ?? null);
+        setDetailState(d ? "ok" : "error");
+      } catch (e) {
+        if (mine !== dseq.current) return;
+        setDetail(null);
+        setDetailState(isStatus(e, 403) ? "forbidden" : "error");
+      }
+    },
+    [api],
+  );
+
+  useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    void loadList(1);
+  }, [loadList]);
+
+  useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    setNote("");
+    setNoteError(null);
+    setMessage(null);
+    setActionForbidden(false);
+    if (!selectedId) {
+      setDetail(null);
+      return;
+    }
+    setDetailState("loading");
+    void loadDetail(selectedId);
+  }, [selectedId, loadDetail]);
+
+  const select = (id: string | null) => navigate(id ? `/approvals?id=${encodeURIComponent(id)}` : "/approvals");
+  const statusName = (s: string) => (KNOWN_STATUS.includes(s) ? t(`approvals.status.${s}`) : s);
+  const actionName = (a: string) => (KNOWN_ACTION.includes(a) ? t(`approvals.action.${a}`) : a);
+
+  const run = async (kind: Kind) => {
+    if (!detail || busy || inFlight.current) return;
+    const text = note.trim();
+    if ((kind === "reject" || kind === "return") && !isReasonValid(text)) {
+      setNoteError(t("approvals.err.reason_required"));
+      return;
+    }
+    if (kind === "comment" && !text) {
+      setNoteError(t("approvals.err.comment_required"));
+      return;
+    }
+    setNoteError(null);
+    setMessage(null);
+    inFlight.current = true;
+    setBusy(true);
+    const id = detail.id;
+    const level = detail.current_level;
+    const key = newIdempotencyKey();
+    try {
+      if (kind === "approve") await api.approve(id, level, text || null, key);
+      else if (kind === "reject") await api.reject(id, level, text, key);
+      else if (kind === "return") await api.returnForRevision(id, level, text, key);
+      else await api.comment(id, text);
+      setNote("");
+      setMessage({ tone: "ok", text: t(`approvals.done.${kind}`) });
+      await Promise.all([loadDetail(id), loadList(1)]);
+    } catch (err) {
+      if (isStatus(err, 409)) {
+        setMessage({ tone: "error", text: t(err instanceof ApiError && err.code === "approval.idempotency_mismatch" ? "approvals.err.idempotency" : "approvals.err.stale") });
+        await Promise.all([loadDetail(id), loadList(1)]);
+      } else if (isStatus(err, 403)) {
+        if (kind !== "comment") setActionForbidden(true);
+        setMessage({ tone: "error", text: t("approvals.err.forbidden_action") });
+      } else if (isStatus(err, 422)) {
+        const fe = err instanceof ApiError ? err.fieldErrors : [];
+        const field = fe.map((f) => f.loc[f.loc.length - 1]).find((k) => k === "reason" || k === "comment" || k === "text");
+        if (field || (err instanceof ApiError && (err.code === "approval.reason_required" || err.code === "approval.comment_invalid"))) {
+          setNoteError(t("approvals.err.invalid_note"));
+        } else setMessage({ tone: "error", text: errorMessage(err) });
+      } else setMessage({ tone: "error", text: errorMessage(err) });
+    } finally {
+      inFlight.current = false;
+      setBusy(false);
+    }
+  };
+
+  const metaFor = (id: string) => items?.find((i) => i.id === id) ?? (detailMeta?.id === id ? detailMeta : null);
+  const pending = detail?.status === "pending";
+  const canAct = pending && !actionForbidden;
+
+  return (
+    <div>
+      <h1 className="text-xl font-semibold">{t("approvals.title")}</h1>
+      <p className="text-muted">{t("approvals.intro")}</p>
+
+      {listState === "error" ? (
+        <div role="alert" className="my-2 flex items-center gap-2 text-danger">
+          {t("approvals.error")}
+          <Button variant="secondary" onClick={() => void loadList(1)}>
+            {t("approvals.retry")}
+          </Button>
+        </div>
+      ) : null}
+      {listState === "forbidden" ? (
+        <p role="alert" className="text-danger">
+          {t("approvals.forbidden")}
+        </p>
+      ) : items === null ? (
+        <p role="status" className="text-muted">
+          {t("page.loading")}
+        </p>
+      ) : items.length === 0 ? (
+        listState === "error" ? null : <p className="text-muted">{t("approvals.empty")}</p>
+      ) : (
+        <Table>
+          <caption className="sr-only">{t("approvals.title")}</caption>
+          <thead>
+            <tr>
+              <Th>{t("approvals.col.document")}</Th>
+              <Th>{t("approvals.col.level")}</Th>
+              <Th>{t("approvals.col.submitter")}</Th>
+              <Th>{t("approvals.col.date")}</Th>
+              <Th>
+                <span className="sr-only">{t("approvals.col.open")}</span>
+              </Th>
+            </tr>
+          </thead>
+          <tbody>
+            {items.map((r) => (
+              <tr key={r.id} aria-current={r.id === selectedId ? "true" : undefined}>
+                <Td>{r.document_label ?? `${r.document_type} ${shortId(r.document_id)}`}</Td>
+                <Td>{t("approvals.level_of", { level: r.current_level, total: r.level_count })}</Td>
+                <Td title={r.submitted_by}>{shortId(r.submitted_by)}</Td>
+                <Td>{fmt(r.submitted_at)}</Td>
+                <Td>
+                  <Button variant="secondary" onClick={() => select(r.id)} aria-label={t("approvals.open_for", { doc: r.document_label ?? r.document_type })}>
+                    {t("approvals.open")}
+                  </Button>
+                </Td>
+              </tr>
+            ))}
+          </tbody>
+        </Table>
+      )}
+      {hasMore && listState !== "forbidden" ? (
+        <Button className="mt-3" variant="secondary" onClick={() => void loadList(page + 1)}>
+          {t("approvals.load_more")}
+        </Button>
+      ) : null}
+
+      {selectedId ? (
+        <section className="mt-6 max-w-3xl" aria-labelledby="appr-detail-title">
+          <h2 id="appr-detail-title" className="text-lg font-semibold">
+            {t("approvals.detail.title")}
+          </h2>
+          {detailState === "loading" ? (
+            <p role="status" className="text-muted">
+              {t("page.loading")}
+            </p>
+          ) : detailState === "forbidden" ? (
+            <p role="alert" className="text-danger">
+              {t("approvals.forbidden")}
+            </p>
+          ) : detailState === "error" || !detail ? (
+            <p role="alert" className="text-danger">
+              {t("approvals.detail.error")}
+            </p>
+          ) : (
+            <>
+              <dl className="my-2 grid grid-cols-[max-content_1fr] gap-x-4 gap-y-1">
+                <dt className="text-muted">{t("approvals.col.document")}</dt>
+                <dd>
+                  {metaFor(detail.id)?.document_label ?? `${detail.document_type} ${shortId(detail.document_id)}`}
+                  {(() => {
+                    const link = safeLink(metaFor(detail.id)?.link);
+                    return link ? (
+                      <>
+                        {" "}
+                        <a className="underline" href={link}>
+                          {t("approvals.open_document")}
+                        </a>
+                      </>
+                    ) : null;
+                  })()}
+                </dd>
+                <dt className="text-muted">{t("approvals.detail.status")}</dt>
+                <dd>
+                  <Badge tone={detail.status === "approved" ? "success" : detail.status === "pending" ? "info" : detail.status === "rejected" ? "danger" : "warning"}>{statusName(detail.status)}</Badge>
+                </dd>
+                <dt className="text-muted">{t("approvals.col.level")}</dt>
+                <dd>{t("approvals.level_of", { level: detail.current_level, total: detail.level_count })}</dd>
+                <dt className="text-muted">{t("approvals.col.submitter")}</dt>
+                <dd title={detail.submitted_by}>{shortId(detail.submitted_by)}</dd>
+                <dt className="text-muted">{t("approvals.col.date")}</dt>
+                <dd>{fmt(detail.submitted_at)}</dd>
+              </dl>
+
+              <h3 className="mt-3 font-semibold">{t("approvals.history.title")}</h3>
+              {detail.actions.length === 0 ? (
+                <p className="text-muted">{t("approvals.history.empty")}</p>
+              ) : (
+                <ol className="my-1 flex flex-col gap-1">
+                  {detail.actions.map((a) => (
+                    <li key={a.id}>
+                      <strong>{actionName(a.action)}</strong>
+                      {a.level_no ? ` (${t("approvals.level_short", { level: a.level_no })})` : ""} — {shortId(a.actor_user_id)}, {fmt(a.created_at)}
+                      {a.comment ? <p className="text-muted">{a.comment}</p> : null}
+                    </li>
+                  ))}
+                </ol>
+              )}
+
+              {message ? (
+                <p role={message.tone === "error" ? "alert" : "status"} className={message.tone === "error" ? "text-danger" : "text-success"}>
+                  {message.text}
+                </p>
+              ) : null}
+              {!pending ? <p className="text-muted">{t("approvals.not_pending")}</p> : null}
+              {pending ? (
+                <div className="mt-3 flex flex-col gap-1">
+                  <label htmlFor="appr-note">{t("approvals.note.label")}</label>
+                  <textarea
+                    id="appr-note"
+                    rows={3}
+                    maxLength={2000}
+                    className="w-full rounded-md border border-border bg-surface p-2 text-fg aria-[invalid=true]:border-danger"
+                    value={note}
+                    onChange={(e) => setNote(e.target.value)}
+                    aria-invalid={noteError ? true : undefined}
+                    aria-describedby={noteError ? "appr-note-err" : "appr-note-hint"}
+                  />
+                  <span id="appr-note-hint" className="text-muted">
+                    {t("approvals.note.hint")}
+                  </span>
+                  {noteError ? (
+                    <span id="appr-note-err" className="text-danger">
+                      {noteError}
+                    </span>
+                  ) : null}
+                  <div className="mt-2 flex flex-wrap gap-2">
+                    {canAct ? (
+                      <>
+                        <Button variant="primary" disabled={busy} onClick={() => void run("approve")}>
+                          {t("approvals.btn.approve")}
+                        </Button>
+                        <Button variant="danger" disabled={busy} onClick={() => void run("reject")}>
+                          {t("approvals.btn.reject")}
+                        </Button>
+                        <Button variant="secondary" disabled={busy} onClick={() => void run("return")}>
+                          {t("approvals.btn.return")}
+                        </Button>
+                      </>
+                    ) : null}
+                    <Button variant="secondary" disabled={busy} onClick={() => void run("comment")}>
+                      {t("approvals.btn.comment")}
+                    </Button>
+                  </div>
+                </div>
+              ) : null}
+            </>
+          )}
+        </section>
+      ) : null}
+    </div>
+  );
+}

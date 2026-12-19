@@ -25,6 +25,7 @@ const Notifications = lazy(() => import("./pages/Notifications"));
 const NotificationPreferences = lazy(() => import("./pages/NotificationPreferences"));
 const RecycleBin = lazy(() => import("./pages/RecycleBin"));
 const ExchangeRates = lazy(() => import("./pages/ExchangeRates"));
+const Approvals = lazy(() => import("./pages/Approvals"));
 const Home = lazy(() => import("./pages/Home"));
 
 /** Halaman dev yang sengaja tidak memerlukan login. */
@@ -36,6 +37,7 @@ export function renderRoute(path: string): ReactElement {
   if (path === "/select-tenant") return <SelectTenant />;
   if (path === "/account/sessions") return <Sessions />;
   if (path === "/notifications") return <Notifications />;
+  if (path === "/approvals") return <Approvals />;
   if (path === "/recycle-bin") return <RecycleBin />;
   if (path === "/settings/exchange-rates") return <ExchangeRates />;
   if (path === "/notifications/preferences") return <NotificationPreferences />;
