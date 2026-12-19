@@ -1,0 +1,316 @@
+"""Endpoint `/api/v1/approval/*` (CORE-APV, ADR 0018 addendum B1). Controller tipis.
+
+Permission: konfigurasi alur `core.approval.configure` (baca flow `core.approval.view`); inbox,
+detail, riwayat, comment, cancel = `view`; approve/reject/return = `approve` (keabsahan per
+dokumen tetap dari resolver approver + empat mata di service). `submit` TIDAK diekspos: diajukan
+oleh modul dokumen pemilik lewat `ApprovalService.submit`. Setiap aksi: service -> commit ->
+`dispatch(outcome)` (notifikasi pasca-commit, ADR 0017) -> commit. Gagal kirim notifikasi tidak
+membatalkan keputusan yang sudah commit (dicatat di log).
+"""
+
+import logging
+from typing import Annotated
+from uuid import UUID
+
+from fastapi import APIRouter, Depends, Header, Query
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.core.db import get_session
+from app.core.ports.jobs import JobQueue
+from app.core.ports.providers import get_job_queue, get_realtime
+from app.core.ports.realtime import Realtime
+from app.modules.approval.models import ApprovalAction, ApprovalFlowLevel, ApprovalRequest
+from app.modules.approval.permissions import APPROVAL_APPROVE, APPROVAL_CONFIGURE, APPROVAL_VIEW
+from app.modules.approval.schemas import (
+    ActionRead,
+    ActionResult,
+    ApproveBody,
+    CommentBody,
+    DecisionBody,
+    FlowCreate,
+    FlowDetail,
+    FlowPage,
+    FlowRead,
+    HistoryRead,
+    InboxItem,
+    InboxPage,
+    LevelCreate,
+    LevelRead,
+    LevelView,
+    RequestDetail,
+    RequestRead,
+    RouteCreate,
+    RouteRead,
+    VersionRead,
+)
+from app.modules.approval.service import ApprovalOutcome, ApprovalService, FlowTree
+from app.modules.iam.access import AccessContext, match_active_company, require_permission
+from app.modules.notifications.service import NotificationService
+
+logger = logging.getLogger(__name__)
+
+router = APIRouter(prefix="/approval", tags=["approval"])
+
+Session = Annotated[AsyncSession, Depends(get_session)]
+PageNo = Annotated[int, Query(ge=1, le=10_000)]
+PageSize = Annotated[int, Query(ge=1, le=200)]
+View = Annotated[AccessContext, Depends(require_permission(APPROVAL_VIEW))]
+Approve = Annotated[AccessContext, Depends(require_permission(APPROVAL_APPROVE))]
+Configure = Annotated[AccessContext, Depends(require_permission(APPROVAL_CONFIGURE))]
+IdempotencyKey = Annotated[UUID | None, Header(alias="Idempotency-Key")]
+
+
+async def get_service(
+    session: Session,
+    jobs: Annotated[JobQueue, Depends(get_job_queue)],
+    realtime: Annotated[Realtime, Depends(get_realtime)],
+) -> ApprovalService:
+    return ApprovalService(session, NotificationService(session, jobs, realtime))
+
+
+Service = Annotated[ApprovalService, Depends(get_service)]
+
+
+def _request_read(row: ApprovalRequest) -> RequestRead:
+    return RequestRead(
+        id=row.id,
+        document_type=row.document_type,
+        document_id=row.document_id,
+        company_id=row.company_id,
+        status=row.status,
+        current_level=row.current_level,
+        level_count=row.level_count,
+        submitted_by=row.submitted_by,
+        submitted_at=row.submitted_at,
+        decided_at=row.decided_at,
+        context_snapshot=row.context_snapshot,
+        levels=[
+            LevelView(level_no=lv["level_no"], name=lv["name"], approver_type=lv["approver_type"])
+            for lv in row.route_snapshot
+        ],
+    )
+
+
+def _actions(rows: list[ApprovalAction]) -> list[ActionRead]:
+    return [ActionRead.model_validate(a) for a in rows]
+
+
+def _level_read(level: ApprovalFlowLevel, show_approvers: bool) -> LevelRead:
+    """Id membership/role approver hanya untuk pemegang `configure` (selain itu null)."""
+    out = LevelRead.model_validate(level)
+    if not show_approvers:
+        out.approver_membership_id = None
+        out.approver_role_id = None
+    return out
+
+
+def _flow_detail(tree: FlowTree, *, show_approvers: bool) -> FlowDetail:
+    base = FlowRead.model_validate(tree.flow)
+    versions = [
+        VersionRead(
+            id=v.version.id,
+            flow_id=v.version.flow_id,
+            version_no=v.version.version_no,
+            status=v.version.status,
+            published_at=v.version.published_at,
+            routes=[
+                RouteRead(
+                    id=r.route.id,
+                    name=r.route.name,
+                    priority=r.route.priority,
+                    condition=r.route.condition,
+                    levels=[_level_read(lv, show_approvers) for lv in r.levels],
+                )
+                for r in v.routes
+            ],
+        )
+        for v in tree.versions
+    ]
+    return FlowDetail(**base.model_dump(), versions=versions)
+
+
+async def _finish(service: ApprovalService, outcome: ApprovalOutcome) -> ActionResult:
+    """Commit aksi, lalu kirim notifikasi pasca-commit (kegagalan notifikasi tidak membatalkan)."""
+    session = service.session
+    request = outcome.request
+    result = ActionResult(
+        request_id=request.id if request else None,
+        request_status=request.status if request else None,
+        current_level=request.current_level if request else None,
+        document_status=outcome.document_status,
+        replayed=outcome.replayed,
+    )
+    await session.commit()
+    try:
+        await service.dispatch(outcome)
+        await session.commit()
+    except Exception:
+        await session.rollback()
+        logger.exception("approval notification dispatch failed")
+    return result
+
+
+# ------------------------------------------------------------------ konfigurasi alur
+@router.get("/flows", response_model=FlowPage)
+async def list_flows(
+    _: View, service: Service, page: PageNo = 1, page_size: PageSize = 50
+) -> FlowPage:
+    result = await service.flows.list(page=page, page_size=page_size)
+    return FlowPage(
+        items=[FlowRead.model_validate(f) for f in result.items],
+        page=result.page,
+        page_size=result.page_size,
+        has_more=result.has_more,
+    )
+
+
+@router.post("/flows", response_model=FlowRead, status_code=201)
+async def create_flow(body: FlowCreate, access: Configure, service: Service) -> FlowRead:
+    if body.company_id is not None:
+        match_active_company(access, body.company_id)
+    flow = await service.create_flow(body.document_type, body.name, company_id=body.company_id)
+    out = FlowRead.model_validate(flow)
+    await service.session.commit()
+    return out
+
+
+@router.get("/flows/{flow_id}", response_model=FlowDetail)
+async def get_flow(flow_id: UUID, access: View, service: Service) -> FlowDetail:
+    """Flow dalam scope user; id approver hanya terlihat bila punya `configure`."""
+    return _flow_detail(
+        await service.flow_tree(flow_id), show_approvers=APPROVAL_CONFIGURE in access.permissions
+    )
+
+
+@router.post("/flows/{flow_id}/versions", response_model=VersionRead, status_code=201)
+async def create_draft_version(flow_id: UUID, _: Configure, service: Service) -> VersionRead:
+    """Draf baru (disalin dari versi terbit); bila draf sudah ada, draf itu dikembalikan."""
+    draft = await service.create_draft_version(flow_id)
+    await service.session.commit()
+    tree = await service.flow_tree(flow_id)
+    version = next(v for v in _flow_detail(tree, show_approvers=True).versions if v.id == draft.id)
+    return version
+
+
+@router.post("/versions/{version_id}/routes", response_model=RouteRead, status_code=201)
+async def add_route(
+    version_id: UUID, body: RouteCreate, _: Configure, service: Service
+) -> RouteRead:
+    route = await service.add_route(
+        version_id, name=body.name, priority=body.priority, condition=body.condition
+    )
+    out = RouteRead(
+        id=route.id,
+        name=route.name,
+        priority=route.priority,
+        condition=route.condition,
+        levels=[],
+    )
+    await service.session.commit()
+    return out
+
+
+@router.post("/routes/{route_id}/levels", response_model=LevelRead, status_code=201)
+async def add_level(route_id: UUID, body: LevelCreate, _: Configure, service: Service) -> LevelRead:
+    level = await service.add_level(
+        route_id,
+        level_no=body.level_no,
+        name=body.name,
+        approver_type=body.approver_type,
+        membership_id=body.membership_id,
+        role_id=body.role_id,
+        ref=body.ref,
+    )
+    out = LevelRead.model_validate(level)
+    await service.session.commit()
+    return out
+
+
+@router.post("/versions/{version_id}/publish", response_model=VersionRead)
+async def publish_version(version_id: UUID, _: Configure, service: Service) -> VersionRead:
+    version = await service.publish(version_id)
+    flow_id = version.flow_id
+    await service.session.commit()
+    tree = await service.flow_tree(flow_id)
+    return next(v for v in _flow_detail(tree, show_approvers=True).versions if v.id == version_id)
+
+
+# ------------------------------------------------------------------ inbox & detail
+@router.get("/inbox", response_model=InboxPage)
+async def inbox(
+    _: View, service: Service, page: PageNo = 1, page_size: Annotated[int, Query(ge=1, le=100)] = 25
+) -> InboxPage:
+    """Request menunggu aksi user ini pada jenjang berjalan (aturan sama dengan approve)."""
+    rows, has_more = await service.inbox(page=page, page_size=page_size)
+    return InboxPage(
+        items=[
+            InboxItem(**_request_read(r).model_dump(), document_label=label, link=link)
+            for r, label, link in rows
+        ],
+        page=page,
+        page_size=page_size,
+        has_more=has_more,
+    )
+
+
+@router.get("/requests/{request_id}", response_model=RequestDetail)
+async def get_request(request_id: UUID, _: View, service: Service) -> RequestDetail:
+    """Detail + log aksi. Syarat: permission view dan dokumen induk terlihat (tenant/scope)."""
+    request, actions = await service.get_request(request_id)
+    return RequestDetail(**_request_read(request).model_dump(), actions=_actions(actions))
+
+
+# ------------------------------------------------------------------ aksi
+@router.post("/requests/{request_id}/approve", response_model=ActionResult)
+async def approve(
+    request_id: UUID, body: ApproveBody, _: Approve, service: Service, key: IdempotencyKey = None
+) -> ActionResult:
+    outcome = await service.approve(
+        request_id, expected_level=body.expected_level, comment=body.comment, idempotency_key=key
+    )
+    return await _finish(service, outcome)
+
+
+@router.post("/requests/{request_id}/reject", response_model=ActionResult)
+async def reject(
+    request_id: UUID, body: DecisionBody, _: Approve, service: Service, key: IdempotencyKey = None
+) -> ActionResult:
+    outcome = await service.reject(
+        request_id, expected_level=body.expected_level, reason=body.reason, idempotency_key=key
+    )
+    return await _finish(service, outcome)
+
+
+@router.post("/requests/{request_id}/return", response_model=ActionResult)
+async def return_for_revision(
+    request_id: UUID, body: DecisionBody, _: Approve, service: Service, key: IdempotencyKey = None
+) -> ActionResult:
+    outcome = await service.return_for_revision(
+        request_id, expected_level=body.expected_level, reason=body.reason, idempotency_key=key
+    )
+    return await _finish(service, outcome)
+
+
+@router.post("/requests/{request_id}/comment", response_model=ActionResult)
+async def comment(request_id: UUID, body: CommentBody, _: View, service: Service) -> ActionResult:
+    return await _finish(service, await service.comment(request_id, body.text))
+
+
+@router.post("/requests/{request_id}/cancel", response_model=ActionResult)
+async def cancel(request_id: UUID, _: View, service: Service) -> ActionResult:
+    """Hanya pengaju (dicek service); dokumen kembali `draft`."""
+    return await _finish(service, await service.cancel(request_id))
+
+
+# ------------------------------------------------------------------ riwayat
+@router.get("/history", response_model=HistoryRead)
+async def history(_: View, service: Service, document_type: str, document_id: UUID) -> HistoryRead:
+    """Riwayat aksi per dokumen.
+
+    Pilihan akses (fail-closed): tidak ada mekanisme "izin lihat dokumen induk" generik lintas
+    modul, jadi syaratnya permission `core.approval.view` DAN dokumen induk ter-resolve lewat
+    repository ber-scope (tenant, company aktif `X-Company-Id`, DataScope user). Dokumen di luar
+    itu = 404 seragam (sama dengan tidak ada/tenant lain). Jenis dokumen tak terdaftar = 422.
+    """
+    rows = await service.history(document_type, document_id)
+    return HistoryRead(document_type=document_type, document_id=document_id, actions=_actions(rows))

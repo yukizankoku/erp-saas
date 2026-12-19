@@ -16,7 +16,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm.exc import StaleDataError
 
-from app.core.tenancy.context import current_user_id
+from app.core.tenancy.context import current_user_id, get_context
 from app.core.tenancy.session import ensure_tenant_bound
 from app.framework.approval import (
     ApprovalSpec,
@@ -25,7 +25,12 @@ from app.framework.approval import (
     spec_of,
 )
 from app.framework.audit.recorder import record_event
-from app.framework.errors import PermissionDenied, RecordConflict, RecordNotFound
+from app.framework.errors import (
+    CompanyAccessDenied,
+    PermissionDenied,
+    RecordConflict,
+    RecordNotFound,
+)
 from app.framework.record import BaseRecord
 from app.framework.repository import TenantRepository
 from app.modules.approval import events as ev
@@ -71,6 +76,7 @@ from app.modules.iam.services import (
 from app.modules.notifications.service import NotificationService
 
 MIN_REASON = 3
+INBOX_SCAN_LIMIT = 1000
 SUBMITTABLE = ("draft", "returned")
 
 
@@ -90,6 +96,24 @@ class ApprovalOutcome:
     document_status: str
     notifications: list[PendingNotification] = field(default_factory=list)
     replayed: bool = False
+
+
+@dataclass(frozen=True, slots=True)
+class RouteTree:
+    route: ApprovalFlowRoute
+    levels: list[ApprovalFlowLevel]
+
+
+@dataclass(frozen=True, slots=True)
+class VersionTree:
+    version: ApprovalFlowVersion
+    routes: list[RouteTree]
+
+
+@dataclass(frozen=True, slots=True)
+class FlowTree:
+    flow: ApprovalFlow
+    versions: list[VersionTree]
 
 
 class _DocumentRepository(TenantRepository[Any]):
@@ -156,6 +180,7 @@ class ApprovalService:
     ) -> ApprovalFlow:
         if model_for(document_type) is None:
             raise DocumentTypeUnknown()
+        self._check_write_scope(company_id)
         for existing in await self.flows.candidates(document_type, company_id):
             if existing.company_id == company_id:
                 raise RecordConflict()
@@ -177,6 +202,7 @@ class ApprovalService:
         flow = await self.flows.get(flow_id)
         if flow is None:
             raise RecordNotFound()
+        self._check_write_scope(flow.company_id)
         versions = await self.versions.for_flow(flow_id)
         for v in versions:
             if v.status == "draft":
@@ -218,10 +244,26 @@ class ApprovalService:
                     )
         return draft
 
+    @staticmethod
+    def _check_write_scope(company_id: UUID | None) -> None:
+        """Tulis konfigurasi: tenant-wide (company NULL) wajib scope `all`; company wajib dalam
+        scope. Tanpa scope = ditolak (fail-closed). Pola `CurrencyService._check_company_scope`."""
+        ctx = get_context()
+        scope = ctx.scope if ctx is not None else None
+        if scope is None or (company_id is None and not scope.all):
+            raise CompanyAccessDenied()
+        if company_id is not None and not scope.can_access_company(company_id):
+            raise CompanyAccessDenied()
+
     async def _draft(self, version_id: UUID) -> ApprovalFlowVersion:
+        """Kunci versi draf. Flow induk wajib terlihat (scope; selain itu 404) dan boleh ditulis."""
         version = await self.versions.locked(version_id)
         if version is None:
             raise RecordNotFound()
+        flow = await self.flows.get(version.flow_id)
+        if flow is None:
+            raise RecordNotFound()
+        self._check_write_scope(flow.company_id)
         if version.status != "draft":
             raise VersionImmutable()
         return version
@@ -534,7 +576,12 @@ class ApprovalService:
         return ApprovalOutcome(request, request_document_status(request), replayed=True)
 
     async def _authorize_actor(
-        self, request: ApprovalRequest, doc: Any, spec: ApprovalSpec, actor: UUID
+        self,
+        request: ApprovalRequest,
+        doc: Any,
+        spec: ApprovalSpec,
+        actor: UUID,
+        prior_actions: list[ApprovalAction] | None = None,
     ) -> None:
         level = self._current_level(request)
         approvers = await resolvers.resolve_approvers(
@@ -544,7 +591,9 @@ class ApprovalService:
             raise NotApprover()
         if actor in (request.submitted_by, getattr(doc, "created_by", None)):
             raise SelfApproval()
-        for prior in await self.actions.for_request(request.id):
+        if prior_actions is None:
+            prior_actions = await self.actions.for_request(request.id)
+        for prior in prior_actions:
             if prior.action == "approve" and prior.actor_user_id == actor:
                 raise SelfApproval()  # empat mata: tak boleh dua jenjang oleh orang yang sama
 
@@ -667,6 +716,87 @@ class ApprovalService:
             request, "status_change", "cancel", actor, level_no=request.current_level, comment=None
         )
         return ApprovalOutcome(request, "draft")
+
+    # =============================================================== baca (HTTP B1)
+    async def flow_tree(self, flow_id: UUID) -> "FlowTree":
+        """Flow + semua versi + route + level (404 bila tak ada/tenant lain/di luar scope)."""
+        flow = await self.flows.get(flow_id)
+        if flow is None:
+            raise RecordNotFound()
+        versions: list[VersionTree] = []
+        for version in await self.versions.for_flow(flow_id):
+            routes: list[RouteTree] = []
+            for route in await self.routes.for_version(version.id):
+                routes.append(RouteTree(route, await self.levels.for_route(route.id)))
+            versions.append(VersionTree(version, routes))
+        return FlowTree(flow, versions)
+
+    async def get_request(self, request_id: UUID) -> tuple[ApprovalRequest, list[ApprovalAction]]:
+        """Request + log aksi. Dokumen induk wajib terlihat bagi aktor (tenant/company/scope)."""
+        request = await self.requests.get(request_id)
+        if request is None:
+            raise RecordNotFound()
+        model = model_for(request.document_type)
+        if (
+            model is None
+            or await _DocumentRepository(self.session, model).get(request.document_id) is None
+        ):
+            raise RecordNotFound()
+        return request, await self.actions.for_request(request.id)
+
+    async def inbox(
+        self, *, page: int, page_size: int
+    ) -> tuple[list[tuple[ApprovalRequest, str | None, str | None]], bool]:
+        """Request `pending` yang SAAT INI boleh diputuskan aktor: (request, label, link), has_more.
+
+        Memakai aturan yang sama dengan aksi (`_authorize_actor`: resolver level berjalan,
+        bukan pengaju/pembuat, empat mata). Dokumen di luar scope aktor dilewati. Pemindaian
+        dibatasi `INBOX_SCAN_LIMIT` baris pending terlama agar biaya terbatas (fail-closed:
+        sisanya tidak ditampilkan).
+        """
+        actor = _actor()
+        # Saring di SQL (company aktif/scope via `RequestRepository.select`, status) sebelum batas.
+        stmt = (
+            self.requests.select()
+            .where(ApprovalRequest.status == "pending")
+            .order_by(ApprovalRequest.submitted_at, ApprovalRequest.id)
+            .limit(INBOX_SCAN_LIMIT)
+        )
+        await ensure_tenant_bound(self.session)
+        candidates = list((await self.session.scalars(stmt)).all())
+        # Muat sekali: dokumen per jenis & log aksi semua request (tanpa N+1).
+        docs: dict[tuple[str, UUID], Any] = {}
+        for doc_type in {r.document_type for r in candidates}:
+            model = model_for(doc_type)
+            if model is None:
+                continue
+            ids = [r.document_id for r in candidates if r.document_type == doc_type]
+            repo = _DocumentRepository(self.session, model)
+            for doc in (await self.session.scalars(repo.select().where(model.id.in_(ids)))).all():
+                docs[(doc_type, doc.id)] = doc
+        by_request: dict[UUID, list[ApprovalAction]] = {}
+        for action in await self.actions.for_requests([r.id for r in candidates]):
+            by_request.setdefault(action.request_id, []).append(action)
+        wanted = page * page_size + 1
+        found: list[tuple[ApprovalRequest, str | None, str | None]] = []
+        for request in candidates:
+            doc = docs.get((request.document_type, request.document_id))
+            spec = spec_of(model_for(request.document_type))
+            if doc is None or spec is None:
+                continue
+            try:
+                await self._authorize_actor(
+                    request, doc, spec, actor, by_request.get(request.id, [])
+                )
+            except (NotApprover, SelfApproval, FlowInvalid):
+                continue
+            label = getattr(doc, spec.label_column, None) if spec.label_column else None
+            link = spec.link.format(id=doc.id) if spec.link else None
+            found.append((request, str(label) if label else None, link))
+            if len(found) >= wanted:
+                break
+        start = (page - 1) * page_size
+        return found[start : start + page_size], len(found) > start + page_size
 
     async def history(self, document_type: str, document_id: UUID) -> list[ApprovalAction]:
         model = model_for(document_type)
