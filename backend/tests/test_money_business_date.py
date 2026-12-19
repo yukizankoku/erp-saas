@@ -1,5 +1,6 @@
 from datetime import UTC, date, datetime
 from decimal import Decimal
+from zoneinfo import ZoneInfo
 
 import pytest
 
@@ -14,6 +15,7 @@ def test_round_money_idr_and_usd() -> None:
     assert round_money(Decimal("-100.5"), "IDR") == Decimal("-101")
     assert round_money(Decimal("1.005"), "USD") == Decimal("1.01")
     assert str(round_money("2", "USD")) == "2.00"
+    assert round_money(Decimal("1234.5"), "IDR") == Decimal("1235")
     assert currency_decimals("jpy") == 0
 
 
@@ -26,7 +28,11 @@ def test_business_date_2330_wib() -> None:
     tx = datetime(2026, 3, 10, 16, 30, tzinfo=UTC)  # 23:30 WIB
     assert business_date(tx, "Asia/Jakarta") == date(2026, 3, 10)
     assert business_date(tx, "Asia/Makassar") == date(2026, 3, 11)  # 00:30 WITA
-    assert business_date(tx.replace(tzinfo=None), "Asia/Jakarta") == date(2026, 3, 10)
+    with pytest.raises(ValueError):
+        business_date(tx.replace(tzinfo=None), "Asia/Jakarta")
+    wib = datetime(2026, 1, 15, 23, 30, tzinfo=ZoneInfo("Asia/Jakarta"))
+    assert business_date(wib, "Asia/Jakarta") == date(2026, 1, 15)
+    assert business_date(wib, "Asia/Makassar") == date(2026, 1, 16)
 
 
 def test_resolve_timezone_branch_then_company() -> None:

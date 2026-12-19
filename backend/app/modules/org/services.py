@@ -4,12 +4,14 @@ Input tervalidasi oleh schema (NPWP, zona waktu, mata uang). Service tidak commi
 pemanggil (dependency sesi). Setelah error dari service, sesi wajib di-rollback oleh pemanggil.
 """
 
+from datetime import UTC, date, datetime
 from typing import Any
 from uuid import UUID
 
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.business_date import business_date, resolve_timezone
 from app.core.tenancy.context import get_context
 from app.framework.attachments.service import soft_delete_for_parent
 from app.framework.errors import (
@@ -202,6 +204,21 @@ class BranchService:
         if company is None:
             raise RecordNotFound()
         return company.timezone
+
+    async def business_date_for(
+        self, company_id: UUID, branch_id: UUID | None = None, at: datetime | None = None
+    ) -> date:
+        """Tanggal bisnis `at` (aware; default sekarang UTC) di zona efektif branch → company."""
+        company = await self.companies.get(company_id)
+        if company is None:
+            raise RecordNotFound()
+        branch_tz: str | None = None
+        if branch_id is not None:
+            branch = await self.get(branch_id)
+            if branch.company_id != company_id:
+                raise RecordNotFound()
+            branch_tz = branch.timezone
+        return business_date(at or datetime.now(UTC), resolve_timezone(branch_tz, company.timezone))
 
 
 class WarehouseService:
