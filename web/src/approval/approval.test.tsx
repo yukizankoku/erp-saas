@@ -21,7 +21,7 @@ const base = {
   context_snapshot: {},
   levels: [],
 };
-const ITEM = { ...base, document_label: "SO-0001", link: "/sales/orders/1" };
+const ITEM = { ...base, document_label: "SO-0001", link: "/sales/orders/1", submitted_by_name: "Budi Santoso" };
 const DETAIL = {
   ...base,
   actions: [{ id: "a1", request_id: RID, level_no: 1, action: "approve", actor_user_id: USER, comment: "Oke level 1", created_at: "2026-12-02T03:00:00Z" }],
@@ -52,6 +52,7 @@ describe("Inbox approval", () => {
     render(<App />);
     expect(await screen.findByRole("heading", { level: 1, name: "Persetujuan" })).toBeInTheDocument();
     expect((await screen.findAllByText("SO-0001")).length).toBeGreaterThan(0);
+    expect(screen.getAllByText("Budi Santoso").length).toBeGreaterThan(0);
     expect(screen.getAllByText("Jenjang 2 dari 3").length).toBeGreaterThan(0);
     expect(await screen.findByText("Oke level 1")).toBeInTheDocument();
     expect(await seriousViolations(document.body)).toEqual([]);

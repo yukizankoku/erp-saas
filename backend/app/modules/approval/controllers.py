@@ -45,6 +45,7 @@ from app.modules.approval.schemas import (
 )
 from app.modules.approval.service import ApprovalOutcome, ApprovalService, FlowTree
 from app.modules.iam.access import AccessContext, match_active_company, require_permission
+from app.modules.iam.services import member_display_names
 from app.modules.notifications.service import NotificationService
 
 logger = logging.getLogger(__name__)
@@ -242,9 +243,15 @@ async def inbox(
 ) -> InboxPage:
     """Request menunggu aksi user ini pada jenjang berjalan (aturan sama dengan approve)."""
     rows, has_more = await service.inbox(page=page, page_size=page_size)
+    names = await member_display_names(service.session, [r.submitted_by for r, _, _ in rows])
     return InboxPage(
         items=[
-            InboxItem(**_request_read(r).model_dump(), document_label=label, link=link)
+            InboxItem(
+                **_request_read(r).model_dump(),
+                document_label=label,
+                link=link,
+                submitted_by_name=names.get(r.submitted_by) or None,
+            )
             for r, label, link in rows
         ],
         page=page,

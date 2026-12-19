@@ -152,6 +152,7 @@ class RequestDetail(RequestRead):
 class InboxItem(RequestRead):
     document_label: str | None
     link: str | None
+    submitted_by_name: str | None = None
 
 
 class InboxPage(BaseModel):

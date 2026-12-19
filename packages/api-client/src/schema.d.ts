@@ -1568,6 +1568,8 @@ export interface components {
              * Format: uuid
              */
             submitted_by: string;
+            /** Submitted By Name */
+            submitted_by_name?: string | null;
         };
         /** InboxPage */
         InboxPage: {
