@@ -29,6 +29,8 @@ const ExchangeRates = lazy(() => import("./pages/ExchangeRates"));
 const Modules = lazy(() => import("./pages/Modules"));
 const ApprovalFlows = lazy(() => import("./pages/ApprovalFlows"));
 const Approvals = lazy(() => import("./pages/Approvals"));
+const Branches = lazy(() => import("./pages/Branches"));
+const Warehouses = lazy(() => import("./pages/Warehouses"));
 const Home = lazy(() => import("./pages/Home"));
 
 /** Halaman dev yang sengaja tidak memerlukan login. */
@@ -51,6 +53,8 @@ export function renderRoute(path: string): ReactElement {
   if (path === "/settings/approval-flows") return <ApprovalFlows />;
   if (path === "/settings/modules") return <ModulesRoute />;
   if (path === "/settings/exchange-rates") return <ExchangeRates />;
+  if (path === "/org/branches") return <Branches />;
+  if (path === "/org/warehouses") return <Warehouses />;
   if (path === "/notifications/preferences") return <NotificationPreferences />;
   const seg = path.split("/")[1] ?? "";
   const Page = path === "/" ? Home : (modules[seg] ?? MenuRoute);

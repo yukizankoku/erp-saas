@@ -1,0 +1,88 @@
+import type { ApiClient, components } from "@erp/api-client";
+
+export type Branch = components["schemas"]["BranchRead"];
+export type BranchPage = components["schemas"]["BranchPage"];
+export type Warehouse = components["schemas"]["WarehouseRead"];
+export type WarehousePage = components["schemas"]["WarehousePage"];
+
+export interface BranchInput {
+  code: string;
+  name: string;
+  address: string;
+  timezone: string | null;
+}
+export interface WarehouseInput {
+  code: string;
+  name: string;
+  branch_id: string | null;
+}
+
+const empty = (pageSize: number) => ({ items: [], page: 1, page_size: pageSize, has_more: false });
+const companyHeader = (companyId: string): Record<string, string> => ({ "X-Company-Id": companyId });
+
+/** Klien tipis cabang `/api/v1/org/branches`; non-2xx dilempar sebagai `ApiError`. Selalu terikat company aktif. */
+export function createBranchApi(client: ApiClient["client"]) {
+  return {
+    async list(companyId: string, page = 1, pageSize = 50): Promise<BranchPage> {
+      const { data } = await client.GET("/api/v1/org/branches", {
+        params: { query: { company_id: companyId, page, page_size: pageSize } },
+        headers: companyHeader(companyId),
+      });
+      return data ?? empty(pageSize);
+    },
+    async create(companyId: string, body: BranchInput): Promise<void> {
+      const { timezone, ...rest } = body;
+      await client.POST("/api/v1/org/branches", {
+        body: { company_id: companyId, ...rest, ...(timezone ? { timezone } : {}) },
+        headers: companyHeader(companyId),
+      });
+    },
+    async update(companyId: string, row: Branch, body: BranchInput): Promise<void> {
+      await client.PATCH("/api/v1/org/branches/{branch_id}", {
+        params: { path: { branch_id: row.id } },
+        headers: { ...companyHeader(companyId), "If-Match": `"${row.version}"` },
+        body,
+      });
+    },
+  };
+}
+export type BranchApi = ReturnType<typeof createBranchApi>;
+
+/** Klien tipis gudang `/api/v1/org/warehouses`. `branch_id` opsional (null = tanpa cabang). */
+export function createWarehouseApi(client: ApiClient["client"]) {
+  return {
+    async list(companyId: string, page = 1, pageSize = 50): Promise<WarehousePage> {
+      const { data } = await client.GET("/api/v1/org/warehouses", {
+        params: { query: { company_id: companyId, page, page_size: pageSize } },
+        headers: companyHeader(companyId),
+      });
+      return data ?? empty(pageSize);
+    },
+    async create(companyId: string, body: WarehouseInput): Promise<void> {
+      const { branch_id, ...rest } = body;
+      await client.POST("/api/v1/org/warehouses", {
+        body: { company_id: companyId, ...rest, ...(branch_id ? { branch_id } : {}) },
+        headers: companyHeader(companyId),
+      });
+    },
+    async update(companyId: string, row: Warehouse, body: WarehouseInput): Promise<void> {
+      await client.PATCH("/api/v1/org/warehouses/{warehouse_id}", {
+        params: { path: { warehouse_id: row.id } },
+        headers: { ...companyHeader(companyId), "If-Match": `"${row.version}"` },
+        body,
+      });
+    },
+  };
+}
+export type WarehouseApi = ReturnType<typeof createWarehouseApi>;
+
+/** Semua cabang company (untuk dropdown), maks 20 halaman × 200. */
+export async function listAllBranches(api: BranchApi, companyId: string): Promise<Branch[]> {
+  const all: Branch[] = [];
+  for (let p = 1; p <= 20; p++) {
+    const res = await api.list(companyId, p, 200);
+    all.push(...res.items);
+    if (!res.has_more) break;
+  }
+  return all;
+}
