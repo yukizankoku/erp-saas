@@ -1,0 +1,588 @@
+import { ApiError } from "@erp/api-client";
+import { formatDateTime } from "@erp/i18n";
+import { Badge, Button, Dialog, DialogClose, DialogContent, Input, Select, Table, Td, Th } from "@erp/ui";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import type { FormEvent, ReactNode } from "react";
+
+import { APPROVER_TYPES, CODE_FIELD, createFlowsApi, isApiStatus } from "../approval/flowsApi";
+import type { ApproverType, FlowDetail, Flow, LevelRead, RouteRead, VersionRead } from "../approval/flowsApi";
+import { useAuth } from "../auth/AuthProvider";
+import { useErrorMessage } from "../auth/errors";
+import { useI18n } from "../i18n-context";
+import { useRouter } from "../router";
+
+type Errors = Record<string, string>;
+const shortId = (id: string) => id.slice(0, 8);
+
+/**
+ * Penanganan kirim form: guard useRef (anti klik ganda), 403 -> `onForbidden`, 422 -> galat per field
+ * (loc terakhir atau kode `approval.*`), selain itu pesan di atas form. Teks `msg` server tidak ditampilkan.
+ */
+function useSubmitter(fields: string[], onForbidden: () => void, t: (k: string) => string) {
+  const errorMessage = useErrorMessage();
+  const guard = useRef(false);
+  const [busy, setBusy] = useState(false);
+  const [errors, setErrors] = useState<Errors>({});
+  const [formError, setFormError] = useState<string | null>(null);
+  const run = async (action: () => Promise<void>): Promise<boolean> => {
+    if (guard.current) return false;
+    guard.current = true;
+    setBusy(true);
+    setFormError(null);
+    try {
+      await action();
+      setErrors({});
+      return true;
+    } catch (err) {
+      if (isApiStatus(err, 403)) {
+        onForbidden();
+        setFormError(t("approval_flows.forbidden_write"));
+      } else if (err instanceof ApiError && err.status === 422) {
+        const byField: Errors = {};
+        for (const fe of err.fieldErrors) {
+          const k = fe.loc[fe.loc.length - 1] ?? "";
+          if (fields.includes(k)) byField[k] = t("approval_flows.err.invalid_field");
+        }
+        const coded = err.code ? CODE_FIELD[err.code] : undefined;
+        if (coded && fields.includes(coded)) byField[coded] = errorMessage(err);
+        setErrors(byField);
+        if (Object.keys(byField).length === 0) setFormError(errorMessage(err));
+      } else setFormError(errorMessage(err));
+      return false;
+    } finally {
+      guard.current = false;
+      setBusy(false);
+    }
+  };
+  return { busy, errors, setErrors, formError, setFormError, run };
+}
+
+function Field({ id, label, error, children }: { id: string; label: string; error?: string; children: (p: object) => ReactNode }) {
+  return (
+    <div className="flex flex-col gap-1">
+      <label htmlFor={id}>{label}</label>
+      {children({ id, "aria-invalid": error ? true : undefined, "aria-describedby": error ? `${id}-err` : undefined })}
+      {error ? (
+        <span id={`${id}-err`} className="text-danger">
+          {error}
+        </span>
+      ) : null}
+    </div>
+  );
+}
+
+const FormError = ({ msg }: { msg: string | null }) =>
+  msg ? (
+    <p role="alert" className="text-danger">
+      {msg}
+    </p>
+  ) : null;
+
+export default function ApprovalFlows() {
+  const { t, locale, timeZone } = useI18n();
+  const errorMessage = useErrorMessage();
+  const { api: client } = useAuth();
+  const api = useMemo(() => createFlowsApi(client), [client]);
+  const { search, navigate } = useRouter();
+  const selectedId = new URLSearchParams(search).get("id");
+
+  const [items, setItems] = useState<Flow[] | null>(null);
+  const [listState, setListState] = useState<"ok" | "forbidden" | "error">("ok");
+  const [detail, setDetail] = useState<FlowDetail | null>(null);
+  const [detailState, setDetailState] = useState<"loading" | "ok" | "forbidden" | "error">("loading");
+  const [canWrite, setCanWrite] = useState(true);
+  const [notice, setNotice] = useState<string | null>(null);
+  const [pendingPublish, setPendingPublish] = useState<VersionRead | null>(null);
+  const [publishError, setPublishError] = useState<string | null>(null);
+  const publishGuard = useRef(false);
+  const [publishing, setPublishing] = useState(false);
+
+  const loadList = useCallback(async () => {
+    try {
+      const res = await api.list(1, 100);
+      setItems(res.items);
+      setListState("ok");
+    } catch (e) {
+      setListState(isApiStatus(e, 403) ? "forbidden" : "error");
+      setItems((p) => p ?? []);
+    }
+  }, [api]);
+
+  const loadDetail = useCallback(
+    async (id: string) => {
+      try {
+        const d = await api.detail(id);
+        setDetail(d);
+        setDetailState(d ? "ok" : "error");
+      } catch (e) {
+        setDetail(null);
+        setDetailState(isApiStatus(e, 403) ? "forbidden" : "error");
+      }
+    },
+    [api],
+  );
+
+  useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    void loadList();
+  }, [loadList]);
+  useEffect(() => {
+    if (!selectedId) return;
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    setDetailState("loading");
+    void loadDetail(selectedId);
+  }, [selectedId, loadDetail]);
+
+  const forbid = useCallback(() => setCanWrite(false), []);
+  const refresh = async (msgKey: string) => {
+    setNotice(t(msgKey));
+    await Promise.all([loadList(), selectedId ? loadDetail(selectedId) : Promise.resolve()]);
+  };
+
+  const confirmPublish = async () => {
+    const v = pendingPublish;
+    if (!v || publishGuard.current) return;
+    publishGuard.current = true;
+    setPublishing(true);
+    setPublishError(null);
+    try {
+      await api.publish(v.id);
+      setPendingPublish(null);
+      await refresh("approval_flows.done.publish");
+    } catch (e) {
+      if (isApiStatus(e, 403)) {
+        setCanWrite(false);
+        setPendingPublish(null);
+        setPublishError(t("approval_flows.forbidden_write"));
+      } else {
+        setPublishError(errorMessage(e));
+        if (isApiStatus(e, 409) && selectedId) {
+          setPendingPublish(null);
+          await loadDetail(selectedId);
+        }
+      }
+    } finally {
+      publishGuard.current = false;
+      setPublishing(false);
+    }
+  };
+
+  const typeName = (ty: string): string => (APPROVER_TYPES.includes(ty as ApproverType) ? t(`approval_flows.type.${ty}`) : ty);
+  const statusName = (s: string): string => (s === "draft" || s === "published" ? t(`approval_flows.status.${s}`) : s);
+  const publishedNo = (f: FlowDetail | null) =>
+    f?.versions.filter((v) => v.status === "published").reduce((m, v) => Math.max(m, v.version_no), 0) || null;
+
+  return (
+    <div>
+      <h1 className="text-xl font-semibold">{t("approval_flows.title")}</h1>
+      <p className="text-muted">{t("approval_flows.intro")}</p>
+      {notice ? (
+        <p role="status" className="my-2 text-success">
+          {notice}
+        </p>
+      ) : null}
+      {!canWrite ? (
+        <p role="alert" className="my-2 text-danger">
+          {t("approval_flows.forbidden_write")}
+        </p>
+      ) : null}
+      <FormError msg={publishError} />
+
+      {listState === "forbidden" ? (
+        <p role="alert" className="text-danger">
+          {t("approval_flows.forbidden")}
+        </p>
+      ) : (
+        <>
+          {listState === "error" ? (
+            <div role="alert" className="mb-2 flex items-center gap-2 text-danger">
+              {t("approval_flows.error")}
+              <Button variant="secondary" onClick={() => void loadList()}>
+                {t("approval_flows.retry")}
+              </Button>
+            </div>
+          ) : null}
+          {items === null ? (
+            <p role="status" className="text-muted">
+              {t("page.loading")}
+            </p>
+          ) : items.length === 0 ? (
+            listState === "ok" ? <p className="text-muted">{t("approval_flows.empty")}</p> : null
+          ) : (
+            <Table>
+              <thead>
+                <tr>
+                  <Th>{t("approval_flows.col.document_type")}</Th>
+                  <Th>{t("approval_flows.col.name")}</Th>
+                  <Th>{t("approval_flows.col.active")}</Th>
+                  <Th>{t("approval_flows.col.open")}</Th>
+                </tr>
+              </thead>
+              <tbody>
+                {items.map((f) => (
+                  <tr key={f.id}>
+                    <Td>{f.document_type}</Td>
+                    <Td>{f.name}</Td>
+                    <Td>
+                      <Badge tone={f.is_active ? "success" : "warning"}>{f.is_active ? t("common.yes") : t("common.no")}</Badge>
+                    </Td>
+                    <Td>
+                      <Button variant="secondary" aria-label={t("approval_flows.open_for", { name: f.name })} onClick={() => navigate(`/settings/approval-flows?id=${f.id}`)}>
+                        {t("approval_flows.open")}
+                      </Button>
+                    </Td>
+                  </tr>
+                ))}
+              </tbody>
+            </Table>
+          )}
+          {canWrite ? <CreateFlowForm api={api} onForbidden={forbid} onDone={() => void refresh("approval_flows.done.create_flow")} /> : null}
+        </>
+      )}
+
+      {selectedId ? (
+        <section className="mt-8" aria-labelledby="flow-detail-title">
+          <h2 id="flow-detail-title" className="text-lg font-semibold">
+            {t("approval_flows.detail.title")}
+          </h2>
+          {detailState === "loading" ? (
+            <p role="status" className="text-muted">
+              {t("page.loading")}
+            </p>
+          ) : detailState === "forbidden" ? (
+            <p role="alert" className="text-danger">
+              {t("approval_flows.forbidden")}
+            </p>
+          ) : detailState === "error" || !detail ? (
+            <p role="alert" className="text-danger">
+              {t("approval_flows.detail.error")}
+            </p>
+          ) : (
+            <div className="flex flex-col gap-4">
+              <p>
+                <strong>{detail.name}</strong> ({detail.document_type}) — {t("approval_flows.published_version")}:{" "}
+                {publishedNo(detail) ?? t("approval_flows.none")}
+              </p>
+              <p className="text-muted">{t("approval_flows.immutable_note")}</p>
+              {canWrite ? (
+                <div>
+                  <DraftButton api={api} flowId={detail.id} hasDraft={detail.versions.some((v) => v.status === "draft")} onForbidden={forbid} onDone={() => void refresh("approval_flows.done.draft")} />
+                </div>
+              ) : null}
+              {detail.versions.length === 0 ? <p className="text-muted">{t("approval_flows.versions.empty")}</p> : null}
+              {[...detail.versions]
+                .sort((a, b) => b.version_no - a.version_no)
+                .map((v) => (
+                  <VersionCard
+                    key={v.id}
+                    v={v}
+                    canWrite={canWrite}
+                    api={api}
+                    statusName={statusName}
+                    typeName={typeName}
+                    when={(iso) => formatDateTime(iso, timeZone, locale)}
+                    onForbidden={forbid}
+                    onChanged={(k) => void refresh(k)}
+                    onPublish={() => {
+                      setPublishError(null);
+                      setPendingPublish(v);
+                    }}
+                  />
+                ))}
+            </div>
+          )}
+        </section>
+      ) : null}
+
+      <Dialog
+        open={pendingPublish !== null}
+        onOpenChange={(o) => {
+          if (!o && !publishing) setPendingPublish(null);
+        }}
+      >
+        {pendingPublish ? (
+          <DialogContent title={t("approval_flows.publish.title")} description={t("approval_flows.publish.body", { no: pendingPublish.version_no })}>
+            <div className="flex justify-end gap-2 p-4">
+              <DialogClose asChild>
+                <Button>{t("common.cancel")}</Button>
+              </DialogClose>
+              <Button disabled={publishing} onClick={() => void confirmPublish()}>
+                {t("approval_flows.publish.confirm")}
+              </Button>
+            </div>
+          </DialogContent>
+        ) : null}
+      </Dialog>
+    </div>
+  );
+}
+
+function CreateFlowForm({ api, onForbidden, onDone }: { api: ReturnType<typeof createFlowsApi>; onForbidden: () => void; onDone: () => void }) {
+  const { t } = useI18n();
+  const [form, setForm] = useState({ document_type: "", name: "" });
+  const s = useSubmitter(["document_type", "name"], onForbidden, t);
+  const submit = async (e: FormEvent) => {
+    e.preventDefault();
+    const next: Errors = {};
+    if (!form.document_type.trim()) next.document_type = t("approval_flows.err.required");
+    if (!form.name.trim()) next.name = t("approval_flows.err.required");
+    s.setErrors(next);
+    if (Object.keys(next).length > 0) return;
+    const ok = await s.run(() => api.createFlow({ document_type: form.document_type.trim(), name: form.name.trim() }));
+    if (ok) {
+      setForm({ document_type: "", name: "" });
+      onDone();
+    }
+  };
+  return (
+    <form className="mt-6 flex max-w-xl flex-col gap-3" onSubmit={(e) => void submit(e)} noValidate aria-labelledby="flow-form-title">
+      <h2 id="flow-form-title" className="text-lg font-semibold">
+        {t("approval_flows.create.title")}
+      </h2>
+      <Field id="flow-document_type" label={t("approval_flows.create.document_type")} error={s.errors.document_type}>
+        {(p) => <Input {...p} autoComplete="off" value={form.document_type} onChange={(e) => setForm((f) => ({ ...f, document_type: e.target.value }))} />}
+      </Field>
+      <Field id="flow-name" label={t("approval_flows.create.name")} error={s.errors.name}>
+        {(p) => <Input {...p} autoComplete="off" value={form.name} onChange={(e) => setForm((f) => ({ ...f, name: e.target.value }))} />}
+      </Field>
+      <FormError msg={s.formError} />
+      <div>
+        <Button type="submit" disabled={s.busy}>
+          {t("approval_flows.create.submit")}
+        </Button>
+      </div>
+    </form>
+  );
+}
+
+function DraftButton({ api, flowId, hasDraft, onForbidden, onDone }: { api: ReturnType<typeof createFlowsApi>; flowId: string; hasDraft: boolean; onForbidden: () => void; onDone: () => void }) {
+  const { t } = useI18n();
+  const s = useSubmitter([], onForbidden, t);
+  return (
+    <>
+      <Button
+        variant="secondary"
+        disabled={s.busy}
+        onClick={() =>
+          void s.run(() => api.createDraft(flowId)).then((ok) => {
+            if (ok) onDone();
+          })
+        }
+      >
+        {hasDraft ? t("approval_flows.draft.open") : t("approval_flows.draft.create")}
+      </Button>
+      <FormError msg={s.formError} />
+    </>
+  );
+}
+
+function VersionCard(p: {
+  v: VersionRead;
+  canWrite: boolean;
+  api: ReturnType<typeof createFlowsApi>;
+  statusName: (s: string) => string;
+  typeName: (s: string) => string;
+  when: (iso: string) => string;
+  onForbidden: () => void;
+  onChanged: (msgKey: string) => void;
+  onPublish: () => void;
+}) {
+  const { t } = useI18n();
+  const { v } = p;
+  const isDraft = v.status === "draft";
+  const editable = isDraft && p.canWrite;
+  return (
+    <article className="rounded border p-3" aria-labelledby={`ver-${v.id}`}>
+      <h3 id={`ver-${v.id}`} className="flex items-center gap-2 font-semibold">
+        {t("approval_flows.version_no", { no: v.version_no })}
+        <Badge tone={isDraft ? "info" : "success"}>{p.statusName(v.status)}</Badge>
+        {v.published_at ? <span className="font-normal text-muted">{p.when(v.published_at)}</span> : null}
+      </h3>
+      {!isDraft ? <p className="text-muted">{t("approval_flows.readonly")}</p> : null}
+      {v.routes.length === 0 ? <p className="text-muted">{t("approval_flows.routes.empty")}</p> : null}
+      {v.routes.map((r) => (
+        <RouteBlock key={r.id} r={r} typeName={p.typeName} />
+      ))}
+      {editable ? (
+        <div className="mt-3 flex flex-col gap-4">
+          <RouteForm api={p.api} versionId={v.id} onForbidden={p.onForbidden} onDone={() => p.onChanged("approval_flows.done.route")} />
+          {v.routes.length > 0 ? <LevelForm api={p.api} versionId={v.id} routes={v.routes} onForbidden={p.onForbidden} onDone={() => p.onChanged("approval_flows.done.level")} /> : null}
+          <div>
+            <Button onClick={p.onPublish}>{t("approval_flows.publish.button", { no: v.version_no })}</Button>
+          </div>
+        </div>
+      ) : null}
+    </article>
+  );
+}
+
+function RouteBlock({ r, typeName }: { r: RouteRead; typeName: (s: string) => string }) {
+  const { t } = useI18n();
+  const levels = [...r.levels].sort((a, b) => a.level_no - b.level_no);
+  const approver = (l: LevelRead): string => {
+    if (l.approver_type === "position") return l.approver_ref ?? "—";
+    if (l.approver_type === "user") return l.approver_membership_id ? shortId(l.approver_membership_id) : "—";
+    if (l.approver_type === "role") return l.approver_role_id ? shortId(l.approver_role_id) : "—";
+    return "—";
+  };
+  return (
+    <div className="mt-3">
+      <h4 className="font-medium">
+        {r.name} <span className="text-muted">({t("approval_flows.priority_n", { n: r.priority })})</span>
+      </h4>
+      <p className="text-muted">
+        {t("approval_flows.condition")}:{" "}
+        {r.condition === null ? t("approval_flows.condition.default") : <code>{JSON.stringify(r.condition)}</code>}
+      </p>
+      {levels.length === 0 ? (
+        <p className="text-muted">{t("approval_flows.levels.empty")}</p>
+      ) : (
+        <Table>
+          <thead>
+            <tr>
+              <Th>{t("approval_flows.col.level_no")}</Th>
+              <Th>{t("approval_flows.col.level_name")}</Th>
+              <Th>{t("approval_flows.col.approver_type")}</Th>
+              <Th>{t("approval_flows.col.approver_value")}</Th>
+            </tr>
+          </thead>
+          <tbody>
+            {levels.map((l) => (
+              <tr key={l.id}>
+                <Td>{l.level_no}</Td>
+                <Td>{l.name}</Td>
+                <Td>{typeName(l.approver_type)}</Td>
+                <Td>{approver(l)}</Td>
+              </tr>
+            ))}
+          </tbody>
+        </Table>
+      )}
+    </div>
+  );
+}
+
+function RouteForm({ api, versionId, onForbidden, onDone }: { api: ReturnType<typeof createFlowsApi>; versionId: string; onForbidden: () => void; onDone: () => void }) {
+  const { t } = useI18n();
+  const [form, setForm] = useState({ name: "", priority: "0", condition: "" });
+  const s = useSubmitter(["name", "priority", "condition"], onForbidden, t);
+  const submit = async (e: FormEvent) => {
+    e.preventDefault();
+    const next: Errors = {};
+    if (!form.name.trim()) next.name = t("approval_flows.err.required");
+    const prio = Number(form.priority);
+    if (form.priority.trim() === "" || !Number.isInteger(prio) || prio < 0 || prio > 10000) next.priority = t("approval_flows.err.priority");
+    let condition: Record<string, unknown> | null = null;
+    if (form.condition.trim()) {
+      try {
+        const parsed: unknown = JSON.parse(form.condition);
+        if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) throw new Error("not object");
+        condition = parsed as Record<string, unknown>;
+      } catch {
+        next.condition = t("approval_flows.err.condition_json");
+      }
+    }
+    s.setErrors(next);
+    if (Object.keys(next).length > 0) return;
+    const ok = await s.run(() => api.addRoute(versionId, { name: form.name.trim(), priority: prio, condition }));
+    if (ok) {
+      setForm({ name: "", priority: "0", condition: "" });
+      onDone();
+    }
+  };
+  const id = (k: string) => `route-${versionId}-${k}`;
+  return (
+    <form className="flex max-w-xl flex-col gap-3" onSubmit={(e) => void submit(e)} noValidate aria-label={t("approval_flows.route.title")}>
+      <h4 className="font-semibold">{t("approval_flows.route.title")}</h4>
+      <Field id={id("name")} label={t("approval_flows.route.name")} error={s.errors.name}>
+        {(p) => <Input {...p} autoComplete="off" value={form.name} onChange={(e) => setForm((f) => ({ ...f, name: e.target.value }))} />}
+      </Field>
+      <Field id={id("priority")} label={t("approval_flows.route.priority")} error={s.errors.priority}>
+        {(p) => <Input {...p} inputMode="numeric" value={form.priority} onChange={(e) => setForm((f) => ({ ...f, priority: e.target.value }))} />}
+      </Field>
+      <Field id={id("condition")} label={t("approval_flows.route.condition")} error={s.errors.condition}>
+        {(p) => <Input {...p} autoComplete="off" spellCheck={false} placeholder='{"amount_gte": "1000000"}' value={form.condition} onChange={(e) => setForm((f) => ({ ...f, condition: e.target.value }))} />}
+      </Field>
+      <p className="text-muted">{t("approval_flows.route.condition_hint")}</p>
+      <FormError msg={s.formError} />
+      <div>
+        <Button type="submit" disabled={s.busy}>
+          {t("approval_flows.route.submit")}
+        </Button>
+      </div>
+    </form>
+  );
+}
+
+function LevelForm({ api, versionId, routes, onForbidden, onDone }: { api: ReturnType<typeof createFlowsApi>; versionId: string; routes: RouteRead[]; onForbidden: () => void; onDone: () => void }) {
+  const { t } = useI18n();
+  const [form, setForm] = useState({ route_id: routes[0]?.id ?? "", level_no: "1", name: "", approver_type: "role" as ApproverType, value: "" });
+  const s = useSubmitter(["route_id", "level_no", "name", "approver_type", "membership_id", "role_id", "ref"], onForbidden, t);
+  const valueField = form.approver_type === "user" ? "membership_id" : form.approver_type === "role" ? "role_id" : form.approver_type === "position" ? "ref" : null;
+  const submit = async (e: FormEvent) => {
+    e.preventDefault();
+    const next: Errors = {};
+    const no = Number(form.level_no);
+    if (!Number.isInteger(no) || no < 1 || no > 50) next.level_no = t("approval_flows.err.level_no");
+    if (!form.name.trim()) next.name = t("approval_flows.err.required");
+    if (valueField && !form.value.trim()) next[valueField] = t("approval_flows.err.required");
+    s.setErrors(next);
+    if (Object.keys(next).length > 0) return;
+    const body: Parameters<typeof api.addLevel>[1] = { level_no: no, name: form.name.trim(), approver_type: form.approver_type };
+    if (valueField) body[valueField] = form.value.trim();
+    const routeId = routes.some((r) => r.id === form.route_id) ? form.route_id : routes[0]!.id;
+    const ok = await s.run(() => api.addLevel(routeId, body));
+    if (ok) {
+      setForm((f) => ({ ...f, level_no: String(no + 1), name: "", value: "" }));
+      onDone();
+    }
+  };
+  const id = (k: string) => `level-${versionId}-${k}`;
+  const set = (k: keyof typeof form) => (e: { target: { value: string } }) => setForm((f) => ({ ...f, [k]: e.target.value }));
+  return (
+    <form className="flex max-w-xl flex-col gap-3" onSubmit={(e) => void submit(e)} noValidate aria-label={t("approval_flows.level.title")}>
+      <h4 className="font-semibold">{t("approval_flows.level.title")}</h4>
+      <Field id={id("route")} label={t("approval_flows.level.route")} error={s.errors.route_id}>
+        {(p) => (
+          <Select {...p} value={form.route_id} onChange={set("route_id")}>
+            {routes.map((r) => (
+              <option key={r.id} value={r.id}>
+                {r.name}
+              </option>
+            ))}
+          </Select>
+        )}
+      </Field>
+      <Field id={id("level_no")} label={t("approval_flows.level.level_no")} error={s.errors.level_no}>
+        {(p) => <Input {...p} inputMode="numeric" value={form.level_no} onChange={set("level_no")} />}
+      </Field>
+      <Field id={id("name")} label={t("approval_flows.level.name")} error={s.errors.name}>
+        {(p) => <Input {...p} autoComplete="off" value={form.name} onChange={set("name")} />}
+      </Field>
+      <Field id={id("approver_type")} label={t("approval_flows.level.approver_type")} error={s.errors.approver_type}>
+        {(p) => (
+          <Select {...p} value={form.approver_type} onChange={(e) => setForm((f) => ({ ...f, approver_type: e.target.value as ApproverType, value: "" }))}>
+            {APPROVER_TYPES.map((ty) => (
+              <option key={ty} value={ty}>
+                {t(`approval_flows.type.${ty}`)}
+              </option>
+            ))}
+          </Select>
+        )}
+      </Field>
+      {valueField ? (
+        <Field id={id("value")} label={t(`approval_flows.level.value.${valueField}`)} error={s.errors[valueField]}>
+          {(p) => <Input {...p} autoComplete="off" value={form.value} onChange={set("value")} />}
+        </Field>
+      ) : (
+        <p className="text-muted">{t("approval_flows.level.supervisor_hint")}</p>
+      )}
+      <FormError msg={s.formError} />
+      <div>
+        <Button type="submit" disabled={s.busy}>
+          {t("approval_flows.level.submit")}
+        </Button>
+      </div>
+    </form>
+  );
+}
