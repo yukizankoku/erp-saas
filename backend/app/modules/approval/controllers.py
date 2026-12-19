@@ -92,8 +92,12 @@ def _request_read(row: ApprovalRequest) -> RequestRead:
     )
 
 
-def _actions(rows: list[ApprovalAction]) -> list[ActionRead]:
-    return [ActionRead.model_validate(a) for a in rows]
+async def _actions(session: AsyncSession, rows: list[ApprovalAction]) -> list[ActionRead]:
+    names = await member_display_names(session, [a.actor_user_id for a in rows])
+    out = [ActionRead.model_validate(a) for a in rows]
+    for item in out:
+        item.actor_name = names.get(item.actor_user_id) or None
+    return out
 
 
 def _level_read(level: ApprovalFlowLevel, show_approvers: bool) -> LevelRead:
@@ -239,10 +243,19 @@ async def publish_version(version_id: UUID, _: Configure, service: Service) -> V
 # ------------------------------------------------------------------ inbox & detail
 @router.get("/inbox", response_model=InboxPage)
 async def inbox(
-    _: View, service: Service, page: PageNo = 1, page_size: Annotated[int, Query(ge=1, le=100)] = 25
+    _: View,
+    service: Service,
+    page: PageNo = 1,
+    page_size: Annotated[int, Query(ge=1, le=100)] = 25,
+    document_type: Annotated[str | None, Query(min_length=1, max_length=100)] = None,
 ) -> InboxPage:
-    """Request menunggu aksi user ini pada jenjang berjalan (aturan sama dengan approve)."""
-    rows, has_more = await service.inbox(page=page, page_size=page_size)
+    """Request menunggu aksi user ini pada jenjang berjalan (aturan sama dengan approve).
+
+    `document_type` (opsional) menyaring jenis dokumen di SQL sebelum paging.
+    """
+    rows, has_more = await service.inbox(
+        page=page, page_size=page_size, document_type=document_type
+    )
     names = await member_display_names(service.session, [r.submitted_by for r, _, _ in rows])
     return InboxPage(
         items=[
@@ -264,7 +277,12 @@ async def inbox(
 async def get_request(request_id: UUID, _: View, service: Service) -> RequestDetail:
     """Detail + log aksi. Syarat: permission view dan dokumen induk terlihat (tenant/scope)."""
     request, actions = await service.get_request(request_id)
-    return RequestDetail(**_request_read(request).model_dump(), actions=_actions(actions))
+    names = await member_display_names(service.session, [request.submitted_by])
+    return RequestDetail(
+        **_request_read(request).model_dump(),
+        actions=await _actions(service.session, actions),
+        submitted_by_name=names.get(request.submitted_by) or None,
+    )
 
 
 # ------------------------------------------------------------------ aksi
@@ -320,4 +338,8 @@ async def history(_: View, service: Service, document_type: str, document_id: UU
     itu = 404 seragam (sama dengan tidak ada/tenant lain). Jenis dokumen tak terdaftar = 422.
     """
     rows = await service.history(document_type, document_id)
-    return HistoryRead(document_type=document_type, document_id=document_id, actions=_actions(rows))
+    return HistoryRead(
+        document_type=document_type,
+        document_id=document_id,
+        actions=await _actions(service.session, rows),
+    )

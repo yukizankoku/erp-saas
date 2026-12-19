@@ -32,6 +32,17 @@
             "title": "Action",
             "type": "string"
           },
+          "actor_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Actor Name"
+          },
           "actor_user_id": {
             "format": "uuid",
             "title": "Actor User Id",
@@ -2619,6 +2630,17 @@
             "format": "uuid",
             "title": "Submitted By",
             "type": "string"
+          },
+          "submitted_by_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Submitted By Name"
           }
         },
         "required": [
@@ -3710,7 +3732,7 @@
     },
     "/api/v1/approval/inbox": {
       "get": {
-        "description": "Request menunggu aksi user ini pada jenjang berjalan (aturan sama dengan approve).",
+        "description": "Request menunggu aksi user ini pada jenjang berjalan (aturan sama dengan approve).\n\n`document_type` (opsional) menyaring jenis dokumen di SQL sebelum paging.",
         "operationId": "inbox_api_v1_approval_inbox_get",
         "parameters": [
           {
@@ -3735,6 +3757,24 @@
               "minimum": 1,
               "title": "Page Size",
               "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "document_type",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 100,
+                  "minLength": 1,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Document Type"
             }
           },
           {

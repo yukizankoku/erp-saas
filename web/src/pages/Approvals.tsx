@@ -31,6 +31,8 @@ export default function Approvals() {
   // Item inbox yang pernah dimuat: label & tautan dokumen tetap tampil setelah item keluar dari inbox (mis. sesudah approve).
   const seen = useRef(new Map<string, InboxItem>());
   const [detailMeta, setDetailMeta] = useState<InboxItem | null>(null);
+  const [typeInput, setTypeInput] = useState("");
+  const [docType, setDocType] = useState("");
   const [page, setPage] = useState(1);
   const [hasMore, setHasMore] = useState(false);
   const [listState, setListState] = useState<"ok" | "forbidden" | "error">("ok");
@@ -48,7 +50,7 @@ export default function Approvals() {
     async (nextPage: number) => {
       const mine = ++seq.current;
       try {
-        const res = await api.inbox(nextPage, PAGE_SIZE);
+        const res = await api.inbox(nextPage, PAGE_SIZE, docType);
         if (mine !== seq.current) return;
         for (const it of res.items) seen.current.set(it.id, it);
         setItems((prev) => (nextPage > 1 && prev ? [...prev, ...res.items] : res.items));
@@ -61,7 +63,7 @@ export default function Approvals() {
         setItems((prev) => prev ?? []);
       }
     },
-    [api],
+    [api, docType],
   );
 
   const inFlight = useRef(false);
@@ -162,6 +164,29 @@ export default function Approvals() {
       <h1 className="text-xl font-semibold">{t("approvals.title")}</h1>
       <p className="text-muted">{t("approvals.intro")}</p>
 
+      {listState !== "forbidden" ? (
+        <form
+          className="my-2 flex flex-wrap items-center gap-2"
+          onSubmit={(e) => {
+            e.preventDefault();
+            setDocType(typeInput.trim());
+          }}
+        >
+          <label htmlFor="appr-type">{t("approvals.filter.type")}</label>
+          <input
+            id="appr-type"
+            type="text"
+            maxLength={100}
+            placeholder={t("approvals.filter.placeholder")}
+            className="rounded-md border border-border bg-surface p-2 text-fg"
+            value={typeInput}
+            onChange={(e) => setTypeInput(e.target.value)}
+          />
+          <Button type="submit" variant="secondary">
+            {t("approvals.filter.apply")}
+          </Button>
+        </form>
+      ) : null}
       {listState === "error" ? (
         <div role="alert" className="my-2 flex items-center gap-2 text-danger">
           {t("approvals.error")}
@@ -259,7 +284,7 @@ export default function Approvals() {
                 <dt className="text-muted">{t("approvals.col.level")}</dt>
                 <dd>{t("approvals.level_of", { level: detail.current_level, total: detail.level_count })}</dd>
                 <dt className="text-muted">{t("approvals.col.submitter")}</dt>
-                <dd title={detail.submitted_by}>{shortId(detail.submitted_by)}</dd>
+                <dd title={detail.submitted_by}>{detail.submitted_by_name ?? shortId(detail.submitted_by)}</dd>
                 <dt className="text-muted">{t("approvals.col.date")}</dt>
                 <dd>{fmt(detail.submitted_at)}</dd>
               </dl>
@@ -272,7 +297,7 @@ export default function Approvals() {
                   {detail.actions.map((a) => (
                     <li key={a.id}>
                       <strong>{actionName(a.action)}</strong>
-                      {a.level_no ? ` (${t("approvals.level_short", { level: a.level_no })})` : ""} — {shortId(a.actor_user_id)}, {fmt(a.created_at)}
+                      {a.level_no ? ` (${t("approvals.level_short", { level: a.level_no })})` : ""} — <span title={a.actor_user_id}>{a.actor_name ?? shortId(a.actor_user_id)}</span>, {fmt(a.created_at)}
                       {a.comment ? <p className="text-muted">{a.comment}</p> : null}
                     </li>
                   ))}

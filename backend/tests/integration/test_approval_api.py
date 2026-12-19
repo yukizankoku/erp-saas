@@ -385,3 +385,42 @@ async def test_inbox_requester_name_excludes_non_members(cast: Cast) -> None:
     async with adm(cast.admin, cast.tenant_id) as s:
         names = await iam.member_display_names(s, [cast.submitter, outsider])
     assert names == {cast.submitter: "U"}
+
+
+async def test_detail_history_names_and_non_member_none(cast: Cast) -> None:
+    await cast.configure()
+    req, doc = await cast.submit(Decimal("10"))
+    outsider, _ = await new_user(cast.admin)  # bukan member tenant ini
+    out_req, out_doc = await cast.submit(Decimal("10"), creator=outsider)
+    c = cast.client
+    detail = (await c.get(f"{API}/requests/{req}", headers=cast.admin_h)).json()
+    assert detail["submitted_by_name"] == "U"
+    assert [a["actor_name"] for a in detail["actions"]] == ["U"]
+    params = {"document_type": DOC, "document_id": str(doc)}
+    hist = (await c.get(f"{API}/history", params=params, headers=cast.admin_h)).json()
+    assert [a["actor_name"] for a in hist["actions"]] == ["U"]
+    odetail = (await c.get(f"{API}/requests/{out_req}", headers=cast.admin_h)).json()
+    assert odetail["submitted_by_name"] is None
+    assert [a["actor_name"] for a in odetail["actions"]] == [None]
+    oparams = {"document_type": DOC, "document_id": str(out_doc)}
+    ohist = (await c.get(f"{API}/history", params=oparams, headers=cast.admin_h)).json()
+    assert [a["actor_name"] for a in ohist["actions"]] == [None]
+
+
+async def test_inbox_document_type_filter_and_paging(cast: Cast) -> None:
+    await cast.configure()
+    ids = {str((await cast.submit(Decimal("10")))[0]) for _ in range(3)}
+    c, h = cast.client, cast.mgr1_h
+    url = f"{API}/inbox"
+    seen: list[str] = []
+    for page in (1, 2):
+        body = (
+            await c.get(url, params={"document_type": DOC, "page": page, "page_size": 2}, headers=h)
+        ).json()
+        assert body["has_more"] is (page == 1)
+        seen += [i["id"] for i in body["items"]]
+    assert set(seen) == ids and len(seen) == 3
+    none = (await c.get(url, params={"document_type": "no.such"}, headers=h)).json()
+    assert none["items"] == [] and none["has_more"] is False
+    too_long = await c.get(url, params={"document_type": "x" * 101}, headers=h)
+    assert too_long.status_code == 422

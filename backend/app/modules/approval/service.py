@@ -745,7 +745,7 @@ class ApprovalService:
         return request, await self.actions.for_request(request.id)
 
     async def inbox(
-        self, *, page: int, page_size: int
+        self, *, page: int, page_size: int, document_type: str | None = None
     ) -> tuple[list[tuple[ApprovalRequest, str | None, str | None]], bool]:
         """Request `pending` yang SAAT INI boleh diputuskan aktor: (request, label, link), has_more.
 
@@ -762,6 +762,8 @@ class ApprovalService:
             .order_by(ApprovalRequest.submitted_at, ApprovalRequest.id)
             .limit(INBOX_SCAN_LIMIT)
         )
+        if document_type:
+            stmt = stmt.where(ApprovalRequest.document_type == document_type)
         await ensure_tenant_bound(self.session)
         candidates = list((await self.session.scalars(stmt)).all())
         # Muat sekali: dokumen per jenis & log aksi semua request (tanpa N+1).

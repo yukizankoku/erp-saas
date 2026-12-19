@@ -18,8 +18,11 @@ export function createApprovalApi(client: ApiClient["client"]) {
   const path = (id: string) => ({ params: { path: { request_id: id } } });
   const keyed = (id: string, key: string) => ({ params: { path: { request_id: id }, header: { "Idempotency-Key": key } } });
   return {
-    async inbox(page = 1, pageSize = 25): Promise<InboxPage> {
-      const { data } = await client.GET("/api/v1/approval/inbox", { params: { query: { page, page_size: pageSize } } });
+    async inbox(page = 1, pageSize = 25, documentType?: string): Promise<InboxPage> {
+      const type = documentType?.trim();
+      const { data } = await client.GET("/api/v1/approval/inbox", {
+        params: { query: { page, page_size: pageSize, ...(type ? { document_type: type } : {}) } },
+      });
       return data ?? { items: [], page, page_size: pageSize, has_more: false };
     },
     async detail(id: string): Promise<RequestDetail | null> {

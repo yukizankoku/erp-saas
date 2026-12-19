@@ -97,6 +97,8 @@ export interface paths {
         /**
          * Inbox
          * @description Request menunggu aksi user ini pada jenjang berjalan (aturan sama dengan approve).
+         *
+         *     `document_type` (opsional) menyaring jenis dokumen di SQL sebelum paging.
          */
         get: operations["inbox_api_v1_approval_inbox_get"];
         put?: never;
@@ -1070,6 +1072,8 @@ export interface components {
         ActionRead: {
             /** Action */
             action: string;
+            /** Actor Name */
+            actor_name?: string | null;
             /**
              * Actor User Id
              * Format: uuid
@@ -2047,6 +2051,8 @@ export interface components {
              * Format: uuid
              */
             submitted_by: string;
+            /** Submitted By Name */
+            submitted_by_name?: string | null;
         };
         /** RestoreResult */
         RestoreResult: {
@@ -2512,6 +2518,7 @@ export interface operations {
             query?: {
                 page?: number;
                 page_size?: number;
+                document_type?: string | null;
             };
             header?: {
                 "X-Company-Id"?: string | null;
