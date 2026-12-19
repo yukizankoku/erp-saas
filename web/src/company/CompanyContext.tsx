@@ -1,0 +1,94 @@
+import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import type { ReactNode } from "react";
+import type { components } from "@erp/api-client";
+import { ApiError } from "@erp/api-client";
+
+import { useOptionalAuth } from "../auth/AuthProvider";
+import { useMenu } from "../shell/MenuContext";
+import { readActiveCompany, setCurrentCompanyId, writeActiveCompany } from "./companyStore";
+
+export type Company = components["schemas"]["CompanyRead"];
+export type CompanyStatus = "idle" | "loading" | "ready" | "hidden" | "error";
+
+interface CompanyValue {
+  companyId: string | undefined;
+  companies: Company[];
+  /** `hidden` = tanpa izin (403) atau endpoint tak ada (404): pemilih disembunyikan. */
+  status: CompanyStatus;
+  setCompany: (id: string) => void;
+}
+
+const DEFAULT: CompanyValue = { companyId: undefined, companies: [], status: "idle", setCompany: () => {} };
+const CompanyContext = createContext<CompanyValue>(DEFAULT);
+export const useCompany = (): CompanyValue => useContext(CompanyContext);
+
+const PAGE_SIZE = 200;
+const MAX_PAGES = 50;
+
+/**
+ * Company aktif untuk tenant aktif. Daftar dari `GET /org/companies`; pilihan tersimpan per tenant,
+ * pilihan basi (tak ada di daftar) → company pertama. Ganti company → konteks berubah dan menu disegarkan.
+ * Header `X-Company-Id` dikirim klien API dari `companyStore`.
+ */
+export function CompanyProvider({ children }: { children: ReactNode }) {
+  const auth = useOptionalAuth();
+  const { refresh } = useMenu();
+  const client = auth?.status === "authenticated" ? auth.api : null;
+  const tenantId = auth?.activeTenantId ?? null;
+  const [result, setResult] = useState<{ key: unknown; status: CompanyStatus; companies: Company[] } | null>(null);
+  const [chosen, setChosen] = useState<string | null>(() => readActiveCompany(tenantId));
+  const refreshRef = useRef(refresh);
+  useEffect(() => {
+    refreshRef.current = refresh;
+  });
+
+  const key = client ? `${tenantId}` : null;
+  useEffect(() => {
+    if (!client) return;
+    let alive = true;
+    void (async () => {
+      try {
+        const all: Company[] = [];
+        for (let page = 1; page <= MAX_PAGES; page++) {
+          const { data } = await client.GET("/api/v1/org/companies", { params: { query: { page, page_size: PAGE_SIZE } } });
+          all.push(...(data?.items ?? []));
+          if (!data?.has_more) break;
+        }
+        if (alive) setResult({ key, status: "ready", companies: all });
+      } catch (e) {
+        const hidden = e instanceof ApiError && (e.status === 403 || e.status === 404);
+        if (alive) setResult({ key, status: hidden ? "hidden" : "error", companies: [] });
+      }
+    })();
+    return () => {
+      alive = false;
+    };
+  }, [client, key]);
+
+  const loaded = result?.key === key ? result : null;
+  const status: CompanyStatus = !client ? "idle" : (loaded?.status ?? "loading");
+  const companies = useMemo(() => loaded?.companies ?? [], [loaded]);
+  // Selama memuat, pilihan tersimpan dipakai apa adanya; setelah daftar ada, pilihan basi → company pertama.
+  const companyId =
+    status === "ready" ? (companies.find((c) => c.id === chosen)?.id ?? companies[0]?.id) : status === "loading" ? (chosen ?? undefined) : undefined;
+
+  useLayoutEffect(() => {
+    setCurrentCompanyId(companyId ?? null);
+    return () => setCurrentCompanyId(null);
+  }, [companyId]);
+
+  useEffect(() => {
+    if (status === "ready") writeActiveCompany(tenantId, companyId ?? null);
+  }, [status, tenantId, companyId]);
+
+  // Menu disegarkan hanya saat company benar-benar berganti (bukan saat muat awal).
+  const prev = useRef<string | undefined>(undefined);
+  useEffect(() => {
+    if (prev.current !== undefined && companyId !== prev.current) refreshRef.current?.();
+    prev.current = companyId;
+  }, [companyId]);
+
+  const setCompany = useCallback((id: string) => setChosen(id), []);
+  const value = useMemo(() => ({ companyId, companies, status, setCompany }), [companyId, companies, status, setCompany]);
+  return <CompanyContext.Provider value={value}>{children}</CompanyContext.Provider>;
+}

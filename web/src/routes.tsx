@@ -1,6 +1,7 @@
 import { lazy } from "react";
 import type { ComponentType, LazyExoticComponent, ReactElement } from "react";
 
+import { useCompany } from "./company/CompanyContext";
 import MenuRoute from "./pages/MenuRoute";
 
 /** Lazy-load per modul: tiap entri jadi chunk sendiri. Kunci = segmen pertama path. */
@@ -33,6 +34,12 @@ const Home = lazy(() => import("./pages/Home"));
 /** Halaman dev yang sengaja tidak memerlukan login. */
 export const isOpenDevRoute = (path: string): boolean => path.split("/")[1] === "_catalog" || path.split("/")[1] === "_records";
 
+/** `Modules` menerima company aktif dari konteks (kolom company tampil bila ada). */
+function ModulesRoute() {
+  const { companyId } = useCompany();
+  return <Modules companyId={companyId} />;
+}
+
 export function renderRoute(path: string): ReactElement {
   const Auth = authPages[path];
   if (Auth) return <Auth />;
@@ -42,7 +49,7 @@ export function renderRoute(path: string): ReactElement {
   if (path === "/approvals") return <Approvals />;
   if (path === "/recycle-bin") return <RecycleBin />;
   if (path === "/settings/approval-flows") return <ApprovalFlows />;
-  if (path === "/settings/modules") return <Modules />;
+  if (path === "/settings/modules") return <ModulesRoute />;
   if (path === "/settings/exchange-rates") return <ExchangeRates />;
   if (path === "/notifications/preferences") return <NotificationPreferences />;
   const seg = path.split("/")[1] ?? "";
