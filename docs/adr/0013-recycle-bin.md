@@ -77,10 +77,22 @@ aktor dipakai service (company/cabang di luar scope tak terlihat).
   `__active_company_filter__ = False`, scope data tetap berlaku) agar dapat dipulihkan.
 - Otorisasi berantai: izin dicek pada record yang dipilih (izin view/delete entitas induk); anak sebatch ikut
   dipulihkan/dipurge tanpa cek izin entitas anak sendiri (anak adalah bagian agregat induk).
-- Batasan purge: purge **belum** membersihkan lampiran (`attachments`: `parent_model` adalah kunci registry
-  checker, belum dipetakan ke tabel; modul belum mendaftarkan checker) maupun objek storage lain seperti
-  `companies.logo_key`. Objek tersebut menjadi yatim sampai ada pemetaan model→`parent_model` dan hook GC
-  (`framework/attachments/gc.py`: tandai `rejected` agar objek dihapus) — tindak lanjut tanpa migrasi.
+- Purge membersihkan lampiran & objek storage (#125, tanpa migrasi/perubahan grant): dalam transaksi purge yang
+  sama, `AttachmentRepository.purge_for_parent` menandai SEMUA lampiran record (`attachments.parent_id`) menjadi
+  `rejected` (alasan `parent_purged`, tetap soft-deleted; `app_runtime` tak punya DELETE pada `attachments`).
+  Objek dihapus GC lampiran (`attachments.gc_pending`, tahap 2) setelah commit; GC kini juga menghapus
+  `storage_key` baris `rejected` (hanya kunci milik tenant konteks). Pemetaan model→`parent_model` lewat atribut
+  model `__attachment_parent__` (Company: `org.company`); kolom kunci storage lain (`__purge_storage_keys__`,
+  Company: `logo_key`) dijadwalkan lewat baris `rejected` baru berisi `storage_key`-nya. Fail-closed: lampiran ada
+  tetapi model tak memetakan `__attachment_parent__` (atau tak cocok) → `recycle.purge_attachments_unmapped`
+  (422), purge dibatalkan. Retry GC terbatas jendela `REJECTED_RETENTION` (7 hari); kegagalan hapus objek
+  berkepanjangan melebihi jendela itu meninggalkan objek yatim.
+  Keamanan kunci: `companies.logo_key` wajib berprefiks `t/<tenant>/logos/<company_id>/` (`__storage_key_prefixes__`,
+  422 `request.invalid` saat tulis); purge hanya menjadwalkan kunci berprefiks itu yang tak dirujuk lampiran hidup
+  atau record hidup lain (logo bersama); selain itu dilewati dan di-log tanpa kunci. Metadata lampiran terpurge
+  dikosongkan (`filename="purged"`, `sha256`/`content_type` null; `filename`/`sha256` diredaksi dari audit), jadi
+  baris tersisa tanpa data pribadi. Penghapusan baris itu oleh peran maintenance setelah `REJECTED_RETENTION` =
+  follow-up. `CompanyService.soft_delete` memanggil `soft_delete_for_parent` (lampiran ikut satu batch).
 
 ## Alternatif
 - Cascade otomatis dari semua FK: menghapus anak yang seharusnya memblokir (`RecordInUse`) → ditolak, eksplisit dipilih.

@@ -44,6 +44,11 @@ class Company(BaseRecord, Base):
     __tablename__ = "companies"
     __recyclable__ = True
     __recycle_search__ = ("code", "legal_name")
+    # Purge (#125): lampiran induk `org.company` + objek logo dibersihkan GC lampiran.
+    __attachment_parent__ = "org.company"
+    __purge_storage_keys__ = ("logo_key",)
+    # Prefiks kunci per kolom (setelah `t/<tenant>/`); `{id}` = id company.
+    __storage_key_prefixes__: ClassVar[dict[str, str]] = {"logo_key": "logos/{id}/"}
     __recycle_permissions__: ClassVar[dict[str, str]] = {
         "view": "org.company.view",
         "delete": "org.company.delete",

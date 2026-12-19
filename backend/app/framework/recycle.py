@@ -10,6 +10,10 @@ Deklarasi model (semua opsional, atribut kelas):
   metode `is_posted()`: record terposting tak boleh dihapus (`record.posted_locked`, 422).
 - `__purge_exempt__ = True`: dikecualikan dari purge (retensi legal, mis. dokumen keuangan/pajak).
 - `__recycle_search__ = ("code", "name")`: kolom teks yang dicari filter `query` (ILIKE).
+- `__attachment_parent__ = "org.company"`: kunci registry `ParentAccessChecker` model ini; purge
+  menandai lampirannya `rejected` agar GC menghapus objek (tanpa ini purge ber-lampiran ditolak).
+- `__purge_storage_keys__ = ("logo_key",)`: kolom kunci objek storage yang dijadwalkan dihapus saat
+  purge (butuh `__attachment_parent__`).
 - `__recycle_module__`: kunci modul untuk filter per-modul (default: dari `app.modules.<m>`).
 
 Service tidak commit (transaksi milik pemanggil). Restore/purge satu record memakai savepoint:
@@ -31,6 +35,7 @@ from sqlalchemy.orm.exc import StaleDataError
 
 from app.core.iam.registry import registry
 from app.core.ports.jobs import JobQueue, job_handlers
+from app.core.ports.storage import InvalidStorageKey, assert_tenant_owned, tenant_key
 from app.core.tenancy.context import current_user_id, get_context, require_tenant_id
 from app.core.tenancy.session import ensure_tenant_bound
 from app.framework.audit.recorder import PURGE_INFO_KEY
@@ -38,6 +43,7 @@ from app.framework.errors import (
     InvalidInput,
     PermissionDenied,
     ProblemError,
+    PurgeAttachmentsUnmapped,
     PurgeBlocked,
     PurgeExempt,
     PurgeUnsupported,
@@ -151,6 +157,19 @@ def _parents(model: type[BaseRecord]) -> list[tuple[type[BaseRecord], str]]:
             if element.column.name == "id" and element.parent.name != "tenant_id":
                 out.append((parent, mapper.get_property_by_column(element.parent).key))
     return out
+
+
+def storage_key_allowed(model: type[BaseRecord], column: str, record_id: UUID, key: str) -> bool:
+    """Kunci milik tenant konteks & berprefiks `__storage_key_prefixes__[column]` (fail-closed)."""
+    template: str | None = getattr(model, "__storage_key_prefixes__", {}).get(column)
+    if template is None:
+        return False
+    try:
+        prefix = tenant_key(*template.format(id=record_id).strip("/").split("/")) + "/"
+        assert_tenant_owned(key)
+    except InvalidStorageKey:
+        return False
+    return key.startswith(prefix) and len(key) > len(prefix)
 
 
 def _company_of(record: BaseRecord) -> UUID | None:
@@ -566,6 +585,54 @@ class RecycleBinService:
             self.session.info.pop(PURGE_INFO_KEY, None)
         return summary
 
+    async def _purge_attachments(self, record: BaseRecord) -> None:
+        """Lampiran & objek storage milik record ikut dibersihkan (#125, ADR 0013 addendum).
+
+        Satu transaksi dengan DELETE record: lampiran ditandai `rejected` + baris penjadwalan untuk
+        kolom kunci storage (`__purge_storage_keys__`); objek dihapus GC lampiran SETELAH commit.
+        Fail-closed: lampiran ada tetapi `__attachment_parent__` model kosong/tak cocok → purge
+        ditolak (rollback savepoint), bukan meninggalkan data pribadi yatim (UU PDP).
+        """
+        from app.framework.attachments.repository import AttachmentRepository  # lokal: melingkar
+
+        attachments = AttachmentRepository(self.session)
+        model = type(record)
+        parent_model: str | None = getattr(model, "__attachment_parent__", None)
+        keys: list[str] = []
+        for column in getattr(model, "__purge_storage_keys__", ()):
+            value = getattr(record, column, None)
+            if not value:
+                continue
+            candidate = str(value)
+            # Hanya kunci berprefiks kolom (milik record ini), tak dirujuk lampiran hidup maupun
+            # record hidup lain (logo bersama); selain itu dilewati (kunci tak ditulis ke log).
+            if not storage_key_allowed(model, column, record.id, candidate):
+                logger.warning(
+                    "recycle purge: storage key outside column prefix, skipped (%s)", column
+                )
+                continue
+            col = getattr(model, column)
+            shared = await self.session.scalar(
+                sa.select(model.id)
+                .where(
+                    model.tenant_id == require_tenant_id(),
+                    col == candidate,
+                    model.id != record.id,
+                    model.deleted_at.is_(None),
+                )
+                .limit(1)
+            )
+            in_use = await attachments.key_in_use(candidate, exclude_parent=record.id)
+            if shared is not None or in_use:
+                logger.warning("recycle purge: storage key still referenced, skipped (%s)", column)
+                continue
+            keys.append(candidate)
+        foreign = await attachments.purge_for_parent(
+            parent_model, record.id, tuple(keys) if parent_model else ()
+        )
+        if foreign or (keys and parent_model is None):
+            raise PurgeAttachmentsUnmapped()
+
     async def _purge_tree(
         self, record: BaseRecord, cutoff: datetime | None, summary: PurgeSummary
     ) -> None:
@@ -597,6 +664,7 @@ class RecycleBinService:
                 ):
                     raise PurgeBlocked()
                 await self._purge_tree(child, cutoff, summary)
+        await self._purge_attachments(record)
         self.session.info.setdefault(PURGE_INFO_KEY, set()).add(record)
         await self.session.delete(record)
         await self.session.flush()  # anak lebih dulu dari induk; FK/hak DB dicek di sini
