@@ -23,7 +23,9 @@ from sqlalchemy.orm import Mapped, mapped_column
 from app.core.db import Base
 from app.core.ids import uuid7
 from app.framework.record import BaseRecord, tenant_fk, tenant_fk_column
+from app.framework.ui_meta import Endpoints, FieldUI, ModelUI
 from app.modules.currency import models as _currency_models  # noqa: F401  (FK companies -> currencies)
+from app.modules.org import schemas
 
 NOT_DELETED = text("deleted_at IS NULL")
 
@@ -58,6 +60,23 @@ class Company(BaseRecord, Base):
     __active_company_filter__: ClassVar[bool] = False
     # Audit (ADR 0010 §6): kunci storage & NPWP tak ditulis nilainya ke audit_log.
     __audit_redact__: ClassVar[frozenset[str]] = frozenset({"logo_key", "npwp"})
+    # UI generik (ADR 0019).
+    __ui__: ClassVar[ModelUI] = ModelUI(
+        key="org.company",
+        read_schema=schemas.CompanyRead,
+        create_schema=schemas.CompanyCreate,
+        update_schema=schemas.CompanyUpdate,
+        endpoints=Endpoints(base="/org/companies"),
+        title_field="legal_name",
+        list_columns=("code", "legal_name", "functional_currency", "default_language"),
+        searchable=("code", "legal_name"),
+        sortable=("code", "legal_name", "created_at"),
+        filterable=("default_language", "functional_currency"),
+        groupable=("functional_currency",),
+        fields={"logo_key": FieldUI(hidden=True), "address": FieldUI(widget="textarea")},
+        small=True,
+        small_reason="Few legal entities per tenant; sorting without a dedicated index is cheap.",
+    )
     __table_args__ = (
         ForeignKeyConstraint(["tenant_id"], ["tenants.id"], ondelete="RESTRICT"),
         ForeignKeyConstraint(["functional_currency"], ["currencies.code"], ondelete="RESTRICT"),
@@ -95,6 +114,19 @@ class Branch(BaseRecord, Base):
         "delete": "org.branch.delete",
     }
     __scope_columns__: ClassVar[dict[str, str]] = {"company": "company_id", "branch": "id"}
+    __ui__: ClassVar[ModelUI] = ModelUI(
+        key="org.branch",
+        read_schema=schemas.BranchRead,
+        create_schema=schemas.BranchCreate,
+        update_schema=schemas.BranchUpdate,
+        endpoints=Endpoints(base="/org/branches"),
+        title_field="name",
+        list_columns=("code", "name", "company_id"),
+        searchable=("code", "name"),
+        sortable=("code",),  # uq (tenant_id, company_id, code)
+        filterable=("company_id",),  # idem
+        fields={"company_id": FieldUI(ref="org.company"), "address": FieldUI(widget="textarea")},
+    )
     __table_args__ = (
         tenant_fk("companies", "company_id", ondelete="RESTRICT"),
         # Target FK komposit warehouses → branches (menjamin gudang & cabang satu company).
@@ -129,6 +161,22 @@ class Warehouse(BaseRecord, Base):
         "branch": "branch_id",
         "warehouse": "id",
     }
+    __ui__: ClassVar[ModelUI] = ModelUI(
+        key="org.warehouse",
+        read_schema=schemas.WarehouseRead,
+        create_schema=schemas.WarehouseCreate,
+        update_schema=schemas.WarehouseUpdate,
+        endpoints=Endpoints(base="/org/warehouses"),
+        title_field="name",
+        list_columns=("code", "name", "company_id", "branch_id"),
+        searchable=("code", "name"),
+        sortable=("code",),  # uq (tenant_id, company_id, code)
+        filterable=("company_id", "branch_id"),  # ix (tenant_id, company_id, branch_id)
+        fields={
+            "company_id": FieldUI(ref="org.company"),
+            "branch_id": FieldUI(ref="org.branch"),
+        },
+    )
     __table_args__ = (
         tenant_fk("companies", "company_id", ondelete="RESTRICT"),
         # FK 3 kolom: branch wajib satu company; branch_id NULL melewati FK (MATCH SIMPLE).
