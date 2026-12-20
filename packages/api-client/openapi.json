@@ -6772,6 +6772,25 @@
             }
           },
           {
+            "description": "Cari kode/nama (tanpa huruf besar-kecil); kosong = tanpa filter.",
+            "in": "query",
+            "name": "q",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 100,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Cari kode/nama (tanpa huruf besar-kecil); kosong = tanpa filter.",
+              "title": "Q"
+            }
+          },
+          {
             "in": "query",
             "name": "page",
             "required": false,
@@ -7063,6 +7082,25 @@
       "get": {
         "operationId": "list_companies_api_v1_org_companies_get",
         "parameters": [
+          {
+            "description": "Cari kode/nama (tanpa huruf besar-kecil); kosong = tanpa filter.",
+            "in": "query",
+            "name": "q",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 100,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Cari kode/nama (tanpa huruf besar-kecil); kosong = tanpa filter.",
+              "title": "Q"
+            }
+          },
           {
             "in": "query",
             "name": "page",
@@ -7460,6 +7498,42 @@
                 }
               ],
               "title": "Company Id"
+            }
+          },
+          {
+            "in": "query",
+            "name": "branch_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Branch Id"
+            }
+          },
+          {
+            "description": "Cari kode/nama (tanpa huruf besar-kecil); kosong = tanpa filter.",
+            "in": "query",
+            "name": "q",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 100,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Cari kode/nama (tanpa huruf besar-kecil); kosong = tanpa filter.",
+              "title": "Q"
             }
           },
           {

@@ -9,6 +9,7 @@ import { useCompany } from "../company/CompanyContext";
 import { useI18n } from "../i18n-context";
 import { createBranchApi, createWarehouseApi, listAllBranches } from "../org/api";
 import type { Branch, Warehouse } from "../org/api";
+import { useDebouncedValue } from "../org/useDebouncedValue";
 import { fieldErrorMap } from "../org/fieldErrors";
 import { isForbidden } from "../recycle/api";
 
@@ -32,6 +33,9 @@ export default function Warehouses() {
   const [state, setState] = useState<"ok" | "forbidden" | "error">("ok");
   const seq = useRef(0);
   const lastPage = useRef(1);
+  const [search, setSearch] = useState("");
+  const [branchFilter, setBranchFilter] = useState("");
+  const q = useDebouncedValue(search.trim());
 
   const [form, setForm] = useState(BLANK);
   const [editing, setEditing] = useState<Warehouse | null>(null);
@@ -61,7 +65,7 @@ export default function Warehouses() {
       const mine = ++seq.current;
       lastPage.current = nextPage;
       try {
-        const res = await api.list(companyId, nextPage, PAGE_SIZE);
+        const res = await api.list(companyId, nextPage, PAGE_SIZE, { q, branchId: branchFilter });
         if (mine !== seq.current) return;
         setItems((prev) => (nextPage > 1 && prev ? [...prev, ...res.items] : res.items));
         setPage(nextPage);
@@ -73,7 +77,7 @@ export default function Warehouses() {
         setItems((prev) => prev ?? []);
       }
     },
-    [api, companyId],
+    [api, companyId, q, branchFilter],
   );
 
   useEffect(() => {
@@ -81,6 +85,13 @@ export default function Warehouses() {
     setItems(null);
     setEditing(null);
     setForm(BLANK);
+    setSearch("");
+    setBranchFilter("");
+  }, [companyId]);
+
+  // Filter berubah (atau company ganti) → kembali ke halaman 1; daftar lama tetap tampil sampai hasil tiba.
+  useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect
     void load(1);
   }, [load]);
 
@@ -161,6 +172,24 @@ export default function Warehouses() {
       <h1 className="text-xl font-semibold">{t("org.warehouse.title")}</h1>
       <p className="text-muted">{t("org.warehouse.intro")}</p>
 
+      <div className="my-3 flex flex-wrap items-end gap-3">
+        <div className="flex max-w-xl flex-col gap-1">
+          <label htmlFor="wh-search">{t("org.warehouse.search")}</label>
+          <Input id="wh-search" type="search" maxLength={100} autoComplete="off" value={search} onChange={(e) => setSearch(e.target.value)} />
+        </div>
+        <div className="flex flex-col gap-1">
+          <label htmlFor="wh-filter-branch">{t("org.warehouse.filter.branch")}</label>
+          <Select id="wh-filter-branch" value={branchFilter} onChange={(e) => setBranchFilter(e.target.value)}>
+            <option value="">{t("org.warehouse.filter.all_branches")}</option>
+            {branches.map((b) => (
+              <option key={b.id} value={b.id}>
+                {b.code} — {b.name}
+              </option>
+            ))}
+          </Select>
+        </div>
+      </div>
+
       {state === "error" ? (
         <div role="alert" className="my-2 flex items-center gap-2 text-danger">
           {t("org.warehouse.error")}
@@ -178,7 +207,7 @@ export default function Warehouses() {
           {t("page.loading")}
         </p>
       ) : items.length === 0 ? (
-        state === "error" ? null : <p className="text-muted">{t("org.warehouse.empty")}</p>
+        state === "error" ? null : <p role="status" className="text-muted">{t(q || branchFilter ? "org.warehouse.empty_filtered" : "org.warehouse.empty")}</p>
       ) : (
         <Table>
           <thead>

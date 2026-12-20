@@ -8,6 +8,7 @@ import { useErrorMessage } from "../auth/errors";
 import { useCompany } from "../company/CompanyContext";
 import { useI18n } from "../i18n-context";
 import { createOrgApi, maskNpwp } from "../org/api";
+import { useDebouncedValue } from "../org/useDebouncedValue";
 import type { CompanyPatch, CompanyRow } from "../org/api";
 import { isForbidden } from "../recycle/api";
 
@@ -64,6 +65,8 @@ export default function Companies() {
   const [state, setState] = useState<"ok" | "forbidden" | "error">("ok");
   const lastPage = useRef(1);
   const seq = useRef(0);
+  const [search, setSearch] = useState("");
+  const q = useDebouncedValue(search.trim());
 
   const [editing, setEditing] = useState<CompanyRow | null>(null);
   const [form, setForm] = useState<FormState>(EMPTY);
@@ -77,7 +80,7 @@ export default function Companies() {
       const mine = ++seq.current;
       lastPage.current = nextPage;
       try {
-        const res = await api.companies(nextPage, PAGE_SIZE);
+        const res = await api.companies(nextPage, PAGE_SIZE, q);
         if (mine !== seq.current) return;
         setItems((prev) => (nextPage > 1 && prev ? [...prev, ...res.items] : res.items));
         setPage(nextPage);
@@ -89,7 +92,7 @@ export default function Companies() {
         setItems((prev) => prev ?? []);
       }
     },
-    [api],
+    [api, q],
   );
 
   useEffect(() => {
@@ -204,6 +207,11 @@ export default function Companies() {
       <h1 className="text-xl font-semibold">{t("companies.title")}</h1>
       <p className="text-muted">{t("companies.intro")}</p>
 
+      <div className="my-3 flex max-w-xl flex-col gap-1">
+        <label htmlFor="co-search">{t("companies.search")}</label>
+        <Input id="co-search" type="search" maxLength={100} autoComplete="off" value={search} onChange={(e) => setSearch(e.target.value)} />
+      </div>
+
       {state === "error" ? (
         <div role="alert" className="my-2 flex items-center gap-2 text-danger">
           {t("companies.error")}
@@ -221,7 +229,7 @@ export default function Companies() {
           {t("page.loading")}
         </p>
       ) : items.length === 0 ? (
-        state === "error" ? null : <p className="text-muted">{t("companies.empty")}</p>
+        state === "error" ? null : <p role="status" className="text-muted">{t(q ? "companies.empty_filtered" : "companies.empty")}</p>
       ) : (
         <Table>
           <thead>

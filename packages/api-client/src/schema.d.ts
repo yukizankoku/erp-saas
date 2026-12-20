@@ -4061,6 +4061,8 @@ export interface operations {
         parameters: {
             query?: {
                 company_id?: string | null;
+                /** @description Cari kode/nama (tanpa huruf besar-kecil); kosong = tanpa filter. */
+                q?: string | null;
                 page?: number;
                 page_size?: number;
             };
@@ -4201,6 +4203,8 @@ export interface operations {
     list_companies_api_v1_org_companies_get: {
         parameters: {
             query?: {
+                /** @description Cari kode/nama (tanpa huruf besar-kecil); kosong = tanpa filter. */
+                q?: string | null;
                 page?: number;
                 page_size?: number;
             };
@@ -4380,6 +4384,9 @@ export interface operations {
         parameters: {
             query?: {
                 company_id?: string | null;
+                branch_id?: string | null;
+                /** @description Cari kode/nama (tanpa huruf besar-kecil); kosong = tanpa filter. */
+                q?: string | null;
                 page?: number;
                 page_size?: number;
             };
