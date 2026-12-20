@@ -33,6 +33,7 @@ from app.core.db import engine_options, to_async_url
 from app.core.tenancy.rls import tenant_rls_sql
 from tests.integration.models import (
     ApprovalDoc,
+    ApprovalDocB,
     AuditProbe,
     IntegrationBase,
     Item,
@@ -141,6 +142,7 @@ async def _setup(url: str) -> None:
             await conn.execute(text(approval_grants_sql(APP_TEST_ROLE)))
             for model in (
                 ApprovalDoc,
+                ApprovalDocB,
                 Item,
                 ItemChild,
                 AuditProbe,

@@ -5,6 +5,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { createApprovalApi, isReasonValid, isStatus, newIdempotencyKey } from "../approval/api";
 import type { InboxItem, RequestDetail } from "../approval/api";
+import { createFlowsApi } from "../approval/flowsApi";
 import { useAuth } from "../auth/AuthProvider";
 import { useErrorMessage } from "../auth/errors";
 import { useI18n } from "../i18n-context";
@@ -33,6 +34,8 @@ export default function Approvals() {
   const [detailMeta, setDetailMeta] = useState<InboxItem | null>(null);
   const [typeInput, setTypeInput] = useState("");
   const [docType, setDocType] = useState("");
+  // Jenis dokumen dari alur approval yang boleh dilihat user; null = belum ada/gagal -> input teks bebas.
+  const [typeOptions, setTypeOptions] = useState<string[] | null>(null);
   const [page, setPage] = useState(1);
   const [hasMore, setHasMore] = useState(false);
   const [listState, setListState] = useState<"ok" | "forbidden" | "error">("ok");
@@ -67,6 +70,32 @@ export default function Approvals() {
   );
 
   const inFlight = useRef(false);
+
+  useEffect(() => {
+    let alive = true;
+    const flows = createFlowsApi(client);
+    void (async () => {
+      try {
+        const types = new Set<string>();
+        for (let page = 1; page <= 10; page++) {
+          const res = await flows.list(page, 50);
+          for (const f of res.items) types.add(f.document_type);
+          if (!res.has_more) break;
+        }
+        if (alive && types.size > 0) setTypeOptions([...types].sort());
+      } catch {
+        // Tanpa izin/gagal: tetap pakai input teks bebas.
+      }
+    })();
+    return () => {
+      alive = false;
+    };
+  }, [client]);
+
+  const clearFilter = () => {
+    setTypeInput("");
+    setDocType("");
+  };
 
   const loadDetail = useCallback(
     async (id: string) => {
@@ -164,7 +193,27 @@ export default function Approvals() {
       <h1 className="text-xl font-semibold">{t("approvals.title")}</h1>
       <p className="text-muted">{t("approvals.intro")}</p>
 
-      {listState !== "forbidden" ? (
+      {listState !== "forbidden" && typeOptions ? (
+        <div className="my-2 flex flex-wrap items-center gap-2">
+          <label htmlFor="appr-type">{t("approvals.filter.type")}</label>
+          <select
+            id="appr-type"
+            className="rounded-md border border-border bg-surface p-2 text-fg"
+            value={docType}
+            onChange={(e) => {
+              setTypeInput(e.target.value);
+              setDocType(e.target.value);
+            }}
+          >
+            <option value="">{t("approvals.filter.all")}</option>
+            {(docType && !typeOptions.includes(docType) ? [docType, ...typeOptions] : typeOptions).map((o) => (
+              <option key={o} value={o}>
+                {o}
+              </option>
+            ))}
+          </select>
+        </div>
+      ) : listState !== "forbidden" ? (
         <form
           className="my-2 flex flex-wrap items-center gap-2"
           onSubmit={(e) => {
@@ -204,7 +253,16 @@ export default function Approvals() {
           {t("page.loading")}
         </p>
       ) : items.length === 0 ? (
-        listState === "error" ? null : <p className="text-muted">{t("approvals.empty")}</p>
+        listState === "error" ? null : docType ? (
+          <div className="flex flex-wrap items-center gap-2">
+            <p className="text-muted">{t("approvals.filter.empty")}</p>
+            <Button variant="secondary" onClick={clearFilter}>
+              {t("approvals.filter.clear")}
+            </Button>
+          </div>
+        ) : (
+          <p className="text-muted">{t("approvals.empty")}</p>
+        )
       ) : (
         <Table>
           <caption className="sr-only">{t("approvals.title")}</caption>

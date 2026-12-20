@@ -86,6 +86,34 @@ describe("Inbox approval", () => {
     expect(f.calls.filter((c) => c.key === INBOX)[0].search).not.toContain("document_type");
   });
 
+  it("filter berupa select dari jenis dokumen alur; hasil kosong menampilkan pesan khusus + hapus filter", async () => {
+    const flow = (document_type: string) => ({ id: document_type, document_type, name: document_type, company_id: null, is_active: true });
+    const f = setup({
+      "GET /api/v1/approval/flows": () => jsonResponse(200, { items: [flow("sales.order"), flow("purchasing.po"), flow("sales.order")], page: 1, page_size: 50, has_more: false }),
+      [INBOX]: (r) =>
+        new URL(r.url).searchParams.get("document_type") === "purchasing.po"
+          ? jsonResponse(200, { items: [], page: 1, page_size: 25, has_more: false })
+          : jsonResponse(200, { items: [ITEM], page: 1, page_size: 25, has_more: false }),
+    });
+    render(<App />);
+    await screen.findByText("Oke level 1");
+    const select = await screen.findByRole("combobox", { name: "Jenis dokumen" });
+    expect(within(select).getAllByRole("option").map((o) => o.textContent)).toEqual(["Semua jenis", "purchasing.po", "sales.order"]);
+    fireEvent.change(select, { target: { value: "purchasing.po" } });
+    expect(await screen.findByText("Tidak ada permintaan untuk jenis dokumen ini.")).toBeInTheDocument();
+    expect(screen.queryByText("Tidak ada dokumen yang menunggu persetujuan Anda.")).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Hapus filter" }));
+    await waitFor(() => expect(screen.queryByText("Tidak ada permintaan untuk jenis dokumen ini.")).not.toBeInTheDocument());
+    expect((select as HTMLSelectElement).value).toBe("");
+    expect(f.calls.filter((c) => c.key === INBOX).at(-1)?.search).not.toContain("document_type");
+  });
+
+  it("inbox kosong tanpa filter tetap memakai pesan umum", async () => {
+    setup({ [INBOX]: () => jsonResponse(200, { items: [], page: 1, page_size: 25, has_more: false }) });
+    render(<App />);
+    expect(await screen.findByText("Tidak ada dokumen yang menunggu persetujuan Anda.")).toBeInTheDocument();
+  });
+
   it("setujui mengirim expected_level dan Idempotency-Key, lalu memuat ulang", async () => {
     let key: string | null = null;
     const f = setup({
