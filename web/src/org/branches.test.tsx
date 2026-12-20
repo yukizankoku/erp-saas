@@ -110,7 +110,7 @@ describe("Gudang", () => {
     const f = setup("/org/warehouses", { [`POST ${WHP}`]: () => jsonResponse(201, WH) });
     render(<App />);
     await screen.findByText("Gudang Utama");
-    await screen.findByRole("option", { name: "JKT — Jakarta" });
+    await screen.findAllByRole("option", { name: "JKT — Jakarta" });
     fireEvent.change(screen.getByLabelText("Kode gudang"), { target: { value: "WH2" } });
     fireEvent.change(screen.getByLabelText("Nama gudang"), { target: { value: "Gudang Dua" } });
     fireEvent.change(screen.getByLabelText("Cabang (opsional)"), { target: { value: B1 } });

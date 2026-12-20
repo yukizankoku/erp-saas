@@ -10,6 +10,7 @@ from typing import Annotated
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, Header, Query, Response, status
+from pydantic import StringConstraints
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.db import get_session
@@ -38,6 +39,12 @@ Session = Annotated[AsyncSession, Depends(get_session)]
 PageNo = Annotated[int, Query(ge=1, le=10_000)]
 PageSize = Annotated[int, Query(ge=1, le=200)]
 
+SearchQ = Annotated[
+    str | None,
+    StringConstraints(strip_whitespace=True, max_length=100),
+    Query(description="Cari kode/nama (tanpa huruf besar-kecil); kosong = tanpa filter."),
+]
+
 _IF_MATCH = re.compile(r'(?:W/)?"?(\d{1,9})"?')
 
 
@@ -64,10 +71,11 @@ def _etag(response: Response, version: int) -> None:
 async def list_companies(
     _: Annotated[AccessContext, _perm("org.company.view")],
     session: Session,
+    q: SearchQ = None,
     page: PageNo = 1,
     page_size: PageSize = 50,
 ) -> CompanyPage:
-    result = await CompanyService(session).list(page=page, page_size=page_size)
+    result = await CompanyService(session).list(page=page, page_size=page_size, q=q)
     return CompanyPage(
         items=[CompanyRead.model_validate(c) for c in result.items],
         page=result.page,
@@ -141,11 +149,12 @@ async def list_branches(
     _: Annotated[AccessContext, _perm("org.branch.view")],
     session: Session,
     company_id: UUID | None = None,
+    q: SearchQ = None,
     page: PageNo = 1,
     page_size: PageSize = 50,
 ) -> BranchPage:
     result = await BranchService(session).list(
-        page=page, page_size=page_size, company_id=company_id
+        page=page, page_size=page_size, company_id=company_id, q=q
     )
     return BranchPage(
         items=[BranchRead.model_validate(b) for b in result.items],
@@ -203,11 +212,13 @@ async def list_warehouses(
     _: Annotated[AccessContext, _perm("org.warehouse.view")],
     session: Session,
     company_id: UUID | None = None,
+    branch_id: UUID | None = None,
+    q: SearchQ = None,
     page: PageNo = 1,
     page_size: PageSize = 50,
 ) -> WarehousePage:
     result = await WarehouseService(session).list(
-        page=page, page_size=page_size, company_id=company_id
+        page=page, page_size=page_size, company_id=company_id, branch_id=branch_id, q=q
     )
     return WarehousePage(
         items=[WarehouseRead.model_validate(w) for w in result.items],

@@ -75,8 +75,10 @@ class CompanyService:
             raise RecordNotFound()
         return company
 
-    async def list(self, *, page: int = 1, page_size: int = 50) -> Page[Company]:
-        return await self.companies.list(page=page, page_size=page_size)
+    async def list(
+        self, *, page: int = 1, page_size: int = 50, q: str | None = None
+    ) -> Page[Company]:
+        return await self.companies.search(q=q, page=page, page_size=page_size)
 
     async def create(self, data: CompanyCreate) -> Company:
         try:
@@ -158,12 +160,17 @@ class BranchService:
         return branch
 
     async def list(
-        self, *, page: int = 1, page_size: int = 50, company_id: UUID | None = None
+        self,
+        *,
+        page: int = 1,
+        page_size: int = 50,
+        company_id: UUID | None = None,
+        q: str | None = None,
     ) -> Page[Branch]:
         """Tanpa `company_id`: semua yang terlihat (company aktif & scope membatasi otomatis)."""
-        if company_id is not None:
-            return await self.branches.list_by_company(company_id, page=page, page_size=page_size)
-        return await self.branches.list(page=page, page_size=page_size)
+        return await self.branches.search(
+            company_id=company_id, q=q, page=page, page_size=page_size
+        )
 
     async def list_by_company(
         self, company_id: UUID, *, page: int = 1, page_size: int = 50
@@ -235,12 +242,18 @@ class WarehouseService:
         return warehouse
 
     async def list(
-        self, *, page: int = 1, page_size: int = 50, company_id: UUID | None = None
+        self,
+        *,
+        page: int = 1,
+        page_size: int = 50,
+        company_id: UUID | None = None,
+        branch_id: UUID | None = None,
+        q: str | None = None,
     ) -> Page[Warehouse]:
         """Tanpa `company_id`: semua yang terlihat (company aktif & scope membatasi otomatis)."""
-        if company_id is not None:
-            return await self.warehouses.list_by_company(company_id, page=page, page_size=page_size)
-        return await self.warehouses.list(page=page, page_size=page_size)
+        return await self.warehouses.search(
+            company_id=company_id, branch_id=branch_id, q=q, page=page, page_size=page_size
+        )
 
     async def list_by_company(
         self, company_id: UUID, *, page: int = 1, page_size: int = 50

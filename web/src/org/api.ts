@@ -16,8 +16,8 @@ export function maskNpwp(npwp: string | null | undefined): string {
 /** Klien tipis `/api/v1/org/companies`; non-2xx dilempar sebagai `ApiError`. */
 export function createOrgApi(client: ApiClient["client"]) {
   return {
-    async companies(page = 1, pageSize = 50): Promise<CompanyPageData> {
-      const { data } = await client.GET("/api/v1/org/companies", { params: { query: { page, page_size: pageSize } } });
+    async companies(page = 1, pageSize = 50, q = ""): Promise<CompanyPageData> {
+      const { data } = await client.GET("/api/v1/org/companies", { params: { query: { page, page_size: pageSize, ...searchParam(q) } } });
       return data ?? { items: [], page: 1, page_size: pageSize, has_more: false };
     },
     async create(body: CompanyInput): Promise<void> {
@@ -51,15 +51,17 @@ export interface WarehouseInput {
   branch_id?: string | null;
 }
 
+/** `q` dikirim hanya bila tidak kosong (setelah dipangkas); backend memangkas dan membatasi 100 karakter. */
+const searchParam = (q: string): { q?: string } => (q.trim() ? { q: q.trim() } : {});
 const empty = (pageSize: number) => ({ items: [], page: 1, page_size: pageSize, has_more: false });
 const companyHeader = (companyId: string): Record<string, string> => ({ "X-Company-Id": companyId });
 
 /** Klien tipis cabang `/api/v1/org/branches`; non-2xx dilempar sebagai `ApiError`. Selalu terikat company aktif. */
 export function createBranchApi(client: ApiClient["client"]) {
   return {
-    async list(companyId: string, page = 1, pageSize = 50): Promise<BranchPage> {
+    async list(companyId: string, page = 1, pageSize = 50, q = ""): Promise<BranchPage> {
       const { data } = await client.GET("/api/v1/org/branches", {
-        params: { query: { company_id: companyId, page, page_size: pageSize } },
+        params: { query: { company_id: companyId, page, page_size: pageSize, ...searchParam(q) } },
         headers: companyHeader(companyId),
       });
       return data ?? empty(pageSize);
@@ -85,9 +87,9 @@ export type BranchApi = ReturnType<typeof createBranchApi>;
 /** Klien tipis gudang `/api/v1/org/warehouses`. `branch_id` opsional (null = tanpa cabang). */
 export function createWarehouseApi(client: ApiClient["client"]) {
   return {
-    async list(companyId: string, page = 1, pageSize = 50): Promise<WarehousePage> {
+    async list(companyId: string, page = 1, pageSize = 50, filter: { q?: string; branchId?: string } = {}): Promise<WarehousePage> {
       const { data } = await client.GET("/api/v1/org/warehouses", {
-        params: { query: { company_id: companyId, page, page_size: pageSize } },
+        params: { query: { company_id: companyId, page, page_size: pageSize, ...searchParam(filter.q ?? ""), ...(filter.branchId ? { branch_id: filter.branchId } : {}) } },
         headers: companyHeader(companyId),
       });
       return data ?? empty(pageSize);

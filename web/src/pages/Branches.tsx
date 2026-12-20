@@ -9,6 +9,7 @@ import { useCompany } from "../company/CompanyContext";
 import { useI18n } from "../i18n-context";
 import { createBranchApi } from "../org/api";
 import type { Branch } from "../org/api";
+import { useDebouncedValue } from "../org/useDebouncedValue";
 import { fieldErrorMap } from "../org/fieldErrors";
 import { isForbidden } from "../recycle/api";
 
@@ -39,6 +40,8 @@ export default function Branches() {
   const [state, setState] = useState<"ok" | "forbidden" | "error">("ok");
   const seq = useRef(0);
   const lastPage = useRef(1);
+  const [search, setSearch] = useState("");
+  const q = useDebouncedValue(search.trim());
 
   const [form, setForm] = useState(BLANK);
   const [editing, setEditing] = useState<Branch | null>(null);
@@ -53,7 +56,7 @@ export default function Branches() {
       const mine = ++seq.current;
       lastPage.current = nextPage;
       try {
-        const res = await api.list(companyId, nextPage, PAGE_SIZE);
+        const res = await api.list(companyId, nextPage, PAGE_SIZE, q);
         if (mine !== seq.current) return;
         setItems((prev) => (nextPage > 1 && prev ? [...prev, ...res.items] : res.items));
         setPage(nextPage);
@@ -65,7 +68,7 @@ export default function Branches() {
         setItems((prev) => prev ?? []);
       }
     },
-    [api, companyId],
+    [api, companyId, q],
   );
 
   useEffect(() => {
@@ -73,6 +76,12 @@ export default function Branches() {
     setItems(null);
     setEditing(null);
     setForm(BLANK);
+    setSearch("");
+  }, [companyId]);
+
+  // Filter berubah (atau company ganti) → kembali ke halaman 1; daftar lama tetap tampil sampai hasil tiba.
+  useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect
     void load(1);
   }, [load]);
 
@@ -142,6 +151,11 @@ export default function Branches() {
       <h1 className="text-xl font-semibold">{t("org.branch.title")}</h1>
       <p className="text-muted">{t("org.branch.intro")}</p>
 
+      <div className="my-3 flex max-w-xl flex-col gap-1">
+        <label htmlFor="branch-search">{t("org.branch.search")}</label>
+        <Input id="branch-search" type="search" maxLength={100} autoComplete="off" value={search} onChange={(e) => setSearch(e.target.value)} />
+      </div>
+
       {state === "error" ? (
         <div role="alert" className="my-2 flex items-center gap-2 text-danger">
           {t("org.branch.error")}
@@ -159,7 +173,7 @@ export default function Branches() {
           {t("page.loading")}
         </p>
       ) : items.length === 0 ? (
-        state === "error" ? null : <p className="text-muted">{t("org.branch.empty")}</p>
+        state === "error" ? null : <p role="status" className="text-muted">{t(q ? "org.branch.empty_filtered" : "org.branch.empty")}</p>
       ) : (
         <Table>
           <thead>
