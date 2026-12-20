@@ -1,7 +1,7 @@
 # STATE — status terkini proyek
 > Diperbarui setiap checkpoint oleh PM Agent. Maks. 150 baris; ganti isi lama, jangan menumpuk riwayat.
 
-**Diperbarui:** 2026-12-20 10:30 WIB (run 2026-12-20T1011, Minggu — kuota tak terbaca, mode normal; PR #142 merged, #143 #144 CI)
+**Diperbarui:** 2026-12-20 10:30 WIB (run 2026-12-20T1011, Minggu — kuota tak terbaca, mode normal; PR #142 #143 #144 merged)
 **Fase aktif:** 1 — Platform Inti · **Mode:** active
 **Batas pemakaian:** berhenti bila mingguan ≥ 65% Sen–Jum; Sab–Min WIB s.d. 100% (keputusan PO 25 Nov). Terakhir: mingguan 6% (30 Nov 20:42 WIB).
 
@@ -70,10 +70,11 @@
   diturunkan dari `Read`/SQLAlchemy/manifest + `__ui__`, `GET /api/v1/meta/models/{key}` per user, grammar query list bersama,
   endpoint data tetap per modul. Rencana UI-META-1..5 (belum jadi issue). Butuh `needs-po` kelak: redaksi nilai per field,
   permission per field, CRUD generik.
-- PR #143 (#3): `q` (code/nama, ILIKE+ESCAPE, maks 100) di daftar company/cabang/gudang + `branch_id` gudang; web cari+filter
+- #143 (`bd877d2`, #3): `q` (code/nama, ILIKE+ESCAPE, maks 100) di daftar company/cabang/gudang + `branch_id` gudang; web cari+filter
   cabang. QA PWN (regresi urutan company diperbaiki `cbd91db`; nit: request ganda saat ganti company). Urutan cabang/gudang tanpa
   company_id kini (code, id).
-- PR #144 (#16 nit): select jenis dokumen inbox dari `GET /approval/flows` (fallback teks), pesan kosong filter, test 2 jenis.
+- #144 (`3708709`, #16 nit): select jenis dokumen inbox dari `GET /approval/flows` (fallback teks), pesan kosong filter, test 2 jenis.
+  develop diverifikasi lokal pasca-merge: web 193 test + lint hijau. Head migrasi tetap `0017`.
 
 ## Dalam review / menunggu
 - #72: sisa hanya item (4) keputusan PO (scope aktor saat beri role; rekomendasi Opsi A) → label `needs-po` (19 Des).
