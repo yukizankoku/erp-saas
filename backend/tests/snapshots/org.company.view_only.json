@@ -1,0 +1,170 @@
+{
+  "meta_version": 1,
+  "key": "org.company",
+  "labelKey": "model.org.company",
+  "pluralLabelKey": "model.org.company.plural",
+  "idKey": "id",
+  "titleField": "legal_name",
+  "fields": [
+    {
+      "key": "created_at",
+      "labelKey": "field.org.company.created_at",
+      "type": "datetime",
+      "required": false,
+      "readOnly": true,
+      "listDefault": false,
+      "searchable": false,
+      "sortable": true,
+      "filterable": false,
+      "groupable": false
+    },
+    {
+      "key": "updated_at",
+      "labelKey": "field.org.company.updated_at",
+      "type": "datetime",
+      "required": false,
+      "readOnly": true,
+      "listDefault": false,
+      "searchable": false,
+      "sortable": false,
+      "filterable": false,
+      "groupable": false
+    },
+    {
+      "key": "code",
+      "labelKey": "field.org.company.code",
+      "type": "text",
+      "required": true,
+      "readOnly": false,
+      "listDefault": true,
+      "searchable": true,
+      "sortable": true,
+      "filterable": false,
+      "groupable": false,
+      "maxLength": 32
+    },
+    {
+      "key": "legal_name",
+      "labelKey": "field.org.company.legal_name",
+      "type": "text",
+      "required": true,
+      "readOnly": false,
+      "listDefault": true,
+      "searchable": true,
+      "sortable": true,
+      "filterable": false,
+      "groupable": false,
+      "maxLength": 200
+    },
+    {
+      "key": "npwp",
+      "labelKey": "field.org.company.npwp",
+      "type": "text",
+      "required": false,
+      "readOnly": false,
+      "listDefault": false,
+      "searchable": false,
+      "sortable": false,
+      "filterable": false,
+      "groupable": false,
+      "maxLength": 16
+    },
+    {
+      "key": "address",
+      "labelKey": "field.org.company.address",
+      "type": "text",
+      "required": false,
+      "readOnly": false,
+      "listDefault": false,
+      "searchable": false,
+      "sortable": false,
+      "filterable": false,
+      "groupable": false,
+      "widget": "textarea"
+    },
+    {
+      "key": "functional_currency",
+      "labelKey": "field.org.company.functional_currency",
+      "type": "text",
+      "required": false,
+      "readOnly": false,
+      "listDefault": true,
+      "searchable": false,
+      "sortable": false,
+      "filterable": true,
+      "groupable": true,
+      "filterOps": [
+        "eq",
+        "ne",
+        "in",
+        "contains",
+        "isnull"
+      ],
+      "maxLength": 3
+    },
+    {
+      "key": "timezone",
+      "labelKey": "field.org.company.timezone",
+      "type": "text",
+      "required": false,
+      "readOnly": false,
+      "listDefault": false,
+      "searchable": false,
+      "sortable": false,
+      "filterable": false,
+      "groupable": false,
+      "maxLength": 64
+    },
+    {
+      "key": "default_language",
+      "labelKey": "field.org.company.default_language",
+      "type": "select",
+      "required": false,
+      "readOnly": false,
+      "listDefault": true,
+      "searchable": false,
+      "sortable": false,
+      "filterable": true,
+      "groupable": true,
+      "filterOps": [
+        "eq",
+        "ne",
+        "in",
+        "isnull"
+      ],
+      "options": [
+        {
+          "value": "id",
+          "labelKey": "enum.org.company.default_language.id"
+        },
+        {
+          "value": "en",
+          "labelKey": "enum.org.company.default_language.en"
+        }
+      ]
+    },
+    {
+      "key": "fiscal_year_start_month",
+      "labelKey": "field.org.company.fiscal_year_start_month",
+      "type": "number",
+      "required": false,
+      "readOnly": false,
+      "listDefault": false,
+      "searchable": false,
+      "sortable": false,
+      "filterable": false,
+      "groupable": false
+    }
+  ],
+  "actions": {
+    "create": false,
+    "edit": false,
+    "delete": false,
+    "export": false,
+    "import": false,
+    "print": false
+  },
+  "endpoints": {
+    "base": "/org/companies"
+  }
+}
