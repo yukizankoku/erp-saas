@@ -565,3 +565,15 @@ async def test_warehouse_branch_filter_and_combinations(
     assert len(p1.json()["items"]) == 3 and p1.json()["has_more"] is True
     assert len(p2.json()["items"]) == 1 and p2.json()["has_more"] is False
     assert (await client.get(url, params={"branch_id": "bukan-uuid"}, headers=h)).status_code == 422
+
+
+async def test_company_list_keeps_id_desc_order_with_and_without_q(
+    app: Any, client: httpx.AsyncClient, admin_engine: AsyncEngine, world: World
+) -> None:
+    h = await _hdr(app, client, admin_engine, world)
+    for code in ("ORD1", "ORD2", "ORD3"):
+        await _mk(client, h, "companies", {"code": code, "legal_name": f"PT Urut {code}"})
+    for params in ({}, {"q": "urut"}):
+        r = await client.get(f"{API}/companies", params=params, headers=h)
+        ids = [i["id"] for i in r.json()["items"]]
+        assert ids == sorted(ids, reverse=True), params

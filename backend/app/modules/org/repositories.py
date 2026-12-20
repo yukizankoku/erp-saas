@@ -21,6 +21,7 @@ class _SearchableRepository[T: BaseRecord](TenantRepository[T]):
 
     search_columns: tuple[str, ...] = ("code",)
     list_order: tuple[str, ...] = ("code", "id")
+    list_order_desc: bool = False
 
     async def _search_page(
         self,
@@ -47,6 +48,8 @@ class _SearchableRepository[T: BaseRecord](TenantRepository[T]):
                 )
             )
         order = [getattr(self.model, c) for c in self.list_order]
+        if self.list_order_desc:
+            order = [c.desc() for c in order]
         stmt = stmt.order_by(*order).offset((page - 1) * page_size).limit(page_size + 1)
         rows = (await self.session.scalars(stmt)).all()
         return Page(
@@ -57,7 +60,8 @@ class _SearchableRepository[T: BaseRecord](TenantRepository[T]):
 class CompanyRepository(_SearchableRepository[Company]):
     model = Company
     search_columns = ("code", "legal_name")
-    list_order = ("id",)  # urutan lama (framework `list`): id menurun
+    list_order = ("id",)
+    list_order_desc = True  # urutan lama (framework `list`): id menurun
 
     async def search(
         self, *, q: str | None = None, page: int = 1, page_size: int = DEFAULT_PAGE_SIZE
