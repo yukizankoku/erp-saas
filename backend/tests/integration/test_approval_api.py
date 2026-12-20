@@ -16,7 +16,7 @@ from app.modules.approval.service import ApprovalService
 from app.modules.iam import services as iam
 from app.modules.iam.services import ScopeSpec
 from tests.integration.iam_helpers import World, add_member, new_user, tenant_headers
-from tests.integration.models import ApprovalDoc, ApprovalDocRepository
+from tests.integration.models import ApprovalDoc, ApprovalDocBRepository, ApprovalDocRepository
 from tests.integration.test_approval import DOC, Factory, act, adm
 from tests.integration.test_auth import auth_tables  # noqa: F401
 from tests.integration.test_iam import app, client, iam_tables, world  # noqa: F401
@@ -25,6 +25,7 @@ from tests.integration.test_org import org_tables  # noqa: F401
 API = "/api/v1/approval"
 VIEW, APPROVE, CONF = "core.approval.view", "core.approval.approve", "core.approval.configure"
 BIG = Decimal("50000001")
+DOC_B = "test.approval_doc_b"
 
 
 @pytest.fixture
@@ -424,3 +425,37 @@ async def test_inbox_document_type_filter_and_paging(cast: Cast) -> None:
     assert none["items"] == [] and none["has_more"] is False
     too_long = await c.get(url, params={"document_type": "x" * 101}, headers=h)
     assert too_long.status_code == 422
+
+
+async def test_inbox_document_type_filter_mixed_types(cast: Cast) -> None:
+    await cast.configure()
+    h = cast.admin_h
+    flow = (await cast.post(h, "/flows", {"document_type": DOC_B, "name": "B"})).json()
+    version = (await cast.post(h, f"/flows/{flow['id']}/versions")).json()
+    route = (
+        await cast.post(h, f"/versions/{version['id']}/routes", {"name": "D", "priority": 99})
+    ).json()
+    level = {"level_no": 1, "name": "L1", "approver_type": "role", "role_id": str(cast.role_id)}
+    assert (await cast.post(h, f"/routes/{route['id']}/levels", level)).status_code == 201
+    assert (await cast.post(h, f"/versions/{version['id']}/publish")).status_code == 200
+
+    a_id, _ = await cast.submit(Decimal("10"))
+    async with act(cast.factory, cast.tenant_id, cast.submitter) as s:
+        doc = await ApprovalDocBRepository(s).create(
+            {"number": f"B-{uuid4().hex[:6]}", "company_id": cast.world.company_x}
+        )
+        await s.commit()
+    async with act(cast.factory, cast.tenant_id, cast.submitter) as s:
+        outcome = await ApprovalService(s).submit(DOC_B, doc.id)
+        await s.commit()
+    assert outcome.request is not None
+    b_id = outcome.request.id
+
+    async def ids(**params: str) -> set[str]:
+        r = await cast.client.get(f"{API}/inbox", params=params, headers=cast.mgr1_h)
+        assert r.status_code == 200
+        return {i["id"] for i in r.json()["items"]}
+
+    assert await ids() == {str(a_id), str(b_id)}
+    assert await ids(document_type=DOC) == {str(a_id)}
+    assert await ids(document_type=DOC_B) == {str(b_id)}
