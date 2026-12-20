@@ -1,7 +1,7 @@
 # STATE — status terkini proyek
 > Diperbarui setiap checkpoint oleh PM Agent. Maks. 150 baris; ganti isi lama, jangan menumpuk riwayat.
 
-**Diperbarui:** 2026-12-20 05:50 WIB (run 2026-12-20T0511, Minggu — kuota tak terbaca, mode normal; PR #140 #141 merged)
+**Diperbarui:** 2026-12-20 10:30 WIB (run 2026-12-20T1011, Minggu — kuota tak terbaca, mode normal; PR #142 merged, #143 #144 CI)
 **Fase aktif:** 1 — Platform Inti · **Mode:** active
 **Batas pemakaian:** berhenti bila mingguan ≥ 65% Sen–Jum; Sab–Min WIB s.d. 100% (keputusan PO 25 Nov). Terakhir: mingguan 6% (30 Nov 20:42 WIB).
 
@@ -66,6 +66,15 @@
   `CompanyContext.reload()`; NPWP terisi tak bisa dikosongkan lewat UI). #141 `/org/branches` & `/org/warehouses` (#3; cabang opsional
   di gudang, `branch_id` dikirim hanya bila berubah; merged `3430c7b`). Tanpa hapus/filter (backend belum ada).
 
+- **Run 1011 (20 Des):** #142 (`5673c97`) ADR 0019 metadata model untuk list/form generik (#21, status Diusulkan): metadata
+  diturunkan dari `Read`/SQLAlchemy/manifest + `__ui__`, `GET /api/v1/meta/models/{key}` per user, grammar query list bersama,
+  endpoint data tetap per modul. Rencana UI-META-1..5 (belum jadi issue). Butuh `needs-po` kelak: redaksi nilai per field,
+  permission per field, CRUD generik.
+- PR #143 (#3): `q` (code/nama, ILIKE+ESCAPE, maks 100) di daftar company/cabang/gudang + `branch_id` gudang; web cari+filter
+  cabang. QA PWN (regresi urutan company diperbaiki `cbd91db`; nit: request ganda saat ganti company). Urutan cabang/gudang tanpa
+  company_id kini (code, id).
+- PR #144 (#16 nit): select jenis dokumen inbox dari `GET /approval/flows` (fallback teks), pesan kosong filter, test 2 jenis.
+
 ## Dalam review / menunggu
 - #72: sisa hanya item (4) keputusan PO (scope aktor saat beri role; rekomendasi Opsi A) → label `needs-po` (19 Des).
 - **PR #128** (#65, `needs-po` — model keamanan): `POST /iam/members/{id}/suspend|reactivate` (`iam.member.edit`), Owner
@@ -93,7 +102,7 @@
 2. #16 sisa (tautan email, HR, admin-cancel); #65 sisa (undangan — wajib `_guard_within_actor`; aktif/nonaktif; Owner hanya oleh Owner).
 3. Frontend: halaman nyata rute menu (iam, penomoran — perlu API HTTP dulu, audit setelah #98); `settings`/logo company. Pemilih cabang
    butuh desain konteks cabang di backend (belum ada `X-Branch-Id`) — perlu architect dulu.
-4. #26 signup; #22/#23 generator (menunggu #14/PR #82); #21 list/form generik.
+4. #26 signup; #22/#23 generator (menunggu #14/PR #82); #21: buat issue UI-META-1..5 dari ADR 0019, mulai UI-META-1.
 Migrasi Neon berikutnya: push `origin/develop` ke `ops/db-migrate` (fast-forward) → PO approve.
 
 ## Keputusan PO (4 Des 2026, chat)
