@@ -11,8 +11,10 @@ on:
       - "api/**"
       - "requirements.txt"
       - "vercel.json"
+  # develop juga: merge PR dengan CI merah/belum selesai harus ketahuan di develop sendiri,
+  # bukan baru di PR berikutnya (14 Des: #100 merged dengan test/build merah).
   push:
-    branches: [main]
+    branches: [main, develop]
     paths:
       - "backend/**"
       - "scripts/**"
