@@ -118,7 +118,7 @@ def list_params_dependency(*, q_min_length: int = 2) -> Callable[..., ListParams
         group_by: Annotated[str | None, Query(max_length=64)] = None,
     ) -> ListParams:
         needle = q or None
-        if needle is not None and len(needle) < q_min_length:
+        if needle is not None and (len(needle) < q_min_length or "\x00" in needle):
             raise InvalidListParam("q")
         keys: tuple[str, ...] = ()
         if sort is not None and sort.strip():

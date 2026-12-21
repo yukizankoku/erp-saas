@@ -190,3 +190,12 @@ async def test_10k_rows_pages_fast_and_use_tenant_index(
             )
         )
     assert "Index Cond: ((tenant_id =" in plan and "Seq Scan" not in plan, plan
+
+
+async def test_q_with_nul_byte_is_422_not_500(
+    app: Any, client: httpx.AsyncClient, admin_engine: AsyncEngine, world: World
+) -> None:
+    h = await _hdr(app, client, admin_engine, world)
+    r = await client.get(f"{API}/companies", params={"q": "a\x00b"}, headers=h)
+    assert (r.status_code, _code(r)) == (422, "request.invalid")
+    assert r.json()["errors"][0]["loc"] == ["query", "q"]
