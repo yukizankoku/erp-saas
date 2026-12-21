@@ -1,7 +1,7 @@
 # STATE — status terkini proyek
 > Diperbarui setiap checkpoint oleh PM Agent. Maks. 150 baris; ganti isi lama, jangan menumpuk riwayat.
 
-**Diperbarui:** 2026-12-21 00:20 WIB (run 2026-12-21T0011, Senin — kuota tak terbaca, mode hemat; PR #146 merged)
+**Diperbarui:** 2026-12-21 18:45 WIB (run 2026-12-21T1811, Senin — kuota tak terbaca, mode hemat; PR #149 merged)
 **Fase aktif:** 1 — Platform Inti · **Mode:** active
 **Batas pemakaian:** berhenti bila mingguan ≥ 65% Sen–Jum; Sab–Min WIB s.d. 100% (keputusan PO 25 Nov). Terakhir: mingguan 6% (30 Nov 20:42 WIB).
 
@@ -78,6 +78,12 @@
 - **Run 0011 (21 Des):** #146 (`41052ce`, #145 ditutup) UI-META-1: `framework/ui_meta.py` (`ModelUI`/`FieldUI`, registry,
   `build_meta`, meta-test), `__ui__` org.company/branch/warehouse, kunci i18n `model.org.*`. QA PWN (nit: `_has_tenant_index`
   terima kolom di posisi mana pun → uji EXPLAIN di #147; cek `endpoints.base`). Tanpa migrasi/route.
+- **Run 1811 (21 Des):** #149 (`52b15a0`, #147 ditutup) UI-META-3: `framework/list_query.py` (`ListParams` via
+  `list_params_dependency(q_min_length)`, `apply_list_query` → `ListQuery.execute`), filter `filter[f][op]` (eq/ne/in≤50/gt../between/
+  contains/isnull, parse per tipe), sort ≤3 + tie-breaker id, `total`/`total_exact` (LIMIT 100001), `groups` ≤200; 422
+  `list.field_not_allowed` identik (whitelist `__ui__`+`read_perm`+redaksi); `q` NUL → 422. Adopsi list org (q org min 1 karakter
+  dipertahankan). Marker pytest `perf`. Klien OpenAPI diregenerasi. QA PWN. Nit: `in` pemisah koma, `filter[cf.*]` belum, label grup
+  = key, `filter[...]` tak di OpenAPI, `list_query` impor privat `ui_meta`, belum ada test read_perm tanpa izin.
 
 ## Dalam review / menunggu
 - #72: sisa hanya item (4) keputusan PO (scope aktor saat beri role; rekomendasi Opsi A) → label `needs-po` (19 Des).
@@ -106,7 +112,7 @@
 2. #16 sisa (tautan email, HR, admin-cancel); #65 sisa (undangan — wajib `_guard_within_actor`; aktif/nonaktif; Owner hanya oleh Owner).
 3. Frontend: halaman nyata rute menu (iam, penomoran — perlu API HTTP dulu, audit setelah #98); `settings`/logo company. Pemilih cabang
    butuh desain konteks cabang di backend (belum ada `X-Branch-Id`) — perlu architect dulu.
-4. #21: UI-META-2 (`GET /meta/models/{key}`; issue belum ada — buat dari ADR 0019) lalu #147 UI-META-3 (grammar list);
+4. #21: UI-META-2 (`GET /meta/models/{key}`; issue belum ada — buat dari ADR 0019), lalu UI-META-4/5 (list/form generik web);
    #26 signup; #22/#23 generator (menunggu #14/PR #82).
 Migrasi Neon berikutnya: push `origin/develop` ke `ops/db-migrate` (fast-forward) → PO approve.
 
