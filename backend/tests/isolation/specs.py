@@ -1006,3 +1006,28 @@ SPECS.update(
         ("GET", f"{_APR}/history"): IsolationSpec(seed=_apr_history),
     }
 )
+
+
+# ------------------------------------------------------------------ metadata model (UI-META-2)
+async def _meta_seed(env: SeedEnv) -> Call:
+    return Call("GET", "/api/v1/meta/models/org.company")
+
+
+async def _meta_intact(env: SeedEnv) -> bool:
+    return True  # rute GET tanpa mutasi; hanya memenuhi kontrak mode "self"
+
+
+SPECS.update(
+    {
+        # Rute `member` yang sengaja TIDAK di-EXEMPT: respons memuat definisi custom field tenant.
+        # Tanpa permission `view` entitas → 404 identik (bukan 403). Metadata statis sama untuk
+        # semua tenant; isolasi definisi custom field diuji di tests/integration/test_meta_api.py.
+        ("GET", "/api/v1/meta/models/{model_key}"): IsolationSpec(
+            seed=_meta_seed,
+            cross_tenant="self",
+            extra_permissions=("org.company.view",),
+            no_permission_status=404,
+            intact=_meta_intact,
+        ),
+    }
+)

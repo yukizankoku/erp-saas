@@ -714,6 +714,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/meta/models/{model_key}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Model Meta */
+        get: operations["get_model_meta_api_v1_meta_models__model_key__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/modules": {
         parameters: {
             query?: never;
@@ -1807,6 +1824,41 @@ export interface components {
             mfa_token: string;
             /** Recovery Code */
             recovery_code?: string | null;
+        };
+        /** ModelMetaRead */
+        ModelMetaRead: {
+            /** Actions */
+            actions: {
+                [key: string]: boolean;
+            };
+            /** Endpoints */
+            endpoints: {
+                [key: string]: string;
+            };
+            /** Fields */
+            fields: {
+                [key: string]: unknown;
+            }[];
+            /** Idkey */
+            idKey: string;
+            /** Key */
+            key: string;
+            /** Labelkey */
+            labelKey: string;
+            /** Meta Version */
+            meta_version: number;
+            /** Panels */
+            panels?: {
+                [key: string]: unknown;
+            }[];
+            /** Plurallabelkey */
+            pluralLabelKey: string;
+            /** Titlefield */
+            titleField: string;
+            /** Workflow */
+            workflow?: {
+                [key: string]: unknown;
+            } | null;
         };
         /** ModuleEnabledUpdate */
         ModuleEnabledUpdate: {
@@ -3730,6 +3782,47 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["DatabaseHealthResponse"];
+                };
+            };
+        };
+    };
+    get_model_meta_api_v1_meta_models__model_key__get: {
+        parameters: {
+            query?: never;
+            header?: {
+                "if-none-match"?: string | null;
+                "X-Company-Id"?: string | null;
+            };
+            path: {
+                model_key: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ModelMetaRead"];
+                };
+            };
+            /** @description Tidak berubah (If-None-Match cocok) */
+            304: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };
