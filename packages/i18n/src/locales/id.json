@@ -15,6 +15,7 @@
   "errors.attachment.type_not_allowed": "Isi berkas bukan jenis yang diizinkan.",
   "errors.attachment.rejected": "Berkas ditolak dan telah dihapus. Unggah ulang berkas yang valid.",
   "errors.attachment.not_pending": "Berkas belum ada di penyimpanan atau unggahan kedaluwarsa.",
+  "errors.list.field_not_allowed": "Field pada parameter ini tidak dapat dipakai untuk mengurutkan, menyaring, mengelompokkan, atau mencari.",
   "errors.request.invalid": "Periksa kembali isian yang dikirim.",
   "errors.auth.invalid_credentials": "Email atau kata sandi salah.",
   "errors.auth.too_many_attempts": "Terlalu banyak percobaan. Coba lagi beberapa saat lagi.",

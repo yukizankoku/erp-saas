@@ -15,6 +15,7 @@
   "errors.attachment.type_not_allowed": "The file content is not an allowed type.",
   "errors.attachment.rejected": "The file was rejected and removed. Upload a valid file.",
   "errors.attachment.not_pending": "The file is not in storage yet or the upload has expired.",
+  "errors.list.field_not_allowed": "The field in this parameter cannot be used for sorting, filtering, grouping or searching.",
   "errors.request.invalid": "Check the submitted fields.",
   "errors.auth.invalid_credentials": "Incorrect email or password.",
   "errors.auth.too_many_attempts": "Too many attempts. Please try again later.",

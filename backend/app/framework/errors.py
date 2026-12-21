@@ -113,6 +113,19 @@ _MESSAGES: dict[str, dict[str, tuple[str, str]]] = {
         "id": ("Jenis notifikasi tidak dikenal", "Jenis event notifikasi tidak terdaftar."),
         "en": ("Unknown notification type", "The notification event type is not registered."),
     },
+    "list.field_not_allowed": {
+        # Sengaja satu pesan untuk field tak dikenal / tak terekspos / tak berhak / tak ber-flag.
+        "id": (
+            "Field tidak diizinkan",
+            "Field pada parameter ini tidak dapat dipakai untuk mengurutkan, menyaring, "
+            "mengelompokkan, atau mencari.",
+        ),
+        "en": (
+            "Field not allowed",
+            "The field in this parameter cannot be used for sorting, filtering, grouping "
+            "or searching.",
+        ),
+    },
     "request.invalid": {
         "id": ("Permintaan tidak valid", "Periksa kembali isian yang dikirim."),
         "en": ("Invalid request", "Check the submitted fields."),
@@ -565,6 +578,8 @@ class ProblemError(Exception):
     status_code: int = 500
     # Detik sampai boleh mencoba lagi → header `Retry-After` (429).
     retry_after: int | None = None
+    # Parameter penyebab (mis. `("query", "sort")`) → `errors[].loc` di respons; opsional.
+    loc: tuple[str, ...] | None = None
 
 
 class RecordError(ProblemError):
@@ -612,6 +627,28 @@ class InvalidInput(RecordError):
 
     code = "request.invalid"
     status_code = 422
+
+
+class ListFieldNotAllowed(RecordError):
+    """Field query list (sort/filter/group_by) tak dikenal, tak terekspos, atau tak ber-flag.
+
+    Semua alasan sengaja identik (kode, status, pesan); hanya `loc` (nama param) yang berbeda.
+    """
+
+    code = "list.field_not_allowed"
+    status_code = 422
+
+    def __init__(self, *loc: str) -> None:
+        super().__init__(self.code)
+        self.loc = ("query", *loc)
+
+
+class InvalidListParam(InvalidInput):
+    """Nilai param list (sort/filter/group_by) salah bentuk/tipe (422 `request.invalid`)."""
+
+    def __init__(self, *loc: str) -> None:
+        super().__init__("invalid list parameter")
+        self.loc = ("query", *loc)
 
 
 class PreconditionRequired(RecordError):
@@ -773,17 +810,17 @@ def problem_response(exc: ProblemError, request: Request) -> JSONResponse:
         headers["Retry-After"] = str(max(1, exc.retry_after))
     if exc.status_code == 401:
         headers["WWW-Authenticate"] = "Bearer"
+    content: dict[str, object] = {
+        "type": "about:blank",
+        "title": title,
+        "status": exc.status_code,
+        "detail": detail,
+        "code": exc.code,
+    }
+    if exc.loc is not None:
+        content["errors"] = [{"type": exc.code, "loc": list(exc.loc), "msg": title}]
     return JSONResponse(
-        status_code=exc.status_code,
-        content={
-            "type": "about:blank",
-            "title": title,
-            "status": exc.status_code,
-            "detail": detail,
-            "code": exc.code,
-        },
-        media_type=PROBLEM_JSON,
-        headers=headers,
+        status_code=exc.status_code, content=content, media_type=PROBLEM_JSON, headers=headers
     )
 
 
