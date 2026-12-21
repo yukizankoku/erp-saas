@@ -304,6 +304,25 @@
       },
       "BranchPage": {
         "properties": {
+          "groups": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/ListGroup"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Groups"
+          },
+          "groups_truncated": {
+            "default": false,
+            "title": "Groups Truncated",
+            "type": "boolean"
+          },
           "has_more": {
             "title": "Has More",
             "type": "boolean"
@@ -322,12 +341,22 @@
           "page_size": {
             "title": "Page Size",
             "type": "integer"
+          },
+          "total": {
+            "title": "Total",
+            "type": "integer"
+          },
+          "total_exact": {
+            "title": "Total Exact",
+            "type": "boolean"
           }
         },
         "required": [
           "page",
           "page_size",
           "has_more",
+          "total",
+          "total_exact",
           "items"
         ],
         "title": "BranchPage",
@@ -546,6 +575,25 @@
       },
       "CompanyPage": {
         "properties": {
+          "groups": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/ListGroup"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Groups"
+          },
+          "groups_truncated": {
+            "default": false,
+            "title": "Groups Truncated",
+            "type": "boolean"
+          },
           "has_more": {
             "title": "Has More",
             "type": "boolean"
@@ -564,12 +612,22 @@
           "page_size": {
             "title": "Page Size",
             "type": "integer"
+          },
+          "total": {
+            "title": "Total",
+            "type": "integer"
+          },
+          "total_exact": {
+            "title": "Total Exact",
+            "type": "boolean"
           }
         },
         "required": [
           "page",
           "page_size",
           "has_more",
+          "total",
+          "total_exact",
           "items"
         ],
         "title": "CompanyPage",
@@ -1575,6 +1633,36 @@
           "approver_type"
         ],
         "title": "LevelView",
+        "type": "object"
+      },
+      "ListGroup": {
+        "properties": {
+          "count": {
+            "title": "Count",
+            "type": "integer"
+          },
+          "key": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Key"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          }
+        },
+        "required": [
+          "key",
+          "label",
+          "count"
+        ],
+        "title": "ListGroup",
         "type": "object"
       },
       "LoginRequest": {
@@ -3238,6 +3326,25 @@
       },
       "WarehousePage": {
         "properties": {
+          "groups": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/ListGroup"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Groups"
+          },
+          "groups_truncated": {
+            "default": false,
+            "title": "Groups Truncated",
+            "type": "boolean"
+          },
           "has_more": {
             "title": "Has More",
             "type": "boolean"
@@ -3256,12 +3363,22 @@
           "page_size": {
             "title": "Page Size",
             "type": "integer"
+          },
+          "total": {
+            "title": "Total",
+            "type": "integer"
+          },
+          "total_exact": {
+            "title": "Total Exact",
+            "type": "boolean"
           }
         },
         "required": [
           "page",
           "page_size",
           "has_more",
+          "total",
+          "total_exact",
           "items"
         ],
         "title": "WarehousePage",
@@ -6772,7 +6889,7 @@
             }
           },
           {
-            "description": "Cari kode/nama (tanpa huruf besar-kecil); kosong = tanpa filter.",
+            "description": "Cari (ILIKE) pada kolom searchable; 2..100 karakter.",
             "in": "query",
             "name": "q",
             "required": false,
@@ -6786,7 +6903,7 @@
                   "type": "null"
                 }
               ],
-              "description": "Cari kode/nama (tanpa huruf besar-kecil); kosong = tanpa filter.",
+              "description": "Cari (ILIKE) pada kolom searchable; 2..100 karakter.",
               "title": "Q"
             }
           },
@@ -6812,6 +6929,42 @@
               "minimum": 1,
               "title": "Page Size",
               "type": "integer"
+            }
+          },
+          {
+            "description": "Mis. `-created_at,code` (maks. 3 kunci).",
+            "in": "query",
+            "name": "sort",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 300,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Mis. `-created_at,code` (maks. 3 kunci).",
+              "title": "Sort"
+            }
+          },
+          {
+            "in": "query",
+            "name": "group_by",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 64,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Group By"
             }
           },
           {
@@ -7083,7 +7236,7 @@
         "operationId": "list_companies_api_v1_org_companies_get",
         "parameters": [
           {
-            "description": "Cari kode/nama (tanpa huruf besar-kecil); kosong = tanpa filter.",
+            "description": "Cari (ILIKE) pada kolom searchable; 2..100 karakter.",
             "in": "query",
             "name": "q",
             "required": false,
@@ -7097,7 +7250,7 @@
                   "type": "null"
                 }
               ],
-              "description": "Cari kode/nama (tanpa huruf besar-kecil); kosong = tanpa filter.",
+              "description": "Cari (ILIKE) pada kolom searchable; 2..100 karakter.",
               "title": "Q"
             }
           },
@@ -7123,6 +7276,42 @@
               "minimum": 1,
               "title": "Page Size",
               "type": "integer"
+            }
+          },
+          {
+            "description": "Mis. `-created_at,code` (maks. 3 kunci).",
+            "in": "query",
+            "name": "sort",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 300,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Mis. `-created_at,code` (maks. 3 kunci).",
+              "title": "Sort"
+            }
+          },
+          {
+            "in": "query",
+            "name": "group_by",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 64,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Group By"
             }
           },
           {
@@ -7518,7 +7707,7 @@
             }
           },
           {
-            "description": "Cari kode/nama (tanpa huruf besar-kecil); kosong = tanpa filter.",
+            "description": "Cari (ILIKE) pada kolom searchable; 2..100 karakter.",
             "in": "query",
             "name": "q",
             "required": false,
@@ -7532,7 +7721,7 @@
                   "type": "null"
                 }
               ],
-              "description": "Cari kode/nama (tanpa huruf besar-kecil); kosong = tanpa filter.",
+              "description": "Cari (ILIKE) pada kolom searchable; 2..100 karakter.",
               "title": "Q"
             }
           },
@@ -7558,6 +7747,42 @@
               "minimum": 1,
               "title": "Page Size",
               "type": "integer"
+            }
+          },
+          {
+            "description": "Mis. `-created_at,code` (maks. 3 kunci).",
+            "in": "query",
+            "name": "sort",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 300,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Mis. `-created_at,code` (maks. 3 kunci).",
+              "title": "Sort"
+            }
+          },
+          {
+            "in": "query",
+            "name": "group_by",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 64,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Group By"
             }
           },
           {

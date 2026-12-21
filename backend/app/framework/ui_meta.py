@@ -270,6 +270,15 @@ def _ref_meta(ui: ModelUI, name: str, fui: FieldUI | None) -> dict[str, str] | N
     return {"model": target, "labelField": label}
 
 
+def is_groupable(ui: ModelUI, name: str, typ: str) -> bool:
+    """Aturan `groupable` tunggal untuk metadata dan whitelist query (ADR 0019 §6)."""
+    return name in ui.groupable or (name in ui.filterable and typ in _GROUPABLE_TYPES)
+
+
+def filter_ops(typ: str) -> tuple[str, ...]:
+    return _OPS.get(typ, ("eq",))
+
+
 def _field_meta(
     ui: ModelUI, model: type, name: str, perms: frozenset[str]
 ) -> dict[str, Any] | None:
@@ -295,12 +304,12 @@ def _field_meta(
         "searchable": searchable,
         "sortable": sortable,
         "filterable": filterable,
-        "groupable": name in ui.groupable or (filterable and typ in _GROUPABLE_TYPES),
+        "groupable": is_groupable(ui, name, typ),
     }
     if create_f is not None and update_f is None:
         out["immutable"] = True  # boleh diisi saat create, tak bisa diubah (mis. company_id)
     if filterable:
-        out["filterOps"] = list(_OPS.get(typ, ("eq",)))
+        out["filterOps"] = list(filter_ops(typ))
     if (length := _max_length(ui, model, name)) is not None and typ == "text":
         out["maxLength"] = length
     if typ == "select":

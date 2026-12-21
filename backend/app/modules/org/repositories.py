@@ -5,73 +5,42 @@ from uuid import UUID
 import sqlalchemy as sa
 
 from app.core.tenancy.session import ensure_tenant_bound
+from app.framework.list_query import ListParams, ListResult, apply_list_query
 from app.framework.record import BaseRecord
-from app.framework.repository import DEFAULT_PAGE_SIZE, MAX_PAGE_SIZE, Page, TenantRepository
+from app.framework.repository import DEFAULT_PAGE_SIZE, Page, TenantRepository
 from app.modules.org.models import Branch, Company, Warehouse
 
 
-def _like_pattern(q: str) -> str:
-    """Pola `%q%` dengan `\\`, `%`, `_` di-escape agar dicocokkan literal (ESCAPE `\\`)."""
-    escaped = q.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
-    return f"%{escaped}%"
+class _ListRepository[T: BaseRecord](TenantRepository[T]):
+    """Daftar via grammar list standar (`framework.list_query`) di atas `select()`."""
 
+    default_sort: tuple[str, ...] = ("code", "id")
 
-class _SearchableRepository[T: BaseRecord](TenantRepository[T]):
-    """Daftar terpaginasi + pencarian `q` (ILIKE pada kolom `search_columns`) di atas `select()`."""
-
-    search_columns: tuple[str, ...] = ("code",)
-    list_order: tuple[str, ...] = ("code", "id")
-    list_order_desc: bool = False
-
-    async def _search_page(
+    async def list_grammar(
         self,
+        params: ListParams,
+        permissions: frozenset[str],
         *criteria: sa.ColumnElement[bool],
-        q: str | None,
-        page: int,
-        page_size: int,
-    ) -> Page[T]:
-        if page < 1:
-            raise ValueError("page must be >= 1")
-        if not 1 <= page_size <= MAX_PAGE_SIZE:
-            raise ValueError(f"page_size must be between 1 and {MAX_PAGE_SIZE}")
+    ) -> ListResult[T]:
         await ensure_tenant_bound(self.session)
-        stmt = self.select().where(*criteria)
-        needle = (q or "").strip()
-        if needle:
-            pattern = _like_pattern(needle)
-            stmt = stmt.where(
-                sa.or_(
-                    *(
-                        getattr(self.model, c).ilike(pattern, escape="\\")
-                        for c in self.search_columns
-                    )
-                )
-            )
-        order = [getattr(self.model, c) for c in self.list_order]
-        if self.list_order_desc:
-            order = [c.desc() for c in order]
-        stmt = stmt.order_by(*order).offset((page - 1) * page_size).limit(page_size + 1)
-        rows = (await self.session.scalars(stmt)).all()
-        return Page(
-            items=rows[:page_size], page=page, page_size=page_size, has_more=len(rows) > page_size
+        ui = self.model.__ui__  # type: ignore[attr-defined]
+        query = apply_list_query(
+            self.select().where(*criteria),
+            ui,
+            params,
+            permissions=permissions,
+            default_sort=self.default_sort,
+            model=self.model,
         )
+        return await query.execute(self.session)
 
 
-class CompanyRepository(_SearchableRepository[Company]):
+class CompanyRepository(_ListRepository[Company]):
     model = Company
-    search_columns = ("code", "legal_name")
-    list_order = ("id",)
-    list_order_desc = True  # urutan lama (framework `list`): id menurun
-
-    async def search(
-        self, *, q: str | None = None, page: int = 1, page_size: int = DEFAULT_PAGE_SIZE
-    ) -> Page[Company]:
-        return await self._search_page(q=q, page=page, page_size=page_size)
+    default_sort = ("-id",)  # urutan lama (framework `list`): id menurun
 
 
-class _CompanyChildRepository[T: (Branch, Warehouse)](_SearchableRepository[T]):
-    search_columns = ("code", "name")
-
+class _CompanyChildRepository[T: (Branch, Warehouse)](_ListRepository[T]):
     async def list_by_company(
         self,
         company_id: UUID,
@@ -80,8 +49,16 @@ class _CompanyChildRepository[T: (Branch, Warehouse)](_SearchableRepository[T]):
         page_size: int = DEFAULT_PAGE_SIZE,
         q: str | None = None,
     ) -> Page[T]:
-        return await self._search_page(
-            self.model.company_id == company_id, q=q, page=page, page_size=page_size
+        result = await self.list_grammar(
+            ListParams(page=page, page_size=page_size, q=q),
+            frozenset(),
+            self.model.company_id == company_id,
+        )
+        return Page(
+            items=result.items,
+            page=result.page,
+            page_size=result.page_size,
+            has_more=result.has_more,
         )
 
     async def has_any_for_company(self, company_id: UUID) -> bool:
@@ -95,14 +72,13 @@ class BranchRepository(_CompanyChildRepository[Branch]):
 
     async def search(
         self,
+        params: ListParams,
+        permissions: frozenset[str],
         *,
         company_id: UUID | None = None,
-        q: str | None = None,
-        page: int = 1,
-        page_size: int = DEFAULT_PAGE_SIZE,
-    ) -> Page[Branch]:
+    ) -> ListResult[Branch]:
         criteria = [] if company_id is None else [Branch.company_id == company_id]
-        return await self._search_page(*criteria, q=q, page=page, page_size=page_size)
+        return await self.list_grammar(params, permissions, *criteria)
 
 
 class WarehouseRepository(_CompanyChildRepository[Warehouse]):
@@ -110,19 +86,18 @@ class WarehouseRepository(_CompanyChildRepository[Warehouse]):
 
     async def search(
         self,
+        params: ListParams,
+        permissions: frozenset[str],
         *,
         company_id: UUID | None = None,
         branch_id: UUID | None = None,
-        q: str | None = None,
-        page: int = 1,
-        page_size: int = DEFAULT_PAGE_SIZE,
-    ) -> Page[Warehouse]:
+    ) -> ListResult[Warehouse]:
         criteria = []
         if company_id is not None:
             criteria.append(Warehouse.company_id == company_id)
         if branch_id is not None:
             criteria.append(Warehouse.branch_id == branch_id)
-        return await self._search_page(*criteria, q=q, page=page, page_size=page_size)
+        return await self.list_grammar(params, permissions, *criteria)
 
     async def has_any_for_branch(self, branch_id: UUID) -> bool:
         await ensure_tenant_bound(self.session)

@@ -1178,6 +1178,13 @@ export interface components {
         };
         /** BranchPage */
         BranchPage: {
+            /** Groups */
+            groups?: components["schemas"]["ListGroup"][] | null;
+            /**
+             * Groups Truncated
+             * @default false
+             */
+            groups_truncated: boolean;
             /** Has More */
             has_more: boolean;
             /** Items */
@@ -1186,6 +1193,10 @@ export interface components {
             page: number;
             /** Page Size */
             page_size: number;
+            /** Total */
+            total: number;
+            /** Total Exact */
+            total_exact: boolean;
         };
         /** BranchRead */
         BranchRead: {
@@ -1275,6 +1286,13 @@ export interface components {
         };
         /** CompanyPage */
         CompanyPage: {
+            /** Groups */
+            groups?: components["schemas"]["ListGroup"][] | null;
+            /**
+             * Groups Truncated
+             * @default false
+             */
+            groups_truncated: boolean;
             /** Has More */
             has_more: boolean;
             /** Items */
@@ -1283,6 +1301,10 @@ export interface components {
             page: number;
             /** Page Size */
             page_size: number;
+            /** Total */
+            total: number;
+            /** Total Exact */
+            total_exact: boolean;
         };
         /** CompanyRead */
         CompanyRead: {
@@ -1632,6 +1654,15 @@ export interface components {
             level_no: number;
             /** Name */
             name: string;
+        };
+        /** ListGroup */
+        ListGroup: {
+            /** Count */
+            count: number;
+            /** Key */
+            key: string | null;
+            /** Label */
+            label: string;
         };
         /** LoginRequest */
         LoginRequest: {
@@ -2286,6 +2317,13 @@ export interface components {
         };
         /** WarehousePage */
         WarehousePage: {
+            /** Groups */
+            groups?: components["schemas"]["ListGroup"][] | null;
+            /**
+             * Groups Truncated
+             * @default false
+             */
+            groups_truncated: boolean;
             /** Has More */
             has_more: boolean;
             /** Items */
@@ -2294,6 +2332,10 @@ export interface components {
             page: number;
             /** Page Size */
             page_size: number;
+            /** Total */
+            total: number;
+            /** Total Exact */
+            total_exact: boolean;
         };
         /** WarehouseRead */
         WarehouseRead: {
@@ -4061,10 +4103,13 @@ export interface operations {
         parameters: {
             query?: {
                 company_id?: string | null;
-                /** @description Cari kode/nama (tanpa huruf besar-kecil); kosong = tanpa filter. */
+                /** @description Cari (ILIKE) pada kolom searchable; 2..100 karakter. */
                 q?: string | null;
                 page?: number;
                 page_size?: number;
+                /** @description Mis. `-created_at,code` (maks. 3 kunci). */
+                sort?: string | null;
+                group_by?: string | null;
             };
             header?: {
                 "X-Company-Id"?: string | null;
@@ -4203,10 +4248,13 @@ export interface operations {
     list_companies_api_v1_org_companies_get: {
         parameters: {
             query?: {
-                /** @description Cari kode/nama (tanpa huruf besar-kecil); kosong = tanpa filter. */
+                /** @description Cari (ILIKE) pada kolom searchable; 2..100 karakter. */
                 q?: string | null;
                 page?: number;
                 page_size?: number;
+                /** @description Mis. `-created_at,code` (maks. 3 kunci). */
+                sort?: string | null;
+                group_by?: string | null;
             };
             header?: {
                 "X-Company-Id"?: string | null;
@@ -4385,10 +4433,13 @@ export interface operations {
             query?: {
                 company_id?: string | null;
                 branch_id?: string | null;
-                /** @description Cari kode/nama (tanpa huruf besar-kecil); kosong = tanpa filter. */
+                /** @description Cari (ILIKE) pada kolom searchable; 2..100 karakter. */
                 q?: string | null;
                 page?: number;
                 page_size?: number;
+                /** @description Mis. `-created_at,code` (maks. 3 kunci). */
+                sort?: string | null;
+                group_by?: string | null;
             };
             header?: {
                 "X-Company-Id"?: string | null;

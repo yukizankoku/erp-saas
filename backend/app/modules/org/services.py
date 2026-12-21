@@ -22,6 +22,7 @@ from app.framework.errors import (
     RecordReferenceInvalid,
     ScopeDenied,
 )
+from app.framework.list_query import DEFAULT_LIST_PARAMS, ListParams, ListResult
 from app.framework.recycle import storage_key_allowed
 from app.framework.repository import UNIQUE_VIOLATION, Page
 from app.modules.org.models import Branch, Company, Tenant, Warehouse
@@ -76,9 +77,9 @@ class CompanyService:
         return company
 
     async def list(
-        self, *, page: int = 1, page_size: int = 50, q: str | None = None
-    ) -> Page[Company]:
-        return await self.companies.search(q=q, page=page, page_size=page_size)
+        self, params: ListParams = DEFAULT_LIST_PARAMS, permissions: frozenset[str] = frozenset()
+    ) -> ListResult[Company]:
+        return await self.companies.list_grammar(params, permissions)
 
     async def create(self, data: CompanyCreate) -> Company:
         try:
@@ -161,16 +162,13 @@ class BranchService:
 
     async def list(
         self,
+        params: ListParams = DEFAULT_LIST_PARAMS,
+        permissions: frozenset[str] = frozenset(),
         *,
-        page: int = 1,
-        page_size: int = 50,
         company_id: UUID | None = None,
-        q: str | None = None,
-    ) -> Page[Branch]:
+    ) -> ListResult[Branch]:
         """Tanpa `company_id`: semua yang terlihat (company aktif & scope membatasi otomatis)."""
-        return await self.branches.search(
-            company_id=company_id, q=q, page=page, page_size=page_size
-        )
+        return await self.branches.search(params, permissions, company_id=company_id)
 
     async def list_by_company(
         self, company_id: UUID, *, page: int = 1, page_size: int = 50
@@ -243,16 +241,15 @@ class WarehouseService:
 
     async def list(
         self,
+        params: ListParams = DEFAULT_LIST_PARAMS,
+        permissions: frozenset[str] = frozenset(),
         *,
-        page: int = 1,
-        page_size: int = 50,
         company_id: UUID | None = None,
         branch_id: UUID | None = None,
-        q: str | None = None,
-    ) -> Page[Warehouse]:
+    ) -> ListResult[Warehouse]:
         """Tanpa `company_id`: semua yang terlihat (company aktif & scope membatasi otomatis)."""
         return await self.warehouses.search(
-            company_id=company_id, branch_id=branch_id, q=q, page=page, page_size=page_size
+            params, permissions, company_id=company_id, branch_id=branch_id
         )
 
     async def list_by_company(

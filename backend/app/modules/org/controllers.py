@@ -6,15 +6,15 @@ company aktif membatasi list cabang/gudang, bukan list company). Update memakai 
 """
 
 import re
-from typing import Annotated
+from typing import Annotated, Any
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, Header, Query, Response, status
-from pydantic import StringConstraints
+from fastapi import APIRouter, Depends, Header, Response, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.db import get_session
 from app.framework.errors import PreconditionRequired
+from app.framework.list_query import ListParams, ListResult, list_params_dependency
 from app.modules.iam.access import AccessContext, match_active_company, require_permission
 from app.modules.org.schemas import (
     BranchCreate,
@@ -36,14 +36,8 @@ from app.modules.org.services import BranchService, CompanyService, WarehouseSer
 router = APIRouter(prefix="/org", tags=["org"])
 
 Session = Annotated[AsyncSession, Depends(get_session)]
-PageNo = Annotated[int, Query(ge=1, le=10_000)]
-PageSize = Annotated[int, Query(ge=1, le=200)]
-
-SearchQ = Annotated[
-    str | None,
-    StringConstraints(strip_whitespace=True, max_length=100),
-    Query(description="Cari kode/nama (tanpa huruf besar-kecil); kosong = tanpa filter."),
-]
+# `q` org sudah dipakai sejak sebelum grammar baku (1..100 karakter) → min 1 demi kompatibilitas.
+Params = Annotated[ListParams, Depends(list_params_dependency(q_min_length=1))]
 
 _IF_MATCH = re.compile(r'(?:W/)?"?(\d{1,9})"?')
 
@@ -62,6 +56,19 @@ def _perm(code: str) -> object:
     return Depends(require_permission(code))
 
 
+def _page(result: ListResult[Any]) -> dict[str, Any]:
+    """Metadata halaman (tanpa `items`) dari hasil grammar list."""
+    return {
+        "page": result.page,
+        "page_size": result.page_size,
+        "has_more": result.has_more,
+        "total": result.total,
+        "total_exact": result.total_exact,
+        "groups": result.groups,
+        "groups_truncated": result.groups_truncated,
+    }
+
+
 def _etag(response: Response, version: int) -> None:
     response.headers["ETag"] = f'"{version}"'
 
@@ -69,19 +76,12 @@ def _etag(response: Response, version: int) -> None:
 # ------------------------------------------------------------------ company
 @router.get("/companies", response_model=CompanyPage)
 async def list_companies(
-    _: Annotated[AccessContext, _perm("org.company.view")],
+    access: Annotated[AccessContext, _perm("org.company.view")],
     session: Session,
-    q: SearchQ = None,
-    page: PageNo = 1,
-    page_size: PageSize = 50,
+    params: Params,
 ) -> CompanyPage:
-    result = await CompanyService(session).list(page=page, page_size=page_size, q=q)
-    return CompanyPage(
-        items=[CompanyRead.model_validate(c) for c in result.items],
-        page=result.page,
-        page_size=result.page_size,
-        has_more=result.has_more,
-    )
+    result = await CompanyService(session).list(params, access.permissions)
+    return CompanyPage(**_page(result), items=[CompanyRead.model_validate(c) for c in result.items])
 
 
 @router.post("/companies", response_model=CompanyRead, status_code=status.HTTP_201_CREATED)
@@ -146,22 +146,13 @@ async def update_company_settings(
 # ------------------------------------------------------------------ branch
 @router.get("/branches", response_model=BranchPage)
 async def list_branches(
-    _: Annotated[AccessContext, _perm("org.branch.view")],
+    access: Annotated[AccessContext, _perm("org.branch.view")],
     session: Session,
+    params: Params,
     company_id: UUID | None = None,
-    q: SearchQ = None,
-    page: PageNo = 1,
-    page_size: PageSize = 50,
 ) -> BranchPage:
-    result = await BranchService(session).list(
-        page=page, page_size=page_size, company_id=company_id, q=q
-    )
-    return BranchPage(
-        items=[BranchRead.model_validate(b) for b in result.items],
-        page=result.page,
-        page_size=result.page_size,
-        has_more=result.has_more,
-    )
+    result = await BranchService(session).list(params, access.permissions, company_id=company_id)
+    return BranchPage(**_page(result), items=[BranchRead.model_validate(b) for b in result.items])
 
 
 @router.post("/branches", response_model=BranchRead, status_code=status.HTTP_201_CREATED)
@@ -209,22 +200,17 @@ async def update_branch(
 # ------------------------------------------------------------------ warehouse
 @router.get("/warehouses", response_model=WarehousePage)
 async def list_warehouses(
-    _: Annotated[AccessContext, _perm("org.warehouse.view")],
+    access: Annotated[AccessContext, _perm("org.warehouse.view")],
     session: Session,
+    params: Params,
     company_id: UUID | None = None,
     branch_id: UUID | None = None,
-    q: SearchQ = None,
-    page: PageNo = 1,
-    page_size: PageSize = 50,
 ) -> WarehousePage:
     result = await WarehouseService(session).list(
-        page=page, page_size=page_size, company_id=company_id, branch_id=branch_id, q=q
+        params, access.permissions, company_id=company_id, branch_id=branch_id
     )
     return WarehousePage(
-        items=[WarehouseRead.model_validate(w) for w in result.items],
-        page=result.page,
-        page_size=result.page_size,
-        has_more=result.has_more,
+        **_page(result), items=[WarehouseRead.model_validate(w) for w in result.items]
     )
 
 

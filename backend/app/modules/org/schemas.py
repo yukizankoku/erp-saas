@@ -10,6 +10,8 @@ from zoneinfo import available_timezones
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
+from app.framework.list_query import ListGroup
+
 _NPWP_SEPARATORS = re.compile(r"[.\-\s]")
 _CURRENCY = re.compile(r"[A-Z]{3}")
 
@@ -262,11 +264,18 @@ class WarehouseRead(_Read):
 
 
 class _PageOut(BaseModel):
-    """Halaman hasil list (tanpa COUNT(*); `has_more` menandai halaman berikutnya)."""
+    """Halaman hasil list (grammar standar, ADR 0019 §3); perluasan aditif dari `has_more`.
+
+    `total` = hitungan terbatas (maks. 100000); `total_exact=False` bila lebih banyak.
+    """
 
     page: int
     page_size: int
     has_more: bool
+    total: int
+    total_exact: bool
+    groups: list[ListGroup] | None = None
+    groups_truncated: bool = False
 
 
 class CompanyPage(_PageOut):

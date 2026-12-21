@@ -18,7 +18,7 @@ export function createOrgApi(client: ApiClient["client"]) {
   return {
     async companies(page = 1, pageSize = 50, q = ""): Promise<CompanyPageData> {
       const { data } = await client.GET("/api/v1/org/companies", { params: { query: { page, page_size: pageSize, ...searchParam(q) } } });
-      return data ?? { items: [], page: 1, page_size: pageSize, has_more: false };
+      return data ?? empty(pageSize);
     },
     async create(body: CompanyInput): Promise<void> {
       await client.POST("/api/v1/org/companies", { body });
@@ -53,7 +53,15 @@ export interface WarehouseInput {
 
 /** `q` dikirim hanya bila tidak kosong (setelah dipangkas); backend memangkas dan membatasi 100 karakter. */
 const searchParam = (q: string): { q?: string } => (q.trim() ? { q: q.trim() } : {});
-const empty = (pageSize: number) => ({ items: [], page: 1, page_size: pageSize, has_more: false });
+const empty = (pageSize: number) => ({
+  items: [],
+  page: 1,
+  page_size: pageSize,
+  has_more: false,
+  total: 0,
+  total_exact: true,
+  groups_truncated: false,
+});
 const companyHeader = (companyId: string): Record<string, string> => ({ "X-Company-Id": companyId });
 
 /** Klien tipis cabang `/api/v1/org/branches`; non-2xx dilempar sebagai `ApiError`. Selalu terikat company aktif. */
