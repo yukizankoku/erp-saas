@@ -10,7 +10,6 @@
   (migrasi 0001 org), #10 ports+jobs (ADR 0005), #4 auth (ADR 0006), #59 outbox email, #12 lampiran (ADR 0009), #5 MFA,
   #6 RBAC A, #9 audit A (ADR 0010, partisi bulanan), #15 penomoran (ADR 0011), #8 registry modul A (ADR 0012),
   #7 harness isolasi (rute bisnis baru WAJIB IsolationSpec), #72 (3)(5), #18 A, #19 design system. Detail: git log/ADR.
-- **Neon produksi dimigrasi 4 Des** ke `0006` (runbook neon.md); cadangan pre-migrate kedaluwarsa.
 - #71 P1-11b (PR #116, merged 17 Des `02b9d8f`): lampiran pakai `require_permission` (`core.attachments.view`/`create`)
   + izin induk (`org.company.view`/`edit`, DataScope); jalur attachment_id 404 seragam; router di `app/modules/attachments/`;
   `FAIL_CLOSED_PLACEHOLDERS` kosong; ADR 0009 addendum. Sisa follow-up #69: `stat`/HEAD storage, kuota saat restore (belum ada issue).
@@ -19,7 +18,6 @@
 - #17 B web (PR #108, merged 10 Des `d73621f`): lonceng top bar (polling 60 dtk, stop pada 404/403 → aman sebelum #104),
   `/notifications` & `/notifications/preferences`, `safeLink`. Sisa: klien bertipe setelah #104, tautan menu setelah #100.
 - #18 B2 (PR #103, merged 8 Des): bahasa & zona waktu user di web (localStorage). Status "Vercel" selalu `pending` — abaikan saat merge.
-
 - **Merged PO 14 Des** (Neon dibebaskan, PR #113 prune preview usang sebelum smoke/db-migrate): PR #74 (tenant di token,
   migrasi `0008`), #80 (Recycle Bin, migrasi `0012`), #97 (API org + `X-Company-Id`), #100 (API menu/konfigurasi modul),
   #96 (pemilih tenant web). Head migrasi develop = `0012`. **Neon produksi belum dimigrasi ke head** (push `ops/db-migrate` → PO approve).
@@ -36,7 +34,6 @@
 - #18 filter kurs (PR #119, merged 18 Des `481b167`): `GET /currency/rates` + `from`/`to`/`currency`/`rate_type`/`company_id`/`level`/`date_from`/
   `date_to`, urut `rate_date` desc. company di luar scope → 403, ≠ `X-Company-Id` → 422. QA PASS-WITH-NITS (nit test ditambah).
   Sisa #18 (kembali `status:ready`): business_date di transaksi, preferensi bahasa user di server.
-
 - #8 B web (PR #121, merged 18 Des `a944681`): shell memakai `GET /modules/menu`. Nit: ikon manifest belum di `icons.tsx`.
 - #65 profil + #18 bahasa server (PR #122, merged 19 Des `5670b18`): `PATCH /api/v1/auth/me` (full_name NFC tanpa Cc/Cf/Zl/Zp,
   locale id|en, timezone IANA via dep `tzdata`; null = reset), migrasi `0016` (users.locale/timezone) → **head develop = `0016`**,
@@ -56,7 +53,6 @@
 - **Merged 19 Des (run 1811):** #134 (`e330309`) `BranchService.business_date_for` (zona branch → company), `business_date`
   menolak datetime naive → **#18 ditutup**. #135 (`aaa313e`) `InboxItem.submitted_by_name` via `iam.member_display_names`
   (hanya member tenant). Sisa #16: nama di detail request, email, HR, admin-cancel, filter/`/history`.
-
 - **Merged 20 Des (run 0011):** #136 (`4f6e85a`) halaman `/settings/modules` (#8; toggle tenant/company, core terkunci, konfirmasi).
   #137 (`9f906cf`) `submitted_by_name` di detail request + `actor_name` di aksi/`/history` + filter `document_type` inbox, web `/approvals`
   (#16; nit: test campuran jenis, empty-state filter). #138 (`8797a58`) pemilih company nyata (`GET /org/companies`, simpan per tenant,
@@ -151,5 +147,4 @@ Migrasi Neon berikutnya: push `origin/develop` ke `ops/db-migrate` (fast-forward
   (merge develop ke branch), bukan close/reopen.
 - CI `backend`: uji migrasi naik/turun memakai DB bersih `erp_migrate` (data test berisi user ber-MFA membuat
   downgrade `0005` menolak, sesuai ADR 0007). Uji lokal juga di DB bersih.
-- Backlog: #65/#71/#72/#26 tak lagi terblokir #74 (merged 14 Des).
 - Operasi agent: routine UI sesi baru (lihat `.agent/ROUTINES.md`): work run 00:07 & 18:07, Sab–Min 05:07/10:07/15:07, laporan 04:47.
