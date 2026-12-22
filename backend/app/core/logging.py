@@ -14,6 +14,7 @@ from typing import Any, TextIO
 from app.core.config import Settings
 from app.core.tenancy.context import get_context
 from app.framework.audit.context import get_audit_context
+from app.framework.audit.middleware import EXC_REQUEST_ID_ATTR
 
 _EXTRA_KEYS = ("event", "audit_action", "tenant_id")  # extra menimpa nilai contextvar
 # Baris DETAIL PostgreSQL dapat memuat nilai baris (mis. email). Parameter SQL: `hide_parameters`.
@@ -37,6 +38,8 @@ class JsonFormatter(logging.Formatter):
             if key in record.__dict__:
                 data[key] = record.__dict__[key]
         if record.exc_info and record.exc_info[0] is not None:
+            if data["request_id"] is None:  # traceback 500 dari uvicorn, di luar konteks request
+                data["request_id"] = getattr(record.exc_info[1], EXC_REQUEST_ID_ATTR, None)
             data["exc_type"] = record.exc_info[0].__name__
             data["exc"] = self.formatException(record.exc_info)
         return json.dumps(data, default=str)

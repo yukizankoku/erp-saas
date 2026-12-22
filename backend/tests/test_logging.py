@@ -117,3 +117,20 @@ async def test_request_id_on_unhandled_error_and_in_log_context() -> None:
         "req-500",
         ["req-500"],
     )
+
+
+async def test_unhandled_error_traceback_log_keeps_request_id() -> None:
+    """uvicorn melog traceback 500 setelah konteks request ditutup (temuan QA #155)."""
+    app = create_app()
+
+    @app.get("/boom")
+    async def boom() -> None:
+        raise RuntimeError("boom")
+
+    transport = httpx.ASGITransport(app=app)
+    async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+        with pytest.raises(RuntimeError) as caught:
+            await client.get("/boom", headers={"X-Request-ID": "req-uv"})
+    record = _record()
+    record.exc_info = (RuntimeError, caught.value, caught.value.__traceback__)
+    assert json.loads(JsonFormatter().format(record))["request_id"] == "req-uv"

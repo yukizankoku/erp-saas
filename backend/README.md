@@ -15,7 +15,8 @@ uv run alembic upgrade head  # migrasi (lihat "Migrasi" di bawah)
 `LOG_FORMAT=json` (bawaan) menulis satu objek JSON per baris log aplikasi (`ts`, `level`, `logger`, `msg`,
 `request_id`, `tenant_id`, `event`, …); `LOG_FORMAT=text` untuk dibaca manusia. Setiap respons membawa `X-Request-ID`:
 nilai dari klien dipakai bila cocok `^[A-Za-z0-9._-]{1,64}$`, selain itu dibuat baru (sama dengan `audit_log.request_id`).
-Log uvicorn (access/error) tetap memakai format uvicorn.
+Log `uvicorn`/`uvicorn.error` dialihkan ke format yang sama (traceback 500 membawa `request_id`); access log
+uvicorn dimatikan karena memuat IP klien & query string.
 
 ## Migrasi (Alembic)
 

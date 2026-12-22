@@ -17,6 +17,7 @@ from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from app.framework.audit.context import audit_context
 
+EXC_REQUEST_ID_ATTR = "_erp_request_id"
 _REQUEST_ID_RE = re.compile(r"^[A-Za-z0-9._-]{1,64}$")
 IpResolver = Callable[[Request], str | None]
 
@@ -47,7 +48,13 @@ class AuditContextMiddleware:
             source="api",
             request_id=request_id,
         ):
-            await self.app(scope, receive, send_with_id)
+            try:
+                await self.app(scope, receive, send_with_id)
+            except Exception as exc:
+                # Traceback 500 dilog uvicorn SETELAH konteks ini ditutup → bawa request id di
+                # exception agar formatter log (#154) tetap dapat mengisinya.
+                exc.__dict__.setdefault(EXC_REQUEST_ID_ATTR, request_id)
+                raise
 
 
 async def internal_error_response(request: Request, exc: Exception) -> Response:
