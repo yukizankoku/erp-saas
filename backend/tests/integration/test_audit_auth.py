@@ -148,7 +148,8 @@ async def test_audit_failure_never_undoes_logout_revoke(
                 {"e": email.lower()},
             )
         ).one()
-    token = codec.issue(user_id, session_id, tenant_id=uuid7())
+    tenant = uuid7()
+    token = codec.issue(user_id, session_id, tenant_id=tenant)
     out = await client.post("/api/v1/auth/logout", headers={"Authorization": f"Bearer {token}"})
     assert out.status_code == 204
     async with admin_engine.connect() as conn:
@@ -162,5 +163,6 @@ async def test_audit_failure_never_undoes_logout_revoke(
     assert record.__dict__["audit_action"] == "logout"
     line = JsonFormatter().format(record)
     assert json.loads(line)["exc_type"] == "RuntimeError"
+    assert json.loads(line)["tenant_id"] == str(tenant)
     for personal in (email.lower(), str(user_id), token, "127.0.0.1", "python-httpx"):
         assert personal not in line

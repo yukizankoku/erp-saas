@@ -10,7 +10,7 @@ import httpx
 import pytest
 
 from app.core.config import Settings
-from app.core.logging import JsonFormatter, configure_logging
+from app.core.logging import JsonFormatter, TextFormatter, configure_logging
 from app.core.tenancy.context import tenant_context
 from app.framework.audit.context import audit_context
 from app.main import create_app
@@ -51,6 +51,28 @@ def test_json_formatter_exception_is_single_line_without_db_detail() -> None:
     assert "\n" not in line
     assert "DETAIL: [redacted]" in json.loads(line)["exc"].splitlines()[-1]
     assert json.loads(line)["exc_type"] == "ValueError"
+
+
+def test_text_formatter_redacts_db_detail() -> None:
+    try:
+        raise ValueError("duplicate\nDETAIL:  Key (email)=(a@b.co) already exists.")
+    except ValueError:
+        record = _record()
+        record.exc_info = sys.exc_info()
+    out = TextFormatter("%(message)s").format(record)
+    assert "a@b.co" not in out
+    assert "DETAIL: [redacted]" in out
+
+
+def test_configure_logging_routes_uvicorn_to_root() -> None:
+    noisy = logging.getLogger("uvicorn.error")
+    noisy.addHandler(logging.NullHandler())
+    noisy.propagate = False
+    configure_logging(Settings(log_format="json"))
+    for name in ("uvicorn", "uvicorn.error", "uvicorn.access"):
+        assert logging.getLogger(name).handlers == []
+        assert logging.getLogger(name).propagate is True
+    assert not logging.getLogger("uvicorn.access").isEnabledFor(logging.INFO)
 
 
 def test_configure_logging_is_idempotent(capsys: pytest.CaptureFixture[str]) -> None:

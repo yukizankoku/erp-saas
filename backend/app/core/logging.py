@@ -9,13 +9,13 @@ import logging
 import re
 import sys
 from datetime import UTC, datetime
-from typing import TextIO
+from typing import Any, TextIO
 
 from app.core.config import Settings
 from app.core.tenancy.context import get_context
 from app.framework.audit.context import get_audit_context
 
-_EXTRA_KEYS = ("event", "audit_action")
+_EXTRA_KEYS = ("event", "audit_action", "tenant_id")  # extra menimpa nilai contextvar
 # Baris DETAIL PostgreSQL dapat memuat nilai baris (mis. email). Parameter SQL: `hide_parameters`.
 _DB_DETAIL_RE = re.compile(r"DETAIL:.*")
 _TEXT_FORMAT = "%(asctime)s %(levelname)s %(name)s %(message)s"
@@ -38,10 +38,20 @@ class JsonFormatter(logging.Formatter):
                 data[key] = record.__dict__[key]
         if record.exc_info and record.exc_info[0] is not None:
             data["exc_type"] = record.exc_info[0].__name__
-            data["exc"] = _DB_DETAIL_RE.sub(
-                "DETAIL: [redacted]", self.formatException(record.exc_info)
-            )
+            data["exc"] = self.formatException(record.exc_info)
         return json.dumps(data, default=str)
+
+    def formatException(self, ei: Any) -> str:  # typeshed: _SysExcInfoType (privat)
+        return _redact(super().formatException(ei))
+
+
+class TextFormatter(logging.Formatter):
+    def formatException(self, ei: Any) -> str:  # typeshed: _SysExcInfoType (privat)
+        return _redact(super().formatException(ei))
+
+
+def _redact(text: str) -> str:
+    return _DB_DETAIL_RE.sub("DETAIL: [redacted]", text)
 
 
 class _AppHandler(logging.StreamHandler):  # type: ignore[type-arg]
@@ -64,8 +74,15 @@ def configure_logging(settings: Settings) -> None:
         handler = _AppHandler()
         root.addHandler(handler)
     handler.setFormatter(
-        JsonFormatter() if settings.log_format == "json" else logging.Formatter(_TEXT_FORMAT)
+        JsonFormatter() if settings.log_format == "json" else TextFormatter(_TEXT_FORMAT)
     )
+    # uvicorn memasang handler teks sendiri (propagate=False) → traceback 500 lolos dari redaksi
+    # & request_id. Alihkan ke root. Access log (IP klien + query) dimatikan: data pribadi (§10.6).
+    for name in ("uvicorn", "uvicorn.error", "uvicorn.access"):
+        uv_logger = logging.getLogger(name)
+        uv_logger.handlers.clear()
+        uv_logger.propagate = True
+    logging.getLogger("uvicorn.access").setLevel(logging.WARNING)
     if root.level == logging.WARNING:  # bawaan Python; level yang sengaja diatur tidak diubah
         root.setLevel(logging.INFO)
         logging.getLogger("httpx").setLevel(logging.WARNING)  # INFO-nya memuat URL keluar
