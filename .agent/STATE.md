@@ -79,8 +79,7 @@
 - **Run 0011 (23 Des):** #155 (`2fb7904`, #154 ditutup) PRD §10.6: `app/core/logging.py` log JSON (`request_id`, `tenant_id`,
   `event`, whitelist extra, redaksi `DETAIL:`), `LOG_FORMAT=json|text`, `X-Request-ID` tervalidasi di semua respons (termasuk 500;
   traceback uvicorn membawa request_id lewat atribut exception), log uvicorn → root, **access log uvicorn dimatikan** (IP),
-  engine `hide_parameters=True`, kegagalan audit logout → `event=audit.write_failed` (metrik #9 selesai). Security & QA PWN.
-  Follow-up: pesan exception selain `DETAIL:` belum disaring; Sentry butuh DSN (gerbang PO). Lokal 1118 test hijau.
+  engine `hide_parameters=True`, kegagalan audit logout → `event=audit.write_failed` (metrik #9 selesai). Sec/QA PWN. Follow-up: redaksi exception lain; Sentry (DSN, PO).
 
 ## Dalam review / menunggu
 - **PR #151** (#150 UI-META-2, `needs-po`): `GET /api/v1/meta/models/{key}` (modul core `meta`, `require_member` + izin view
