@@ -1,7 +1,7 @@
 # STATE — status terkini proyek
 > Diperbarui setiap checkpoint oleh PM Agent. Maks. 150 baris; ganti isi lama, jangan menumpuk riwayat.
 
-**Diperbarui:** 2026-12-22 00:40 WIB (run 2026-12-22T0011, Selasa — kuota tak terbaca, mode hemat; PR #151 needs-po)
+**Diperbarui:** 2026-12-22 18:45 WIB (run 2026-12-22T1811, Selasa — kuota tak terbaca, mode hemat; PR #153 merged)
 **Fase aktif:** 1 — Platform Inti · **Mode:** active
 **Batas pemakaian:** berhenti bila mingguan ≥ 65% Sen–Jum; Sab–Min WIB s.d. 100% (keputusan PO 25 Nov). Terakhir: mingguan 6% (30 Nov 20:42 WIB).
 
@@ -25,15 +25,10 @@
   `companies.functional_currency`, migrasi `0014` (down `0012`) → **head develop = `0014`**. ADR 0016. Ikut: klien OpenAPI
   diregenerasi (develop basi pasca #100) & `test_isolation` kini bergantung `mod_tables` (akar "flaky" grant `tenant_modules`).
   Nit: `set_rate` company ≠ X-Company-Id aktif → 409. Sisa #18: route kurs, business_date di transaksi.
-- #17 A backend (PR #104, merged 15 Des `da7b906`): notifikasi/preferensi/jam tenang (RLS FORCE, runtime S/I/U),
-  `notify()` + email via outbox, API `/api/v1/notifications` (8 IsolationSpec, mode harness `self`), ADR 0017. Migrasi
-  `0015` disambung ke `0014` → **head develop = `0015`**. Bagian B (web klien bertipe) terbuka di #17.
-- #18 route kurs (PR #118, merged 17 Des `349c2f9`): `/api/v1/currency/{currencies,rates,rates/lookup}` + `PUT /rates`
-  (upsert, `configure`); rate/amount string desimal (angka JSON → 422); company ≠ `X-Company-Id` → 422; 4 IsolationSpec.
-  Sisa #18: filter list kurs, business_date di transaksi, preferensi bahasa user di server.
-- #18 filter kurs (PR #119, merged 18 Des `481b167`): `GET /currency/rates` + `from`/`to`/`currency`/`rate_type`/`company_id`/`level`/`date_from`/
-  `date_to`, urut `rate_date` desc. company di luar scope → 403, ≠ `X-Company-Id` → 422. QA PASS-WITH-NITS (nit test ditambah).
-  Sisa #18 (kembali `status:ready`): business_date di transaksi, preferensi bahasa user di server.
+- #17 A backend (PR #104 `da7b906`): notifikasi/preferensi/jam tenang (RLS FORCE), `notify()` + email outbox, API
+  `/api/v1/notifications`, ADR 0017, migrasi `0015`. Bagian B (web klien bertipe) terbuka di #17.
+- #18 kurs (PR #118 `349c2f9`, #119 `481b167`): `/api/v1/currency/{currencies,rates,rates/lookup}` + `PUT /rates`, filter list
+  (`from`/`to`/`currency`/`rate_type`/`company_id`/`level`/tanggal), desimal string; company ≠ `X-Company-Id` → 422. #18 ditutup.
 - #8 B web (PR #121, merged 18 Des `a944681`): shell memakai `GET /modules/menu`. Nit: ikon manifest belum di `icons.tsx`.
 - #65 profil + #18 bahasa server (PR #122, merged 19 Des `5670b18`): `PATCH /api/v1/auth/me` (full_name NFC tanpa Cc/Cf/Zl/Zp,
   locale id|en, timezone IANA via dep `tzdata`; null = reset), migrasi `0016` (users.locale/timezone) → **head develop = `0016`**,
@@ -80,6 +75,11 @@
   `list.field_not_allowed` identik (whitelist `__ui__`+`read_perm`+redaksi); `q` NUL → 422. Adopsi list org (q org min 1 karakter
   dipertahankan). Marker pytest `perf`. Klien OpenAPI diregenerasi. QA PWN. Nit: `in` pemisah koma, `filter[cf.*]` belum, label grup
   = key, `filter[...]` tak di OpenAPI, `list_query` impor privat `ui_meta`, belum ada test read_perm tanpa izin.
+
+- **Run 1811 (22 Des):** #153 (`1258956`, #9 B) audit `login` per tenant di `audit_log` tenant tujuan (login ber-tenant, MFA verify,
+  switch-tenant; `details.via`), transaksi sama → fail-closed; `from_tenant_id` hanya di security_events; ditolak → tanpa audit.
+  `_log_switched` → `_record_tenant_entry`. ADR 0010 addendum C. Security PWN (nit diperbaiki). Lokal 1106 test hijau. Tanpa migrasi.
+  Sisa #9 (kembali `status:ready`): retensi per paket, metrik gagal audit logout; API audit di PR #98.
 
 ## Dalam review / menunggu
 - **PR #151** (#150 UI-META-2, `needs-po`): `GET /api/v1/meta/models/{key}` (modul core `meta`, `require_member` + izin view
