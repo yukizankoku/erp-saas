@@ -328,7 +328,7 @@ class AuthService:
         refresh, refresh_expires = self._new_refresh_token(auth_session, now)
         self._log("login.succeeded", meta, user_id=user.id, session_id=auth_session.id)
         if tenant_id is not None:
-            await self._log_switched(meta, user.id, auth_session.id, tenant_id, via="login")
+            await self._record_tenant_entry(meta, user.id, auth_session.id, tenant_id, via="login")
         await self.session.commit()
         return self._issue(user, auth_session, refresh, refresh_expires, now, mfa_enabled=False)
 
@@ -525,7 +525,7 @@ class AuthService:
         await self._require_membership(principal.user_id, tenant_id, meta, auth_session.id)
         previous = auth_session.active_tenant_id  # baris terkunci, bukan klaim token
         auth_session.active_tenant_id = tenant_id
-        await self._log_switched(
+        await self._record_tenant_entry(
             meta, principal.user_id, auth_session.id, tenant_id, via="switch",
             previous=previous,
         )  # fmt: skip
@@ -740,7 +740,7 @@ class AuthService:
         await self.session.commit()
         raise TenantAccessDenied()
 
-    async def _log_switched(
+    async def _record_tenant_entry(
         self,
         meta: RequestMeta,
         user_id: UUID,

@@ -9,6 +9,7 @@ from typing import Any
 from uuid import UUID
 
 import httpx
+import pytest
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
 
@@ -143,6 +144,7 @@ async def test_login_with_member_tenant_issues_tid_usable_for_permission_endpoin
         user_id,
         {"via": "login"},
     )
+    assert row["actor_user_id"] == user_id and row["ip"] and row["user_agent"]
 
 
 async def test_login_without_tenant_keeps_token_without_tid(
@@ -181,6 +183,9 @@ async def test_login_denied_is_identical_for_missing_foreign_inactive_and_disabl
     assert await _active_tenant(admin_engine, email) == []
     assert await _events(admin_engine, email, "tenant.switched") == []
     assert len(await _events(admin_engine, email, "tenant.access_denied")) == 3
+    # Penolakan tidak menulis audit tenant (termasuk member di tenant nonaktif).
+    for who_id, tenant_id in ((user_id, off_tenant), (inactive_member[0], world.tenant_id)):
+        assert await _login_audit(admin_engine, tenant_id, who_id) == []
 
 
 # ----------------------------------------------------------------------------- switch-tenant
@@ -405,7 +410,9 @@ async def test_mfa_login_carries_tenant_through_challenge(
 async def test_mfa_login_rechecks_membership_when_token_is_issued(
     client: httpx.AsyncClient, world: World, admin_engine: AsyncEngine
 ) -> None:
-    _, email, member_id, _ = await add_member(admin_engine, world.tenant_id, permissions=[EXPORT])
+    user_id, email, member_id, _ = await add_member(
+        admin_engine, world.tenant_id, permissions=[EXPORT]
+    )
     secret, _ = await _enroll_with_token(client, email, admin_engine, None)
     foreign = await _new_tenant(admin_engine, "Asing")
 
@@ -425,6 +432,8 @@ async def test_mfa_login_rechecks_membership_when_token_is_issued(
         )
     denied = await _verify(client, challenge.json()["mfa_token"], code=_code(secret, 1))
     _assert_denied(denied)
+    assert await _login_audit(admin_engine, world.tenant_id, user_id) == []
+    assert await _login_audit(admin_engine, foreign, user_id) == []
 
 
 # ----------------------------------------------------------------------------- GET /auth/tenants
@@ -595,23 +604,30 @@ async def test_switch_audit_uses_locked_session_row_for_previous_tenant(
     assert events[-1]["from_tenant_id"] == str(world.tenant_id)
 
 
-async def test_tenant_login_fails_closed_when_audit_cannot_be_recorded(
+async def test_tenant_entry_fails_closed_when_audit_cannot_be_recorded(
     client: httpx.AsyncClient,
     world: World,
     admin_engine: AsyncEngine,
     monkeypatch: Any,
 ) -> None:
-    """Masuk tenant tanpa jejak audit tidak boleh terjadi (#9 B): sesi/token tidak terbit."""
+    """Masuk tenant tanpa jejak audit tidak boleh terjadi (#9 B): seluruh transaksi batal."""
     from app.modules.auth import services as auth_services
 
     async def boom(*args: Any, **kwargs: Any) -> None:
         raise RuntimeError("audit down")
 
     _, email, *_ = await add_member(admin_engine, world.tenant_id, permissions=[EXPORT])
+    plain = await _login(client, email)  # tanpa tenant: tak menyentuh audit
+    assert plain.status_code == 200
+
     monkeypatch.setattr(auth_services, "record_auth_event", boom)
-    try:
-        response = await _login(client, email, tenant_id=str(world.tenant_id))
-    except RuntimeError:
-        response = None
-    assert response is None or response.status_code >= 500
-    assert await _active_tenant(admin_engine, email) == []
+    with pytest.raises(RuntimeError, match="audit down"):
+        await _login(client, email, tenant_id=str(world.tenant_id))
+    with pytest.raises(RuntimeError, match="audit down"):
+        await client.post(
+            f"{API}/switch-tenant", headers=_auth(plain), json={"tenant_id": str(world.tenant_id)}
+        )
+    # Tidak ada sesi baru, tenant aktif sesi lama tetap kosong, tak ada jejak keberhasilan.
+    assert await _active_tenant(admin_engine, email) == [None]
+    assert await _events(admin_engine, email, "tenant.switched") == []
+    assert len(await _events(admin_engine, email, "login.succeeded")) == 1
