@@ -12,12 +12,13 @@ from app.core.config import get_settings
 from app.core.db import get_engine
 from app.core.iam.markers import public_endpoint
 from app.core.internal_api import router as internal_router
+from app.core.logging import configure_logging
 from app.core.ports.providers import warn_unsafe_backends
 
 # Mendaftarkan listener `after_begin` (set_config app.tenant_id per transaksi) untuk semua Session.
 from app.core.tenancy import session as _tenancy_session  # noqa: F401
 from app.framework.attachments import gc as _attachments_gc  # noqa: F401  (daftar job handler)
-from app.framework.audit.middleware import AuditContextMiddleware
+from app.framework.audit.middleware import AuditContextMiddleware, internal_error_response
 from app.framework.errors import register_record_error_handlers
 from app.modules.approval.controllers import router as approval_router
 from app.modules.attachments.controllers import router as attachments_router
@@ -52,6 +53,7 @@ class DatabaseHealthResponse(BaseModel):
 
 def create_app() -> FastAPI:
     settings = get_settings()
+    configure_logging(settings)
     app = FastAPI(
         title=f"{settings.app_name} API",
         version=__version__,
@@ -60,6 +62,7 @@ def create_app() -> FastAPI:
         redoc_url=None,
     )
     register_record_error_handlers(app)
+    app.add_exception_handler(Exception, internal_error_response)
     # IP klien: logika CLIENT_IP_HEADER milik auth (tanpa model kepercayaan baru; ADR 0010 §4).
     app.add_middleware(
         AuditContextMiddleware, ip_resolver=lambda request: client_ip(request, settings)

@@ -464,7 +464,10 @@ class AuthService:
             await self.session.commit()
         except Exception:
             await self.session.rollback()
-            logger.exception("audit: failed to record logout (session already revoked)")
+            logger.exception(
+                "audit: failed to record logout (session already revoked)",
+                extra={"event": "audit.write_failed", "audit_action": "logout"},
+            )
 
     async def current_user(self, principal: Principal) -> User:
         user = await self.session.get(User, principal.user_id)

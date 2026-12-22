@@ -63,6 +63,7 @@ def engine_options(pool_size: int) -> dict[str, Any]:
     options: dict[str, Any] = {
         "connect_args": {"statement_cache_size": 0},  # aman untuk PgBouncer mode transaksi
         "pool_pre_ping": True,
+        "hide_parameters": True,  # parameter SQL (data pribadi) tak masuk pesan error/log
     }
     if pool_size <= 0:
         options["poolclass"] = NullPool
