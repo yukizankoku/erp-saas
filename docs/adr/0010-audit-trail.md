@@ -82,3 +82,6 @@ tenant-scoped, viewer global, retensi per paket, CORE-AUD-05/06.
 - `login_failed` tetap hanya di `security_events`: kegagalan kredensial terjadi sebelum keanggotaan terbukti, dan
   mencatatnya ke tenant yang diminta akan menjadi oracle/penulisan oleh pihak tak dikenal. Penolakan keanggotaan (403)
   juga tidak menulis audit tenant.
+- Audit `logout` yang gagal ditulis → satu record log `event=audit.write_failed`, `audit_action=logout` (metrik/alert, #154).
+- `audit_log.request_id` = `X-Request-ID` klien bila lolos format `^[A-Za-z0-9._-]{1,64}$`: hanya untuk korelasi, **tidak
+  tepercaya** (klien dapat memilih/menabrakkan nilainya); jangan dipakai untuk keputusan keamanan.
