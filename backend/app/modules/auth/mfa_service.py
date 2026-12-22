@@ -180,7 +180,7 @@ class MfaService(AuthService):
             details={"mfa": method},
         )
         if tenant_id is not None:
-            self._log_switched(meta, user.id, auth_session.id, tenant_id, via="login")
+            await self._log_switched(meta, user.id, auth_session.id, tenant_id, via="login")
         await self.session.commit()
         return self._issue(
             user, auth_session, refresh, refresh_expires, now,

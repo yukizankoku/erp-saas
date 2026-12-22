@@ -328,7 +328,7 @@ class AuthService:
         refresh, refresh_expires = self._new_refresh_token(auth_session, now)
         self._log("login.succeeded", meta, user_id=user.id, session_id=auth_session.id)
         if tenant_id is not None:
-            self._log_switched(meta, user.id, auth_session.id, tenant_id, via="login")
+            await self._log_switched(meta, user.id, auth_session.id, tenant_id, via="login")
         await self.session.commit()
         return self._issue(user, auth_session, refresh, refresh_expires, now, mfa_enabled=False)
 
@@ -525,7 +525,7 @@ class AuthService:
         await self._require_membership(principal.user_id, tenant_id, meta, auth_session.id)
         previous = auth_session.active_tenant_id  # baris terkunci, bukan klaim token
         auth_session.active_tenant_id = tenant_id
-        self._log_switched(
+        await self._log_switched(
             meta, principal.user_id, auth_session.id, tenant_id, via="switch",
             previous=previous,
         )  # fmt: skip
@@ -740,7 +740,7 @@ class AuthService:
         await self.session.commit()
         raise TenantAccessDenied()
 
-    def _log_switched(
+    async def _log_switched(
         self,
         meta: RequestMeta,
         user_id: UUID,
@@ -750,10 +750,26 @@ class AuthService:
         via: str,
         previous: UUID | None = None,
     ) -> None:
+        """Masuk ke tenant (login ber-tenant / MFA verify / switch) — setelah cek keanggotaan.
+
+        Dua jejak: `security_events` global (`tenant.switched`, termasuk tenant asal) dan
+        `audit_log` tenant tujuan (aksi `login`, #9 B). Audit ikut transaksi yang menerbitkan
+        token: gagal mencatat → login/switch gagal (tidak ada masuk tenant tanpa jejak audit).
+        Tenant asal tidak ditulis ke audit tenant tujuan (tidak membocorkan tenant lain).
+        """
         details: dict[str, Any] = {"tenant_id": str(tenant_id), "via": via}
         if previous is not None:
             details["from_tenant_id"] = str(previous)
         self._log("tenant.switched", meta, user_id=user_id, session_id=session_id, details=details)
+        await record_auth_event(
+            self.session,
+            "login",
+            tenant_id=tenant_id,
+            user_id=user_id,
+            ip=meta.ip_address,
+            user_agent=meta.user_agent,
+            details={"via": via},
+        )
 
     async def _mfa_enabled(self, user_id: UUID) -> bool:
         enabled_at = await self.session.scalar(
