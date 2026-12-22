@@ -56,11 +56,8 @@
 - **Run 0511 (20 Des):** #140 (`730f7f7`) halaman `/org/companies` (#3; daftar NPWP disamarkan, tambah/ubah PATCH+If-Match,
   `CompanyContext.reload()`; NPWP terisi tak bisa dikosongkan lewat UI). #141 `/org/branches` & `/org/warehouses` (#3; cabang opsional
   di gudang, `branch_id` dikirim hanya bila berubah; merged `3430c7b`). Tanpa hapus/filter (backend belum ada).
-
-- **Run 1011 (20 Des):** #142 (`5673c97`) ADR 0019 metadata model untuk list/form generik (#21, status Diusulkan): metadata
-  diturunkan dari `Read`/SQLAlchemy/manifest + `__ui__`, `GET /api/v1/meta/models/{key}` per user, grammar query list bersama,
-  endpoint data tetap per modul. Rencana UI-META-1..5 (belum jadi issue). Butuh `needs-po` kelak: redaksi nilai per field,
-  permission per field, CRUD generik.
+- **Run 1011 (20 Des):** #142 (`5673c97`) ADR 0019 metadata model list/form generik (#21, Diusulkan); rencana UI-META-1..5.
+  Butuh `needs-po` kelak: redaksi nilai per field, permission per field, CRUD generik.
 - #143 (`bd877d2`, #3): `q` (code/nama, ILIKE+ESCAPE, maks 100) di daftar company/cabang/gudang + `branch_id` gudang; web cari+filter
   cabang. QA PWN (regresi urutan company diperbaiki `cbd91db`; nit: request ganda saat ganti company). Urutan cabang/gudang tanpa
   company_id kini (code, id).
@@ -75,7 +72,6 @@
   `list.field_not_allowed` identik (whitelist `__ui__`+`read_perm`+redaksi); `q` NUL → 422. Adopsi list org (q org min 1 karakter
   dipertahankan). Marker pytest `perf`. Klien OpenAPI diregenerasi. QA PWN. Nit: `in` pemisah koma, `filter[cf.*]` belum, label grup
   = key, `filter[...]` tak di OpenAPI, `list_query` impor privat `ui_meta`, belum ada test read_perm tanpa izin.
-
 - **Run 1811 (22 Des):** #153 (`1258956`, #9 B) audit `login` per tenant di `audit_log` tenant tujuan (login ber-tenant, MFA verify,
   switch-tenant; `details.via`), transaksi sama → fail-closed; `from_tenant_id` hanya di security_events; ditolak → tanpa audit.
   `_log_switched` → `_record_tenant_entry`. ADR 0010 addendum C. Security PWN (nit diperbaiki). Lokal 1106 test hijau. Tanpa migrasi.
