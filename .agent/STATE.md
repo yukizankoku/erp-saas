@@ -1,7 +1,7 @@
 # STATE — status terkini proyek
 > Diperbarui setiap checkpoint oleh PM Agent. Maks. 150 baris; ganti isi lama, jangan menumpuk riwayat.
 
-**Diperbarui:** 2026-12-22 18:45 WIB (run 2026-12-22T1811, Selasa — kuota tak terbaca, mode hemat; PR #153 merged)
+**Diperbarui:** 2026-12-23 01:25 WIB (run 2026-12-23T0011, Rabu — kuota tak terbaca, mode hemat; PR #155 merged)
 **Fase aktif:** 1 — Platform Inti · **Mode:** active
 **Batas pemakaian:** berhenti bila mingguan ≥ 65% Sen–Jum; Sab–Min WIB s.d. 100% (keputusan PO 25 Nov). Terakhir: mingguan 6% (30 Nov 20:42 WIB).
 
@@ -79,7 +79,12 @@
 - **Run 1811 (22 Des):** #153 (`1258956`, #9 B) audit `login` per tenant di `audit_log` tenant tujuan (login ber-tenant, MFA verify,
   switch-tenant; `details.via`), transaksi sama → fail-closed; `from_tenant_id` hanya di security_events; ditolak → tanpa audit.
   `_log_switched` → `_record_tenant_entry`. ADR 0010 addendum C. Security PWN (nit diperbaiki). Lokal 1106 test hijau. Tanpa migrasi.
-  Sisa #9 (kembali `status:ready`): retensi per paket, metrik gagal audit logout; API audit di PR #98.
+  Sisa #9 (kembali `status:ready`): retensi per paket; API audit di PR #98.
+- **Run 0011 (23 Des):** #155 (`2fb7904`, #154 ditutup) PRD §10.6: `app/core/logging.py` log JSON (`request_id`, `tenant_id`,
+  `event`, whitelist extra, redaksi `DETAIL:`), `LOG_FORMAT=json|text`, `X-Request-ID` tervalidasi di semua respons (termasuk 500;
+  traceback uvicorn membawa request_id lewat atribut exception), log uvicorn → root, **access log uvicorn dimatikan** (IP),
+  engine `hide_parameters=True`, kegagalan audit logout → `event=audit.write_failed` (metrik #9 selesai). Security & QA PWN.
+  Follow-up: pesan exception selain `DETAIL:` belum disaring; Sentry butuh DSN (gerbang PO). Lokal 1118 test hijau.
 
 ## Dalam review / menunggu
 - **PR #151** (#150 UI-META-2, `needs-po`): `GET /api/v1/meta/models/{key}` (modul core `meta`, `require_member` + izin view
