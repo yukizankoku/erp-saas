@@ -33,7 +33,13 @@ from app.framework.recycle import (
     storage_key_reusable,
 )
 from app.framework.repository import UNIQUE_VIOLATION, Page
-from app.modules.org.logo import logo_content_type, new_logo_key, verify_logo_object
+from app.modules.org.logo import (
+    LOGO_TYPES,
+    LOGO_UPLOAD_URL_TTL_SECONDS,
+    logo_content_type,
+    new_logo_key,
+    verify_logo_object,
+)
 from app.modules.org.models import Branch, Company, Tenant, Warehouse
 from app.modules.org.repositories import BranchRepository, CompanyRepository, WarehouseRepository
 from app.modules.org.schemas import (
@@ -114,13 +120,13 @@ class CompanyService:
         await verify_logo_object(self.storage_provider(), key)
 
     async def request_logo_upload(
-        self, company_id: UUID, content_type: str, size: int, expires_in: int
+        self, company_id: UUID, content_type: str, size: int
     ) -> tuple[str, PresignedUrl]:
         """Izin & scope sama dengan PATCH company. Kunci dibuat server, tak pernah dari klien."""
         await self._require_full_company(company_id)
         key = new_logo_key(company_id, content_type)
         upload = await self.storage_provider().presigned_upload_url(
-            key, content_type, size, expires_in
+            key, content_type, size, LOGO_UPLOAD_URL_TTL_SECONDS
         )
         return key, upload
 
@@ -138,6 +144,7 @@ class CompanyService:
             key,
             expires_in,
             response_headers={
+                "Content-Disposition": f'inline; filename="logo.{LOGO_TYPES[content_type]}"',
                 "Content-Type": content_type,
                 "X-Content-Type-Options": "nosniff",
             },

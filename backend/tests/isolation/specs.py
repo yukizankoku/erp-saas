@@ -343,6 +343,7 @@ def _logo_upload_spec() -> IsolationSpec:
         body = {"content_type": "image/png", "size": len(_PNG)}
         return Call("POST", f"{_ORG}/companies/{ids[-1]}/logo/upload-url", json=body)
 
+    # Trivial: presign tak menulis apa pun ke DB; `intact` hanya memenuhi syarat harness.
     async def intact(env: SeedEnv) -> bool:
         return await _version(env, "companies", "id", ids[-1]) == 1
 

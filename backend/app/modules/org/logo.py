@@ -13,6 +13,8 @@ from app.framework.attachments.filetype import detect_content_type
 from app.framework.errors import ProblemError
 
 LOGO_MAX_BYTES = 1024 * 1024
+LOGO_UPLOAD_URL_TTL_SECONDS = 60
+_HEADER_BYTES = 16  # cukup untuk magic bytes PNG/JPEG/WebP
 LOGO_TYPES: dict[str, str] = {"image/png": "png", "image/jpeg": "jpg", "image/webp": "webp"}
 _TYPE_BY_EXTENSION = {ext: content_type for content_type, ext in LOGO_TYPES.items()}
 # Adapter yang tak menyimpan content type (filesystem dev) melaporkan biner opak.
@@ -58,10 +60,8 @@ async def verify_logo_object(storage: ObjectStorage, key: str) -> None:
     if stat.content_type not in (expected, _OPAQUE):
         raise LogoTypeNotAllowed()
     try:
-        data = await storage.get(key)
+        header = await storage.get(key, max_bytes=_HEADER_BYTES)
     except FileNotFoundError:
         raise LogoMissing() from None
-    if len(data) > LOGO_MAX_BYTES:
-        raise LogoTooLarge()
-    if detect_content_type(data) != expected:
+    if detect_content_type(header) != expected:
         raise LogoTypeNotAllowed()

@@ -105,15 +105,16 @@ aktor dipakai service (company/cabang di luar scope tak terlihat).
 ## Addendum: unggah logo company (CORE-ORG-01)
 
 - Alur: `POST /org/companies/{id}/logo/upload-url` (`org.company.edit`, scope penuh company sama dengan PATCH) →
-  klien PUT langsung ke storage (URL mengikat content type dan ukuran) → `PATCH` company dengan `logo_key` +
+  klien PUT langsung ke storage (URL berlaku 60 dtk, mengikat content type dan ukuran) → `PATCH` company dengan `logo_key` +
   `If-Match`. Pratinjau: `GET .../logo/download-url` (`org.company.view`, URL singkat, `Content-Type` dipaksakan dari
-  ekstensi + `nosniff`).
+  ekstensi,
+  `Content-Disposition: inline; filename="logo.<ext>"` + `nosniff`).
 - Kunci selalu dibuat server: `t/<tenant>/logos/<company_id>/<uuid7>.{png,jpg,webp}`. Hanya PNG/JPEG/WebP (SVG
   ditolak), maks. 1 MiB.
 - Menutup follow-up #69 untuk logo: sebelum `logo_key` baru diterima, `stat` (ada, ukuran, content type) lalu magic
-  bytes harus cocok dengan ekstensi → 422 `org.logo_missing` / `org.logo_too_large` / `org.logo_type_not_allowed`.
+  bytes (hanya 16 byte awal, `get(max_bytes=…)`) harus cocok dengan ekstensi → 422 `org.logo_missing` / `org.logo_too_large` / `org.logo_type_not_allowed`.
 - Keterbatasan: (1) berbeda dari lampiran, objek tidak disalin ke kunci final, jadi URL PUT yang belum kedaluwarsa
-  (default 300 dtk) masih bisa menimpa isi setelah verifikasi (ukuran/tipe tetap terikat URL; tipe respons dipaksa);
+  (60 dtk, `LOGO_UPLOAD_URL_TTL_SECONDS`) masih bisa menimpa isi setelah verifikasi (ukuran/tipe tetap terikat URL; tipe respons dipaksa);
   (2) unggahan yang tak pernah dipasang (atau ditolak) menjadi objek yatim, belum ada GC-nya.
 
 ## Alternatif

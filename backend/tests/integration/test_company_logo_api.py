@@ -1,6 +1,8 @@
 """API unggah/unduh logo company (CORE-ORG-01) + verifikasi objek saat PATCH (#69)."""
 
+import json
 from typing import Any
+from urllib.parse import parse_qs, urlsplit
 
 import httpx
 import pytest
@@ -77,6 +79,9 @@ async def test_upload_set_view_and_remove_logo(
     assert patched.status_code == 200, patched.text
     link = await client.get(_url(cid, "/logo/download-url"), headers=h)
     assert link.status_code == 200 and "nosniff" in link.json()["url"]
+    query = parse_qs(urlsplit(link.json()["url"]).query)
+    forced = json.loads(query["rh"][0])
+    assert forced["content-disposition"] == f'inline; filename="logo.{ext}"'
 
     removed = await client.patch(_url(cid), json={"logo_key": None}, headers={**h, "If-Match": "2"})
     assert removed.status_code == 200 and removed.json()["logo_key"] is None
@@ -163,3 +168,25 @@ async def test_patch_verifies_stored_object(
     r = await client.patch(_url(cid), json={"logo_key": key}, headers={**h, "If-Match": "1"})
     assert (r.status_code, _code(r)) == (422, code), r.text
     assert (await client.get(_url(cid), headers=h)).json()["logo_key"] is None
+
+
+async def test_download_url_hidden_for_company_outside_scope(
+    app: Any,  # noqa: F811
+    client: httpx.AsyncClient,  # noqa: F811
+    admin_engine: AsyncEngine,
+    world: World,  # noqa: F811
+    storage: MemoryStorage,
+) -> None:
+    full = await _hdr(app, client, admin_engine, world, PERMS)
+    cid = world.company_x
+    key = f"t/{world.tenant_id}/logos/{cid}/{uuid7()}.png"
+    await _put(storage, world, key, PNG, "image/png")
+    r = await client.patch(_url(cid), json={"logo_key": key}, headers={**full, "If-Match": "1"})
+    assert r.status_code == 200, r.text
+    assert (await client.get(_url(cid, "/logo/download-url"), headers=full)).status_code == 200
+
+    limited = await _hdr(
+        app, client, admin_engine, world, PERMS, scopes=[ScopeSpec(company_id=world.company_y)]
+    )
+    hidden = await client.get(_url(cid, "/logo/download-url"), headers=limited)
+    assert (hidden.status_code, _code(hidden)) == (404, "record.not_found")
