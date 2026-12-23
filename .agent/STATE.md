@@ -1,7 +1,7 @@
 # STATE — status terkini proyek
 > Diperbarui setiap checkpoint oleh PM Agent. Maks. 150 baris; ganti isi lama, jangan menumpuk riwayat.
 
-**Diperbarui:** 2026-12-23 01:25 WIB (run 2026-12-23T0011, Rabu — kuota tak terbaca, mode hemat; PR #155 merged)
+**Diperbarui:** 2026-12-23 18:45 WIB (run 2026-12-23T1811, Rabu — kuota tak terbaca, mode hemat; PR #158 merged)
 **Fase aktif:** 1 — Platform Inti · **Mode:** active
 **Batas pemakaian:** berhenti bila mingguan ≥ 65% Sen–Jum; Sab–Min WIB s.d. 100% (keputusan PO 25 Nov). Terakhir: mingguan 6% (30 Nov 20:42 WIB).
 
@@ -40,11 +40,10 @@
 - #21 Recycle Bin (PR #124, merged 19 Des `1d12dd6`): `GET /recycle-bin`, `POST /{model}/{id}/restore`, `DELETE` purge, 3 IsolationSpec,
   halaman `/recycle-bin`. Batasan: purge meninggalkan lampiran/logo → #125 (wajib sebelum modul pertama memakai lampiran).
 - **Merged 19 Des (run 1511):** #130 ikon manifest (#8), #129 purge lampiran/logo (#125 ditutup; follow-up: hapus baris rejected
-  oleh maintenance, GC logo lama saat update), #127 API approval (#16 B1; nit: scope.all buat alur company ≠ aktif), #131 halaman
+  oleh maintenance; GC logo lama selesai di #158), #127 API approval (#16 B1; nit: scope.all buat alur company ≠ aktif), #131 halaman
   kurs `/settings/exchange-rates` (#18; form selalu tampil, belum filter company), #132 inbox approval `/approvals` + menu manifest
   `approval.inbox` (#16 B2; pengaju tampil UUID pendek — API belum kirim nama; belum filter/`/history`), #133 form alur `/settings/approval-flows` (#16; kondisi
-  route JSON mentah, level draf belum bisa diedit/hapus, daftar alur 1 halaman/100). develop diverifikasi
-  lokal pasca-merge: 1044 test backend, web 140 test, lint/mypy/build hijau. Head migrasi tetap `0017`.
+  route JSON mentah, level draf belum bisa diedit/hapus, daftar alur 1 halaman/100).
 - **Merged 19 Des (run 1811):** #134 (`e330309`) `BranchService.business_date_for` (zona branch → company), `business_date`
   menolak datetime naive → **#18 ditutup**. #135 (`aaa313e`) `InboxItem.submitted_by_name` via `iam.member_display_names`
   (hanya member tenant). Sisa #16: nama di detail request, email, HR, admin-cancel, filter/`/history`.
@@ -52,17 +51,14 @@
   #137 (`9f906cf`) `submitted_by_name` di detail request + `actor_name` di aksi/`/history` + filter `document_type` inbox, web `/approvals`
   (#16; nit: test campuran jenis, empty-state filter). #138 (`8797a58`) pemilih company nyata (`GET /org/companies`, simpan per tenant,
   `X-Company-Id` global hanya origin sendiri, bukan auth/daftar company) (#3; nit: fetch ganda saat company pertama, pemilih cabang belum ada).
-  develop diverifikasi lokal: web 164 test + lint hijau. Head migrasi tetap `0017`.
 - **Run 0511 (20 Des):** #140 (`730f7f7`) halaman `/org/companies` (#3; daftar NPWP disamarkan, tambah/ubah PATCH+If-Match,
   `CompanyContext.reload()`; NPWP terisi tak bisa dikosongkan lewat UI). #141 `/org/branches` & `/org/warehouses` (#3; cabang opsional
   di gudang, `branch_id` dikirim hanya bila berubah; merged `3430c7b`). Tanpa hapus/filter (backend belum ada).
 - **Run 1011 (20 Des):** #142 (`5673c97`) ADR 0019 metadata model list/form generik (#21, Diusulkan); rencana UI-META-1..5.
   Butuh `needs-po` kelak: redaksi nilai per field, permission per field, CRUD generik.
 - #143 (`bd877d2`, #3): `q` (code/nama, ILIKE+ESCAPE, maks 100) di daftar company/cabang/gudang + `branch_id` gudang; web cari+filter
-  cabang. QA PWN (regresi urutan company diperbaiki `cbd91db`; nit: request ganda saat ganti company). Urutan cabang/gudang tanpa
-  company_id kini (code, id).
+  cabang. QA PWN (nit: request ganda saat ganti company). Urutan cabang/gudang tanpa company_id kini (code, id).
 - #144 (`3708709`, #16 nit): select jenis dokumen inbox dari `GET /approval/flows` (fallback teks), pesan kosong filter, test 2 jenis.
-  develop diverifikasi lokal pasca-merge: web 193 test + lint hijau. Head migrasi tetap `0017`.
 - **Run 0011 (21 Des):** #146 (`41052ce`, #145 ditutup) UI-META-1: `framework/ui_meta.py` (`ModelUI`/`FieldUI`, registry,
   `build_meta`, meta-test), `__ui__` org.company/branch/warehouse, kunci i18n `model.org.*`. QA PWN (nit: `_has_tenant_index`
   terima kolom di posisi mana pun → uji EXPLAIN di #147; cek `endpoints.base`). Tanpa migrasi/route.
@@ -81,6 +77,10 @@
   traceback uvicorn membawa request_id lewat atribut exception), log uvicorn → root, **access log uvicorn dimatikan** (IP),
   engine `hide_parameters=True`, kegagalan audit logout → `event=audit.write_failed` (metrik #9 selesai). Sec/QA PWN. Follow-up: redaksi exception lain; Sentry (DSN, PO).
 
+- **Run 1811 (23 Des):** #158 (`6717b53`, #157 ditutup) GC logo lama: `CompanyService.update` mengganti/mengosongkan `logo_key`
+  → kunci lama dijadwalkan GC (`release_replaced_storage_key`, baris `rejected` alasan `replaced`), kunci terjadwal tak bisa
+  dipasang lagi (422), rujukan record di Recycle Bin menahan GC (juga purge). ADR 0013 addendum. Sec PWN, QA PASS. Tanpa migrasi.
+  Follow-up: verifikasi objek ada (`stat`/HEAD, #69) sebelum `logo_key` diterima.
 ## Dalam review / menunggu
 - **PR #151** (#150 UI-META-2, `needs-po`): `GET /api/v1/meta/models/{key}` (modul core `meta`, `require_member` + izin view
   entitas + modul aktif; 404 `meta.model_unknown` identik), ETag lemah/304, port `CustomFieldSource` no-op, harness isolasi
