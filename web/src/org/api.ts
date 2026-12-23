@@ -4,6 +4,8 @@ export type CompanyRow = components["schemas"]["CompanyRead"];
 export type CompanyPageData = components["schemas"]["CompanyPage"];
 export type CompanyInput = components["schemas"]["CompanyCreate"];
 export type CompanyPatch = components["schemas"]["CompanyUpdate"];
+export type LogoType = components["schemas"]["LogoUploadRequest"]["content_type"];
+export type LogoTicket = components["schemas"]["LogoUploadResponse"];
 
 /** NPWP disamarkan di UI (keputusan PO): hanya 4 digit terakhir yang terlihat. */
 export function maskNpwp(npwp: string | null | undefined): string {
@@ -23,11 +25,25 @@ export function createOrgApi(client: ApiClient["client"]) {
     async create(body: CompanyInput): Promise<void> {
       await client.POST("/api/v1/org/companies", { body });
     },
-    async update(id: string, version: number, body: CompanyPatch): Promise<void> {
-      await client.PATCH("/api/v1/org/companies/{company_id}", {
+    async update(id: string, version: number, body: CompanyPatch): Promise<CompanyRow> {
+      const { data } = await client.PATCH("/api/v1/org/companies/{company_id}", {
         params: { path: { company_id: id }, header: { "If-Match": String(version) } },
         body,
       });
+      return data!; // non-2xx sudah dilempar klien
+    },
+    async logoUploadUrl(id: string, content_type: LogoType, size: number): Promise<LogoTicket> {
+      const { data } = await client.POST("/api/v1/org/companies/{company_id}/logo/upload-url", {
+        params: { path: { company_id: id } },
+        body: { content_type, size },
+      });
+      return data!;
+    },
+    async logoUrl(id: string): Promise<string> {
+      const { data } = await client.GET("/api/v1/org/companies/{company_id}/logo/download-url", {
+        params: { path: { company_id: id } },
+      });
+      return data!.url;
     },
   };
 }

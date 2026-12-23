@@ -8,6 +8,7 @@ import { useErrorMessage } from "../auth/errors";
 import { useCompany } from "../company/CompanyContext";
 import { useI18n } from "../i18n-context";
 import { createOrgApi, maskNpwp } from "../org/api";
+import { CompanyLogo } from "../org/CompanyLogo";
 import { useDebouncedValue } from "../org/useDebouncedValue";
 import type { CompanyPatch, CompanyRow } from "../org/api";
 import { isForbidden } from "../recycle/api";
@@ -51,7 +52,7 @@ const fromRow = (c: CompanyRow): FormState => ({
 
 /**
  * Perusahaan (CORE-ORG-01..04). Izin per-tombol tidak diketahui web: form selalu tersedia,
- * 403/409/422 dari backend (otoritatif) ditampilkan dengan aman. `settings` & logo di luar cakupan.
+ * 403/409/422 dari backend (otoritatif) ditampilkan dengan aman. `settings` di luar cakupan.
  */
 export default function Companies() {
   const { t } = useI18n();
@@ -295,6 +296,18 @@ export default function Companies() {
           </Select>
           {fieldErr("fiscal_year_start_month")}
         </div>
+        {editing ? (
+          <CompanyLogo
+            key={editing.id}
+            company={editing}
+            api={api}
+            onChanged={(row) => {
+              setEditing((cur) => (cur?.id === row.id ? row : cur));
+              setItems((prev) => prev?.map((c) => (c.id === row.id ? row : c)) ?? prev);
+            }}
+            onStale={() => void load(1)}
+          />
+        ) : null}
         {formError ? (
           <p role="alert" className="text-danger">
             {formError}

@@ -208,10 +208,13 @@ async def test_logo_key_write_requires_company_prefix(
                     )
                 await session.rollback()
     good = f"t/{tenant}/logos/{company}/x.png"
+    storage = CountingStorage()
+    with tenant_context(tenant):
+        await storage.put(good, b"\x89PNG\r\n\x1a\n", "image/png")
     async with factory() as session:
         with tenant_context(tenant, user_id=user, scope=DataScope(all=True)):
             row = await CompanyService(session).get(company)
-            updated = await CompanyService(session).update(
+            updated = await CompanyService(session, lambda: storage).update(
                 company, CompanyUpdate(logo_key=good), expected_version=row.version
             )
             assert updated.logo_key == good

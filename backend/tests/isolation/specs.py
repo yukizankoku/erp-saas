@@ -36,7 +36,12 @@ from app.modules.notifications.models import (
     NotificationPreference,
     NotificationSettings,
 )
-from app.modules.org.schemas import BranchCreate, CompanyCreate, WarehouseCreate
+from app.modules.org.schemas import (
+    BranchCreate,
+    CompanyCreate,
+    CompanyUpdate,
+    WarehouseCreate,
+)
 from app.modules.org.services import BranchService, CompanyService, WarehouseService
 from app.modules.registry import MANIFESTS
 from tests.integration.iam_helpers import new_user, tenant_session
@@ -322,6 +327,48 @@ SPECS.update(
         ("PATCH", f"{_ORG}/warehouses/{{warehouse_id}}"): _patch_spec(
             "warehouses", "warehouses", _fresh_warehouse, {"name": "Diubah"}
         ),
+    }
+)
+
+
+# ---------------------------------------------------------------------- logo company (CORE-ORG-01)
+_PNG = b"\x89PNG\r\n\x1a\n" + b"x" * 32
+
+
+def _logo_upload_spec() -> IsolationSpec:
+    ids: list[UUID] = []
+
+    async def seed(env: SeedEnv) -> Call:
+        ids.append(await _fresh_company(env))
+        body = {"content_type": "image/png", "size": len(_PNG)}
+        return Call("POST", f"{_ORG}/companies/{ids[-1]}/logo/upload-url", json=body)
+
+    async def intact(env: SeedEnv) -> bool:
+        return await _version(env, "companies", "id", ids[-1]) == 1
+
+    return IsolationSpec(seed=seed, intact=intact)
+
+
+def _logo_download_spec() -> IsolationSpec:
+    async def seed(env: SeedEnv) -> Call:
+        company_id = await _fresh_company(env)
+        scope = DataScope(all=True)
+        with tenant_context(env.tenant_id, user_id=env.world.owner_id, scope=scope):
+            key = f"t/{env.tenant_id}/logos/{company_id}/{uuid7()}.png"
+            await ISO_STORAGE.put(key, _PNG, "image/png")
+            async with env.factory() as session:
+                service = CompanyService(session, lambda: ISO_STORAGE)
+                await service.update(company_id, CompanyUpdate(logo_key=key), expected_version=1)
+                await session.commit()
+        return Call("GET", f"{_ORG}/companies/{company_id}/logo/download-url")
+
+    return IsolationSpec(seed=seed)
+
+
+SPECS.update(
+    {
+        ("POST", f"{_ORG}/companies/{{company_id}}/logo/upload-url"): _logo_upload_spec(),
+        ("GET", f"{_ORG}/companies/{{company_id}}/logo/download-url"): _logo_download_spec(),
     }
 )
 

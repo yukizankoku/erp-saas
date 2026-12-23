@@ -10,7 +10,9 @@ from zoneinfo import available_timezones
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
+from app.framework.attachments.schemas import UploadTarget
 from app.framework.list_query import ListGroup
+from app.modules.org.logo import LOGO_MAX_BYTES
 
 _NPWP_SEPARATORS = re.compile(r"[.\-\s]")
 _CURRENCY = re.compile(r"[A-Z]{3}")
@@ -112,6 +114,21 @@ class CompanyCreate(_Validated):
     timezone: str = "Asia/Jakarta"
     default_language: Literal["id", "en"] = "id"
     fiscal_year_start_month: int = Field(default=1, ge=1, le=12)
+
+
+class LogoUploadRequest(_Strict):
+    content_type: Literal["image/png", "image/jpeg", "image/webp"]
+    size: int = Field(ge=1, le=LOGO_MAX_BYTES)
+
+
+class LogoUploadResponse(BaseModel):
+    logo_key: str
+    upload: UploadTarget
+
+
+class LogoDownloadResponse(BaseModel):
+    url: str
+    expires_at: datetime
 
 
 class CompanyUpdate(_Update):

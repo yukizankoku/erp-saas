@@ -66,6 +66,18 @@ _MESSAGES: dict[str, dict[str, tuple[str, str]]] = {
             "Send an If-Match header with the record version you saw (e.g. If-Match: 3).",
         ),
     },
+    "org.logo_missing": {
+        "id": ("Logo belum diunggah", "Berkas logo belum ada di penyimpanan. Unggah ulang."),
+        "en": ("Logo not uploaded", "The logo file is not in storage. Upload it again."),
+    },
+    "org.logo_too_large": {
+        "id": ("Logo terlalu besar", "Ukuran logo maksimal 1 MB."),
+        "en": ("Logo too large", "The logo must be at most 1 MB."),
+    },
+    "org.logo_type_not_allowed": {
+        "id": ("Jenis logo tidak diizinkan", "Logo harus berupa gambar PNG, JPEG, atau WebP."),
+        "en": ("Logo type not allowed", "The logo must be a PNG, JPEG or WebP image."),
+    },
     "org.code_conflict": {
         "id": (
             "Kode sudah dipakai",
