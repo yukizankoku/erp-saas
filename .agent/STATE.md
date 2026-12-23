@@ -1,7 +1,7 @@
 # STATE — status terkini proyek
 > Diperbarui setiap checkpoint oleh PM Agent. Maks. 150 baris; ganti isi lama, jangan menumpuk riwayat.
 
-**Diperbarui:** 2026-12-23 18:45 WIB (run 2026-12-23T1811, Rabu — kuota tak terbaca, mode hemat; PR #158 merged)
+**Diperbarui:** 2026-12-24 01:15 WIB (run 2026-12-24T0011, Kamis — kuota tak terbaca, mode hemat; PR #159 merged)
 **Fase aktif:** 1 — Platform Inti · **Mode:** active
 **Batas pemakaian:** berhenti bila mingguan ≥ 65% Sen–Jum; Sab–Min WIB s.d. 100% (keputusan PO 25 Nov). Terakhir: mingguan 6% (30 Nov 20:42 WIB).
 
@@ -81,6 +81,11 @@
   → kunci lama dijadwalkan GC (`release_replaced_storage_key`, baris `rejected` alasan `replaced`), kunci terjadwal tak bisa
   dipasang lagi (422), rujukan record di Recycle Bin menahan GC (juga purge). ADR 0013 addendum. Sec PWN, QA PASS. Tanpa migrasi.
   Follow-up: verifikasi objek ada (`stat`/HEAD, #69) sebelum `logo_key` diterima.
+- **Run 0011 (24 Des):** #159 (`2682b8b`, #3) logo company: `POST /org/companies/{id}/logo/upload-url` (presign PUT 60 dtk,
+  png/jpeg/webp ≤1 MiB, key dibuat server) & `GET .../logo/download-url` (inline, nosniff); PATCH memverifikasi objek
+  (ada/ukuran/tipe/magic bytes via `storage.get(max_bytes)`) → 422 `org.logo_*` (follow-up #69 untuk logo selesai); UI logo di form
+  company (refetch versi setelah 409). Sec & QA PWN, nit diperbaiki. Tanpa migrasi. **Belum ada adapter storage nyata / route
+  `/_local-storage`** → unggah belum bisa end-to-end di browser (juga lampiran). Unggahan yatim belum di-GC.
 ## Dalam review / menunggu
 - **PR #151** (#150 UI-META-2, `needs-po`): `GET /api/v1/meta/models/{key}` (modul core `meta`, `require_member` + izin view
   entitas + modul aktif; 404 `meta.model_unknown` identik), ETag lemah/304, port `CustomFieldSource` no-op, harness isolasi
@@ -110,7 +115,7 @@
 ## Berikutnya (urutan)
 1. PO putuskan #128, #82, #94, #98. Merge → sambung ulang yang lain.
 2. #16 sisa (tautan email, HR, admin-cancel); #65 sisa (undangan — wajib `_guard_within_actor`; aktif/nonaktif; Owner hanya oleh Owner).
-3. Frontend: halaman nyata rute menu (iam, penomoran — perlu API HTTP dulu, audit setelah #98); `settings`/logo company. Pemilih cabang
+3. Adapter storage nyata (S3-kompatibel; biaya/layanan → PO) atau route local-storage dev. Frontend: halaman nyata rute menu (iam, penomoran — perlu API HTTP dulu, audit setelah #98); UI `settings` company. Pemilih cabang
    butuh desain konteks cabang di backend (belum ada `X-Branch-Id`) — perlu architect dulu.
 4. #21: UI-META-2 di PR #151 (tunggu PO), lalu UI-META-4/5 (list/form generik web);
    #26 signup; #22/#23 generator (menunggu #14/PR #82).
