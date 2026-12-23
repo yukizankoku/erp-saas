@@ -21,9 +21,14 @@ from app.framework.errors import (
     RecordNotFound,
     RecordReferenceInvalid,
     ScopeDenied,
+    VersionConflict,
 )
 from app.framework.list_query import DEFAULT_LIST_PARAMS, ListParams, ListResult
-from app.framework.recycle import storage_key_allowed
+from app.framework.recycle import (
+    release_replaced_storage_key,
+    storage_key_allowed,
+    storage_key_reusable,
+)
 from app.framework.repository import UNIQUE_VIOLATION, Page
 from app.modules.org.models import Branch, Company, Tenant, Warehouse
 from app.modules.org.repositories import BranchRepository, CompanyRepository, WarehouseRepository
@@ -57,9 +62,14 @@ def _is_unique_violation(exc: IntegrityError) -> bool:
 ATTACHMENT_PARENT = "org.company"
 
 
-def _check_logo_key(company_id: UUID, key: str | None) -> None:
-    """`logo_key` bebas dari klien: wajib di bawah `t/<tenant>/logos/<company_id>/` (#125)."""
-    if key is not None and not storage_key_allowed(Company, "logo_key", company_id, key):
+async def _check_logo_key(session: AsyncSession, company_id: UUID, key: str | None) -> None:
+    """`logo_key` bebas dari klien: wajib di bawah `t/<tenant>/logos/<company_id>/` (#125) dan
+    belum dijadwalkan dihapus GC (#157: logo lama yang sudah diganti tak bisa dipasang lagi)."""
+    if key is None:
+        return
+    if not storage_key_allowed(Company, "logo_key", company_id, key):
+        raise InvalidInput()
+    if not await storage_key_reusable(session, key):
         raise InvalidInput()
 
 
@@ -88,7 +98,7 @@ class CompanyService:
             if _is_unique_violation(exc):
                 raise CodeConflict() from exc
             raise
-        _check_logo_key(company.id, company.logo_key)  # id baru diketahui setelah create
+        await _check_logo_key(self.session, company.id, company.logo_key)  # id baru setelah create
         return company
 
     async def _require_full_company(self, company_id: UUID) -> None:
@@ -107,15 +117,27 @@ class CompanyService:
     ) -> Company:
         await self._require_full_company(company_id)
         values = data.model_dump(exclude_unset=True)
-        _check_logo_key(company_id, values.get("logo_key"))
+        await _check_logo_key(self.session, company_id, values.get("logo_key"))
+        old_logo: str | None = None
+        if "logo_key" in values:
+            # Nilai lama hanya sah bila dibaca pada versi `expected_version`: UPDATE ber-versi
+            # (StaleDataError → 409) lalu menjamin tak ada penulis lain di antaranya; 409 →
+            # transaksi batal dan penjadwalan GC ikut batal.
+            current = await self.get(company_id)
+            if current.version != expected_version:
+                raise VersionConflict()
+            old_logo = current.logo_key
         try:
-            return await self.companies.update(
+            company = await self.companies.update(
                 company_id, values, expected_version=expected_version
             )
         except IntegrityError as exc:
             if _is_unique_violation(exc):
                 raise CodeConflict() from exc
             raise
+        # Logo lama yang diganti/dikosongkan → objeknya dihapus GC lampiran setelah commit (#157).
+        await release_replaced_storage_key(self.session, company, "logo_key", old_logo)
+        return company
 
     async def soft_delete(self, company_id: UUID, *, expected_version: int) -> UUID:
         if await self.branches.has_any_for_company(
