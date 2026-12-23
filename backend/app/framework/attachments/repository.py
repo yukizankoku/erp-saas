@@ -160,24 +160,63 @@ class AttachmentRepository(TenantRepository[Attachment]):
         if storage_keys:
             if parent_model is None:
                 raise ValueError("parent_model required to schedule storage keys")
-            for key in storage_keys:
-                self.session.add(
-                    Attachment(
-                        tenant_id=tenant_id,
-                        parent_model=parent_model,
-                        parent_id=parent_id,
-                        storage_key=key,
-                        filename="purged",
-                        size_bytes=1,
-                        uploaded_by=current_user_id() or UUID(int=0),
-                        status=STATUS_REJECTED,
-                        reject_reason="parent_purged",
-                        deleted_at=now,
-                        deleted_by=current_user_id(),
-                    )
-                )
+            self._add_gc_rows(
+                tenant_id, parent_model, parent_id, storage_keys, "parent_purged", now
+            )
         await self.session.flush()
         return []
+
+    async def schedule_storage_keys(
+        self, parent_model: str, parent_id: UUID, storage_keys: tuple[str, ...], *, reason: str
+    ) -> None:
+        """Jadwalkan objek storage luar skema lampiran (mis. logo lama yang diganti, #157) ke GC
+        lewat baris `rejected` soft-deleted. Pemanggil WAJIB sudah memvalidasi prefiks & bahwa
+        kunci tak dirujuk lagi. Tanpa I/O storage; objek dihapus GC setelah commit."""
+        tenant_id = await ensure_tenant_bound(self.session)
+        self._add_gc_rows(
+            tenant_id, parent_model, parent_id, storage_keys, reason, datetime.now(UTC)
+        )
+        await self.session.flush()
+
+    def _add_gc_rows(
+        self,
+        tenant_id: UUID,
+        parent_model: str,
+        parent_id: UUID,
+        storage_keys: tuple[str, ...],
+        reason: str,
+        now: datetime,
+    ) -> None:
+        for key in storage_keys:
+            self.session.add(
+                Attachment(
+                    tenant_id=tenant_id,
+                    parent_model=parent_model,
+                    parent_id=parent_id,
+                    storage_key=key,
+                    filename="purged",
+                    size_bytes=1,
+                    uploaded_by=current_user_id() or UUID(int=0),
+                    status=STATUS_REJECTED,
+                    reject_reason=reason,
+                    deleted_at=now,
+                    deleted_by=current_user_id(),
+                )
+            )
+
+    async def key_scheduled_for_gc(self, key: str) -> bool:
+        """Apakah `key` tercatat di baris `rejected` (objeknya dihapus/akan dihapus GC)."""
+        tenant_id = await ensure_tenant_bound(self.session)
+        stmt = (
+            sa.select(Attachment.id)
+            .where(
+                Attachment.tenant_id == tenant_id,
+                Attachment.storage_key == key,
+                Attachment.status == STATUS_REJECTED,
+            )
+            .limit(1)
+        )
+        return (await self.session.scalar(stmt)) is not None
 
     async def key_in_use(self, key: str, *, exclude_parent: UUID) -> bool:
         """Apakah `key` dirujuk lampiran hidup (belum dihapus/ditolak) milik induk lain."""

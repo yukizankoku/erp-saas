@@ -93,6 +93,14 @@ aktor dipakai service (company/cabang di luar scope tak terlihat).
   dikosongkan (`filename="purged"`, `sha256`/`content_type` null; `filename`/`sha256` diredaksi dari audit), jadi
   baris tersisa tanpa data pribadi. Penghapusan baris itu oleh peran maintenance setelah `REJECTED_RETENTION` =
   follow-up. `CompanyService.soft_delete` memanggil `soft_delete_for_parent` (lampiran ikut satu batch).
+- Kunci storage yang **diganti/dikosongkan** saat update (#157): `release_replaced_storage_key` (dipanggil
+  `CompanyService.update` di transaksi yang sama, setelah UPDATE ber-versi; nilai lama dibaca pada `expected_version`)
+  menjadwalkan kunci lama lewat baris `rejected` alasan `replaced` dengan aturan yang sama (prefiks kolom, tak dirujuk
+  record/lampiran hidup). Kunci yang sudah tercatat di baris `rejected` tak bisa dipasang lagi (422 `request.invalid`),
+  agar GC tak menghapus objek yang kembali dirujuk.
+  Konsekuensi: pemegang izin ubah company kini menghapus objek logo lama secara permanen (tanpa undo Recycle Bin).
+  Rujukan record lain di Recycle Bin juga menahan penjadwalan. Follow-up: verifikasi objek ada (`stat`/HEAD
+  storage, #69) sebelum `logo_key` diterima, agar kunci karangan tak menambah baris GC.
 
 ## Alternatif
 - Cascade otomatis dari semua FK: menghapus anak yang seharusnya memblokir (`RecordInUse`) → ditolak, eksplisit dipilih.
