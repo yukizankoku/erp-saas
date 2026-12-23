@@ -1,14 +1,16 @@
 """API unggah/unduh logo company (CORE-ORG-01) + verifikasi objek saat PATCH (#69)."""
 
 import json
+from pathlib import Path
 from typing import Any
 from urllib.parse import parse_qs, urlsplit
 
 import httpx
 import pytest
+from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
 
-from app.core.adapters.storage import MemoryStorage, UrlSigner
+from app.core.adapters.storage import LocalFileStorage, MemoryStorage, UrlSigner
 from app.core.ids import uuid7
 from app.core.ports.providers import get_storage_provider
 from app.core.tenancy.context import tenant_context
@@ -190,3 +192,49 @@ async def test_download_url_hidden_for_company_outside_scope(
     )
     hidden = await client.get(_url(cid, "/logo/download-url"), headers=limited)
     assert (hidden.status_code, _code(hidden)) == (404, "record.not_found")
+
+
+async def test_patch_verifies_object_on_local_file_storage(
+    app: Any,  # noqa: F811
+    client: httpx.AsyncClient,  # noqa: F811
+    admin_engine: AsyncEngine,
+    world: World,  # noqa: F811
+    tmp_path: Path,
+) -> None:
+    store = LocalFileStorage(tmp_path, UrlSigner("logo-test-secret-not-real-0123456789"))
+    app.dependency_overrides[get_storage_provider] = lambda: lambda: store
+    h = await _hdr(app, client, admin_engine, world, PERMS)
+    cid = world.company_x
+    key = f"t/{world.tenant_id}/logos/{cid}/{uuid7()}.png"
+    with tenant_context(world.tenant_id):
+        await store.put(key, PNG, "image/png")
+        assert await store.get(key, max_bytes=8) == PNG[:8]
+    r = await client.patch(_url(cid), json={"logo_key": key}, headers={**h, "If-Match": "1"})
+    assert r.status_code == 200 and r.json()["logo_key"] == key, r.text
+
+
+@pytest.mark.parametrize(
+    "template",
+    [
+        "t/{tenant}/legacy/logo.png",  # di luar prefiks logo
+        "t/{tenant}/logos/{other}/logo.png",  # prefiks company lain
+        "t/{tenant}/logos/{company}/logo.svg",  # bukan gambar yang diizinkan
+    ],
+)
+async def test_download_url_hidden_for_legacy_logo_key(
+    app: Any,  # noqa: F811
+    client: httpx.AsyncClient,  # noqa: F811
+    admin_engine: AsyncEngine,
+    world: World,  # noqa: F811
+    storage: MemoryStorage,
+    template: str,
+) -> None:
+    h = await _hdr(app, client, admin_engine, world, PERMS)
+    cid = world.company_x
+    key = template.format(tenant=world.tenant_id, company=cid, other=world.company_y)
+    async with admin_engine.begin() as conn:  # data lama: melewati validasi service
+        await conn.execute(
+            text("UPDATE companies SET logo_key = :k WHERE id = :i"), {"k": key, "i": cid}
+        )
+    r = await client.get(_url(cid, "/logo/download-url"), headers=h)
+    assert (r.status_code, _code(r)) == (404, "record.not_found")

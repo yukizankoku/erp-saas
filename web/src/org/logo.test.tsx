@@ -104,6 +104,42 @@ describe("Logo perusahaan", () => {
     expect(await screen.findByText("Logo harus berupa gambar PNG, JPEG, atau WebP.")).toBeInTheDocument();
   });
 
+  it("konflik If-Match: pesan tampil, percobaan ulang memakai versi baru", async () => {
+    const sent: (string | null)[] = [];
+    const fresh = { ...C1, version: 7, legal_name: "PT Satu Baru" };
+    const api = setup(C1, {
+      [`GET /api/v1/org/companies/${ID}`]: () => jsonResponse(200, fresh),
+      [PATCH]: (r) => {
+        sent.push(r.headers.get("if-match"));
+        return sent.length === 1 ? problem(409, "record.version_conflict") : jsonResponse(200, { ...fresh, version: 8, logo_key: KEY });
+      },
+    });
+    const input = await openEdit();
+    pick(input, "image/png");
+    expect(await screen.findByText(/Data telah diubah oleh pengguna lain/)).toBeInTheDocument();
+    // Field yang tak disentuh ikut nilai terbaru.
+    expect(await screen.findByDisplayValue("PT Satu Baru")).toBeInTheDocument();
+    pick(input, "image/png");
+    expect(await screen.findByText("Logo disimpan.")).toBeInTheDocument();
+    expect(sent).toEqual(["3", "7"]);
+    expect(api.calls.filter((c) => c.key === UPLOAD)).toHaveLength(2);
+  });
+
+  it("berkas 0 byte ditolak", async () => {
+    const api = setup();
+    pick(await openEdit(), "image/png", 0);
+    expect(await screen.findByText("Ukuran logo harus antara 1 byte dan 1 MB.")).toBeInTheDocument();
+    expect(api.calls.some((c) => c.key === UPLOAD)).toBe(false);
+  });
+
+  it("403 saat minta URL unggah: tanpa PUT maupun PATCH", async () => {
+    const api = setup(C1, { [UPLOAD]: () => problem(403, "permission.denied") });
+    pick(await openEdit(), "image/png");
+    expect(await screen.findByText("Anda tidak memiliki izin untuk menyimpan perusahaan.")).toBeInTheDocument();
+    expect(puts).toEqual([]);
+    expect(api.calls.some((c) => c.key === PATCH)).toBe(false);
+  });
+
   it("hapus logo mengirim logo_key null", async () => {
     const api = setup({ ...C1, logo_key: KEY });
     await openEdit();

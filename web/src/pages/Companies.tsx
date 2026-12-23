@@ -102,7 +102,9 @@ export default function Companies() {
   }, [load]);
 
   const setF = (k: FieldKey) => (e: { target: { value: string } }) => setForm((p) => ({ ...p, [k]: e.target.value }));
+  const editingId = useRef<string | null>(null);
   const startEdit = (c: CompanyRow | null) => {
+    editingId.current = c?.id ?? null;
     setEditing(c);
     setForm(c ? fromRow(c) : EMPTY);
     setErrors({});
@@ -171,9 +173,27 @@ export default function Companies() {
   };
   // Setelah sukses: form kembali ke mode tambah (versi lama sudah basi), pesan sukses tetap tampil.
   const startEditKeepSaved = () => {
+    editingId.current = null;
     setEditing(null);
     setForm(EMPTY);
     setErrors({});
+  };
+
+  // Versi basi dari aksi logo: ambil baris terbaru agar percobaan ulang tak konflik lagi. Field yang
+  // belum disentuh pengguna mengikuti nilai terbaru, supaya Simpan tak menimpa perubahan orang lain.
+  const refreshEditing = async (old: CompanyRow) => {
+    void load(1);
+    let row: CompanyRow;
+    try {
+      row = await api.company(old.id);
+    } catch {
+      return; // pesan konflik sudah tampil; daftar yang dimuat ulang tetap bisa dipakai
+    }
+    if (editingId.current !== row.id) return;
+    const before = fromRow(old);
+    const after = fromRow(row);
+    setEditing(row);
+    setForm((prev) => Object.fromEntries(FIELDS.map((k) => [k, prev[k] === before[k] ? after[k] : prev[k]])) as unknown as FormState);
   };
 
   const fieldErr = (k: FieldKey) =>
@@ -305,7 +325,7 @@ export default function Companies() {
               setEditing((cur) => (cur?.id === row.id ? row : cur));
               setItems((prev) => prev?.map((c) => (c.id === row.id ? row : c)) ?? prev);
             }}
-            onStale={() => void load(1)}
+            onStale={() => void refreshEditing(editing)}
           />
         ) : null}
         {formError ? (

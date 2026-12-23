@@ -22,6 +22,10 @@ export function createOrgApi(client: ApiClient["client"]) {
       const { data } = await client.GET("/api/v1/org/companies", { params: { query: { page, page_size: pageSize, ...searchParam(q) } } });
       return data ?? empty(pageSize);
     },
+    async company(id: string): Promise<CompanyRow> {
+      const { data } = await client.GET("/api/v1/org/companies/{company_id}", { params: { path: { company_id: id } } });
+      return data!;
+    },
     async create(body: CompanyInput): Promise<void> {
       await client.POST("/api/v1/org/companies", { body });
     },
