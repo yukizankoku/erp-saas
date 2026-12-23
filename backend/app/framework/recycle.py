@@ -175,8 +175,9 @@ def storage_key_allowed(model: type[BaseRecord], column: str, record_id: UUID, k
 async def _storage_key_releasable(
     session: AsyncSession, record: BaseRecord, column: str, key: str
 ) -> bool:
-    """Kunci boleh dihapus GC: berprefiks kolom (milik record ini) dan tak dirujuk record hidup
-    lain (logo bersama) maupun lampiran hidup. Selain itu dilewati (kunci tak ditulis ke log)."""
+    """Kunci boleh dihapus GC: berprefiks kolom (milik record ini) dan tak dirujuk record lain
+    (hidup maupun di Recycle Bin; logo bersama) maupun lampiran hidup. Selain itu dilewati
+    (kunci tak ditulis ke log)."""
     from app.framework.attachments.repository import AttachmentRepository  # lokal: melingkar
 
     model = type(record)
@@ -190,7 +191,7 @@ async def _storage_key_releasable(
             model.tenant_id == require_tenant_id(),
             col == key,
             model.id != record.id,
-            model.deleted_at.is_(None),
+            # Termasuk record di Recycle Bin: restore-nya kelak tetap menemukan objeknya.
         )
         .limit(1)
     )

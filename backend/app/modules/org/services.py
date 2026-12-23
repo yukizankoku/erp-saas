@@ -117,7 +117,6 @@ class CompanyService:
     ) -> Company:
         await self._require_full_company(company_id)
         values = data.model_dump(exclude_unset=True)
-        await _check_logo_key(self.session, company_id, values.get("logo_key"))
         old_logo: str | None = None
         if "logo_key" in values:
             # Nilai lama hanya sah bila dibaca pada versi `expected_version`: UPDATE ber-versi
@@ -127,6 +126,8 @@ class CompanyService:
             if current.version != expected_version:
                 raise VersionConflict()
             old_logo = current.logo_key
+            if values["logo_key"] != old_logo:  # kirim ulang nilai sama tak pernah ditolak
+                await _check_logo_key(self.session, company_id, values["logo_key"])
         try:
             company = await self.companies.update(
                 company_id, values, expected_version=expected_version
