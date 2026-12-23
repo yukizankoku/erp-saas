@@ -8,6 +8,7 @@ import { useErrorMessage } from "../auth/errors";
 import { useCompany } from "../company/CompanyContext";
 import { useI18n } from "../i18n-context";
 import { createOrgApi, maskNpwp } from "../org/api";
+import { CompanyLogo } from "../org/CompanyLogo";
 import { useDebouncedValue } from "../org/useDebouncedValue";
 import type { CompanyPatch, CompanyRow } from "../org/api";
 import { isForbidden } from "../recycle/api";
@@ -51,7 +52,7 @@ const fromRow = (c: CompanyRow): FormState => ({
 
 /**
  * Perusahaan (CORE-ORG-01..04). Izin per-tombol tidak diketahui web: form selalu tersedia,
- * 403/409/422 dari backend (otoritatif) ditampilkan dengan aman. `settings` & logo di luar cakupan.
+ * 403/409/422 dari backend (otoritatif) ditampilkan dengan aman. `settings` di luar cakupan.
  */
 export default function Companies() {
   const { t } = useI18n();
@@ -101,7 +102,9 @@ export default function Companies() {
   }, [load]);
 
   const setF = (k: FieldKey) => (e: { target: { value: string } }) => setForm((p) => ({ ...p, [k]: e.target.value }));
+  const editingId = useRef<string | null>(null);
   const startEdit = (c: CompanyRow | null) => {
+    editingId.current = c?.id ?? null;
     setEditing(c);
     setForm(c ? fromRow(c) : EMPTY);
     setErrors({});
@@ -170,9 +173,27 @@ export default function Companies() {
   };
   // Setelah sukses: form kembali ke mode tambah (versi lama sudah basi), pesan sukses tetap tampil.
   const startEditKeepSaved = () => {
+    editingId.current = null;
     setEditing(null);
     setForm(EMPTY);
     setErrors({});
+  };
+
+  // Versi basi dari aksi logo: ambil baris terbaru agar percobaan ulang tak konflik lagi. Field yang
+  // belum disentuh pengguna mengikuti nilai terbaru, supaya Simpan tak menimpa perubahan orang lain.
+  const refreshEditing = async (old: CompanyRow) => {
+    void load(1);
+    let row: CompanyRow;
+    try {
+      row = await api.company(old.id);
+    } catch {
+      return; // pesan konflik sudah tampil; daftar yang dimuat ulang tetap bisa dipakai
+    }
+    if (editingId.current !== row.id) return;
+    const before = fromRow(old);
+    const after = fromRow(row);
+    setEditing(row);
+    setForm((prev) => Object.fromEntries(FIELDS.map((k) => [k, prev[k] === before[k] ? after[k] : prev[k]])) as unknown as FormState);
   };
 
   const fieldErr = (k: FieldKey) =>
@@ -295,6 +316,18 @@ export default function Companies() {
           </Select>
           {fieldErr("fiscal_year_start_month")}
         </div>
+        {editing ? (
+          <CompanyLogo
+            key={editing.id}
+            company={editing}
+            api={api}
+            onChanged={(row) => {
+              setEditing((cur) => (cur?.id === row.id ? row : cur));
+              setItems((prev) => prev?.map((c) => (c.id === row.id ? row : c)) ?? prev);
+            }}
+            onStale={() => void refreshEditing(editing)}
+          />
+        ) : null}
         {formError ? (
           <p role="alert" className="text-danger">
             {formError}

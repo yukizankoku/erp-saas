@@ -6,13 +6,18 @@ company aktif membatasi list cabang/gudang, bukan list company). Update memakai 
 """
 
 import re
+from collections.abc import Callable
 from typing import Annotated, Any
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, Header, Response, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.config import Settings, get_settings
 from app.core.db import get_session
+from app.core.ports.providers import get_storage_provider
+from app.core.ports.storage import ObjectStorage
+from app.framework.attachments.schemas import UploadTarget
 from app.framework.errors import PreconditionRequired
 from app.framework.list_query import ListParams, ListResult, list_params_dependency
 from app.modules.iam.access import AccessContext, match_active_company, require_permission
@@ -26,6 +31,9 @@ from app.modules.org.schemas import (
     CompanyRead,
     CompanySettingsPatch,
     CompanyUpdate,
+    LogoDownloadResponse,
+    LogoUploadRequest,
+    LogoUploadResponse,
     WarehouseCreate,
     WarehousePage,
     WarehouseRead,
@@ -36,6 +44,8 @@ from app.modules.org.services import BranchService, CompanyService, WarehouseSer
 router = APIRouter(prefix="/org", tags=["org"])
 
 Session = Annotated[AsyncSession, Depends(get_session)]
+Storage = Annotated[Callable[[], ObjectStorage], Depends(get_storage_provider)]
+AppSettings = Annotated[Settings, Depends(get_settings)]
 # `q` org sudah dipakai sejak sebelum grammar baku (1..100 karakter) → min 1 demi kompatibilitas.
 Params = Annotated[ListParams, Depends(list_params_dependency(q_min_length=1))]
 
@@ -89,9 +99,10 @@ async def create_company(
     body: CompanyCreate,
     _: Annotated[AccessContext, _perm("org.company.create")],
     session: Session,
+    storage: Storage,
     response: Response,
 ) -> CompanyRead:
-    company = await CompanyService(session).create(body)
+    company = await CompanyService(session, storage).create(body)
     out = CompanyRead.model_validate(company)
     await session.commit()
     _etag(response, out.version)
@@ -117,9 +128,11 @@ async def update_company(
     _: Annotated[AccessContext, _perm("org.company.edit")],
     version: IfMatch,
     session: Session,
+    storage: Storage,
     response: Response,
 ) -> CompanyRead:
-    company = await CompanyService(session).update(company_id, body, expected_version=version)
+    service = CompanyService(session, storage)
+    company = await service.update(company_id, body, expected_version=version)
     out = CompanyRead.model_validate(company)
     await session.commit()
     _etag(response, out.version)
@@ -141,6 +154,39 @@ async def update_company_settings(
     await session.commit()
     _etag(response, out.version)
     return out
+
+
+@router.post("/companies/{company_id}/logo/upload-url", response_model=LogoUploadResponse)
+async def request_logo_upload(
+    company_id: UUID,
+    body: LogoUploadRequest,
+    _: Annotated[AccessContext, _perm("org.company.edit")],
+    session: Session,
+    storage: Storage,
+) -> LogoUploadResponse:
+    key, up = await CompanyService(session, storage).request_logo_upload(
+        company_id, body.content_type, body.size
+    )
+    return LogoUploadResponse(
+        logo_key=key,
+        upload=UploadTarget(
+            url=up.url, method=up.method, headers=up.headers, expires_at=up.expires_at
+        ),
+    )
+
+
+@router.get("/companies/{company_id}/logo/download-url", response_model=LogoDownloadResponse)
+async def logo_download_url(
+    company_id: UUID,
+    _: Annotated[AccessContext, _perm("org.company.view")],
+    session: Session,
+    storage: Storage,
+    settings: AppSettings,
+) -> LogoDownloadResponse:
+    link = await CompanyService(session, storage).logo_download_url(
+        company_id, settings.attachment_download_url_ttl_seconds
+    )
+    return LogoDownloadResponse(url=link.url, expires_at=link.expires_at)
 
 
 # ------------------------------------------------------------------ branch

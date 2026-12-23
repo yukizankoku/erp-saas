@@ -28,6 +28,7 @@ from tests.integration.test_attachments import (  # noqa: F401  (fixture & helpe
 )
 
 Factory = async_sessionmaker[AsyncSession]
+PNG = b"\x89PNG\r\n\x1a\npng"
 
 
 async def _set_logo_via_service(
@@ -38,10 +39,15 @@ async def _set_logo_via_service(
     key: str | None,
     *,
     version: int | None = None,
+    storage: CountingStorage | None = None,
 ) -> Company:
     async with factory() as session:
         with tenant_context(tenant, user_id=user, scope=DataScope(all=True)):
-            svc = CompanyService(session)
+            if storage is None:  # objek logo valid disiapkan otomatis
+                storage = CountingStorage()
+                if key is not None:
+                    await storage.put(key, PNG, "image/png")
+            svc = CompanyService(session, lambda: storage)
             row = await svc.get(company)
             updated = await svc.update(
                 company,
@@ -67,8 +73,8 @@ async def test_replacing_logo_schedules_old_key_and_gc_deletes_it(
     company = await make_company(factory, tenant, user)
     first, second = f"t/{tenant}/logos/{company}/a.png", f"t/{tenant}/logos/{company}/b.png"
     with tenant_context(tenant):
-        await storage.put(first, b"png", "image/png")
-        await storage.put(second, b"png", "image/png")
+        await storage.put(first, PNG, "image/png")
+        await storage.put(second, PNG, "image/png")
 
     await _set_logo_via_service(factory, tenant, user, company, first)
     assert await _gc_rows(factory, tenant, user, company) == []  # logo pertama: tak ada yang lama

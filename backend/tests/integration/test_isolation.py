@@ -19,7 +19,12 @@ from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 from app.core.adapters.mailer import MemoryMailer
 from app.core.db import get_session
 from app.core.ids import uuid7
-from app.core.ports.providers import get_access_token_codec, get_mailer, get_storage
+from app.core.ports.providers import (
+    get_access_token_codec,
+    get_mailer,
+    get_storage,
+    get_storage_provider,
+)
 from app.core.security.tokens import AccessTokenCodec
 from app.core.tenancy.context import tenant_context
 from app.main import create_app
@@ -73,6 +78,7 @@ def _make_app(factory: Factory) -> Any:
     application.dependency_overrides[get_session] = _session
     application.dependency_overrides[get_mailer] = lambda: MemoryMailer()
     application.dependency_overrides[get_storage] = lambda: ISO_STORAGE
+    application.dependency_overrides[get_storage_provider] = lambda: lambda: ISO_STORAGE
     application.dependency_overrides[get_module_registry] = lambda: ISO_REGISTRY
     application.dependency_overrides[get_access_token_codec] = lambda: AccessTokenCodec(
         "t" * 48, 900
