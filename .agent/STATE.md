@@ -13,7 +13,7 @@
 - #71 P1-11b (PR #116, merged 17 Des `02b9d8f`): lampiran pakai `require_permission` (`core.attachments.view`/`create`)
   + izin induk (`org.company.view`/`edit`, DataScope); jalur attachment_id 404 seragam; router di `app/modules/attachments/`;
   `FAIL_CLOSED_PLACEHOLDERS` kosong; ADR 0009 addendum. Sisa follow-up #69: `stat`/HEAD storage, kuota saat restore (belum ada issue).
-- #87 (PR #89) GC lampiran — `enqueue_gc_for_active_tenants` **belum dipanggil penjadwal**; #88 (PR #90) prune `auth_throttles` via dispatch outbox.
+- #87 GC lampiran (`enqueue_gc_for_active_tenants` belum dijadwalkan); #88 prune `auth_throttles`.
 - #21 B1 (PR #106, merged 9 Des `40b49a8`): saved view (`SavedViewStore` localStorage), group by, lookup referensi. Sisa #21: panel nyata, metadata backend, Recycle Bin UI.
 - #17 B web (PR #108, merged 10 Des `d73621f`): lonceng top bar (polling 60 dtk, stop pada 404/403 → aman sebelum #104),
   `/notifications` & `/notifications/preferences`, `safeLink`. Sisa: klien bertipe setelah #104, tautan menu setelah #100.
@@ -54,11 +54,9 @@
 - **Run 0511 (20 Des):** #140 (`730f7f7`) halaman `/org/companies` (#3; daftar NPWP disamarkan, tambah/ubah PATCH+If-Match,
   `CompanyContext.reload()`; NPWP terisi tak bisa dikosongkan lewat UI). #141 `/org/branches` & `/org/warehouses` (#3; cabang opsional
   di gudang, `branch_id` dikirim hanya bila berubah; merged `3430c7b`). Tanpa hapus/filter (backend belum ada).
-- **Run 1011 (20 Des):** #142 (`5673c97`) ADR 0019 metadata model list/form generik (#21, Diusulkan); rencana UI-META-1..5.
-  Butuh `needs-po` kelak: redaksi nilai per field, permission per field, CRUD generik.
+- #142 ADR 0019 metadata list/form generik (Diusulkan; UI-META-1..5). #144 select jenis dokumen inbox (#16 nit).
 - #143 (`bd877d2`, #3): `q` (code/nama, ILIKE+ESCAPE, maks 100) di daftar company/cabang/gudang + `branch_id` gudang; web cari+filter
   cabang. QA PWN (nit: request ganda saat ganti company). Urutan cabang/gudang tanpa company_id kini (code, id).
-- #144 (`3708709`, #16 nit): select jenis dokumen inbox dari `GET /approval/flows` (fallback teks), pesan kosong filter, test 2 jenis.
 - **Run 0011 (21 Des):** #146 (`41052ce`, #145 ditutup) UI-META-1: `framework/ui_meta.py` (`ModelUI`/`FieldUI`, registry,
   `build_meta`, meta-test), `__ui__` org.company/branch/warehouse, kunci i18n `model.org.*`. QA PWN (nit: `_has_tenant_index`
   terima kolom di posisi mana pun → uji EXPLAIN di #147; cek `endpoints.base`). Tanpa migrasi/route.
@@ -76,7 +74,6 @@
   `event`, whitelist extra, redaksi `DETAIL:`), `LOG_FORMAT=json|text`, `X-Request-ID` tervalidasi di semua respons (termasuk 500;
   traceback uvicorn membawa request_id lewat atribut exception), log uvicorn → root, **access log uvicorn dimatikan** (IP),
   engine `hide_parameters=True`, kegagalan audit logout → `event=audit.write_failed` (metrik #9 selesai). Sec/QA PWN. Follow-up: redaksi exception lain; Sentry (DSN, PO).
-
 - **Run 1811 (23 Des):** #158 (`6717b53`, #157 ditutup) GC logo lama: `CompanyService.update` mengganti/mengosongkan `logo_key`
   → kunci lama dijadwalkan GC (`release_replaced_storage_key`, baris `rejected` alasan `replaced`), kunci terjadwal tak bisa
   dipasang lagi (422), rujukan record di Recycle Bin menahan GC (juga purge). ADR 0013 addendum. Sec PWN, QA PASS. Tanpa migrasi.
