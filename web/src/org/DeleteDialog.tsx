@@ -1,3 +1,4 @@
+import { ApiError } from "@erp/api-client";
 import { Button, Dialog, DialogClose, DialogContent } from "@erp/ui";
 import { useEffect, useState } from "react";
 
@@ -9,10 +10,12 @@ interface Props {
   label: string | null;
   onConfirm: () => Promise<void>;
   onClose: () => void;
+  /** Versi record basi (diubah orang lain): pemanggil memuat ulang daftar agar versi baru dipakai. */
+  onStale?: () => void;
 }
 
 /** Konfirmasi hapus (soft delete) record org; record bisa dipulihkan dari Recycle Bin. */
-export function DeleteDialog({ label, onConfirm, onClose }: Props) {
+export function DeleteDialog({ label, onConfirm, onClose, onStale }: Props) {
   const { t } = useI18n();
   const errorMessage = useErrorMessage();
   const [busy, setBusy] = useState(false);
@@ -31,6 +34,7 @@ export function DeleteDialog({ label, onConfirm, onClose }: Props) {
       onClose();
     } catch (e) {
       setError(errorMessage(e)); // mis. 409 `org.in_use`, konflik versi, 403
+      if (e instanceof ApiError && e.code === "record.version_conflict") onStale?.();
     } finally {
       setBusy(false);
     }

@@ -357,12 +357,16 @@ export default function Companies() {
       <DeleteDialog
         label={deleting ? deleting.code : null}
         onClose={() => setDeleting(null)}
+        onStale={() => {
+          setDeleting(null);
+          void load(1);
+        }}
         onConfirm={async () => {
           if (!deleting) return;
           await api.remove(deleting);
           if (editing?.id === deleting.id) startEdit(null);
           await load(1);
-          reload();
+          reload(); // pemilih company: company aktif yang dihapus diganti company pertama
         }}
       />
     </div>

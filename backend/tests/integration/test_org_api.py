@@ -619,6 +619,10 @@ async def test_soft_delete_parent_in_use_then_recycle_restore(
     )
     in_use = await client.delete(f"{API}/companies/{co}", headers={**hd, "If-Match": "1"})
     assert (in_use.status_code, _code(in_use)) == (409, "org.in_use")
+    # company aktif lain (X-Company-Id) tidak boleh menyembunyikan anak company yang dihapus
+    other = {**hd, "If-Match": "1", "X-Company-Id": str(world.company_x)}
+    hidden = await client.delete(f"{API}/companies/{co}", headers=other)
+    assert (hidden.status_code, _code(hidden)) == (409, "org.in_use")
     b_use = await client.delete(f"{API}/branches/{br}", headers={**hd, "If-Match": "1"})
     assert (b_use.status_code, _code(b_use)) == (409, "org.in_use")
     for path, rid in (("warehouses", wh), ("branches", br), ("companies", co)):

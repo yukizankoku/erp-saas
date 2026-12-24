@@ -298,6 +298,10 @@ export default function Warehouses() {
       <DeleteDialog
         label={deleting ? deleting.code : null}
         onClose={() => setDeleting(null)}
+        onStale={() => {
+          setDeleting(null);
+          void load(1);
+        }}
         onConfirm={async () => {
           if (!deleting || !companyId) return;
           await api.remove(companyId, deleting);
