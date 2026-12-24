@@ -88,6 +88,15 @@ _MESSAGES: dict[str, dict[str, tuple[str, str]]] = {
             "This code is already used by another record. Use another code.",
         ),
     },
+    "storage.url_invalid": {
+        # Sengaja generik: penyebab (tanda tangan, kedaluwarsa, kunci) tak dibedakan.
+        "id": ("Tautan berkas tidak berlaku", "Minta tautan baru lalu coba lagi."),
+        "en": ("Invalid file link", "Request a new link and try again."),
+    },
+    "storage.body_too_large": {
+        "id": ("Berkas terlalu besar", "Ukuran berkas melebihi batas unggahan."),
+        "en": ("File too large", "The file exceeds the upload limit."),
+    },
     "attachment.parent_forbidden": {
         "id": ("Akses ditolak", "Anda tidak berhak mengelola lampiran pada data ini."),
         "en": ("Access denied", "You are not allowed to manage attachments on this record."),
@@ -867,6 +876,18 @@ async def _validation_error_handler(request: Request, exc: Exception) -> JSONRes
         media_type=PROBLEM_JSON,
         headers={"Content-Language": lang},
     )
+
+
+class StorageUrlInvalid(ProblemError):
+    """URL storage bertanda tangan tak sah (rute dev `/_local-storage`, #161)."""
+
+    code = "storage.url_invalid"
+    status_code = 403
+
+
+class StorageBodyTooLarge(ProblemError):
+    code = "storage.body_too_large"
+    status_code = 413
 
 
 class CryptoUnavailable(ProblemError):

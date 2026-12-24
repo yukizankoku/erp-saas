@@ -20,6 +20,8 @@ from app.core.tenancy import session as _tenancy_session  # noqa: F401
 from app.framework.attachments import gc as _attachments_gc  # noqa: F401  (daftar job handler)
 from app.framework.audit.middleware import AuditContextMiddleware, internal_error_response
 from app.framework.errors import register_record_error_handlers
+from app.framework.local_storage import local_storage_routes_enabled
+from app.framework.local_storage import router as local_storage_router
 from app.modules.approval.controllers import router as approval_router
 from app.modules.attachments.controllers import router as attachments_router
 from app.modules.auth.controllers import client_ip
@@ -81,6 +83,8 @@ def create_app() -> FastAPI:
     app.include_router(notifications_router, prefix=settings.api_prefix)
     app.include_router(recycle_router, prefix=settings.api_prefix)
     app.include_router(internal_router, prefix="/api")  # /api/internal/* (bukan versi publik)
+    if local_storage_routes_enabled(settings):  # URL bertanda tangan adapter dev (#161)
+        app.include_router(local_storage_router)
 
     @app.get(
         f"{settings.api_prefix}/health",
