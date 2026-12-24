@@ -85,6 +85,24 @@ describe("Cabang", () => {
     expect(f.seen.filter((s) => s.key === `GET ${BR}`).length).toBe(2);
   });
 
+  it("konflik versi saat hapus: pesan tetap di dialog, daftar dimuat ulang, coba lagi memakai versi baru", async () => {
+    let n = 0;
+    const f = setup("/org/branches", {
+      [`GET ${BR}`]: () => page([n === 0 ? BRANCH : { ...BRANCH, version: 4 }]),
+      [`DELETE ${BR}/${B1}`]: () => (n++ === 0 ? problem(409, "record.version_conflict") : new Response(null, { status: 204 })),
+    });
+    render(<App />);
+    await screen.findByText("Jakarta");
+    fireEvent.click(screen.getByRole("button", { name: "Hapus JKT" }));
+    const dialog = await screen.findByRole("dialog");
+    fireEvent.click(within(dialog).getByRole("button", { name: "Hapus" }));
+    expect(await within(dialog).findByRole("alert")).toBeInTheDocument();
+    await waitFor(() => expect(f.seen.filter((s) => s.key === `GET ${BR}`).length).toBe(2));
+    fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Hapus" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+    expect(f.seen.filter((s) => s.key === `DELETE ${BR}/${B1}`).map((s) => s.ifMatch)).toEqual(['"3"', '"4"']);
+  });
+
   it("hapus cabang yang masih punya gudang menampilkan pesan dan dialog tetap terbuka", async () => {
     setup("/org/branches", { [`DELETE ${BR}/${B1}`]: () => problem(409, "org.in_use") });
     render(<App />);

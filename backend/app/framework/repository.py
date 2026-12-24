@@ -169,7 +169,8 @@ class TenantRepository[T: BaseRecord]:
         ditandai dengan batch yang sama (`framework.recycle`); batch ini dipakai restore berantai.
         """
         record = await self._get_for_write(id, expected_version)
-        # Terlihat belum tentu boleh ditulis (mis. company dengan scope cabang saja) → 403.
+        # Terlihat belum tentu boleh ditulis (mis. gudang/cabang di luar dimensi scope) → 403.
+        # Aturan khusus model (company butuh scope penuh) tetap di service.
         self.check_write_scope(lambda attr: getattr(record, attr))
         ensure_deletable(record)
         children = await collect_cascade(self.session, record)  # tolak sebelum mengubah apa pun

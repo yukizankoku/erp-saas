@@ -357,13 +357,12 @@ export default function Companies() {
       <DeleteDialog
         label={deleting ? deleting.code : null}
         onClose={() => setDeleting(null)}
-        onStale={() => {
-          setDeleting(null);
-          void load(1);
-        }}
+        onStale={() => void load(1)}
         onConfirm={async () => {
           if (!deleting) return;
-          await api.remove(deleting);
+          // Versi terbaru dari daftar (dimuat ulang setelah konflik versi) → coba lagi tidak 409 terus.
+          const row = items?.find((x) => x.id === deleting.id) ?? deleting;
+          await api.remove(row);
           if (editing?.id === deleting.id) startEdit(null);
           await load(1);
           reload(); // pemilih company: company aktif yang dihapus diganti company pertama

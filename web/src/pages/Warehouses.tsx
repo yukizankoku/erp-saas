@@ -298,13 +298,12 @@ export default function Warehouses() {
       <DeleteDialog
         label={deleting ? deleting.code : null}
         onClose={() => setDeleting(null)}
-        onStale={() => {
-          setDeleting(null);
-          void load(1);
-        }}
+        onStale={() => void load(1)}
         onConfirm={async () => {
           if (!deleting || !companyId) return;
-          await api.remove(companyId, deleting);
+          // Versi terbaru dari daftar (dimuat ulang setelah konflik versi) → coba lagi tidak 409 terus.
+          const row = items?.find((x) => x.id === deleting.id) ?? deleting;
+          await api.remove(companyId, row);
           if (editing?.id === deleting.id) reset();
           await load(1);
         }}

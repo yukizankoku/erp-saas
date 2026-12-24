@@ -10,7 +10,7 @@ interface Props {
   label: string | null;
   onConfirm: () => Promise<void>;
   onClose: () => void;
-  /** Versi record basi (diubah orang lain): pemanggil memuat ulang daftar agar versi baru dipakai. */
+  /** Versi basi (diubah orang lain): pemanggil memuat ulang daftar; dialog tetap terbuka dengan pesannya. */
   onStale?: () => void;
 }
 
