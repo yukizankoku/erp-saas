@@ -36,6 +36,12 @@ export function createOrgApi(client: ApiClient["client"]) {
       });
       return data!; // non-2xx sudah dilempar klien
     },
+    /** Soft delete (masuk Recycle Bin); company dengan cabang/gudang aktif → 409 `org.in_use`. */
+    async remove(row: CompanyRow): Promise<void> {
+      await client.DELETE("/api/v1/org/companies/{company_id}", {
+        params: { path: { company_id: row.id }, header: { "If-Match": String(row.version) } },
+      });
+    },
     async logoUploadUrl(id: string, content_type: LogoType, size: number): Promise<LogoTicket> {
       const { data } = await client.POST("/api/v1/org/companies/{company_id}/logo/upload-url", {
         params: { path: { company_id: id } },
@@ -108,6 +114,12 @@ export function createBranchApi(client: ApiClient["client"]) {
         body,
       });
     },
+    async remove(companyId: string, row: Branch): Promise<void> {
+      await client.DELETE("/api/v1/org/branches/{branch_id}", {
+        params: { path: { branch_id: row.id } },
+        headers: { ...companyHeader(companyId), "If-Match": `"${row.version}"` },
+      });
+    },
   };
 }
 export type BranchApi = ReturnType<typeof createBranchApi>;
@@ -134,6 +146,12 @@ export function createWarehouseApi(client: ApiClient["client"]) {
         params: { path: { warehouse_id: row.id } },
         headers: { ...companyHeader(companyId), "If-Match": `"${row.version}"` },
         body,
+      });
+    },
+    async remove(companyId: string, row: Warehouse): Promise<void> {
+      await client.DELETE("/api/v1/org/warehouses/{warehouse_id}", {
+        params: { path: { warehouse_id: row.id } },
+        headers: { ...companyHeader(companyId), "If-Match": `"${row.version}"` },
       });
     },
   };

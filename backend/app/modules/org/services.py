@@ -190,6 +190,18 @@ class CompanyService:
         return company
 
     async def soft_delete(self, company_id: UUID, *, expected_version: int) -> UUID:
+        # Visibilitas & scope tulis dicek sebelum cek anak: tak terlihat → 404; scope cabang saja →
+        # 403 (bukan 409 `org.in_use`). Seperti `check_write_scope`: konteks tanpa DataScope
+        # (job/seed internal) tidak dibatasi; HTTP selalu memasang scope (`require_permission`).
+        await self.get(company_id)
+        ctx = get_context()
+        if (
+            ctx is not None
+            and ctx.scope is not None
+            and not ctx.scope.all
+            and company_id not in ctx.scope.full_companies
+        ):
+            raise ScopeDenied()
         if await self.branches.has_any_for_company(
             company_id
         ) or await self.warehouses.has_any_for_company(company_id):
@@ -269,6 +281,8 @@ class BranchService:
             raise
 
     async def soft_delete(self, branch_id: UUID, *, expected_version: int) -> UUID:
+        branch = await self.get(branch_id)  # 404 bila di luar scope/tenant, sebelum cek anak
+        self.branches.check_write_scope(lambda attr: getattr(branch, attr))
         if await self.warehouses.has_any_for_branch(branch_id):
             raise RecordInUse()
         return await self.branches.soft_delete(branch_id, expected_version=expected_version)

@@ -12,6 +12,7 @@ import type { Branch } from "../org/api";
 import { useDebouncedValue } from "../org/useDebouncedValue";
 import { fieldErrorMap } from "../org/fieldErrors";
 import { isForbidden } from "../recycle/api";
+import { DeleteDialog } from "../org/DeleteDialog";
 
 const PAGE_SIZE = 50;
 type FieldKey = "code" | "name" | "address" | "timezone";
@@ -33,6 +34,7 @@ export default function Branches() {
   const { api: client } = useAuth();
   const { companyId, status: companyStatus } = useCompany();
   const api = useMemo(() => createBranchApi(client), [client]);
+  const [deleting, setDeleting] = useState<Branch | null>(null);
   const tzOptions = useMemo(() => zones(), []);
   const [items, setItems] = useState<Branch[] | null>(null);
   const [page, setPage] = useState(1);
@@ -196,6 +198,9 @@ export default function Branches() {
                   <Button variant="secondary" aria-label={`${t("org.edit")} ${b.code}`} onClick={() => edit(b)}>
                     {t("org.edit")}
                   </Button>
+                  <Button variant="ghost" className="ml-2" aria-label={`${t("org.delete")} ${b.code}`} onClick={() => setDeleting(b)}>
+                    {t("org.delete")}
+                  </Button>
                 </Td>
               </tr>
             ))}
@@ -259,6 +264,19 @@ export default function Branches() {
           ) : null}
         </div>
       </form>
+      <DeleteDialog
+        label={deleting ? deleting.code : null}
+        onClose={() => setDeleting(null)}
+        onStale={() => void load(1)}
+        onConfirm={async () => {
+          if (!deleting || !companyId) return;
+          // Versi terbaru dari daftar (dimuat ulang setelah konflik versi) → coba lagi tidak 409 terus.
+          const row = items?.find((x) => x.id === deleting.id) ?? deleting;
+          await api.remove(companyId, row);
+          if (editing?.id === deleting.id) reset();
+          await load(1);
+        }}
+      />
     </div>
   );
 }

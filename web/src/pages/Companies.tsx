@@ -12,6 +12,7 @@ import { CompanyLogo } from "../org/CompanyLogo";
 import { useDebouncedValue } from "../org/useDebouncedValue";
 import type { CompanyPatch, CompanyRow } from "../org/api";
 import { isForbidden } from "../recycle/api";
+import { DeleteDialog } from "../org/DeleteDialog";
 
 const PAGE_SIZE = 50;
 type FieldKey = "code" | "legal_name" | "npwp" | "address" | "functional_currency" | "timezone" | "default_language" | "fiscal_year_start_month";
@@ -60,6 +61,7 @@ export default function Companies() {
   const { api: client } = useAuth();
   const { reload } = useCompany();
   const api = useMemo(() => createOrgApi(client), [client]);
+  const [deleting, setDeleting] = useState<CompanyRow | null>(null);
   const [items, setItems] = useState<CompanyRow[] | null>(null);
   const [page, setPage] = useState(1);
   const [hasMore, setHasMore] = useState(false);
@@ -275,6 +277,9 @@ export default function Companies() {
                   <Button variant="secondary" aria-label={t("companies.edit_row", { name: c.legal_name })} onClick={() => startEdit(c)}>
                     {t("companies.edit")}
                   </Button>
+                  <Button variant="ghost" className="ml-2" aria-label={`${t("org.delete")} ${c.code}`} onClick={() => setDeleting(c)}>
+                    {t("org.delete")}
+                  </Button>
                 </Td>
               </tr>
             ))}
@@ -349,6 +354,20 @@ export default function Companies() {
           ) : null}
         </div>
       </form>
+      <DeleteDialog
+        label={deleting ? deleting.code : null}
+        onClose={() => setDeleting(null)}
+        onStale={() => void load(1)}
+        onConfirm={async () => {
+          if (!deleting) return;
+          // Versi terbaru dari daftar (dimuat ulang setelah konflik versi) → coba lagi tidak 409 terus.
+          const row = items?.find((x) => x.id === deleting.id) ?? deleting;
+          await api.remove(row);
+          if (editing?.id === deleting.id) startEdit(null);
+          await load(1);
+          reload(); // pemilih company: company aktif yang dihapus diganti company pertama
+        }}
+      />
     </div>
   );
 }

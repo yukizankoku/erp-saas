@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, within } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { seriousViolations } from "../axe";
@@ -55,7 +55,7 @@ describe("Halaman perusahaan", () => {
     setup();
     render(<App />);
     expect(await screen.findByRole("heading", { level: 1, name: "Perusahaan" })).toBeInTheDocument();
-    expect(await screen.findByText("PT Satu")).toBeInTheDocument();
+    expect(await screen.findByRole("cell", { name: "PT Satu" })).toBeInTheDocument();
     expect(screen.getByText("***********1234")).toBeInTheDocument();
     expect(screen.queryByText("012345678901234")).toBeNull();
     expect(await seriousViolations(document.body)).toEqual([]);
@@ -125,6 +125,30 @@ describe("Halaman perusahaan", () => {
     expect(await screen.findByText("Perusahaan disimpan.")).toBeInTheDocument();
     expect(f.calls.find((c) => c.key === PATCH)?.body).toEqual({ legal_name: "PT Satu Baru" });
     expect(ifMatch).toBe("3");
+  });
+
+  it("hapus company: DELETE ber-If-Match lalu daftar dimuat ulang", async () => {
+    const C2 = { ...C1, id: "0192a000-0000-7000-8000-000000000002", code: "PT2", legal_name: "PT Dua" };
+    let deleted = false;
+    const f = setup({
+      [LIST]: () => {
+        return jsonResponse(200, { items: deleted ? [C2] : [C1, C2], page: 1, page_size: 50, has_more: false });
+      },
+      [`DELETE /api/v1/org/companies/${C1.id}`]: (r) => {
+        expect(r.headers.get("if-match")).toBe("3");
+        deleted = true;
+        return new Response(null, { status: 204 });
+      },
+    });
+    render(<App />);
+    await screen.findByRole("cell", { name: "PT Satu" });
+    fireEvent.click(screen.getByRole("button", { name: "Hapus PT1" }));
+    const dialog = await screen.findByRole("dialog");
+    fireEvent.click(within(dialog).getByRole("button", { name: "Hapus" }));
+    await waitFor(() => expect(screen.queryByRole("cell", { name: "PT Satu" })).toBeNull());
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(await screen.findByRole("cell", { name: "PT Dua" })).toBeInTheDocument();
+    expect(f.calls.some((c) => c.key === `DELETE /api/v1/org/companies/${C1.id}`)).toBe(true);
   });
 
   it("403 pada daftar", async () => {

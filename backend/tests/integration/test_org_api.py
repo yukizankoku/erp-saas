@@ -14,6 +14,7 @@ from sqlalchemy.ext.asyncio import AsyncEngine
 from app.core.ids import uuid7
 from app.modules.iam.services import ScopeSpec
 from tests.integration.iam_helpers import World, add_member, build_world, tenant_headers
+from tests.integration.test_attachments import att_tables  # noqa: F401
 from tests.integration.test_auth import Factory, auth_tables  # noqa: F401
 from tests.integration.test_iam import app, client, factory, iam_tables, world  # noqa: F401
 from tests.integration.test_org import org_tables  # noqa: F401
@@ -577,3 +578,89 @@ async def test_company_list_keeps_id_desc_order_with_and_without_q(
         r = await client.get(f"{API}/companies", params=params, headers=h)
         ids = [i["id"] for i in r.json()["items"]]
         assert ids == sorted(ids, reverse=True), params
+
+
+DEL = [f"org.{m}.delete" for m in ("company", "branch", "warehouse")]
+
+
+async def test_soft_delete_requires_permission_and_if_match(
+    app: Any, client: httpx.AsyncClient, admin_engine: AsyncEngine, world: World
+) -> None:
+    h = await _hdr(app, client, admin_engine, world)  # tanpa izin delete
+    wh = await _mk(
+        client, h, "warehouses", {"company_id": str(world.company_x), "code": "D1", "name": "D"}
+    )
+    denied = await client.delete(f"{API}/warehouses/{wh}", headers={**h, "If-Match": "1"})
+    assert (denied.status_code, _code(denied)) == (403, "permission.denied")
+    hd = await _hdr(app, client, admin_engine, world, [*ALL, *DEL])
+    no_match = await client.delete(f"{API}/warehouses/{wh}", headers=hd)
+    assert no_match.status_code == 428
+    stale = await client.delete(f"{API}/warehouses/{wh}", headers={**hd, "If-Match": "9"})
+    assert stale.status_code == 409
+    ok = await client.delete(f"{API}/warehouses/{wh}", headers={**hd, "If-Match": "1"})
+    assert ok.status_code == 204 and ok.content == b""
+    assert (await client.get(f"{API}/warehouses/{wh}", headers=hd)).status_code == 404
+    again = await client.delete(f"{API}/warehouses/{wh}", headers={**hd, "If-Match": "2"})
+    assert again.status_code == 404
+
+
+async def test_soft_delete_parent_in_use_then_recycle_restore(
+    app: Any,
+    client: httpx.AsyncClient,
+    admin_engine: AsyncEngine,
+    world: World,
+    att_tables: None,  # hapus company ikut menyembunyikan lampirannya
+) -> None:
+    hd = await _hdr(app, client, admin_engine, world, [*ALL, *DEL, "core.recycle.restore"])
+    co = await _mk(client, hd, "companies", {"code": uuid7().hex[-10:], "legal_name": "PT Hapus"})
+    br = await _mk(client, hd, "branches", {"company_id": co, "code": "B", "name": "B"})
+    wh = await _mk(
+        client, hd, "warehouses", {"company_id": co, "branch_id": br, "code": "W", "name": "W"}
+    )
+    in_use = await client.delete(f"{API}/companies/{co}", headers={**hd, "If-Match": "1"})
+    assert (in_use.status_code, _code(in_use)) == (409, "org.in_use")
+    # company aktif lain (X-Company-Id) tidak boleh menyembunyikan anak company yang dihapus
+    other = {**hd, "If-Match": "1", "X-Company-Id": str(world.company_x)}
+    hidden = await client.delete(f"{API}/companies/{co}", headers=other)
+    assert (hidden.status_code, _code(hidden)) == (409, "org.in_use")
+    b_use = await client.delete(f"{API}/branches/{br}", headers={**hd, "If-Match": "1"})
+    assert (b_use.status_code, _code(b_use)) == (409, "org.in_use")
+    for path, rid in (("warehouses", wh), ("branches", br), ("companies", co)):
+        r = await client.delete(f"{API}/{path}/{rid}", headers={**hd, "If-Match": "1"})
+        assert r.status_code == 204, (path, r.text)
+    assert co not in _items(await client.get(f"{API}/companies", headers=hd))
+    restored = await client.post(f"/api/v1/recycle-bin/companies/{co}/restore", headers=hd)
+    assert restored.status_code == 200, restored.text
+    assert co in _items(await client.get(f"{API}/companies", headers=hd))
+
+
+async def test_soft_delete_respects_write_scope(
+    app: Any, client: httpx.AsyncClient, admin_engine: AsyncEngine, world: World
+) -> None:
+    full = await _hdr(app, client, admin_engine, world, [*ALL, *DEL])
+    co = await _mk(client, full, "companies", {"code": uuid7().hex[-10:], "legal_name": "PT S"})
+    other = {"company_id": str(world.company_x), "branch_id": str(world.branch_b)}
+    wh_other = await _mk(
+        client, full, "warehouses", {**other, "code": uuid7().hex[-10:], "name": "W"}
+    )
+    wh_company = await _mk(
+        client,
+        full,
+        "warehouses",
+        {"company_id": str(world.company_x), "code": uuid7().hex[-10:], "name": "W"},
+    )
+    branch_only = await _hdr(
+        app, client, admin_engine, world, [*ALL, *DEL],
+        scopes=[ScopeSpec(world.company_x, branch_id=world.branch_a)],
+    )  # fmt: skip
+    v1 = {**branch_only, "If-Match": "1"}
+    # di luar scope baca → 404; terlihat tapi tak boleh ditulis → 403 scope.denied
+    assert (await client.delete(f"{API}/companies/{co}", headers=v1)).status_code == 404
+    assert (await client.delete(f"{API}/warehouses/{wh_other}", headers=v1)).status_code == 404
+    # gudang level company tak terlihat oleh scope cabang → 404
+    assert (await client.delete(f"{API}/warehouses/{wh_company}", headers=v1)).status_code == 404
+    # company terlihat (scope cabang) tetapi tak boleh ditulis → 403, sebelum cek anak (409)
+    own = await client.delete(f"{API}/companies/{world.company_x}", headers=v1)
+    assert (own.status_code, _code(own)) == (403, "scope.denied")
+    for path, rid in (("companies", co), ("warehouses", wh_other), ("warehouses", wh_company)):
+        assert (await client.get(f"{API}/{path}/{rid}", headers=full)).json()["version"] == 1
