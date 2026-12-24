@@ -1,7 +1,7 @@
 """Rute dev untuk URL bertanda tangan adapter storage `local`/`memory` (#161, ADR 0009).
 
 Publik tanpa autentikasi: otorisasi HANYA lewat tanda tangan HMAC. Hanya dipasang di
-local/test maupun untuk backend storage lain.
+environment local/test dan hanya untuk backend storage local/memory.
 """
 
 import json
