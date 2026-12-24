@@ -190,6 +190,8 @@ class CompanyService:
         return company
 
     async def soft_delete(self, company_id: UUID, *, expected_version: int) -> UUID:
+        # Scope tulis dicek sebelum cek anak: scope cabang saja → 403, bukan 409 `org.in_use`.
+        await self._require_full_company(company_id)
         if await self.branches.has_any_for_company(
             company_id
         ) or await self.warehouses.has_any_for_company(company_id):

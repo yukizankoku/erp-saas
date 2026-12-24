@@ -262,6 +262,24 @@ def _patch_spec(
     return IsolationSpec(seed=seed, intact=intact)
 
 
+def _delete_spec(
+    path: str, table: str, fresh: Callable[[SeedEnv], Awaitable[UUID]]
+) -> IsolationSpec:
+    ids: list[UUID] = []
+
+    async def seed(env: SeedEnv) -> Call:
+        ids.append(await fresh(env))
+        return Call("DELETE", f"{_ORG}/{path}/{ids[-1]}", headers=_V1)
+
+    async def intact(env: SeedEnv) -> bool:
+        sql = f"SELECT deleted_at IS NULL FROM {table} WHERE tenant_id = :t AND id = :v"  # noqa: S608
+        async with env.admin.connect() as conn:
+            alive = await conn.scalar(text(sql), {"t": env.tenant_id, "v": ids[-1]})
+        return alive is True and await _version(env, table, "id", ids[-1]) == 1
+
+    return IsolationSpec(seed=seed, intact=intact)
+
+
 def _get_spec(path: str, fresh: Callable[[SeedEnv], Awaitable[UUID]]) -> IsolationSpec:
     async def seed(env: SeedEnv) -> Call:
         return Call("GET", f"{_ORG}/{path}/{await fresh(env)}")
@@ -299,6 +317,9 @@ SPECS.update(
     {
         ("GET", f"{_ORG}/companies"): _list_spec("companies", _fresh_company),
         ("GET", f"{_ORG}/companies/{{company_id}}"): _get_spec("companies", _fresh_company),
+        ("DELETE", f"{_ORG}/companies/{{company_id}}"): _delete_spec(
+            "companies", "companies", _fresh_company
+        ),
         ("POST", f"{_ORG}/companies"): _post_spec(
             "companies",
             "companies",
@@ -314,6 +335,9 @@ SPECS.update(
         ),
         ("GET", f"{_ORG}/branches"): _list_spec("branches", _fresh_branch),
         ("GET", f"{_ORG}/branches/{{branch_id}}"): _get_spec("branches", _fresh_branch),
+        ("DELETE", f"{_ORG}/branches/{{branch_id}}"): _delete_spec(
+            "branches", "branches", _fresh_branch
+        ),
         ("POST", f"{_ORG}/branches"): _post_spec(
             "branches",
             "branches",
@@ -325,6 +349,9 @@ SPECS.update(
         ),
         ("GET", f"{_ORG}/warehouses"): _list_spec("warehouses", _fresh_warehouse),
         ("GET", f"{_ORG}/warehouses/{{warehouse_id}}"): _get_spec("warehouses", _fresh_warehouse),
+        ("DELETE", f"{_ORG}/warehouses/{{warehouse_id}}"): _delete_spec(
+            "warehouses", "warehouses", _fresh_warehouse
+        ),
         ("POST", f"{_ORG}/warehouses"): _post_spec(
             "warehouses",
             "warehouses",

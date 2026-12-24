@@ -70,6 +70,31 @@ describe("Cabang", () => {
     expect(f.calls.find((c) => c.key.startsWith("PATCH"))?.body).toMatchObject({ name: "Jakarta Pusat", timezone: "Asia/Jakarta" });
   });
 
+  it("hapus cabang: konfirmasi, DELETE dengan If-Match, lalu muat ulang", async () => {
+    const f = setup("/org/branches", { [`DELETE ${BR}/${B1}`]: () => new Response(null, { status: 204 }) });
+    render(<App />);
+    await screen.findByText("Jakarta");
+    fireEvent.click(screen.getByRole("button", { name: "Hapus JKT" }));
+    const dialog = await screen.findByRole("dialog");
+    expect(within(dialog).getByText(/JKT akan dipindahkan ke Recycle Bin/)).toBeInTheDocument();
+    fireEvent.click(within(dialog).getByRole("button", { name: "Hapus" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+    const del = f.seen.find((s) => s.key === `DELETE ${BR}/${B1}`);
+    expect(del?.ifMatch).toBe('"3"');
+    expect(del?.company).toBe(C1);
+    expect(f.seen.filter((s) => s.key === `GET ${BR}`).length).toBe(2);
+  });
+
+  it("hapus cabang yang masih punya gudang menampilkan pesan dan dialog tetap terbuka", async () => {
+    setup("/org/branches", { [`DELETE ${BR}/${B1}`]: () => problem(409, "org.in_use") });
+    render(<App />);
+    await screen.findByText("Jakarta");
+    fireEvent.click(screen.getByRole("button", { name: "Hapus JKT" }));
+    const dialog = await screen.findByRole("dialog");
+    fireEvent.click(within(dialog).getByRole("button", { name: "Hapus" }));
+    expect(await within(dialog).findByRole("alert")).toHaveTextContent("masih memiliki cabang atau gudang aktif");
+  });
+
   it("422 tampil per field dan 409 sebagai pesan", async () => {
     let n = 0;
     setup("/org/branches", {

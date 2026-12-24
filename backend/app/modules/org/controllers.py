@@ -2,7 +2,9 @@
 
 Setiap endpoint `require_permission` (membuka konteks tenant+scope; `X-Company-Id` opsional →
 company aktif membatasi list cabang/gudang, bukan list company). Update memakai `If-Match: <versi>`
-(optimistic locking, ADR 0004); respons membawa `ETag`. Hapus bukan di sini (Recycle Bin).
+(optimistic locking, ADR 0004); respons membawa `ETag`. `DELETE` = soft delete (If-Match wajib,
+204); record masuk Recycle Bin, dipulihkan/dipurge lewat `/api/v1/recycle-bin`. Induk yang masih
+punya anak aktif → 409 `org.in_use`.
 """
 
 import re
@@ -156,6 +158,18 @@ async def update_company_settings(
     return out
 
 
+@router.delete("/companies/{company_id}", status_code=status.HTTP_204_NO_CONTENT)
+async def delete_company(
+    company_id: UUID,
+    _: Annotated[AccessContext, _perm("org.company.delete")],
+    version: IfMatch,
+    session: Session,
+) -> Response:
+    await CompanyService(session).soft_delete(company_id, expected_version=version)
+    await session.commit()
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
 @router.post("/companies/{company_id}/logo/upload-url", response_model=LogoUploadResponse)
 async def request_logo_upload(
     company_id: UUID,
@@ -243,6 +257,18 @@ async def update_branch(
     return out
 
 
+@router.delete("/branches/{branch_id}", status_code=status.HTTP_204_NO_CONTENT)
+async def delete_branch(
+    branch_id: UUID,
+    _: Annotated[AccessContext, _perm("org.branch.delete")],
+    version: IfMatch,
+    session: Session,
+) -> Response:
+    await BranchService(session).soft_delete(branch_id, expected_version=version)
+    await session.commit()
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
 # ------------------------------------------------------------------ warehouse
 @router.get("/warehouses", response_model=WarehousePage)
 async def list_warehouses(
@@ -300,3 +326,15 @@ async def update_warehouse(
     await session.commit()
     _etag(response, out.version)
     return out
+
+
+@router.delete("/warehouses/{warehouse_id}", status_code=status.HTTP_204_NO_CONTENT)
+async def delete_warehouse(
+    warehouse_id: UUID,
+    _: Annotated[AccessContext, _perm("org.warehouse.delete")],
+    version: IfMatch,
+    session: Session,
+) -> Response:
+    await WarehouseService(session).soft_delete(warehouse_id, expected_version=version)
+    await session.commit()
+    return Response(status_code=status.HTTP_204_NO_CONTENT)

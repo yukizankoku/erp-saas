@@ -55,7 +55,7 @@ describe("Halaman perusahaan", () => {
     setup();
     render(<App />);
     expect(await screen.findByRole("heading", { level: 1, name: "Perusahaan" })).toBeInTheDocument();
-    expect(await screen.findByText("PT Satu")).toBeInTheDocument();
+    expect(await screen.findByRole("cell", { name: "PT Satu" })).toBeInTheDocument();
     expect(screen.getByText("***********1234")).toBeInTheDocument();
     expect(screen.queryByText("012345678901234")).toBeNull();
     expect(await seriousViolations(document.body)).toEqual([]);

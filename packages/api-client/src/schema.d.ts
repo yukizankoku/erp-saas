@@ -898,7 +898,8 @@ export interface paths {
         get: operations["get_branch_api_v1_org_branches__branch_id__get"];
         put?: never;
         post?: never;
-        delete?: never;
+        /** Delete Branch */
+        delete: operations["delete_branch_api_v1_org_branches__branch_id__delete"];
         options?: never;
         head?: never;
         /** Update Branch */
@@ -934,7 +935,8 @@ export interface paths {
         get: operations["get_company_api_v1_org_companies__company_id__get"];
         put?: never;
         post?: never;
-        delete?: never;
+        /** Delete Company */
+        delete: operations["delete_company_api_v1_org_companies__company_id__delete"];
         options?: never;
         head?: never;
         /** Update Company */
@@ -1021,7 +1023,8 @@ export interface paths {
         get: operations["get_warehouse_api_v1_org_warehouses__warehouse_id__get"];
         put?: never;
         post?: never;
-        delete?: never;
+        /** Delete Warehouse */
+        delete: operations["delete_warehouse_api_v1_org_warehouses__warehouse_id__delete"];
         options?: never;
         head?: never;
         /** Update Warehouse */
@@ -4267,6 +4270,38 @@ export interface operations {
             };
         };
     };
+    delete_branch_api_v1_org_branches__branch_id__delete: {
+        parameters: {
+            query?: never;
+            header?: {
+                "X-Company-Id"?: string | null;
+                "If-Match"?: string | null;
+            };
+            path: {
+                branch_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     update_branch_api_v1_org_branches__branch_id__patch: {
         parameters: {
             query?: never;
@@ -4400,6 +4435,38 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["CompanyRead"];
                 };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    delete_company_api_v1_org_companies__company_id__delete: {
+        parameters: {
+            query?: never;
+            header?: {
+                "X-Company-Id"?: string | null;
+                "If-Match"?: string | null;
+            };
+            path: {
+                company_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             /** @description Validation Error */
             422: {
@@ -4655,6 +4722,38 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["WarehouseRead"];
                 };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    delete_warehouse_api_v1_org_warehouses__warehouse_id__delete: {
+        parameters: {
+            query?: never;
+            header?: {
+                "X-Company-Id"?: string | null;
+                "If-Match"?: string | null;
+            };
+            path: {
+                warehouse_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             /** @description Validation Error */
             422: {
