@@ -55,6 +55,11 @@ _AUTH_USER_SCOPED = (
 )
 _PUBLIC = "publik tanpa autentikasi dan tanpa data tenant"
 
+_SIGNED_URL = (
+    "publik (hanya dev/test, #161); otorisasi lewat HMAC yang terikat kunci `t/<tenant>/...`; "
+    "isolasi: test_local_storage_routes.test_signature_is_bound_to_tenant_key"
+)
+
 EXEMPT: dict[RouteKey, str] = {
     ("POST", f"{A}/login"): f"{_PUBLIC} (login; menghasilkan token)",
     ("POST", f"{A}/refresh"): f"{_PUBLIC}; dibatasi kepemilikan refresh token",
@@ -94,6 +99,8 @@ EXEMPT: dict[RouteKey, str] = {
         "integration.test_modules_api."
         "test_menu_is_tenant_scoped_and_requires_membership"
     ),
+    ("PUT", "/_local-storage/{key:path}"): _SIGNED_URL,
+    ("GET", "/_local-storage/{key:path}"): _SIGNED_URL,
     ("GET", "/api/v1/health"): f"{_PUBLIC}; tanpa akses data",
     ("GET", "/api/v1/health/db"): f"{_PUBLIC}; hanya `SELECT current_database()`",
 }

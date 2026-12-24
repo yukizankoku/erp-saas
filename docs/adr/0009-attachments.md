@@ -60,3 +60,8 @@ Purge Recycle Bin (ADR 0013) menandai lampiran induk `rejected` (`parent_purged`
 company). Model induk wajib mendeklarasikan `__attachment_parent__` (= kunci registry checker), bila tidak purge
 record ber-lampiran ditolak.
 Syarat: TTL presigned URL unduh harus lebih pendek daripada retensi GC `rejected` (7 hari).
+
+## Addendum (#161): rute dev untuk URL bertanda tangan
+`PUT`/`GET /_local-storage/{key}` (`app/framework/local_storage.py`) melayani URL adapter `local`/`memory`; dipasang
+hanya bila `STORAGE_BACKEND` salah satunya dan `ENVIRONMENT` bukan staging/production. Tanpa auth: HMAC saja
+(tenant dari segmen `t/<uuid>`), gagal = 403 seragam, body > `max_bytes` = 413. Di luar skema OpenAPI. Bukan untuk S3.

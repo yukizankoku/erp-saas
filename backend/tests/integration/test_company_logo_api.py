@@ -213,6 +213,35 @@ async def test_patch_verifies_object_on_local_file_storage(
     assert r.status_code == 200 and r.json()["logo_key"] == key, r.text
 
 
+async def test_upload_patch_download_through_local_storage_route(
+    app: Any,  # noqa: F811
+    client: httpx.AsyncClient,  # noqa: F811
+    admin_engine: AsyncEngine,
+    world: World,  # noqa: F811
+    tmp_path: Path,
+) -> None:
+    store = LocalFileStorage(tmp_path, UrlSigner("logo-test-secret-not-real-0123456789"))
+    app.dependency_overrides[get_storage_provider] = lambda: lambda: store
+    h = await _hdr(app, client, admin_engine, world, PERMS)
+    cid = world.company_x
+    ticket = await client.post(
+        _url(cid, "/logo/upload-url"),
+        json={"content_type": "image/png", "size": len(PNG)},
+        headers=h,
+    )
+    assert ticket.status_code == 200, ticket.text
+    upload, key = ticket.json()["upload"], ticket.json()["logo_key"]
+    # Tanpa header auth: hanya tanda tangan.
+    put = await client.put(upload["url"], content=PNG, headers=upload["headers"])
+    assert put.status_code == 204, put.text
+    patched = await client.patch(_url(cid), json={"logo_key": key}, headers={**h, "If-Match": "1"})
+    assert patched.status_code == 200, patched.text
+    link = await client.get(_url(cid, "/logo/download-url"), headers=h)
+    got = await client.get(link.json()["url"])
+    assert (got.status_code, got.content) == (200, PNG)
+    assert got.headers["content-type"] == "image/png"
+
+
 @pytest.mark.parametrize(
     "template",
     [

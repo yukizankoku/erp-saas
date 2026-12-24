@@ -29,7 +29,10 @@ export default defineConfig(({ mode }) => {
       }),
     ],
     server: {
-      proxy: { "/api": "http://localhost:8000" },
+      proxy: {
+        "/api": "http://localhost:8000",
+        "/_local-storage": "http://localhost:8000",
+      },
     },
   };
 });
