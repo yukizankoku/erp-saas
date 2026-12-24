@@ -76,11 +76,8 @@
   → kunci lama dijadwalkan GC (`release_replaced_storage_key`, baris `rejected` alasan `replaced`), kunci terjadwal tak bisa
   dipasang lagi (422), rujukan record di Recycle Bin menahan GC (juga purge). ADR 0013 addendum. Sec PWN, QA PASS. Tanpa migrasi.
   Follow-up: verifikasi objek ada (`stat`/HEAD, #69) sebelum `logo_key` diterima.
-- **Run 0011 (24 Des):** #159 (`2682b8b`, #3) logo company: `POST /org/companies/{id}/logo/upload-url` (presign PUT 60 dtk,
-  png/jpeg/webp ≤1 MiB, key dibuat server) & `GET .../logo/download-url` (inline, nosniff); PATCH memverifikasi objek
-  (ada/ukuran/tipe/magic bytes via `storage.get(max_bytes)`) → 422 `org.logo_*` (follow-up #69 untuk logo selesai); UI logo di form
-  company (refetch versi setelah 409). Sec & QA PWN, nit diperbaiki. Tanpa migrasi. **Belum ada adapter storage nyata / route
-  `/_local-storage`** → unggah belum bisa end-to-end di browser (juga lampiran). Unggahan yatim belum di-GC.
+- **Run 0011 (24 Des):** #159 (`2682b8b`, #3) logo company: presign PUT/GET (png/jpeg/webp ≤1 MiB), PATCH verifikasi objek
+  (ukuran/tipe/magic bytes) → 422 `org.logo_*`; UI logo di form company. Sec & QA PWN. Unggahan yatim belum di-GC.
 - **Run 1811 (24 Des):** #162 (`79688ec`, #161 ditutup) route dev `PUT/GET /_local-storage/{key}` (HMAC saja, tenant dari `t/<uuid>`,
   403 seragam `storage.url_invalid`, 413 `storage.body_too_large` streaming, GET nosniff + CSP sandbox + no-store), **hanya
   ENVIRONMENT local/test** + backend local/memory; proxy Vite dev. Unggah logo kini end-to-end lokal. ADR 0009 addendum. Sec PWN 2 putaran.
