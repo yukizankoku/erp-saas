@@ -1,7 +1,7 @@
 # STATE — status terkini proyek
 > Diperbarui setiap checkpoint oleh PM Agent. Maks. 150 baris; ganti isi lama, jangan menumpuk riwayat.
 
-**Diperbarui:** 2026-12-24 18:52 WIB (run 2026-12-24T1811, Kamis — kuota tak terbaca, mode hemat; PR #162 merged)
+**Diperbarui:** 2026-12-25 00:55 WIB (run 2026-12-25T0011, Jumat — kuota tak terbaca, mode hemat; PR #163)
 **Fase aktif:** 1 — Platform Inti · **Mode:** active
 **Batas pemakaian:** berhenti bila mingguan ≥ 65% Sen–Jum; Sab–Min WIB s.d. 100% (keputusan PO 25 Nov). Terakhir: mingguan 6% (30 Nov 20:42 WIB).
 
@@ -58,20 +58,14 @@
 - **Run 0011 (21 Des):** #146 (`41052ce`, #145 ditutup) UI-META-1: `framework/ui_meta.py` (`ModelUI`/`FieldUI`, registry,
   `build_meta`, meta-test), `__ui__` org.company/branch/warehouse, kunci i18n `model.org.*`. QA PWN (nit: `_has_tenant_index`
   terima kolom di posisi mana pun → uji EXPLAIN di #147; cek `endpoints.base`). Tanpa migrasi/route.
-- **Run 1811 (21 Des):** #149 (`52b15a0`, #147 ditutup) UI-META-3: `framework/list_query.py` (`ListParams` via
-  `list_params_dependency(q_min_length)`, `apply_list_query` → `ListQuery.execute`), filter `filter[f][op]` (eq/ne/in≤50/gt../between/
-  contains/isnull, parse per tipe), sort ≤3 + tie-breaker id, `total`/`total_exact` (LIMIT 100001), `groups` ≤200; 422
-  `list.field_not_allowed` identik (whitelist `__ui__`+`read_perm`+redaksi); `q` NUL → 422. Adopsi list org (q org min 1 karakter
-  dipertahankan). Marker pytest `perf`. Klien OpenAPI diregenerasi. QA PWN. Nit: `in` pemisah koma, `filter[cf.*]` belum, label grup
-  = key, `filter[...]` tak di OpenAPI, `list_query` impor privat `ui_meta`, belum ada test read_perm tanpa izin.
+- **Run 1811 (21 Des):** #149 (`52b15a0`, #147) UI-META-3 `framework/list_query.py` (filter/sort/total/groups, 422
+  `list.field_not_allowed`), adopsi list org. Nit: `in` pemisah koma, `filter[cf.*]`, label grup, test read_perm tanpa izin.
 - **Run 1811 (22 Des):** #153 (`1258956`, #9 B) audit `login` per tenant di `audit_log` tenant tujuan (login ber-tenant, MFA verify,
   switch-tenant; `details.via`), transaksi sama → fail-closed; `from_tenant_id` hanya di security_events; ditolak → tanpa audit.
   `_log_switched` → `_record_tenant_entry`. ADR 0010 addendum C. Security PWN (nit diperbaiki). Lokal 1106 test hijau. Tanpa migrasi.
   Sisa #9 (kembali `status:ready`): retensi per paket; API audit di PR #98.
-- **Run 0011 (23 Des):** #155 (`2fb7904`, #154 ditutup) PRD §10.6: `app/core/logging.py` log JSON (`request_id`, `tenant_id`,
-  `event`, whitelist extra, redaksi `DETAIL:`), `LOG_FORMAT=json|text`, `X-Request-ID` tervalidasi di semua respons (termasuk 500;
-  traceback uvicorn membawa request_id lewat atribut exception), log uvicorn → root, **access log uvicorn dimatikan** (IP),
-  engine `hide_parameters=True`, kegagalan audit logout → `event=audit.write_failed` (metrik #9 selesai). Sec/QA PWN. Follow-up: redaksi exception lain; Sentry (DSN, PO).
+- **Run 0011 (23 Des):** #155 (`2fb7904`, #154) log JSON PRD §10.6 (`request_id`/`tenant_id`, redaksi, `X-Request-ID`, access log
+  uvicorn mati, `hide_parameters`, `event=audit.write_failed`). Follow-up: redaksi exception lain; Sentry (DSN, PO).
 - **Run 1811 (23 Des):** #158 (`6717b53`, #157 ditutup) GC logo lama: `CompanyService.update` mengganti/mengosongkan `logo_key`
   → kunci lama dijadwalkan GC (`release_replaced_storage_key`, baris `rejected` alasan `replaced`), kunci terjadwal tak bisa
   dipasang lagi (422), rujukan record di Recycle Bin menahan GC (juga purge). ADR 0013 addendum. Sec PWN, QA PASS. Tanpa migrasi.
@@ -82,6 +76,10 @@
   403 seragam `storage.url_invalid`, 413 `storage.body_too_large` streaming, GET nosniff + CSP sandbox + no-store), **hanya
   ENVIRONMENT local/test** + backend local/memory; proxy Vite dev. Unggah logo kini end-to-end lokal. ADR 0009 addendum. Sec PWN 2 putaran.
   Nit: belum ada test kunci-direktori → 404, test HTTP lampiran. Unggahan yatim belum di-GC.
+- **Run 0011 (25 Des):** PR #163 (`f878e70`, merged; #3) hapus (soft delete) `DELETE /api/v1/org/{companies,branches,warehouses}/{id}` (If-Match,
+  204, `org.*.delete`; anak aktif → 409 `org.in_use` dicek TANPA filter company aktif/scope; tak terlihat 404 → scope 403 → anak),
+  `Repository.soft_delete` kini `check_write_scope` (tanpa DataScope = tak dibatasi), 3 IsolationSpec, web `DeleteDialog` bersama.
+  QA r1 FAIL → diperbaiki, r2 PASS-WITH-NITS → diperbaiki. Sisa #3: UI `settings` company, pemilih cabang aktif.
 ## Dalam review / menunggu
 - **PR #151** (#150 UI-META-2, `needs-po`): `GET /api/v1/meta/models/{key}` (modul core `meta`, `require_member` + izin view
   entitas + modul aktif; 404 `meta.model_unknown` identik), ETag lemah/304, port `CustomFieldSource` no-op, harness isolasi
