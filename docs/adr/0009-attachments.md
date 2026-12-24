@@ -63,5 +63,5 @@ Syarat: TTL presigned URL unduh harus lebih pendek daripada retensi GC `rejected
 
 ## Addendum (#161): rute dev untuk URL bertanda tangan
 `PUT`/`GET /_local-storage/{key}` (`app/framework/local_storage.py`) melayani URL adapter `local`/`memory`; dipasang
-hanya bila `STORAGE_BACKEND` salah satunya dan `ENVIRONMENT` bukan staging/production. Tanpa auth: HMAC saja
+hanya bila `STORAGE_BACKEND` salah satunya dan `ENVIRONMENT` local/test (bukan preview). Tanpa auth: HMAC saja
 (tenant dari segmen `t/<uuid>`), gagal = 403 seragam, body > `max_bytes` = 413. Di luar skema OpenAPI. Bukan untuk S3.

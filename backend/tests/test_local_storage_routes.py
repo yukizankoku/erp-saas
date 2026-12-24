@@ -84,6 +84,7 @@ async def test_round_trip_and_response_headers(client: httpx.AsyncClient, store:
     assert (plain.status_code, plain.content) == (200, b"12345678")
     assert plain.headers["content-type"] == "application/octet-stream"
     assert plain.headers["x-content-type-options"] == "nosniff"
+    assert plain.headers["content-security-policy"] == "sandbox"
     assert plain.headers["cache-control"] == "private, no-store"
 
     forced = {"Content-Type": "image/png", "Content-Disposition": 'inline; filename="x.png"'}
@@ -179,7 +180,7 @@ async def test_oversized_body_is_413_and_not_stored(
     [
         ("local", "local", True),
         ("test", "memory", True),
-        ("preview", "local", True),
+        ("preview", "local", False),
         ("staging", "local", False),
         ("production", "memory", False),
         ("local", "s3", False),

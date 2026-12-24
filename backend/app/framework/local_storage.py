@@ -1,7 +1,7 @@
 """Rute dev untuk URL bertanda tangan adapter storage `local`/`memory` (#161, ADR 0009).
 
-Publik tanpa autentikasi: otorisasi HANYA lewat tanda tangan HMAC. Tidak dipasang di
-staging/production maupun untuk backend storage lain.
+Publik tanpa autentikasi: otorisasi HANYA lewat tanda tangan HMAC. Hanya dipasang di
+local/test maupun untuk backend storage lain.
 """
 
 import json
@@ -11,7 +11,11 @@ from uuid import UUID
 
 from fastapi import APIRouter, Depends, Request, Response
 
-from app.core.adapters.storage import LocalFileStorage, MemoryStorage
+from app.core.adapters.storage import (
+    LocalFileStorage,
+    MemoryStorage,
+    _normalize_response_headers,
+)
 from app.core.config import Settings
 from app.core.iam.markers import public_endpoint
 from app.core.ports.providers import get_storage_provider
@@ -25,9 +29,10 @@ StorageProvider = Annotated[Callable[[], ObjectStorage], Depends(get_storage_pro
 
 
 def local_storage_routes_enabled(settings: Settings) -> bool:
-    return settings.storage_backend in ("local", "memory") and settings.environment not in (
-        "staging",
-        "production",
+    # Hanya local/test: preview juga dideploy dan STORAGE_BACKEND default "local".
+    return settings.storage_backend in ("local", "memory") and settings.environment in (
+        "local",
+        "test",
     )
 
 
@@ -44,11 +49,13 @@ def _authorize(
         tenant_id = UUID(tenant)
         exp = int(query["exp"])
         max_bytes = int(query.get("max_bytes", "0"))
-        headers = json.loads(query["rh"]) if "rh" in query else {}
-        if prefix != "t" or not isinstance(headers, dict):
+        raw = json.loads(query["rh"]) if "rh" in query else {}
+        if prefix != "t" or not isinstance(raw, dict):
             raise invalid
-        if not all(isinstance(value, str) for value in headers.values()):
+        if not all(isinstance(value, str) for value in raw.values()):
             raise invalid
+        # Normalisasi sekali: dict yang diverifikasi = dict yang dikirim di respons.
+        headers = _normalize_response_headers(raw)
         with tenant_context(tenant_id):
             # `compare_digest` menolak str non-ASCII dengan TypeError → ikut 403.
             valid = storage.signer.verify_signed(
@@ -58,7 +65,7 @@ def _authorize(
         raise invalid from None
     if not valid:
         raise invalid
-    return tenant_id, max_bytes, {name.lower(): value for name, value in headers.items()}
+    return tenant_id, max_bytes, dict(headers)
 
 
 async def _read_limited(request: Request, max_bytes: int) -> bytes:
@@ -92,9 +99,10 @@ async def download_object(key: str, request: Request, provider: StorageProvider)
     try:
         with tenant_context(tenant_id):
             data = await storage.get(key)
-    except FileNotFoundError:
+    except (FileNotFoundError, IsADirectoryError, NotADirectoryError):
         raise RecordNotFound(RecordNotFound.code) from None
     headers.setdefault("content-type", "application/octet-stream")
     headers["x-content-type-options"] = "nosniff"
     headers["cache-control"] = "private, no-store"
+    headers["content-security-policy"] = "sandbox"  # proxy dev menyajikan di origin SPA
     return Response(data, headers=headers)
