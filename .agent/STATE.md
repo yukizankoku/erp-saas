@@ -120,14 +120,12 @@
 - Email production (Resend, #59 setup, penjadwal outbox): **HOLD** — jangan diminta/diingatkan sampai PO membuka lagi.
 - Migrasi Neon produksi `0003 → 0006`: dijalankan & disetujui PO (selesai).
 - Repo sengaja **public** (Vercel Hobby; menyimpang dari Keputusan #7 PRD) → ditinjau ulang bersama Keputusan #4 sebelum trial publik.
-
 ## Keputusan PO (1 Des 2026, chat)
 - #50 NPWP company: **Opsi B** — NPWP badan tanpa enkripsi level field (data publik), disamarkan di UI; enkripsi
   tetap wajib untuk NIK/NPWP orang (HR/payroll). #50 ditutup.
 - Tenant/company aktif (#3 B): **tenant dikunci di access token** (dipilih saat login / endpoint ganti tenant → token
   baru, cek keanggotaan); **company aktif lewat header `X-Company-Id`** divalidasi ke hak akses user tiap request.
 - Penyedia email production: **Resend** → #59. `db-production` Required reviewers aktif.
-
 ## Menunggu PO
 - Paket default tenant hasil provisioning (A: trial via `platform_start_trial`, rekomendasi untuk self-service / B: business
   untuk pilot buatan platform lewat CLI) + backfill `core.plan.view` ke Admin tenant lama (A: migrasi, rekomendasi / B: biarkan).
@@ -138,7 +136,6 @@
 - PR #82, #98, #94: disambung ulang, CI hijau — siap diputuskan PO (merge).
 - Migrasi Neon produksi `0006 → head` setelah PR migrasi merged (push `ops/db-migrate`, PO approve).
 - HOLD (jangan diingatkan): Resend (domain, secret, `MAILER_BACKEND`, `OUTBOX_DISPATCH_SECRET`) & penjadwal outbox.
-
 ## Catatan teknis
 - Sesi agent cloud tidak bisa TCP ke Postgres Neon (hanya HTTPS); uji Neon lewat GitHub Actions (`neon-smoke`).
   Migrasi produksi: push commit ke `ops/db-migrate` → PO approve environment `db-production` (runbook neon.md).
