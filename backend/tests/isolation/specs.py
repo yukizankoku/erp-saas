@@ -1088,3 +1088,39 @@ SPECS.update(
         ("GET", f"{_APR}/history"): IsolationSpec(seed=_apr_history),
     }
 )
+
+
+# ------------------------------------------------------------------ paket & pemakaian (#169)
+def _plan_spec() -> IsolationSpec:
+    marker = "424242"  # override unik milik tenant A; tak boleh muncul di respons B
+    row_sql = (
+        "SELECT plan_code || status || overrides::text || version FROM tenant_plans "
+        "WHERE tenant_id = :t"
+    )
+    seeded: list[str] = []
+
+    async def state(env: SeedEnv) -> str:
+        async with env.admin.connect() as conn:
+            return str(await conn.scalar(text(row_sql), {"t": env.tenant_id}))
+
+    async def seed(env: SeedEnv) -> Call:
+        async with env.admin.begin() as conn:
+            await conn.execute(
+                text(
+                    "INSERT INTO tenant_plans (tenant_id, plan_code, status, overrides) "
+                    "VALUES (:t, 'business', 'active', CAST(:o AS jsonb)) "
+                    "ON CONFLICT (tenant_id) DO NOTHING"
+                ),
+                {"t": env.tenant_id, "o": f'{{"max_users": {marker}}}'},
+            )
+        seeded.append(await state(env))
+        return Call("GET", "/api/v1/tenant/plan", ids=(marker,))
+
+    async def intact(env: SeedEnv) -> bool:
+        return await state(env) == seeded[-1]
+
+    # Rute tanpa parameter id: hanya tenant token sendiri ("self").
+    return IsolationSpec(seed=seed, intact=intact, cross_tenant="self")
+
+
+SPECS[("GET", "/api/v1/tenant/plan")] = _plan_spec()

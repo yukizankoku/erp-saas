@@ -2311,6 +2311,140 @@
         "title": "PasswordResetRequest",
         "type": "object"
       },
+      "PlanLimits": {
+        "description": "Batas efektif; `None` = tanpa batas. Field wajib (tanpa default) agar selalu dikirim.",
+        "properties": {
+          "attachment_bytes": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Attachment Bytes"
+          },
+          "audit_retention_days": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Audit Retention Days"
+          },
+          "import_max_rows": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Import Max Rows"
+          },
+          "max_branches": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Max Branches"
+          },
+          "max_companies": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Max Companies"
+          },
+          "max_users": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Max Users"
+          },
+          "max_warehouses": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Max Warehouses"
+          },
+          "modules": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Modules",
+            "type": "array"
+          }
+        },
+        "required": [
+          "max_users",
+          "max_companies",
+          "max_branches",
+          "max_warehouses",
+          "attachment_bytes",
+          "audit_retention_days",
+          "import_max_rows",
+          "modules"
+        ],
+        "title": "PlanLimits",
+        "type": "object"
+      },
+      "PlanUsage": {
+        "properties": {
+          "attachment_bytes": {
+            "title": "Attachment Bytes",
+            "type": "integer"
+          },
+          "branches": {
+            "title": "Branches",
+            "type": "integer"
+          },
+          "companies": {
+            "title": "Companies",
+            "type": "integer"
+          },
+          "users": {
+            "title": "Users",
+            "type": "integer"
+          },
+          "warehouses": {
+            "title": "Warehouses",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "users",
+          "companies",
+          "branches",
+          "warehouses",
+          "attachment_bytes"
+        ],
+        "title": "PlanUsage",
+        "type": "object"
+      },
       "PreferenceIn": {
         "additionalProperties": false,
         "properties": {
@@ -3023,6 +3157,59 @@
           "name"
         ],
         "title": "TenantOut",
+        "type": "object"
+      },
+      "TenantPlanRead": {
+        "properties": {
+          "limits": {
+            "$ref": "#/components/schemas/PlanLimits"
+          },
+          "plan_code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Plan Code"
+          },
+          "status": {
+            "enum": [
+              "trial",
+              "active",
+              "read_only",
+              "archived",
+              "purge_pending"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "trial_ends_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Trial Ends At"
+          },
+          "usage": {
+            "$ref": "#/components/schemas/PlanUsage"
+          }
+        },
+        "required": [
+          "plan_code",
+          "status",
+          "trial_ends_at",
+          "limits",
+          "usage"
+        ],
+        "title": "TenantPlanRead",
         "type": "object"
       },
       "TokenResponse": {
@@ -8694,6 +8881,60 @@
         "summary": "Restore",
         "tags": [
           "recycle-bin"
+        ]
+      }
+    },
+    "/api/v1/tenant/plan": {
+      "get": {
+        "operationId": "get_tenant_plan_api_v1_tenant_plan_get",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "X-Company-Id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Company-Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TenantPlanRead"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Get Tenant Plan",
+        "tags": [
+          "plans"
         ]
       }
     }
