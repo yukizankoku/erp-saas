@@ -1,7 +1,7 @@
 # STATE — status terkini proyek
 > Diperbarui setiap checkpoint oleh PM Agent. Maks. 150 baris; ganti isi lama, jangan menumpuk riwayat.
 
-**Diperbarui:** 2026-12-25 00:55 WIB (run 2026-12-25T0011, Jumat — kuota tak terbaca, mode hemat; PR #163)
+**Diperbarui:** 2026-12-25 18:30 WIB (run 2026-12-25T1811, Jumat — kuota tak terbaca, mode hemat; PR #166)
 **Fase aktif:** 1 — Platform Inti · **Mode:** active
 **Batas pemakaian:** berhenti bila mingguan ≥ 65% Sen–Jum; Sab–Min WIB s.d. 100% (keputusan PO 25 Nov). Terakhir: mingguan 6% (30 Nov 20:42 WIB).
 
@@ -81,6 +81,9 @@
   `Repository.soft_delete` kini `check_write_scope` (tanpa DataScope = tak dibatasi), 3 IsolationSpec, web `DeleteDialog` bersama.
   QA r1 FAIL → diperbaiki, r2 PASS-WITH-NITS → diperbaiki. Sisa #3: UI `settings` company, pemilih cabang aktif.
 ## Dalam review / menunggu
+- **PR #166** (#165, `needs-po`, docs saja): ADR 0020 paket & entitlement tenant (Diusulkan) — katalog paket di kode,
+  `tenant_plans` global SELECT-only runtime, `EntitlementService` fail-closed, 409 `plan.limit_exceeded`, baca-saja 403
+  `plan.read_only` di `require_permission`, retensi audit (filter + drop partisi). Membuka #26 kuota & #9 retensi.
 - **PR #151** (#150 UI-META-2, `needs-po`): `GET /api/v1/meta/models/{key}` (modul core `meta`, `require_member` + izin view
   entitas + modul aktif; 404 `meta.model_unknown` identik), ETag lemah/304, port `CustomFieldSource` no-op, harness isolasi
   `no_permission_status` + rute member di mode tenant. QA PWN. **CI gitleaks gagal** (generic-api-key false positive di
@@ -128,6 +131,8 @@ Migrasi Neon berikutnya: push `origin/develop` ke `ops/db-migrate` (fast-forward
 - Penyedia email production: **Resend** → #59. `db-production` Required reviewers aktif.
 
 ## Menunggu PO
+- PR #166 ADR 0020: A merge apa adanya (rekomendasi; angka diubah di PR implementasi) / B revisi. Perlu angka batas,
+  paket tenant lama (usulan `business`), minimum retensi audit, isi mode baca-saja, durasi arsip, hitung user nonaktif.
 - PR #151 gitleaks false positive: A tambah fingerprint `.gitleaksignore` (rekomendasi) / B refactor baris / C merge abaikan cek.
 - PR #128 (#65 suspend member + guard Owner): Opsi A merge (rekomendasi) / B ubah perilaku.
 - #72 (4): batasi pemberian role ke scope aktor (Opsi A, rekomendasi) / terima & catat di ADR 0008 (Opsi B).
