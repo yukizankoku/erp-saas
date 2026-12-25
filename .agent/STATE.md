@@ -1,7 +1,7 @@
 # STATE — status terkini proyek
 > Diperbarui setiap checkpoint oleh PM Agent. Maks. 150 baris; ganti isi lama, jangan menumpuk riwayat.
 
-**Diperbarui:** 2026-12-26 00:50 WIB (run 2026-12-26T0011, Sabtu — normal; PR #168 merged, #169 dikerjakan)
+**Diperbarui:** 2026-12-26 01:10 WIB (run 2026-12-26T0011, Sabtu — normal; PR #168 & #170 merged)
 **Fase aktif:** 1 — Platform Inti · **Mode:** active
 **Batas pemakaian:** berhenti bila mingguan ≥ 65% Sen–Jum; Sab–Min WIB s.d. 100% (keputusan PO 25 Nov). Terakhir: mingguan 6% (30 Nov 20:42 WIB).
 
@@ -19,15 +19,8 @@
 - **Merged PO 14 Des** (Neon dibebaskan, PR #113 prune preview usang sebelum smoke/db-migrate): PR #74 (tenant di token,
   migrasi `0008`), #80 (Recycle Bin, migrasi `0012`), #97 (API org + `X-Company-Id`), #100 (API menu/konfigurasi modul),
   #96 (pemilih tenant web). Head migrasi develop = `0012`. **Neon produksi belum dimigrasi ke head** (push `ops/db-migrate` → PO approve).
-- #18 B1 (PR #101, merged 14 Des `8fdfe7a`): master `currencies` + `exchange_rates` (RLS FORCE), FK
-  `companies.functional_currency`, migrasi `0014` (down `0012`) → **head develop = `0014`**. ADR 0016. Ikut: klien OpenAPI
-  diregenerasi (develop basi pasca #100) & `test_isolation` kini bergantung `mod_tables` (akar "flaky" grant `tenant_modules`).
-  Nit: `set_rate` company ≠ X-Company-Id aktif → 409. Sisa #18: route kurs, business_date di transaksi.
-- #17 A backend (PR #104 `da7b906`): notifikasi/preferensi/jam tenang (RLS FORCE), `notify()` + email outbox, API
-  `/api/v1/notifications`, ADR 0017, migrasi `0015`. Bagian B (web klien bertipe) terbuka di #17.
-- #18 kurs (PR #118 `349c2f9`, #119 `481b167`): `/api/v1/currency/{currencies,rates,rates/lookup}` + `PUT /rates`, filter list
-  (`from`/`to`/`currency`/`rate_type`/`company_id`/`level`/tanggal), desimal string; company ≠ `X-Company-Id` → 422. #18 ditutup.
-- #8 B web (PR #121, merged 18 Des `a944681`): shell memakai `GET /modules/menu`. Nit: ikon manifest belum di `icons.tsx`.
+- #18 kurs & mata uang (PR #101/#118/#119, ADR 0016, migrasi `0014`), #17 A notifikasi (PR #104, ADR 0017, migrasi `0015`),
+  #8 B menu web (PR #121). Detail: git log/ADR.
 - #65 profil + #18 bahasa server (PR #122, merged 19 Des `5670b18`): `PATCH /api/v1/auth/me` (full_name NFC tanpa Cc/Cf/Zl/Zp,
   locale id|en, timezone IANA via dep `tzdata`; null = reset), migrasi `0016` (users.locale/timezone) → **head develop = `0016`**,
   security_event `profile_updated`, web sinkron (antrean PATCH). Security PWN 2 putaran. #65 sisa: undangan, aktif/nonaktif, foto, API role/scope.
@@ -86,10 +79,14 @@
   cache dibuang akhir transaksi. Backfill tenant lama → business/active. QA PWN, Sec PWN 2 putaran. Belum ada penegakan.
   Catatan: signup #26 wajib bind konteks dulu; cache tak dibuang saat ROLLBACK TO SAVEPOINT; tenant baru via provisioning
   belum dapat baris (fail-closed saat penegakan aktif → tugas 6/7/11).
+- **Run 0011 (26 Des):** #170 (`69d5691`, #169 ditutup) ADR 0020 tugas 2: `PlanLimitExceeded` 409 / `PlanReadOnly` 403 (+`details`
+  di Problem Details), `core.plan.view` (Owner/Admin template), `GET /api/v1/tenant/plan` (batas + pemakaian via count publik
+  iam/org/attachments). QA & Sec PWN. Nit → #171. Admin tenant lama belum punya `core.plan.view` (backfill → PO).
 ## Dalam review / menunggu
 - **#165 ADR 0020 Diterima** (PO 25 Des): Trial 14 hr/5 user/1 co/2 cab/2 gdg/200 MB; tenant lama `business`; audit lihat 90 hr,
   simpan fisik min 1 thn; baca-saja +profil/password/MFA/paket; arsip 30 hr→purge manual; user suspend tak dihitung.
-  Tugas lanjutan: 1 selesai (#167); 2 = #169 (galat `plan.*` + `GET /tenant/plan`); 3–11 belum ada issue.
+  Tugas lanjutan: 1 (#167) & 2 (#169) selesai; 3–11 belum ada issue. Sebelum penegakan (3–6): tenant dari provisioning
+  perlu baris `tenant_plans` (paket default → PO). Job partisi audit (8) tak mendesak (partisi s.d. 2028-12; butuh jalur owner).
 - **PR #151** (#150 UI-META-2, `needs-po`): `GET /api/v1/meta/models/{key}` (modul core `meta`, `require_member` + izin view
   entitas + modul aktif; 404 `meta.model_unknown` identik), ETag lemah/304, port `CustomFieldSource` no-op, harness isolasi
   `no_permission_status` + rute member di mode tenant. QA PWN. **CI gitleaks gagal** (generic-api-key false positive di
@@ -116,7 +113,7 @@
   saring entity_type per izin modul.
 ## Berikutnya (urutan)
 1. PO putuskan #128, #82, #94, #98. Merge → sambung ulang yang lain (migrasi #82 `0013` harus disambung ke head `0018`).
-   ADR 0020 tugas lanjutan 2–8 (#169 dulu).
+   ADR 0020 tugas lanjutan 3–8 setelah PO putuskan paket default provisioning; #171 nit.
 2. #16 sisa (tautan email, HR, admin-cancel); #65 sisa (undangan — wajib `_guard_within_actor`; aktif/nonaktif; Owner hanya oleh Owner).
 3. Adapter storage nyata (S3-kompatibel; biaya/layanan → PO); route local-storage dev selesai (#162). Frontend: halaman nyata rute menu (iam, penomoran — perlu API HTTP dulu, audit setelah #98); UI `settings` company. Pemilih cabang
    butuh desain konteks cabang di backend (belum ada `X-Branch-Id`) — perlu architect dulu.
@@ -136,6 +133,9 @@
 - Penyedia email production: **Resend** → #59. `db-production` Required reviewers aktif.
 
 ## Menunggu PO
+- Paket default tenant hasil provisioning (A: trial via `platform_start_trial`, rekomendasi untuk self-service / B: business
+  untuk pilot buatan platform lewat CLI) + backfill `core.plan.view` ke Admin tenant lama (A: migrasi, rekomendasi / B: biarkan).
+- Angka paket Starter/Business (sementara di `app/core/plans/catalog.py`).
 - PR #151 gitleaks false positive: A tambah fingerprint `.gitleaksignore` (rekomendasi) / B refactor baris / C merge abaikan cek.
 - PR #128 (#65 suspend member + guard Owner): Opsi A merge (rekomendasi) / B ubah perilaku.
 - #72 (4): batasi pemberian role ke scope aktor (Opsi A, rekomendasi) / terima & catat di ADR 0008 (Opsi B).
