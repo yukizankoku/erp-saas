@@ -81,8 +81,8 @@
   `Repository.soft_delete` kini `check_write_scope` (tanpa DataScope = tak dibatasi), 3 IsolationSpec, web `DeleteDialog` bersama.
   QA r1 FAIL → diperbaiki, r2 PASS-WITH-NITS → diperbaiki. Sisa #3: UI `settings` company, pemilih cabang aktif.
 ## Dalam review / menunggu
-- **PR #166** (#165, `needs-po`, docs): ADR 0020 paket & entitlement (Diusulkan) — katalog di kode, `tenant_plans` SELECT-only,
-  `EntitlementService` fail-closed, 409 `plan.limit_exceeded`, 403 `plan.read_only`, retensi audit. Membuka #26 kuota & #9 retensi.
+- **#165 ADR 0020 Diterima** (PR #166 merged `942e09e`, PO 25 Des): Trial 14 hr/5 user/1 co/2 cab/2 gdg/200 MB; tenant lama `business`;
+  audit lihat 90 hr, simpan fisik min 1 thn; baca-saja +profil/password/MFA/paket; arsip 30 hr→purge manual; user suspend tak dihitung.
 - **PR #151** (#150 UI-META-2, `needs-po`): `GET /api/v1/meta/models/{key}` (modul core `meta`, `require_member` + izin view
   entitas + modul aktif; 404 `meta.model_unknown` identik), ETag lemah/304, port `CustomFieldSource` no-op, harness isolasi
   `no_permission_status` + rute member di mode tenant. QA PWN. **CI gitleaks gagal** (generic-api-key false positive di
@@ -128,8 +128,6 @@
 - Penyedia email production: **Resend** → #59. `db-production` Required reviewers aktif.
 
 ## Menunggu PO
-- PR #166 ADR 0020: A merge apa adanya (rekomendasi; angka diubah di PR implementasi) / B revisi. Perlu angka batas,
-  paket tenant lama (usulan `business`), minimum retensi audit, isi mode baca-saja, durasi arsip, hitung user nonaktif.
 - PR #151 gitleaks false positive: A tambah fingerprint `.gitleaksignore` (rekomendasi) / B refactor baris / C merge abaikan cek.
 - PR #128 (#65 suspend member + guard Owner): Opsi A merge (rekomendasi) / B ubah perilaku.
 - #72 (4): batasi pemberian role ke scope aktor (Opsi A, rekomendasi) / terima & catat di ADR 0008 (Opsi B).
