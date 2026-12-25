@@ -33,7 +33,7 @@ NAMING_CONVENTION = {
 
 # Parameter libpq yang tidak dipahami asyncpg lewat URL SQLAlchemy.
 _UNSUPPORTED_QUERY_PARAMS = {"channel_binding"}
-# Skema + userinfo seperti dibaca SQLAlchemy (user tanpa `?`): password boleh memuat `/`, `#`, `?` mentah.
+# Skema + userinfo seperti dibaca SQLAlchemy (user tanpa `?`); password boleh memuat `/`, `#`, `?`.
 _URL_PREFIX = re.compile(r"[\w+]+://(?:[^:/?]*(?::[^@]*)?@)?")
 
 
