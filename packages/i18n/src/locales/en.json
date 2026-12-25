@@ -692,7 +692,7 @@
   "plan.intro": "Your tenant's subscription plan and usage.",
   "plan.current": "Plan",
   "plan.none": "No plan assigned",
-  "plan.none_notice": "This tenant has no plan, so all limits are 0 and data is read-only. Contact your platform administrator.",
+  "plan.none_notice": "This tenant has no plan yet, so its limits are not set. Contact your platform administrator.",
   "plan.name.trial": "Trial",
   "plan.name.starter": "Starter",
   "plan.name.business": "Business",

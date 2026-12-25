@@ -692,7 +692,7 @@
   "plan.intro": "Paket langganan dan pemakaian tenant Anda.",
   "plan.current": "Paket",
   "plan.none": "Belum ada paket",
-  "plan.none_notice": "Tenant ini belum memiliki paket, sehingga semua batas bernilai 0 dan data hanya dapat dibaca. Hubungi administrator platform.",
+  "plan.none_notice": "Tenant ini belum memiliki paket, sehingga batasnya belum ditetapkan. Hubungi administrator platform.",
   "plan.name.trial": "Trial",
   "plan.name.starter": "Starter",
   "plan.name.business": "Business",

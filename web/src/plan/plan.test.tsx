@@ -102,7 +102,8 @@ describe("Halaman paket & pemakaian", () => {
     serve(plan({ plan_code: null, status: "read_only", limits: zero }));
     expect(await screen.findByRole("note")).toHaveTextContent("Tenant ini belum memiliki paket");
     expect(value("Paket")).toHaveTextContent("Belum ada paket");
-    expect(screen.getAllByText("Batas tercapai")).toHaveLength(5);
+    expect(screen.queryByText("Batas tercapai")).toBeNull();
+    expect(await row("Company")).toHaveTextContent("—");
     expect(await seriousViolations(document.body)).toEqual([]);
   });
 

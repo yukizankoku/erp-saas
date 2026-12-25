@@ -60,8 +60,9 @@ export default function Plan() {
     const planName = p.plan_code === null ? t("plan.none") : PLAN_CODES.includes(p.plan_code) ? t(`plan.name.${p.plan_code}`) : p.plan_code;
     const endsAt = p.trial_ends_at;
     const daysLeft = endsAt ? Math.max(0, Math.ceil((new Date(endsAt).getTime() - now) / DAY_MS)) : null;
+    const noPlan = p.plan_code === null;
     let notice: string | null = null;
-    if (p.plan_code === null) notice = t("plan.none_notice");
+    if (noPlan) notice = t("plan.none_notice");
     else if (p.status === "trial") {
       if (daysLeft !== null) notice = t("plan.notice.trial", { days: formatNumber(daysLeft, locale, { style: "unit", unit: "day", unitDisplay: "long" }) });
     } else if (p.status !== "active") notice = t(`plan.notice.${p.status}`);
@@ -100,13 +101,14 @@ export default function Plan() {
             {RESOURCES.map(({ key, limit: limitKey }) => {
               const used = p.usage[key];
               const limit = p.limits[limitKey];
-              const level = usageLevel(used, limit);
+              // Tanpa paket, batas 0 berarti "belum ditetapkan", bukan "tercapai".
+              const level = noPlan ? null : usageLevel(used, limit);
               const show = (n: number) => (key === "attachment_bytes" ? formatBytes(n, locale) : formatNumber(n, locale));
               return (
                 <tr key={key}>
                   <Td>{t(`plan.resource.${key}`)}</Td>
                   <Td>{show(used)}</Td>
-                  <Td>{limit === null ? t("plan.unlimited") : show(limit)}</Td>
+                  <Td>{noPlan ? "—" : limit === null ? t("plan.unlimited") : show(limit)}</Td>
                   <Td>{level ? <Badge tone={level === "full" ? "danger" : "warning"}>{t(`plan.level.${level}`)}</Badge> : null}</Td>
                 </tr>
               );
@@ -117,9 +119,9 @@ export default function Plan() {
         <h2 className="mt-4 font-semibold">{t("plan.other.title")}</h2>
         <dl className="my-2 grid grid-cols-[auto_1fr] gap-x-4 gap-y-1">
           <dt className="text-muted">{t("plan.audit_retention")}</dt>
-          <dd>{count(p.limits.audit_retention_days)}</dd>
+          <dd>{noPlan ? "—" : count(p.limits.audit_retention_days)}</dd>
           <dt className="text-muted">{t("plan.import_max_rows")}</dt>
-          <dd>{count(p.limits.import_max_rows)}</dd>
+          <dd>{noPlan ? "—" : count(p.limits.import_max_rows)}</dd>
         </dl>
       </>
     );
