@@ -1,6 +1,6 @@
 # 0020 — Paket & entitlement tenant (kuota, retensi, modul)
 
-**Status:** Diusulkan (25 Des 2026) · **Kebutuhan:** PRD §12 (trial, paket, siklus akhir trial), CORE-MOD-02,
+**Status:** Diterima (25 Des 2026, keputusan PO di chat) · **Kebutuhan:** PRD §12 (trial, paket, siklus akhir trial), CORE-MOD-02,
 CORE-AUD-04, CORE-ATT-03, CORE-IMX-07 · **Issue:** #165 (terkait #26 signup) ·
 **Rujukan:** ADR 0004, 0008, 0009, 0010, 0012, 0013, 0017
 
@@ -178,14 +178,14 @@ Partisi bulanan dipakai bersama semua tenant (ADR 0010 §2), jadi retensi dipisa
 10. [frontend, M] Halaman "Paket & pemakaian", banner trial/baca-saja, penanganan galat paket.
 11. [backend, S] Signup (#26) memanggil `platform_start_trial` dan memasang template dalam batas trial.
 
-## Keputusan PO yang dibutuhkan
-1. **Angka paket** (semua *usulan, keputusan PO*): Trial — 14 hari, 5 user, 1 company, 2 branch, 2 gudang, 200 MB
-   lampiran, retensi audit 90 hari, import 1.000 baris, modul = modul Fase 2 inti. Starter/Business/Enterprise: TBD
-   (Enterprise `None` = tanpa batas).
-2. Paket backfill tenant yang sudah ada (usulan: `business`, status `active`).
-3. Batas minimum hukum retensi audit fisik (mis. kaitan kewajiban simpan 10 tahun dokumen pajak) — apakah berlaku ke
-   audit trail atau hanya dokumen bisnis.
-4. Apa yang boleh di mode baca-saja selain baca/export (mis. menerima pembayaran, posting jurnal yang sudah draf?) —
-   usulan: tidak ada tulis sama sekali.
-5. Durasi arsip sebelum purge (PRD: +30 hari) dan apakah purge butuh konfirmasi manual platform (usulan: ya).
-6. Apakah user `inactive` dihitung dalam `max_users` (usulan: tidak).
+## Keputusan PO (25 Des 2026, chat — semua rekomendasi diterima)
+1. **Angka paket Trial:** 14 hari, 5 user, 1 company, 2 branch, 2 gudang, 200 MB lampiran (PRD §12), import 1.000 baris,
+   modul = modul Fase 2 inti. Starter/Business/Enterprise: TBD (Enterprise `None` = tanpa batas).
+2. **Backfill tenant yang sudah ada:** paket `business`, status `active` (wajib sebelum penegakan mana pun dirilis).
+3. **Retensi audit Trial (visibilitas):** 90 hari.
+4. **Minimum penyimpanan fisik audit (semua paket):** 1 tahun — job §8 tidak pernah men-*drop* partisi < 1 tahun.
+   Ditinjau ulang sebelum modul Akuntansi rilis (kewajiban simpan dokumen pajak/keuangan ± 10 tahun).
+5. **Mode baca-saja:** login, baca (GET), export, ditambah ubah profil sendiri, ganti password/MFA, dan halaman
+   paket/upgrade (semua lewat penanda `allow_when_read_only`). Tidak ada tulis data bisnis, termasuk approval tertunda.
+6. **Arsip & purge:** arsip 30 hari setelah baca-saja, lalu purge dengan **konfirmasi manual** tim platform.
+7. **User nonaktif (suspend) tidak dihitung** dalam `max_users`; hanya member aktif.
