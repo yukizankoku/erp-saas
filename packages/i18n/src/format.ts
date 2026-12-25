@@ -23,7 +23,7 @@ const BYTE_UNITS = ["byte", "kilobyte", "megabyte", "gigabyte", "terabyte"] as c
 export function formatBytes(bytes: number, locale: Locale): string {
   let value = bytes;
   let i = 0;
-  while (value >= 1024 && i < BYTE_UNITS.length - 1) {
+  while (Math.round(value * 10) / 10 >= 1024 && i < BYTE_UNITS.length - 1) {
     value /= 1024;
     i += 1;
   }

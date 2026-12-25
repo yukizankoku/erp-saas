@@ -59,6 +59,7 @@ describe("formatBytes", () => {
   it("basis 1024, mengikuti locale", () => {
     expect(formatBytes(0, "en")).toBe("0 byte");
     expect(formatBytes(200 * 1024 * 1024, "en")).toBe("200 MB");
+    expect(formatBytes(1024 * 1024 - 1, "en")).toBe("1 MB");
     expect(formatBytes(1.5 * 1024 ** 3, "id").replace(/\s/g, " ")).toBe("1,5 GB");
   });
 });
