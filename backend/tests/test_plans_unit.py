@@ -30,6 +30,7 @@ from app.core.plans.service import (
 )
 from app.core.ports.entitlements import Entitlements as EntitlementsPort
 from app.framework.audit.models import ACTIONS
+from app.modules.enablement.service import build_menu
 from app.modules.registry import module_registry
 
 BACKEND_DIR = Path(__file__).resolve().parents[1]
@@ -251,3 +252,11 @@ async def test_overview_returns_modules_sorted(monkeypatch: pytest.MonkeyPatch) 
         AsyncMock(), port, pending_ttl_seconds=60
     ).overview()
     assert result.limits.modules == ["crm", "pos", "sales"]
+
+
+@pytest.mark.parametrize(
+    ("perms", "expected"), [({"core.plan.view"}, ["/settings/plan"]), (set(), [])]
+)
+def test_plan_menu_follows_view_permission(perms: set[str], expected: list[str]) -> None:
+    menu = build_menu(module_registry, {"plans"}, perms)
+    assert [n.route for n in menu] == expected
