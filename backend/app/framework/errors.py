@@ -619,6 +619,8 @@ class ProblemError(Exception):
     # Parameter penyebab (mis. `("query", "sort")`) → `errors[].loc` di respons; opsional.
     loc: tuple[str, ...] | None = None
     # Data terstruktur untuk klien → `details` (hanya nilai milik tenant sendiri, tanpa rahasia).
+    # Set per instance (`self.details = {...}`); jangan diisi/dimutasi di level class, karena dict
+    # class dipakai bersama semua request (bisa bocor antar-tenant).
     details: dict[str, object] | None = None
 
 

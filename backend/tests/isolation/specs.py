@@ -1109,7 +1109,9 @@ def _plan_spec() -> IsolationSpec:
                 text(
                     "INSERT INTO tenant_plans (tenant_id, plan_code, status, overrides) "
                     "VALUES (:t, 'business', 'active', CAST(:o AS jsonb)) "
-                    "ON CONFLICT (tenant_id) DO NOTHING"
+                    # Timpa baris yang mungkin sudah ada agar marker pasti tersimpan.
+                    "ON CONFLICT (tenant_id) DO UPDATE SET plan_code = excluded.plan_code, "
+                    "status = excluded.status, overrides = excluded.overrides"
                 ),
                 {"t": env.tenant_id, "o": f'{{"max_users": {marker}}}'},
             )
@@ -1119,8 +1121,8 @@ def _plan_spec() -> IsolationSpec:
     async def intact(env: SeedEnv) -> bool:
         return await state(env) == seeded[-1]
 
-    # Rute tanpa parameter id: hanya tenant token sendiri ("self").
-    return IsolationSpec(seed=seed, intact=intact, cross_tenant="self")
+    # "empty": kontrol A wajib memuat marker (kontrol positif), respons B tidak boleh.
+    return IsolationSpec(seed=seed, intact=intact, cross_tenant="empty")
 
 
 SPECS[("GET", "/api/v1/tenant/plan")] = _plan_spec()
