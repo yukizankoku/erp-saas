@@ -203,3 +203,12 @@ Partisi bulanan dipakai bersama semua tenant (ADR 0010 §2), jadi retensi dipisa
 - Hasil review #168: `platform_start_trial` hanya melayani tenant konteks (`app.tenant_id` = argumen) berstatus
   `active` (signup #26 wajib mengikat konteks dulu); cache `current()` berumur satu transaksi (dibuang saat
   commit/rollback); override `modules` disaring ke modul non-core terdaftar.
+
+## Catatan implementasi (CLI platform, #176)
+- `scripts/plan.py` (`show`/`assign`/`override`) dengan logika di `app/modules/plans/admin.py`; kredensial owner dari env
+  migrasi; dry-run kecuali `--apply`. Runbook: `docs/runbooks/tenant-plan.md`.
+- `audit_log.actor_user_id` bertipe UUID user, jadi aktor `platform:<operator>` (§9) disimpan di `details.actor`
+  (`actor_user_id` NULL, `source = system`) dan di `tenant_plans.updated_by`.
+- Antar-CLI diserialkan dengan advisory lock `tenant-plan:<tenant>` + `FOR UPDATE`; baris yang muncul bersamaan dari
+  `platform_start_trial` membuat perintah gagal (ulangi), tidak ditimpa.
+- Job `plans.lifecycle` (§7) belum termasuk; default paket tenant baru tidak diubah.
