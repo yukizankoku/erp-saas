@@ -81,9 +81,8 @@
   `Repository.soft_delete` kini `check_write_scope` (tanpa DataScope = tak dibatasi), 3 IsolationSpec, web `DeleteDialog` bersama.
   QA r1 FAIL → diperbaiki, r2 PASS-WITH-NITS → diperbaiki. Sisa #3: UI `settings` company, pemilih cabang aktif.
 ## Dalam review / menunggu
-- **PR #166** (#165, `needs-po`, docs saja): ADR 0020 paket & entitlement tenant (Diusulkan) — katalog paket di kode,
-  `tenant_plans` global SELECT-only runtime, `EntitlementService` fail-closed, 409 `plan.limit_exceeded`, baca-saja 403
-  `plan.read_only` di `require_permission`, retensi audit (filter + drop partisi). Membuka #26 kuota & #9 retensi.
+- **PR #166** (#165, `needs-po`, docs): ADR 0020 paket & entitlement (Diusulkan) — katalog di kode, `tenant_plans` SELECT-only,
+  `EntitlementService` fail-closed, 409 `plan.limit_exceeded`, 403 `plan.read_only`, retensi audit. Membuka #26 kuota & #9 retensi.
 - **PR #151** (#150 UI-META-2, `needs-po`): `GET /api/v1/meta/models/{key}` (modul core `meta`, `require_member` + izin view
   entitas + modul aktif; 404 `meta.model_unknown` identik), ETag lemah/304, port `CustomFieldSource` no-op, harness isolasi
   `no_permission_status` + rute member di mode tenant. QA PWN. **CI gitleaks gagal** (generic-api-key false positive di
@@ -115,7 +114,6 @@
    butuh desain konteks cabang di backend (belum ada `X-Branch-Id`) — perlu architect dulu.
 4. #21: UI-META-2 di PR #151 (tunggu PO), lalu UI-META-4/5 (list/form generik web);
    #26 signup; #22/#23 generator (menunggu #14/PR #82).
-Migrasi Neon berikutnya: push `origin/develop` ke `ops/db-migrate` (fast-forward) → PO approve.
 
 ## Keputusan PO (4 Des 2026, chat)
 - #64: **larangan eskalasi — ya** (aktor non-Owner hanya memberi permission yang ia pegang).
@@ -136,7 +134,7 @@ Migrasi Neon berikutnya: push `origin/develop` ke `ops/db-migrate` (fast-forward
 - PR #151 gitleaks false positive: A tambah fingerprint `.gitleaksignore` (rekomendasi) / B refactor baris / C merge abaikan cek.
 - PR #128 (#65 suspend member + guard Owner): Opsi A merge (rekomendasi) / B ubah perilaku.
 - #72 (4): batasi pemberian role ke scope aktor (Opsi A, rekomendasi) / terima & catat di ADR 0008 (Opsi B).
-- PR #82: disambung ulang ke head `0015`, CI hijau semua — siap diputuskan PO (merge). PR #98: disambung ulang 16 Des, CI hijau. PR #94: disambung ulang 16 Des, CI hijau (smoke ok).
+- PR #82, #98, #94: disambung ulang, CI hijau — siap diputuskan PO (merge).
 - Migrasi Neon produksi `0006 → head` setelah PR migrasi merged (push `ops/db-migrate`, PO approve).
 - HOLD (jangan diingatkan): Resend (domain, secret, `MAILER_BACKEND`, `OUTBOX_DISPATCH_SECRET`) & penjadwal outbox.
 
