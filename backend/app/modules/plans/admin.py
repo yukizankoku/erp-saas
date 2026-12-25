@@ -6,6 +6,7 @@ tenant sasaran (RLS tetap berlaku). `audit_log.actor_user_id` bertipe UUID user,
 `platform:<operator>` disimpan di `details.actor` dan di `tenant_plans.updated_by`.
 """
 
+import json
 import re
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import asdict, dataclass, replace
@@ -22,15 +23,24 @@ from app.core.plans.models import TenantPlanAssignment
 from app.core.plans.service import effective_status
 from app.core.tenancy.context import tenant_context
 from app.framework.audit.recorder import record_event
-from app.modules.org.services import find_tenant_id
+from app.modules.org.services import find_tenants
 
 _OPERATOR = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,31}")
 _DIGITS = re.compile(r"[0-9]{1,18}")
+# Di luar rentang ini konversi ke UTC/penyimpanan bisa meluap (tahun 1 atau 9999).
+_MIN_YEAR, _MAX_YEAR = 2000, 9998
 _PLAN = TenantPlanAssignment
 
 
 class PlanAdminError(Exception):
     """Permintaan ditolak; pesan aman ditampilkan ke operator."""
+
+
+@dataclass(frozen=True)
+class TenantRef:
+    id: UUID
+    slug: str
+    name: str
 
 
 @dataclass(frozen=True)
@@ -53,9 +63,20 @@ class PlanState:
         return data
 
 
+def _canonical(value: Any) -> str:
+    """Bentuk JSON: `true`, `1`, dan `1.0` berbeda (Python `==` menyamakannya)."""
+    return json.dumps(value, sort_keys=True)
+
+
+def _stored(state: PlanState) -> dict[str, Any]:
+    data = state.as_dict()
+    del data["effective_status"]  # turunan waktu baca, bukan isi baris
+    return data
+
+
 @dataclass(frozen=True)
 class Change:
-    tenant_id: UUID
+    tenant: TenantRef
     before: PlanState | None
     after: PlanState
     changed: bool
@@ -95,12 +116,21 @@ def parse_overrides(sets: Sequence[str], unsets: Sequence[str]) -> tuple[dict[st
     return values, removed
 
 
-async def _resolve(session: AsyncSession, ref: str) -> UUID:
+async def _resolve(session: AsyncSession, ref: str) -> TenantRef:
     async with session.begin():
-        tenant_id = await find_tenant_id(session, ref)
-    if tenant_id is None:
+        matches = await find_tenants(session, ref)
+    if len(matches) > 1:
+        raise PlanAdminError(
+            f"ambiguous tenant {ref!r}: it is one tenant's id and another tenant's slug"
+        )
+    try:
+        wanted_id: UUID | None = UUID(ref)
+    except ValueError:
+        wanted_id = None
+    # Ref berbentuk UUID hanya berlaku sebagai id, tidak pernah sebagai slug.
+    if not matches or (wanted_id is not None and matches[0][0] != wanted_id):
         raise PlanAdminError(f"unknown tenant: {ref!r}")
-    return tenant_id
+    return TenantRef(*matches[0])
 
 
 async def _load(session: AsyncSession, tenant_id: UUID, *, lock: bool) -> PlanState | None:
@@ -118,11 +148,13 @@ async def _load(session: AsyncSession, tenant_id: UUID, *, lock: bool) -> PlanSt
     return None if row is None else PlanState(**row._asdict())
 
 
-async def show(factory: async_sessionmaker[AsyncSession], ref: str) -> PlanState | None:
+async def show(
+    factory: async_sessionmaker[AsyncSession], ref: str
+) -> tuple[TenantRef, PlanState | None]:
     async with factory() as session:
-        tenant_id = await _resolve(session, ref)
+        tenant = await _resolve(session, ref)
         async with session.begin():
-            return await _load(session, tenant_id, lock=False)
+            return tenant, await _load(session, tenant.id, lock=False)
 
 
 async def _write(
@@ -146,11 +178,11 @@ async def _write(
 
 
 def _audit_changes(before: PlanState | None, after: PlanState) -> dict[str, Any]:
-    old: Mapping[str, Any] = before.as_dict() if before else {}
+    old: Mapping[str, Any] = _stored(before) if before else {}
     return {
         key: {"old": old.get(key), "new": value}
-        for key, value in after.as_dict().items()
-        if key != "effective_status" and (before is None or old.get(key) != value)
+        for key, value in _stored(after).items()
+        if before is None or _canonical(old.get(key)) != _canonical(value)
     }
 
 
@@ -165,7 +197,8 @@ async def _change(
         raise PlanAdminError("--operator: 1-32 characters from A-Z a-z 0-9 . _ -")
     actor = f"platform:{operator}"
     async with factory() as session:
-        tenant_id = await _resolve(session, ref)
+        tenant = await _resolve(session, ref)
+        tenant_id = tenant.id
         with tenant_context(tenant_id):
             async with session.begin():
                 allowed = await session.scalar(
@@ -186,7 +219,9 @@ async def _change(
                     )
                 before = await _load(session, tenant_id, lock=apply)
                 after = mutate(before)
-                changed = before != after
+                changed = before is None or _canonical(_stored(before)) != _canonical(
+                    _stored(after)
+                )
                 if changed:
                     after = replace(after, version=before.version + 1 if before else 1)
                 if changed and apply:
@@ -199,7 +234,7 @@ async def _change(
                         changes=_audit_changes(before, after),
                         details={"actor": actor},
                     )
-    return Change(tenant_id, before, after, changed, applied=changed and apply)
+    return Change(tenant, before, after, changed, applied=changed and apply)
 
 
 async def assign(
@@ -219,11 +254,17 @@ async def assign(
         raise PlanAdminError(f"unknown status; allowed: {', '.join(STATUSES)}")
     if trial_ends_at is not None and trial_ends_at.utcoffset() is None:
         raise PlanAdminError("trial end must include a timezone")
+    if trial_ends_at is not None and not _MIN_YEAR <= trial_ends_at.year <= _MAX_YEAR:
+        raise PlanAdminError(f"trial end out of range: year must be {_MIN_YEAR}-{_MAX_YEAR}")
 
     def mutate(before: PlanState | None) -> PlanState:
         ends = trial_ends_at or (before.trial_ends_at if before else None)
         if status == "trial" and ends is None:
             raise PlanAdminError("status 'trial' requires --trial-ends-at")
+        if status == "trial" and ends is not None and ends <= datetime.now(UTC):
+            raise PlanAdminError(
+                "status 'trial' needs a trial end in the future; pass --trial-ends-at"
+            )
         # Kembali ke trial/active membatalkan jadwal purge dari job siklus (ADR 0020 §7).
         purge_after = before.purge_after if before else None
         if status in ("trial", "active"):

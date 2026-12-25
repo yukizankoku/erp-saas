@@ -24,6 +24,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "backend"))
 
+from sqlalchemy import text
 from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
@@ -58,16 +59,38 @@ def _dump(state: admin.PlanState | None) -> str:
     return json.dumps(state.as_dict(), sort_keys=True)
 
 
-async def run(args: argparse.Namespace, url: str) -> None:
+def _tenant_line(tenant: admin.TenantRef) -> str:
+    # slug/name come from the tenant: JSON escaping keeps control characters off the terminal.
+    return f"tenant: {tenant.id} slug={json.dumps(tenant.slug)} name={json.dumps(tenant.name)}"
+
+
+def _print_change(change: admin.Change) -> None:
+    print(_tenant_line(change.tenant))
+    print(f"before: {_dump(change.before)}")
+    print(f"after:  {_dump(change.after)}")
+    if not change.changed:
+        print("no change: nothing written")
+    elif change.applied:
+        print("applied")
+    else:
+        print("dry run: nothing written (use --apply)")
+
+
+async def run(args: argparse.Namespace, url: str, committed: list[bool]) -> None:
     engine = create_async_engine(to_async_url(url), **engine_options(0))
     try:
-        async with engine.connect():
-            pass
-        # Printed only after a successful connection, so a malformed URL is never echoed.
-        print(f"database: {describe_target(url)}", file=sys.stderr)
+        async with engine.connect() as conn:
+            live = (await conn.execute(text("SELECT current_database(), current_user"))).one()
+        # describe_target never returns the password; the live values show where we really are.
+        print(
+            f"database: {describe_target(url)} (current_database={live[0]} current_user={live[1]})",
+            file=sys.stderr,
+        )
         factory = async_sessionmaker(engine, expire_on_commit=False)
         if args.command == "show":
-            print(_dump(await admin.show(factory, args.tenant)))
+            tenant, state = await admin.show(factory, args.tenant)
+            print(_tenant_line(tenant))
+            print(_dump(state))
             return
         if args.command == "assign":
             ends = args.trial_ends_at
@@ -89,15 +112,9 @@ async def run(args: argparse.Namespace, url: str) -> None:
                 unsets=args.unset,
                 apply=args.apply,
             )
-        print(f"tenant: {change.tenant_id}")
-        print(f"before: {_dump(change.before)}")
-        print(f"after:  {_dump(change.after)}")
-        if not change.changed:
-            print("no change: nothing written")
-        elif change.applied:
-            print("applied")
-        else:
-            print("dry run: nothing written (use --apply)")
+        committed.append(change.applied)
+        _print_change(change)
+        sys.stdout.flush()
     finally:
         await engine.dispose()
 
@@ -112,12 +129,20 @@ def main(argv: list[str] | None = None) -> int:
             file=sys.stderr,
         )
         return 1
+    committed: list[bool] = []
     try:
-        asyncio.run(run(args, url))
+        asyncio.run(run(args, url, committed))
     except admin.PlanAdminError as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 1
     except Exception as exc:
+        if any(committed):
+            print(
+                f"error: the change WAS COMMITTED, but reporting it failed ({type(exc).__name__});"
+                " check with 'show'",
+                file=sys.stderr,
+            )
+            return 1
         # Driver messages can carry connection details: report the class (and SQLSTATE) only.
         state = getattr(exc.orig, "sqlstate", None) if isinstance(exc, DBAPIError) else None
         suffix = f", SQLSTATE {state}" if state else ""

@@ -4,6 +4,7 @@ Input tervalidasi oleh schema (NPWP, zona waktu, mata uang). Service tidak commi
 pemanggil (dependency sesi). Setelah error dari service, sesi wajib di-rollback oleh pemanggil.
 """
 
+import contextlib
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, date, datetime
@@ -80,17 +81,16 @@ async def count_org_units(session: AsyncSession) -> OrgUnitCounts:
     return OrgUnitCounts(companies=row[0], branches=row[1], warehouses=row[2])
 
 
-async def find_tenant_id(session: AsyncSession, ref: str) -> UUID | None:
-    """Tenant menurut UUID atau slug (tabel global; dipakai tooling platform).
+async def find_tenants(session: AsyncSession, ref: str) -> list[tuple[UUID, str, str]]:
+    """`(id, slug, name)` semua tenant yang id **atau** slug-nya = `ref` (tooling platform).
 
-    `ref` berbentuk UUID hanya dicocokkan ke `id`, agar slug yang menyerupai UUID tenant lain
-    tidak bisa membelokkan sasaran.
+    Bisa lebih dari satu (slug menyerupai UUID tenant lain); pemanggil yang memutuskan.
     """
-    try:
-        criterion = Tenant.id == UUID(ref)
-    except ValueError:
-        criterion = Tenant.slug == ref
-    return (await session.execute(sa.select(Tenant.id).where(criterion))).scalar_one_or_none()
+    criterion = Tenant.slug == ref
+    with contextlib.suppress(ValueError):
+        criterion = sa.or_(criterion, Tenant.id == UUID(ref))
+    rows = await session.execute(sa.select(Tenant.id, Tenant.slug, Tenant.name).where(criterion))
+    return [(row.id, row.slug, row.name) for row in rows]
 
 
 async def create_tenant(
