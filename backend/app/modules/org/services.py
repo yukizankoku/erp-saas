@@ -5,10 +5,12 @@ pemanggil (dependency sesi). Setelah error dari service, sesi wajib di-rollback 
 """
 
 from collections.abc import Callable
+from dataclasses import dataclass
 from datetime import UTC, date, datetime
 from typing import Any
 from uuid import UUID
 
+import sqlalchemy as sa
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -16,6 +18,7 @@ from app.core.business_date import business_date, resolve_timezone
 from app.core.ports.providers import get_storage
 from app.core.ports.storage import ObjectStorage, PresignedUrl
 from app.core.tenancy.context import get_context
+from app.core.tenancy.session import ensure_tenant_bound
 from app.framework.attachments.service import soft_delete_for_parent
 from app.framework.errors import (
     CodeConflict,
@@ -51,6 +54,30 @@ from app.modules.org.schemas import (
     WarehouseUpdate,
     validate_settings,
 )
+
+
+@dataclass(frozen=True, slots=True)
+class OrgUnitCounts:
+    companies: int
+    branches: int
+    warehouses: int
+
+
+async def count_org_units(session: AsyncSession) -> OrgUnitCounts:
+    """Company/cabang/gudang belum dihapus di SELURUH tenant konteks (ADR 0020 §5). API publik.
+
+    Sengaja mengabaikan DataScope dan company aktif: kuota berlaku per tenant, bukan per user.
+    """
+    tenant_id = await ensure_tenant_bound(session)
+
+    def count(model: type[Company] | type[Branch] | type[Warehouse]) -> sa.ScalarSelect[int]:
+        stmt = sa.select(sa.func.count(model.id)).where(
+            model.tenant_id == tenant_id, model.deleted_at.is_(None)
+        )
+        return stmt.scalar_subquery()
+
+    row = (await session.execute(sa.select(count(Company), count(Branch), count(Warehouse)))).one()
+    return OrgUnitCounts(companies=row[0], branches=row[1], warehouses=row[2])
 
 
 async def create_tenant(

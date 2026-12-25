@@ -116,6 +116,17 @@ async def create_membership(
     return membership
 
 
+async def count_active_members(session: AsyncSession) -> int:
+    """Kursi terpakai tenant konteks (membership `active` belum dihapus, ADR 0020 §5). Publik."""
+    tenant_id = await ensure_tenant_bound(session)
+    stmt = sa.select(sa.func.count(Membership.id)).where(
+        Membership.tenant_id == tenant_id,
+        Membership.deleted_at.is_(None),
+        Membership.status == "active",
+    )
+    return int((await session.execute(stmt)).scalar_one())
+
+
 async def active_member_contacts(
     session: AsyncSession, user_ids: Iterable[UUID]
 ) -> dict[UUID, str]:

@@ -354,6 +354,23 @@ _MESSAGES: dict[str, dict[str, tuple[str, str]]] = {
             "The record cannot be deleted because it still has active branches or warehouses.",
         ),
     },
+    "plan.limit_exceeded": {
+        "id": (
+            "Batas paket tercapai",
+            "Batas paket tercapai — upgrade paket atau kurangi pemakaian.",
+        ),
+        "en": ("Plan limit reached", "Plan limit reached — upgrade your plan or reduce usage."),
+    },
+    "plan.read_only": {
+        "id": (
+            "Akun baca-saja",
+            "Langganan tidak aktif sehingga data hanya dapat dibaca. Upgrade paket untuk menulis.",
+        ),
+        "en": (
+            "Account is read-only",
+            "Your subscription is not active, so data is read-only. Upgrade your plan to write.",
+        ),
+    },
     "module.unknown": {
         "id": ("Modul tidak dikenal", "Modul yang diminta tidak terdaftar."),
         "en": ("Unknown module", "The requested module is not registered."),
@@ -601,6 +618,8 @@ class ProblemError(Exception):
     retry_after: int | None = None
     # Parameter penyebab (mis. `("query", "sort")`) → `errors[].loc` di respons; opsional.
     loc: tuple[str, ...] | None = None
+    # Data terstruktur untuk klien → `details` (hanya nilai milik tenant sendiri, tanpa rahasia).
+    details: dict[str, object] | None = None
 
 
 class RecordError(ProblemError):
@@ -691,6 +710,26 @@ class RecordInUse(RecordError):
 
     code = "org.in_use"
     status_code = 409
+
+
+class PlanLimitExceeded(RecordError):
+    """Penambahan melampaui batas paket (ADR 0020 §6); 409 karena bergantung keadaan tenant."""
+
+    code = "plan.limit_exceeded"
+    status_code = 409
+
+    def __init__(self, key: str, *, limit: int, current: int, module: str | None = None) -> None:
+        super().__init__(self.code)
+        self.details = {"key": key, "limit": limit, "current": current}
+        if module is not None:
+            self.details["module"] = module
+
+
+class PlanReadOnly(RecordError):
+    """Hak tulis tenant dicabut (`read_only`/`archived`/fail-closed, ADR 0020 §6)."""
+
+    code = "plan.read_only"
+    status_code = 403
 
 
 class RecordPostedLocked(RecordError):
@@ -838,6 +877,8 @@ def problem_response(exc: ProblemError, request: Request) -> JSONResponse:
         "detail": detail,
         "code": exc.code,
     }
+    if exc.details is not None:
+        content["details"] = exc.details
     if exc.loc is not None:
         content["errors"] = [{"type": exc.code, "loc": list(exc.loc), "msg": title}]
     return JSONResponse(

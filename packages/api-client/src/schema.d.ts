@@ -1085,6 +1085,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/tenant/plan": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Tenant Plan */
+        get: operations["get_tenant_plan_api_v1_tenant_plan_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -1949,6 +1966,41 @@ export interface components {
             /** Email */
             email: string;
         };
+        /**
+         * PlanLimits
+         * @description Batas efektif; `None` = tanpa batas. Field wajib (tanpa default) agar selalu dikirim.
+         */
+        PlanLimits: {
+            /** Attachment Bytes */
+            attachment_bytes: number | null;
+            /** Audit Retention Days */
+            audit_retention_days: number | null;
+            /** Import Max Rows */
+            import_max_rows: number | null;
+            /** Max Branches */
+            max_branches: number | null;
+            /** Max Companies */
+            max_companies: number | null;
+            /** Max Users */
+            max_users: number | null;
+            /** Max Warehouses */
+            max_warehouses: number | null;
+            /** Modules */
+            modules: string[];
+        };
+        /** PlanUsage */
+        PlanUsage: {
+            /** Attachment Bytes */
+            attachment_bytes: number;
+            /** Branches */
+            branches: number;
+            /** Companies */
+            companies: number;
+            /** Users */
+            users: number;
+            /** Warehouses */
+            warehouses: number;
+        };
         /** PreferenceIn */
         PreferenceIn: {
             /** Email */
@@ -2245,6 +2297,20 @@ export interface components {
              * Format: uuid
              */
             tenant_id: string;
+        };
+        /** TenantPlanRead */
+        TenantPlanRead: {
+            limits: components["schemas"]["PlanLimits"];
+            /** Plan Code */
+            plan_code: string | null;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "trial" | "active" | "read_only" | "archived" | "purge_pending";
+            /** Trial Ends At */
+            trial_ends_at: string | null;
+            usage: components["schemas"]["PlanUsage"];
         };
         /** TokenResponse */
         TokenResponse: {
@@ -4892,6 +4958,37 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["RestoreResult"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_tenant_plan_api_v1_tenant_plan_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                "X-Company-Id"?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TenantPlanRead"];
                 };
             };
             /** @description Validation Error */

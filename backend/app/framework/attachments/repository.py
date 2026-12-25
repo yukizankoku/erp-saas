@@ -65,7 +65,7 @@ class AttachmentRepository(TenantRepository[Attachment]):
         return (await self.session.execute(stmt)).scalar_one_or_none()
 
     async def used_bytes(self, *, pending_ttl_seconds: int) -> int:
-        """Kuota terpakai: `ready` aktif + `pending` yang belum kedaluwarsa. Serial per tenant."""
+        """`usage_bytes` di bawah kunci per tenant (untuk penegakan kuota)."""
         tenant_id = await ensure_tenant_bound(self.session)
         # Kunci advisory per tenant sampai akhir transaksi: dua request_upload paralel tak
         # sama-sama lolos kuota.
@@ -73,6 +73,11 @@ class AttachmentRepository(TenantRepository[Attachment]):
             sa.text("SELECT pg_advisory_xact_lock(hashtextextended(:k, 0))"),
             {"k": f"attachments-quota:{tenant_id}"},
         )
+        return await self.usage_bytes(pending_ttl_seconds=pending_ttl_seconds)
+
+    async def usage_bytes(self, *, pending_ttl_seconds: int) -> int:
+        """Pemakaian: `ready` aktif + `pending` yang belum kedaluwarsa (tanpa kunci; baca saja)."""
+        await ensure_tenant_bound(self.session)
         cutoff = datetime.now(UTC) - timedelta(seconds=pending_ttl_seconds)
         stmt = (
             self.select()

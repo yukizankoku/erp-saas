@@ -1,7 +1,8 @@
 """Katalog paket & aturan EntitlementService tanpa database (ADR 0020 §1, §2, §4)."""
 
+import json
 import logging
-from dataclasses import fields
+from dataclasses import fields, replace
 from datetime import UTC, datetime, timedelta
 from importlib.util import module_from_spec, spec_from_file_location
 from pathlib import Path
@@ -213,3 +214,40 @@ async def test_no_tenant_context_fails_closed(caplog: pytest.LogCaptureFixture) 
     assert any("no tenant context" in r.getMessage() for r in caplog.records)
     with pytest.raises(KeyError):
         await svc.limit("modules")
+
+
+def test_plan_errors_render_as_problem_details() -> None:
+    from starlette.requests import Request
+
+    from app.framework.errors import PlanLimitExceeded, PlanReadOnly, problem_response
+
+    request = Request({"type": "http", "headers": [(b"accept-language", b"en")]})
+    limit = problem_response(PlanLimitExceeded("max_users", limit=5, current=5), request)
+    assert limit.status_code == 409
+    body = json.loads(bytes(limit.body))
+    assert body["code"] == "plan.limit_exceeded"
+    assert body["details"] == {"key": "max_users", "limit": 5, "current": 5}
+    module = PlanLimitExceeded("modules", limit=0, current=0, module="sales")
+    assert json.loads(bytes(problem_response(module, request).body))["details"]["module"] == "sales"
+    read_only = problem_response(PlanReadOnly("plan.read_only"), request)
+    assert read_only.status_code == 403
+    assert "details" not in json.loads(bytes(read_only.body))
+
+
+async def test_overview_returns_modules_sorted(monkeypatch: pytest.MonkeyPatch) -> None:
+    from unittest.mock import AsyncMock
+
+    from app.core.ports.entitlements import TenantPlan
+    from app.modules.org.services import OrgUnitCounts
+    from app.modules.plans import service as overview
+
+    monkeypatch.setattr(overview, "count_org_units", AsyncMock(return_value=OrgUnitCounts(0, 0, 0)))
+    monkeypatch.setattr(overview, "count_active_members", AsyncMock(return_value=0))
+    monkeypatch.setattr(overview, "attachment_usage_bytes", AsyncMock(return_value=0))
+    limits = replace(PLANS["business"].entitlements, modules=frozenset({"sales", "crm", "pos"}))
+    port = AsyncMock()
+    port.current.return_value = TenantPlan("business", "active", None, limits)
+    result = await overview.PlanOverviewService(
+        AsyncMock(), port, pending_ttl_seconds=60
+    ).overview()
+    assert result.limits.modules == ["crm", "pos", "sales"]
