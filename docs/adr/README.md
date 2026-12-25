@@ -21,3 +21,4 @@ ADR tidak diedit setelah diterima — keputusan baru yang menggantikan ditulis s
 | 0017 | Notifikasi in-app & email (bagian A: backend) | Diusulkan |
 | 0018 | Approval engine v1 (bagian A) | Diusulkan |
 | 0019 | Metadata model untuk halaman list & form generik | Diusulkan |
+| 0020 | Paket & entitlement tenant | Diterima |
