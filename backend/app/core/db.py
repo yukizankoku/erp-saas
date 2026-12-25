@@ -33,8 +33,8 @@ NAMING_CONVENTION = {
 
 # Parameter libpq yang tidak dipahami asyncpg lewat URL SQLAlchemy.
 _UNSUPPORTED_QUERY_PARAMS = {"channel_binding"}
-# Skema + userinfo persis seperti dibaca SQLAlchemy: password boleh memuat `/`, `#`, `?` mentah.
-_URL_PREFIX = re.compile(r"[\w+]+://(?:[^:/]*(?::[^@]*)?@)?")
+# Skema + userinfo seperti dibaca SQLAlchemy (user tanpa `?`): password boleh memuat `/`, `#`, `?` mentah.
+_URL_PREFIX = re.compile(r"[\w+]+://(?:[^:/?]*(?::[^@]*)?@)?")
 
 
 class Base(DeclarativeBase):
@@ -46,6 +46,7 @@ def to_async_url(url: str) -> str:
 
     `sslmode=require` → `ssl=require`; `channel_binding` dibuang (tidak didukung asyncpg).
     """
+    url = url.strip()  # newline di akhir nilai env akan ikut terbaca sebagai nilai parameter
     for prefix in ("postgresql://", "postgres://"):
         if url.startswith(prefix):
             url = "postgresql+asyncpg://" + url[len(prefix) :]
