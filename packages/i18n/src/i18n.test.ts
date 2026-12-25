@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { businessDate, catalogs, formatCurrency, formatDateTime, formatNumber, resolveLocale, roundMoney, t } from "./index";
+import { businessDate, catalogs, formatBytes, formatCurrency, formatDateTime, formatNumber, resolveLocale, roundMoney, t } from "./index";
 
 describe("t & locale", () => {
   it("menerjemahkan dengan parameter", () => {
@@ -52,5 +52,13 @@ describe("roundMoney", () => {
   });
   it("mata uang tak dikenal", () => {
     expect(() => roundMoney("1", "ZZZ")).toThrow();
+  });
+});
+
+describe("formatBytes", () => {
+  it("basis 1024, mengikuti locale", () => {
+    expect(formatBytes(0, "en")).toBe("0 byte");
+    expect(formatBytes(200 * 1024 * 1024, "en")).toBe("200 MB");
+    expect(formatBytes(1.5 * 1024 ** 3, "id").replace(/\s/g, " ")).toBe("1,5 GB");
   });
 });
