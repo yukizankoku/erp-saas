@@ -34,6 +34,8 @@ ACTIONS: tuple[str, ...] = (
     "login",
     "logout",
     "login_failed",
+    # Perubahan paket/override oleh platform (ADR 0020 §9; migrasi 0018), aktor `platform:<op>`.
+    "plan_change",
 )
 
 

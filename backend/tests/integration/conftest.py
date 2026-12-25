@@ -95,6 +95,16 @@ def approval_grants_sql(role: str) -> str:
     return str(module.GRANTS_SQL).replace("app_runtime", role)
 
 
+def tenant_plans_grants_sql(role: str) -> str:
+    """Hak `app_runtime` pada `tenant_plans` + EXECUTE `platform_start_trial` (migrasi 0018)."""
+    path = next((BACKEND_DIR / "migrations" / "versions").glob("*_0018_tenant_plans.py"))
+    spec = spec_from_file_location(f"migration_{path.stem}", path)
+    assert spec is not None and spec.loader is not None
+    module = module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return str(module.GRANTS_SQL).replace("app_runtime", role)
+
+
 def _upgrade_head(connection: Connection) -> None:
     config = Config()  # tanpa file ini env.py tidak memanggil fileConfig (logging pytest utuh)
     config.set_main_option("script_location", str(BACKEND_DIR / "migrations"))
@@ -140,6 +150,7 @@ async def _setup(url: str) -> None:
             await conn.execute(text(audit_grants_sql(APP_TEST_ROLE)))
             await conn.execute(text(notification_grants_sql(APP_TEST_ROLE)))
             await conn.execute(text(approval_grants_sql(APP_TEST_ROLE)))
+            await conn.execute(text(tenant_plans_grants_sql(APP_TEST_ROLE)))
             for model in (
                 ApprovalDoc,
                 ApprovalDocB,
