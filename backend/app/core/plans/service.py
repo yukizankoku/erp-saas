@@ -1,8 +1,9 @@
 """`EntitlementService`: implementasi port `Entitlements` (ADR 0020 §4). Baca saja, tanpa penegakan.
 
 - Satu SELECT PK `tenant_plans WHERE tenant_id = <konteks>` per transaksi; hasil di-cache di
-  `session.info` (transaction-scoped, berkunci tenant) dan dibuang saat commit/rollback. Tanpa cache
-  lintas request/instance.
+  `session.info` (transaction-scoped, berkunci tenant) dan dibuang saat commit/rollback, termasuk
+  `ROLLBACK TO SAVEPOINT` (bisa dibaca dari data yang dibatalkan). Tanpa cache lintas
+  request/instance.
 - Status efektif dihitung saat baca: `trial` yang sudah lewat `trial_ends_at` → `read_only`.
 - Fail-closed: tanpa konteks tenant / tanpa baris / `plan_code` tak dikenal → semua batas 0, tanpa
   modul non-core, status `read_only`, log error. Tidak ada default "tanpa batas".
@@ -42,6 +43,12 @@ def _drop_cache(session: Session, transaction: SessionTransaction) -> None:
     # Akhir transaksi terluar (commit/rollback/close): transaksi berikutnya membaca ulang.
     if transaction.parent is None:
         session.info.pop(CACHE_KEY, None)
+
+
+@event.listens_for(Session, "after_soft_rollback")
+def _drop_cache_on_rollback(session: Session, previous_transaction: SessionTransaction) -> None:
+    # Termasuk rollback savepoint: nilai yang di-cache di dalamnya bisa sudah tidak berlaku.
+    session.info.pop(CACHE_KEY, None)
 
 
 def _utcnow() -> datetime:

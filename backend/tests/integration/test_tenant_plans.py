@@ -364,6 +364,21 @@ async def test_service_cache_is_dropped_at_transaction_end(
             assert (await svc.current()).plan_code == "enterprise"
 
 
+async def test_service_cache_is_dropped_on_savepoint_rollback(
+    session_factory: Factory, tenants: dict[str, UUID]
+) -> None:
+    tenant = tenants["missing"]
+    async with session_factory() as session:
+        with tenant_context(tenant):
+            svc = EntitlementService(session)
+            savepoint = await session.begin_nested()
+            await session.execute(text("SELECT platform_start_trial(:t)"), {"t": tenant})
+            assert (await svc.current()).plan_code == "trial"
+            await savepoint.rollback()  # baris paket batal; cache tak boleh tetap "trial"
+            assert await svc.current() == FAIL_CLOSED_PLAN
+        await session.rollback()
+
+
 async def test_test_role_cannot_write_tenant_plans(
     session_factory: Factory, tenants: dict[str, UUID]
 ) -> None:
