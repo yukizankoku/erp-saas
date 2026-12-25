@@ -1,7 +1,7 @@
 # STATE — status terkini proyek
 > Diperbarui setiap checkpoint oleh PM Agent. Maks. 150 baris; ganti isi lama, jangan menumpuk riwayat.
 
-**Diperbarui:** 2026-12-26 01:10 WIB (run 2026-12-26T0011, Sabtu — normal; PR #168 & #170 merged)
+**Diperbarui:** 2026-12-26 06:05 WIB (run 2026-12-26T0511, Sabtu — normal; PR #174, #175, #177 merged)
 **Fase aktif:** 1 — Platform Inti · **Mode:** active
 **Batas pemakaian:** berhenti bila mingguan ≥ 65% Sen–Jum; Sab–Min WIB s.d. 100% (keputusan PO 25 Nov). Terakhir: mingguan 6% (30 Nov 20:42 WIB).
 
@@ -26,14 +26,8 @@
   tak ada flow), self-approval dilarang + empat mata, jabatan/atasan → 422. **Head develop = `0017`**. Sisa #16: bagian B (HTTP, email, HR).
 - #21 Recycle Bin (PR #124, merged 19 Des `1d12dd6`): `GET /recycle-bin`, `POST /{model}/{id}/restore`, `DELETE` purge, 3 IsolationSpec,
   halaman `/recycle-bin`. Batasan: purge meninggalkan lampiran/logo → #125 (wajib sebelum modul pertama memakai lampiran).
-- **Merged 19 Des (run 1511):** #130 ikon manifest (#8), #129 purge lampiran/logo (#125 ditutup; follow-up: hapus baris rejected
-  oleh maintenance; GC logo lama selesai di #158), #127 API approval (#16 B1; nit: scope.all buat alur company ≠ aktif), #131 halaman
-  kurs `/settings/exchange-rates` (#18; form selalu tampil, belum filter company), #132 inbox approval `/approvals` + menu manifest
-  `approval.inbox` (#16 B2; pengaju tampil UUID pendek — API belum kirim nama; belum filter/`/history`), #133 form alur `/settings/approval-flows` (#16; kondisi
-  route JSON mentah, level draf belum bisa diedit/hapus, daftar alur 1 halaman/100).
-- **Merged 19 Des (run 1811):** #134 (`e330309`) `BranchService.business_date_for` (zona branch → company), `business_date`
-  menolak datetime naive → **#18 ditutup**. #135 (`aaa313e`) `InboxItem.submitted_by_name` via `iam.member_display_names`
-  (hanya member tenant). Sisa #16: nama di detail request, email, HR, admin-cancel, filter/`/history`.
+- **Merged 19 Des:** #127/#132/#133/#135 approval API, inbox, form alur, nama pengaju (#16; nit: kondisi route JSON mentah, level draf belum bisa
+  diedit/hapus), #129 purge lampiran/logo, #130 ikon manifest, #131 halaman kurs, #134 `business_date_for` (**#18 ditutup**).
 - **Merged 20 Des (run 0011):** #136 (`4f6e85a`) halaman `/settings/modules` (#8; toggle tenant/company, core terkunci, konfirmasi).
   #137 (`9f906cf`) `submitted_by_name` di detail request + `actor_name` di aksi/`/history` + filter `document_type` inbox, web `/approvals`
   (#16; nit: test campuran jenis, empty-state filter). #138 (`8797a58`) pemilih company nyata (`GET /org/companies`, simpan per tenant,
@@ -78,10 +72,15 @@
 - **Run 0011 (26 Des):** #170 (`69d5691`, #169 ditutup) ADR 0020 tugas 2: `PlanLimitExceeded` 409 / `PlanReadOnly` 403 (+`details`
   di Problem Details), `core.plan.view` (Owner/Admin template), `GET /api/v1/tenant/plan` (batas + pemakaian via count publik
   iam/org/attachments). QA & Sec PWN. Nit → #171. Admin tenant lama belum punya `core.plan.view` (backfill → PO).
+- **Run 0511 (26 Des):** #174 (`6a53bee`, #173 ditutup) halaman `/settings/plan` + menu (ADR 0020 tugas 10A; banner shell menunggu tugas 6).
+  #175 (`bd41b44`, #171 sisa 1 butir: guard GUC 42501 → gabung migrasi signup #26) cache entitlement dibuang saat rollback savepoint.
+  #177 (`8bf4d8f`, #176 ditutup) `scripts/plan.py` show/assign/override (kredensial owner, dry-run default, audit `plan_change` satu transaksi;
+  runbook tenant-plan.md; belum dijalankan ke produksi), `to_async_url`/`describe_target` parse URL seperti SQLAlchemy. Sec PWN 2 putaran.
+  Pre-existing: axe label-content-name-mismatch di `web/src/shell/TopBar.tsx:116`; tabel paket meluber 4–7px di 390px.
 ## Dalam review / menunggu
 - **#165 ADR 0020 Diterima** (PO 25 Des): Trial 14 hr/5 user/1 co/2 cab/2 gdg/200 MB; tenant lama `business`; audit lihat 90 hr,
   simpan fisik min 1 thn; baca-saja +profil/password/MFA/paket; arsip 30 hr→purge manual; user suspend tak dihitung.
-  Tugas lanjutan: 1 (#167) & 2 (#169) selesai; 3–11 belum ada issue. Sebelum penegakan (3–6): tenant dari provisioning
+  Tugas lanjutan: 1, 2, 7 (CLI saja; job `plans.lifecycle` belum), 10A selesai; 3–6, 8, 9, 10B, 11 belum ada issue. Sebelum penegakan (3–6): tenant dari provisioning
   perlu baris `tenant_plans` (paket default → PO). Job partisi audit (8) tak mendesak (partisi s.d. 2028-12; butuh jalur owner).
 - **PR #151** (#150 UI-META-2, `needs-po`): `GET /api/v1/meta/models/{key}` (modul core `meta`, `require_member` + izin view
   entitas + modul aktif; 404 `meta.model_unknown` identik), ETag lemah/304, port `CustomFieldSource` no-op, harness isolasi
