@@ -189,3 +189,14 @@ Partisi bulanan dipakai bersama semua tenant (ADR 0010 §2), jadi retensi dipisa
    paket/upgrade (semua lewat penanda `allow_when_read_only`). Tidak ada tulis data bisnis, termasuk approval tertunda.
 6. **Arsip & purge:** arsip 30 hari setelah baca-saja, lalu purge dengan **konfirmasi manual** tim platform.
 7. **User nonaktif (suspend) tidak dihitung** dalam `max_users`; hanya member aktif.
+
+## Catatan implementasi (tugas lanjutan 1, #167)
+- `tenant_plans` berkunci `tenant_id` tanpa RLS: meta-test RLS/FK (`test_rls_meta.py`, `tests/fk_meta.py`)
+  mengecualikannya secara eksplisit dengan syarat PK persis `(tenant_id)` + FK ke `tenants`.
+- CHECK tambahan: `status <> 'trial' OR trial_ends_at IS NOT NULL`, `version >= 1`.
+- `platform_start_trial` mengembalikan `boolean` (true = baris dibuat); tenant tak ada → galat `foreign_key_violation`.
+- Override batas hanya bilangan bulat ≥ 0 (`null`/"tanpa batas" lewat override ditolak → nilai katalog);
+  `modules` = daftar string.
+- Port baru memuat `current`/`limit`/`allowed_modules`; `ensure_capacity`/`ensure_writable` ditambahkan bersama
+  penegakannya (tugas 5 & 6). Belum ada modul non-core terdaftar, jadi allowlist semua paket masih kosong
+  (meta-test memaksa Business/Enterprise = semua modul non-core saat modul Fase 2 terdaftar).

@@ -34,6 +34,29 @@ EXPECTED_SELF_EXPR = (
     "(user_id = (NULLIF(current_setting('app.self_user_id'::text, true), ''::text))::uuid)"
 )
 
+# Tabel GLOBAL/platform yang berkunci `tenant_id` tetapi sengaja tanpa RLS (ADR 0020 §3): kontrak
+# platform, bukan data tenant; runtime hanya SELECT (diuji di test_tenant_plans), service membaca
+# `WHERE tenant_id = require_tenant_id()`. Syarat tetap diperiksa: PK persis `(tenant_id)` dan FK ke
+# `tenants` — satu baris per tenant, bukan tabel bisnis yang lupa diberi RLS.
+GLOBAL_TENANT_KEYED = frozenset({"public.tenant_plans"})
+
+GLOBAL_SHAPE_SQL = text(
+    r"""
+    SELECT EXISTS (
+             SELECT 1 FROM pg_constraint k
+             WHERE k.conrelid = to_regclass(:t) AND k.contype = 'p'
+               AND k.conkey = ARRAY[(SELECT a.attnum FROM pg_attribute a
+                                     WHERE a.attrelid = to_regclass(:t)
+                                       AND a.attname = 'tenant_id')]
+           )
+       AND EXISTS (
+             SELECT 1 FROM pg_constraint k
+             WHERE k.conrelid = to_regclass(:t) AND k.contype = 'f'
+               AND k.confrelid = 'public.tenants'::regclass
+           )
+    """
+)
+
 # Satu baris per tabel biasa/partisi yang punya kolom tenant_id di skema non-sistem.
 AUDIT_SQL = text(
     r"""
@@ -93,6 +116,10 @@ async def audit_tenant_tables(conn: AsyncConnection) -> tuple[list[str], list[st
     for row in rows:
         name = f"{row['schema']}.{row['table']}"
         checked.append(name)
+        if name in GLOBAL_TENANT_KEYED:
+            if not await conn.scalar(GLOBAL_SHAPE_SQL, {"t": name}):
+                problems.append(f"{name}: tabel global wajib PK (tenant_id) + FK ke tenants")
+            continue
         if not row["rls_enabled"]:
             problems.append(f"{name}: RLS tidak aktif")
         if not row["rls_forced"]:
@@ -263,6 +290,8 @@ TENANT_FK_SQL = text(
     WHERE c.relkind IN ('r', 'p') AND n.nspname = 'public'
       -- Log audit berpartisi: unique wajib memuat kunci partisi; tak ada FK ke sana (ADR 0010)
       AND c.relname <> 'audit_log' AND NOT c.relispartition
+      -- Tabel global berkunci tenant (PK = tenant_id, ADR 0020 §3): tak punya kolom id
+      AND c.relname <> 'tenant_plans'
     ORDER BY 1
     """
 )
