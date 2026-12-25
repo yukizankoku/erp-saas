@@ -53,6 +53,9 @@ GLOBAL_SHAPE_SQL = text(
              SELECT 1 FROM pg_constraint k
              WHERE k.conrelid = to_regclass(:t) AND k.contype = 'f'
                AND k.confrelid = 'public.tenants'::regclass
+               AND k.conkey = ARRAY[(SELECT a.attnum FROM pg_attribute a
+                                     WHERE a.attrelid = to_regclass(:t)
+                                       AND a.attname = 'tenant_id')]
            )
     """
 )

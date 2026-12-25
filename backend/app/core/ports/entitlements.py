@@ -31,7 +31,7 @@ class TenantPlan:
 @runtime_checkable
 class Entitlements(Protocol):
     async def current(self) -> TenantPlan:
-        """Paket efektif tenant konteks (cache per session/request)."""
+        """Paket efektif tenant konteks (cache per transaksi)."""
         ...
 
     async def limit(self, key: str) -> int | None:

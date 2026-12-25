@@ -138,10 +138,24 @@ def test_trial_function_cannot_pick_plan_or_duration() -> None:
 
 def test_valid_overrides_apply() -> None:
     base = PLANS["trial"].entitlements
-    out = apply_overrides(base, {"max_users": 8, "import_max_rows": 0, "modules": ["x"]})
+    out = apply_overrides(
+        base, {"max_users": 8, "import_max_rows": 0, "modules": ["x"]}, frozenset({"x", "y"})
+    )
     assert (out.max_users, out.import_max_rows, out.modules) == (8, 0, frozenset({"x"}))
     assert out.max_companies == base.max_companies
-    assert apply_overrides(base, {}) is base
+    assert apply_overrides(base, {}, frozenset()) is base
+
+
+def test_module_override_drops_unknown_and_core_names(caplog: pytest.LogCaptureFixture) -> None:
+    base = PLANS["trial"].entitlements
+    long_name = "z" * 200
+    with caplog.at_level(logging.ERROR, logger="app.core.plans.service"):
+        out = apply_overrides(base, {"modules": ["sales", "iam", long_name]}, frozenset({"sales"}))
+    assert out.modules == frozenset({"sales"})
+    messages = [r.getMessage() for r in caplog.records]
+    assert len(messages) == 2
+    assert any("'iam'" in m for m in messages)
+    assert any("z" * 64 in m for m in messages) and not any("z" * 65 in m for m in messages)
 
 
 @pytest.mark.parametrize("value", [True, -1, 1.5, "10", None, [1], {"a": 1}], ids=lambda v: repr(v))
@@ -150,7 +164,7 @@ def test_wrong_typed_override_keeps_catalog_value(
 ) -> None:
     base = PLANS["trial"].entitlements
     with caplog.at_level(logging.ERROR, logger="app.core.plans.service"):
-        out = apply_overrides(base, {"max_users": value, "modules": value})
+        out = apply_overrides(base, {"max_users": value, "modules": value}, frozenset())
     assert out == base
     assert len([r for r in caplog.records if r.levelno == logging.ERROR]) == 2
 
@@ -158,9 +172,9 @@ def test_wrong_typed_override_keeps_catalog_value(
 def test_unknown_override_key_is_ignored_and_logged(caplog: pytest.LogCaptureFixture) -> None:
     base = PLANS["trial"].entitlements
     with caplog.at_level(logging.ERROR, logger="app.core.plans.service"):
-        out = apply_overrides(base, {"max_userz": 999, "max_users": 6})
-        assert apply_overrides(base, ["not", "a", "mapping"]) is base
-    assert out.max_users == 6 and out == apply_overrides(base, {"max_users": 6})
+        out = apply_overrides(base, {"max_userz": 999, "max_users": 6}, frozenset())
+        assert apply_overrides(base, ["not", "a", "mapping"], frozenset()) is base
+    assert out.max_users == 6 and out == apply_overrides(base, {"max_users": 6}, frozenset())
     assert any("unknown override key" in r.getMessage() for r in caplog.records)
     assert any("not an object" in r.getMessage() for r in caplog.records)
 

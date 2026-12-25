@@ -6,10 +6,15 @@
 - `platform_start_trial(uuid)`: SECURITY DEFINER milik owner, `search_path` dikunci, EXECUTE dicabut
   dari PUBLIC dan hanya diberikan ke `app_runtime`. Hanya menyisipkan baris `trial` (durasi tetap
   14 hari, katalog `trial.trial_days`) untuk tenant yang ada dan belum punya baris — tidak bisa
-  memilih paket lain atau memperpanjang. Kembalian: true bila baris dibuat.
+  memilih paket lain atau memperpanjang. Kembalian: true bila baris dibuat. Hanya untuk tenant
+  konteks (`app.tenant_id` = argumen) berstatus `active`; selain itu `insufficient_privilege`.
 - Backfill: semua tenant yang ada → `business`/`active` (Keputusan PO 2).
 - CHECK `ck_audit_log_action` ditambah `plan_change`. Downgrade memasang CHECK lama `NOT VALID`
   (pola 0012): baris `plan_change` yang sudah ada tetap utuh (log append-only), baris baru dibatasi.
+
+PERINGATAN: downgrade lalu upgrade membuang seluruh status trial/override (tabel di-drop) dan
+backfill menjadikan SEMUA tenant `business/active`. Jangan dipakai di lingkungan berisi data paket
+tanpa menyalin `tenant_plans` lebih dulu.
 
 Kode paket & status disalin literal (migrasi beku); meta-test memastikan sama dengan katalog.
 
@@ -59,10 +64,18 @@ SET search_path = pg_catalog, public, pg_temp
 AS $fn$
 DECLARE
   v_rows integer;
+  v_status text;
 BEGIN
   IF p_tenant_id IS NULL
-     OR NOT EXISTS (SELECT 1 FROM public.tenants t WHERE t.id = p_tenant_id) THEN
+     OR p_tenant_id IS DISTINCT FROM NULLIF(current_setting('app.tenant_id', true), '')::uuid THEN
+    RAISE EXCEPTION 'tenant context mismatch' USING ERRCODE = 'insufficient_privilege';
+  END IF;
+  SELECT t.status INTO v_status FROM public.tenants t WHERE t.id = p_tenant_id;
+  IF NOT FOUND THEN
     RAISE EXCEPTION 'tenant does not exist' USING ERRCODE = 'foreign_key_violation';
+  END IF;
+  IF v_status <> 'active' THEN
+    RAISE EXCEPTION 'tenant is not active' USING ERRCODE = 'insufficient_privilege';
   END IF;
   INSERT INTO public.tenant_plans (tenant_id, plan_code, status, trial_ends_at, updated_by)
   VALUES (p_tenant_id, 'trial', 'trial', now() + interval '{TRIAL_DAYS} days',

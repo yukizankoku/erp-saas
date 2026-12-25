@@ -200,3 +200,6 @@ Partisi bulanan dipakai bersama semua tenant (ADR 0010 §2), jadi retensi dipisa
 - Port baru memuat `current`/`limit`/`allowed_modules`; `ensure_capacity`/`ensure_writable` ditambahkan bersama
   penegakannya (tugas 5 & 6). Belum ada modul non-core terdaftar, jadi allowlist semua paket masih kosong
   (meta-test memaksa Business/Enterprise = semua modul non-core saat modul Fase 2 terdaftar).
+- Hasil review #168: `platform_start_trial` hanya melayani tenant konteks (`app.tenant_id` = argumen) berstatus
+  `active` (signup #26 wajib mengikat konteks dulu); cache `current()` berumur satu transaksi (dibuang saat
+  commit/rollback); override `modules` disaring ke modul non-core terdaftar.

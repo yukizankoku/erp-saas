@@ -49,6 +49,20 @@ async def _denied(conn: AsyncConnection, sql: str, params: dict[str, Any]) -> bo
     return False
 
 
+async def _bind(conn: AsyncConnection, tid: UUID | None) -> None:
+    await conn.execute(
+        text("SELECT set_config('app.tenant_id', :t, true)"), {"t": str(tid) if tid else ""}
+    )
+
+
+async def _trial_sqlstate(conn: AsyncConnection, tid: UUID) -> str:
+    """SQLSTATE penolakan `platform_start_trial` (gagal bila panggilan justru berhasil)."""
+    with pytest.raises(DBAPIError) as exc:
+        async with conn.begin_nested():
+            await conn.execute(text("SELECT platform_start_trial(:t)"), {"t": tid})
+    return str(getattr(exc.value.orig, "sqlstate", ""))
+
+
 async def _row(conn: AsyncConnection, tid: UUID) -> tuple[Any, ...] | None:
     row = (
         await conn.execute(
@@ -147,6 +161,10 @@ async def test_migration_backfill_grants_trial_function_and_down_up(
 
         # Sebagai app_runtime: tulis langsung ditolak; trial hanya lewat fungsi, sekali.
         fresh = await _new_tenant(conn)
+        suspended = await _new_tenant(conn)
+        await conn.execute(
+            text("UPDATE tenants SET status = 'suspended' WHERE id = :t"), {"t": suspended}
+        )
         await conn.execute(text(f"SET LOCAL ROLE {ROLE}"))
         assert await conn.scalar(text("SELECT count(*) FROM tenant_plans")) == 1
         for sql in (
@@ -161,20 +179,44 @@ async def test_migration_backfill_grants_trial_function_and_down_up(
 
         before = await conn.scalar(text("SELECT now()"))
         start = text("SELECT platform_start_trial(:t)")
+        denied = "42501"  # insufficient_privilege
+        assert await _trial_sqlstate(conn, fresh) == denied  # tanpa konteks
+        await _bind(conn, None)
+        assert await _trial_sqlstate(conn, fresh) == denied  # konteks kosong
+        await _bind(conn, old_tenant)
+        assert await _trial_sqlstate(conn, fresh) == denied  # lintas tenant
+        await _bind(conn, suspended)
+        assert await _trial_sqlstate(conn, suspended) == denied
+        assert await _row(conn, fresh) is None and await _row(conn, suspended) is None
+
+        await _bind(conn, fresh)
         assert await conn.scalar(start, {"t": fresh}) is True
         first = await _row(conn, fresh)
         assert first is not None and first[:2] == ("trial", "trial")
         assert first[2] == before + timedelta(days=14)  # now() = awal transaksi
         assert await conn.scalar(start, {"t": fresh}) is False  # kedua: tidak mengubah apa pun
         assert await _row(conn, fresh) == first
+        await _bind(conn, old_tenant)
         assert await conn.scalar(start, {"t": old_tenant}) is False  # tidak menimpa paket
         assert (await _row(conn, old_tenant) or ())[:2] == ("business", "active")
-        assert await _denied(conn, "SELECT platform_start_trial(:t)", {"t": uuid7()})
+        ghost = uuid7()
+        await _bind(conn, ghost)
+        assert await _trial_sqlstate(conn, ghost) == "23503"  # foreign_key_violation
         assert await _denied(conn, "SELECT platform_start_trial(NULL)", {})
         await conn.execute(text("RESET ROLE"))
+        # Jejak `plan_change` yang sudah ada tidak boleh menghalangi downgrade (log append-only).
+        await conn.execute(
+            text(
+                "INSERT INTO audit_log (id, tenant_id, action, source) "
+                "VALUES (:id, :t, 'plan_change', 'system')"
+            ),
+            {"id": uuid7(), "t": old_tenant},
+        )
+    plan_changes = text("SELECT count(*) FROM audit_log WHERE action = 'plan_change'")
 
     async with clean_db.begin() as conn:
         await conn.run_sync(_run, command.downgrade, "0017")
+        assert await conn.scalar(plan_changes) == 1
         assert not await _exists(conn, "SELECT to_regclass('public.tenant_plans') IS NOT NULL")
         assert not await _exists(
             conn, "SELECT to_regprocedure('platform_start_trial(uuid)') IS NOT NULL"
@@ -184,7 +226,7 @@ async def test_migration_backfill_grants_trial_function_and_down_up(
     async with clean_db.begin() as conn:
         await conn.run_sync(_run, command.upgrade, "head")
         assert await _exists(conn, "SELECT to_regclass('public.tenant_plans') IS NOT NULL")
-        assert await conn.scalar(text("SELECT count(*) FROM tenant_plans")) == 3  # backfill ulang
+        assert await conn.scalar(text("SELECT count(*) FROM tenant_plans")) == 4  # backfill ulang
 
 
 # ------------------------------------------------------------------ EntitlementService
@@ -260,7 +302,7 @@ async def test_service_fails_closed_without_row_or_with_unknown_code(
     assert len([r for r in caplog.records if r.levelname == "ERROR"]) >= 2
 
 
-async def test_service_isolation_and_request_scoped_cache(
+async def test_service_isolation_and_transaction_scoped_cache(
     session_factory: Factory, tenants: dict[str, UUID], admin_engine: AsyncEngine
 ) -> None:
     a, b = tenants["business"], tenants["expired"]
@@ -270,7 +312,7 @@ async def test_service_isolation_and_request_scoped_cache(
             assert (await svc.current()).plan_code == "business"
             assert await svc.limit("max_users") == PLANS["business"].entitlements.max_users
             assert session.info[CACHE_KEY][0] == a
-            # Paket berubah di tengah request: cache request tetap dipakai (satu SELECT).
+            # Paket berubah di tengah transaksi: cache transaksi tetap dipakai (satu SELECT).
             async with admin_engine.begin() as conn:
                 await conn.execute(
                     text("UPDATE tenant_plans SET plan_code = 'enterprise' WHERE tenant_id = :t"),
@@ -285,6 +327,41 @@ async def test_service_isolation_and_request_scoped_cache(
     # Request berikutnya langsung melihat perubahan.
     fresh = await _current(session_factory, a)
     assert fresh.plan_code == "enterprise" and fresh.limits.max_users is None
+
+
+async def test_service_fails_closed_on_unknown_status(
+    session_factory: Factory,
+    tenants: dict[str, UUID],
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    # CHECK DB melarang status asing; simulasikan deploy yang tak mengenal status tersimpan.
+    monkeypatch.setattr(plan_service, "STATUSES", ("trial",))
+    with caplog.at_level("ERROR", logger="app.core.plans.service"):
+        assert await _current(session_factory, tenants["business"]) == FAIL_CLOSED_PLAN
+    assert any("unknown plan code/status" in r.getMessage() for r in caplog.records)
+
+
+@pytest.mark.parametrize("end", ["commit", "rollback"])
+async def test_service_cache_is_dropped_at_transaction_end(
+    session_factory: Factory, tenants: dict[str, UUID], admin_engine: AsyncEngine, end: str
+) -> None:
+    a = tenants["business"]
+    async with session_factory() as session:
+        with tenant_context(a):
+            svc = EntitlementService(session)
+            assert (await svc.current()).plan_code == "business"
+            async with session.begin_nested():
+                pass
+            assert CACHE_KEY in session.info  # savepoint tidak membuang cache
+            async with admin_engine.begin() as conn:
+                await conn.execute(
+                    text("UPDATE tenant_plans SET plan_code = 'enterprise' WHERE tenant_id = :t"),
+                    {"t": a},
+                )
+            await getattr(session, end)()
+            assert CACHE_KEY not in session.info
+            assert (await svc.current()).plan_code == "enterprise"
 
 
 async def test_test_role_cannot_write_tenant_plans(
