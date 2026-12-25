@@ -118,6 +118,8 @@ async def create_membership(
 
 async def count_active_members(session: AsyncSession) -> int:
     """Kursi terpakai tenant konteks (membership `active` belum dihapus, ADR 0020 §5). Publik."""
+    # ADR 0020 §5: `max_users` juga mencakup `invited`. Status itu belum ada (lihat
+    # MEMBERSHIP_STATUSES); saat ditambahkan, filter di bawah wajib ikut menghitungnya.
     tenant_id = await ensure_tenant_bound(session)
     stmt = sa.select(sa.func.count(Membership.id)).where(
         Membership.tenant_id == tenant_id,

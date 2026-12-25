@@ -166,3 +166,29 @@ async def test_usage_is_tenant_wide_and_counts_only_live_rows(
         "warehouses": 2,
         "attachment_bytes": 120,
     }
+
+
+@pytest.mark.parametrize(
+    ("usage_key", "table", "target"),
+    [
+        ("companies", "companies", "company_y"),
+        ("branches", "branches", "branch_b"),
+        ("users", "iam_memberships", None),
+    ],
+)
+async def test_soft_deleted_rows_are_not_counted(
+    app: Any, client: httpx.AsyncClient, admin_engine: AsyncEngine, world: World,
+    usage_key: str, table: str, target: str | None,
+) -> None:  # fmt: skip
+    headers = await _hdr(app, client, admin_engine, world, [VIEW])
+    _, _, member_id, _ = await add_member(admin_engine, world.tenant_id)
+    row_id = member_id if target is None else getattr(world, target)
+    before = (await client.get(URL, headers=headers)).json()["usage"]
+    async with admin_engine.begin() as conn:
+        result = await conn.execute(
+            text(f"UPDATE {table} SET deleted_at = now() WHERE id = :i"),  # noqa: S608
+            {"i": row_id},
+        )
+        assert result.rowcount == 1
+    after = (await client.get(URL, headers=headers)).json()["usage"]
+    assert after == {**before, usage_key: before[usage_key] - 1}
