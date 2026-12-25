@@ -1,7 +1,7 @@
 # STATE — status terkini proyek
 > Diperbarui setiap checkpoint oleh PM Agent. Maks. 150 baris; ganti isi lama, jangan menumpuk riwayat.
 
-**Diperbarui:** 2026-12-25 18:30 WIB (run 2026-12-25T1811, Jumat — kuota tak terbaca, mode hemat; PR #166)
+**Diperbarui:** 2026-12-26 00:50 WIB (run 2026-12-26T0011, Sabtu — normal; PR #168 merged, #169 dikerjakan)
 **Fase aktif:** 1 — Platform Inti · **Mode:** active
 **Batas pemakaian:** berhenti bila mingguan ≥ 65% Sen–Jum; Sab–Min WIB s.d. 100% (keputusan PO 25 Nov). Terakhir: mingguan 6% (30 Nov 20:42 WIB).
 
@@ -80,9 +80,16 @@
   204, `org.*.delete`; anak aktif → 409 `org.in_use` dicek TANPA filter company aktif/scope; tak terlihat 404 → scope 403 → anak),
   `Repository.soft_delete` kini `check_write_scope` (tanpa DataScope = tak dibatasi), 3 IsolationSpec, web `DeleteDialog` bersama.
   QA r1 FAIL → diperbaiki, r2 PASS-WITH-NITS → diperbaiki. Sisa #3: UI `settings` company, pemilih cabang aktif.
+- **Run 0011 (26 Des):** #168 (`e1a70fe`, #167 ditutup) ADR 0020 tugas 1: `tenant_plans` (global, SELECT-only runtime), migrasi
+  `0018` → **head develop = `0018`**, `platform_start_trial` (SECURITY DEFINER; hanya tenant = konteks `app.tenant_id` & status
+  active), katalog `app/core/plans/catalog.py` (Starter/Business angka sementara, TBD PO), `EntitlementService` fail-closed,
+  cache dibuang akhir transaksi. Backfill tenant lama → business/active. QA PWN, Sec PWN 2 putaran. Belum ada penegakan.
+  Catatan: signup #26 wajib bind konteks dulu; cache tak dibuang saat ROLLBACK TO SAVEPOINT; tenant baru via provisioning
+  belum dapat baris (fail-closed saat penegakan aktif → tugas 6/7/11).
 ## Dalam review / menunggu
-- **#165 ADR 0020 Diterima** (PR #166 merged `942e09e`, PO 25 Des): Trial 14 hr/5 user/1 co/2 cab/2 gdg/200 MB; tenant lama `business`;
-  audit lihat 90 hr, simpan fisik min 1 thn; baca-saja +profil/password/MFA/paket; arsip 30 hr→purge manual; user suspend tak dihitung.
+- **#165 ADR 0020 Diterima** (PO 25 Des): Trial 14 hr/5 user/1 co/2 cab/2 gdg/200 MB; tenant lama `business`; audit lihat 90 hr,
+  simpan fisik min 1 thn; baca-saja +profil/password/MFA/paket; arsip 30 hr→purge manual; user suspend tak dihitung.
+  Tugas lanjutan: 1 selesai (#167); 2 = #169 (galat `plan.*` + `GET /tenant/plan`); 3–11 belum ada issue.
 - **PR #151** (#150 UI-META-2, `needs-po`): `GET /api/v1/meta/models/{key}` (modul core `meta`, `require_member` + izin view
   entitas + modul aktif; 404 `meta.model_unknown` identik), ETag lemah/304, port `CustomFieldSource` no-op, harness isolasi
   `no_permission_status` + rute member di mode tenant. QA PWN. **CI gitleaks gagal** (generic-api-key false positive di
@@ -108,7 +115,8 @@
   **Disambung ulang 19 Des** (`ad5c09f`, konflik main.py/specs.py; fixture att/currency); lokal 932 test hijau, CI hijau. Sisa #9: login per tenant, retensi per paket, metrik gagal audit logout,
   saring entity_type per izin modul.
 ## Berikutnya (urutan)
-1. PO putuskan #128, #82, #94, #98. Merge → sambung ulang yang lain.
+1. PO putuskan #128, #82, #94, #98. Merge → sambung ulang yang lain (migrasi #82 `0013` harus disambung ke head `0018`).
+   ADR 0020 tugas lanjutan 2–8 (#169 dulu).
 2. #16 sisa (tautan email, HR, admin-cancel); #65 sisa (undangan — wajib `_guard_within_actor`; aktif/nonaktif; Owner hanya oleh Owner).
 3. Adapter storage nyata (S3-kompatibel; biaya/layanan → PO); route local-storage dev selesai (#162). Frontend: halaman nyata rute menu (iam, penomoran — perlu API HTTP dulu, audit setelah #98); UI `settings` company. Pemilih cabang
    butuh desain konteks cabang di backend (belum ada `X-Branch-Id`) — perlu architect dulu.
