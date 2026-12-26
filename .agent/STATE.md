@@ -1,7 +1,7 @@
 # STATE — status terkini proyek
 > Diperbarui setiap checkpoint oleh PM Agent. Maks. 150 baris; ganti isi lama, jangan menumpuk riwayat.
 
-**Diperbarui:** 2026-12-26 WIB (sesi manual PO, run 2026-12-26T1559, T1732 & T1755; s.d. PR #200 merged)
+**Diperbarui:** 2026-12-26 WIB (sesi manual PO, run 2026-12-26T1559, T1732, T1755 & T1852; s.d. PR #205 merged)
 **Fase aktif:** 1 — Platform Inti · **Mode:** active
 **Batas pemakaian:** berhenti bila mingguan ≥ 65% Sen–Jum; Sab–Min WIB s.d. 100% (keputusan PO 25 Nov). Terakhir: mingguan 6% (30 Nov 20:42 WIB).
 
@@ -90,18 +90,24 @@
   (401 + `mfa.reauth_aborted`), tantangan MFA sebelum `password_changed_at` ditolak, halaman Sesi tanpa galat palsu. Sec PWN, temuan
   diperbaiki. #200 (`dd6e94f`, #190 butir 1–3): NUL di teks/kondisi approval → 422, `between` terbalik ditolak backend & editor, peringatan
   nominal "1.500" di mode JSON. Sisa #190: tipe campuran `in`, pemilih cabang/company. Tanpa migrasi.
+- **Run 2026-12-26T1852 (manual, PO "lanjutkan"):** #203 (`3e11cd8`, #201 ditutup) semua penulis IAM (termasuk `create_role`/`update_role`)
+  ambil advisory lock `iam_authz:<tenant>` PERTAMA; `lock_timeout` 3s bila kosong; tolak isolasi > READ COMMITTED; `_lock_target`
+  `populate_existing`. Sec 2 putaran PWN. #204 (`e4ff3d9`, #190 ditutup) pemilih company/cabang by nama + daftar nominal campuran.
+  #205 (`295fa49`, #192 ditutup) meta memuat field kustom nyata (adapter `meta/custom_fields.py`, `require_member` kini isi `role_ids`/
+  `grants_all`, ETag = digest field terlihat; `file` dilewati). Sec PWN. Tanpa migrasi.
 ## Dalam review / menunggu
 - **#165 ADR 0020 Diterima** (PO 25 Des): Trial 30 hr (PO 26 Des, migrasi `0021`; awalnya 14)/5 user/1 co/2 cab/2 gdg/200 MB; tenant lama `business`; audit lihat 90 hr,
   simpan fisik min 1 thn; baca-saja +profil/password/MFA/paket; arsip 30 hr→purge manual; user suspend tak dihitung.
   Tugas 1, 2, 7 (CLI saja; job `plans.lifecycle` belum), 10A selesai; tenant dari provisioning kini Trial (#193). 3–6, 8, 9, 10B, 11
   belum ada issue. Job partisi audit (8) tak mendesak (partisi s.d. 2028-12; butuh jalur owner). Nit #171 masih terbuka.
 ## Berikutnya (urutan)
-0. #201 (p2, security): kunci baris role pada guard anti-eskalasi/scope. #190 sisa (tipe campuran `in`, pemilih cabang/company by nama).
-1. ADR 0020 tugas lanjutan 3–8 (penegakan paket; provisioning kini Trial); #171 nit. #192 (CustomFieldSource → definisi #82).
+1. ADR 0020 tugas lanjutan 3–8 (penegakan paket; provisioning kini Trial); #171 nit. Penulis IAM baru (undangan, hapus role,
+   batas kursi) WAJIB `_serialize_authz_changes` pertama (ADR 0008).
 2. #16 sisa (tautan email, HR, admin-cancel); #65 sisa (undangan — `create_membership(actor_id=...)` sudah ber-guard; foto, API role/scope).
 3. Adapter storage nyata (S3-kompatibel; biaya/layanan → PO); route local-storage dev selesai (#162). Frontend: halaman nyata rute menu (iam — perlu API HTTP dulu, audit: API #98 sudah merged); UI `settings` company. Pemilih cabang
    butuh desain konteks cabang di backend (belum ada `X-Branch-Id`) — perlu architect dulu.
-4. #21: UI-META-4/5 (list/form generik web);
+4. #21: UI-META-4/5 (list/form generik web; `FieldMeta` web belum punya `custom`/`label`/`multiple`/`filterOps` dari meta;
+   label field kustom wajib dirender sebagai teks — ADR 0019);
    #26 signup; #22/#23 generator (#14 kini merged).
 ## Keputusan PO (26 Des 2026, chat)
 - Merge PR #82, #94, #98, #128 (perilaku Owner/last-owner/anti-eskalasi disetujui) & #151 (fingerprint `.gitleaksignore`).
