@@ -132,6 +132,39 @@ _MESSAGES: dict[str, dict[str, tuple[str, str]]] = {
             "The file is not in storage yet or the upload has expired.",
         ),
     },
+    "imx.file_too_large": {
+        "id": ("Berkas terlalu besar", "Ukuran berkas impor melebihi batas yang diizinkan."),
+        "en": ("File too large", "The import file exceeds the allowed size."),
+    },
+    "imx.zip_bomb": {
+        "id": (
+            "Berkas ditolak",
+            "Struktur berkas tidak aman (ukuran terurai atau rasio kompresi).",
+        ),
+        "en": ("File rejected", "The file structure is unsafe (uncompressed size or ratio)."),
+    },
+    "imx.too_many_rows": {
+        "id": (
+            "Baris terlalu banyak",
+            "Jumlah baris melebihi batas per paket impor. Pecah berkas.",
+        ),
+        "en": (
+            "Too many rows",
+            "The row count exceeds the per-package import limit. Split the file.",
+        ),
+    },
+    "imx.unsupported_format": {
+        "id": ("Format tidak didukung", "Gunakan berkas .xlsx atau .csv."),
+        "en": ("Unsupported format", "Use an .xlsx or .csv file."),
+    },
+    "imx.invalid_file": {
+        "id": ("Berkas tidak valid", "Berkas rusak, terenkripsi, atau tidak dapat dibaca."),
+        "en": ("Invalid file", "The file is corrupt, encrypted or unreadable."),
+    },
+    "imx.field_too_large": {
+        "id": ("Isian terlalu panjang", "Ada sel dengan isi melebihi batas panjang."),
+        "en": ("Field too large", "A cell exceeds the maximum length."),
+    },
     "notification.event_unknown": {
         "id": ("Jenis notifikasi tidak dikenal", "Jenis event notifikasi tidak terdaftar."),
         "en": ("Unknown notification type", "The notification event type is not registered."),
@@ -855,6 +888,17 @@ class RecordInUse(RecordError):
 
     code = "org.in_use"
     status_code = 409
+
+
+class ImxError(ProblemError):
+    """Penolakan berkas impor/ekspor (CORE-IMX); `code` stabil `imx.*` diberikan saat konstruksi."""
+
+    status_code = 422
+
+    def __init__(self, code: str, status_code: int = 422) -> None:
+        super().__init__(code)
+        self.code = code
+        self.status_code = status_code
 
 
 class PlanLimitExceeded(RecordError):
