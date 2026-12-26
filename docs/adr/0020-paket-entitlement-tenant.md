@@ -279,4 +279,9 @@ Partisi bulanan dipakai bersama semua tenant (ADR 0010 §2), jadi retensi dipisa
   belum ada; saat dibuat, tandai `allow_when_archived` dan tambahkan ke daftar putih.
 - Izin dicek sebelum status paket: pemanggil tanpa izin tetap mendapat `permission.denied`.
 - Job/worker yang dipicu tenant hanya bisa diantre dari rute tulis, jadi ikut tertutup. Job sistem tidak dicek.
+- Meta-test juga memastikan setiap dependency bertanda `permission`/`member` memanggil `_enforce_plan_mode`, rute
+  non-tenant bermetode tak aman tercantum di daftar putih bernalasan, dan setiap status katalog terklasifikasi.
+- Batasan yang diterima: handler GET dianggap tanpa efek tulis (tidak ada yang `commit`; `get_session` tidak
+  auto-commit), belum dijaga guard flush. URL unggah presigned yang terbit sebelum transisi tetap berlaku sampai TTL,
+  tetapi `confirm` diblokir dan objeknya dibersihkan GC.
 
