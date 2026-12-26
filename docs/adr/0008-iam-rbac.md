@@ -178,6 +178,12 @@ aktor non-Owner hanya boleh memberi permission yang ia pegang sendiri (gabungan 
 berlaku untuk role yang ditambahkan lewat `assign_roles`, isi `create_role`, dan kode yang **ditambahkan** lewat
 `set_role_permissions` (mengurangi tetap boleh). Tanpa aturan di `create_role`/`set_role_permissions`, larangan di
 `assign_roles` bisa dilewati dengan menambah izin ke role yang sudah dipegang. Event tambahan: `iam.role.created|updated`.
+**Batas scope aktor** (#72 butir 4, keputusan PO 26 Des 2026, Opsi A): aktor non-Owner tanpa `scope_all` hanya boleh
+memberi akses di dalam scope datanya sendiri. `assign_roles` yang **menambah** role menolak target ber-`scope_all` atau
+target dengan baris scope di luar aktor; `set_scopes` menolak `scope_all` baru dan baris scope **baru** di luar aktor
+(mengurangi tetap boleh). Tercakup = aktor `scope_all`, company penuh aktor, atau cabang/gudang yang sama persis (semantik
+`DataScope.from_rows`). Membership & baris scope aktor dikunci `FOR SHARE` seperti permission aktor. Jalur undangan
+(#65, `create_membership(role_ids=...)` oleh aktor) wajib memakai guard yang sama saat dibuat.
 Saat CORE-AUD tersedia, event ini dipindah/diduplikasi ke audit tenant ber-RLS (ADR lanjutan).
 
 ### 10. Kode error (Problem Details, pesan id+en di `framework/errors.py`)

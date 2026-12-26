@@ -968,3 +968,68 @@ async def test_deadlock_and_lock_timeout_map_to_409() -> None:
         for path in ("/deadlock", "/timeout"):
             r = await c.get(path)
             assert r.status_code == 409 and r.json()["code"] == "record.version_conflict"
+
+
+async def test_non_owner_grants_access_only_within_own_scope(
+    world: World, admin_engine: AsyncEngine
+) -> None:
+    """#72 butir 4 (keputusan PO 26 Des 2026, ADR 0008 §9): memberi role atau menambah scope ke
+    member hanya di dalam scope data aktor; Owner & aktor `scope_all` tidak dibatasi."""
+    x, y, branch_a, branch_b = world.company_x, world.company_y, world.branch_a, world.branch_b
+    tenant = world.tenant_id
+
+    async def member(**kw: Any) -> UUID:
+        return (await add_member(admin_engine, tenant, **kw))[2]
+
+    async def actor(**kw: Any) -> UUID:
+        return (await add_member(admin_engine, tenant, permissions=[VIEW], **kw))[0]
+
+    on_x = await actor(scopes=[ScopeSpec(x)])
+    on_branch_a = await actor(scopes=[ScopeSpec(x, branch_id=branch_a)])
+    on_all = await actor(scope_all=True)
+    role = (await add_member(admin_engine, tenant, permissions=[VIEW]))[3]
+    assert role is not None
+    t_all = await member(scope_all=True)
+    t_x = await member(scopes=[ScopeSpec(x)])
+    t_y = await member(scopes=[ScopeSpec(y)])
+    t_branch_a = await member(scopes=[ScopeSpec(x, branch_id=branch_a)])
+    t_branch_b = await member(scopes=[ScopeSpec(x, branch_id=branch_b)])
+
+    async with tenant_session(admin_engine, tenant) as session:
+
+        async def assign(actor_id: UUID, target: UUID) -> None:
+            await services.assign_roles(
+                session, actor_id=actor_id, membership_id=target, role_ids=[role]
+            )
+
+        for actor_id, target in (
+            (on_x, t_all),  # target scope_all, aktor tidak
+            (on_x, t_y),  # company lain
+            (on_branch_a, t_x),  # company penuh > cabang aktor
+            (on_branch_a, t_branch_b),  # cabang lain
+        ):
+            with pytest.raises(PermissionDenied):
+                await assign(actor_id, target)
+        await assign(on_x, t_x)
+        await assign(on_x, t_branch_b)  # cabang di dalam company penuh aktor
+        await assign(on_branch_a, t_branch_a)
+        await assign(on_all, t_all)
+        await assign(world.owner_id, t_y)
+
+        async def scopes(actor_id: UUID, target: UUID, rows: list[ScopeSpec], **kw: Any) -> None:
+            await services.set_scopes(
+                session, actor_id=actor_id, membership_id=target, scopes=rows, **kw
+            )
+
+        with pytest.raises(PermissionDenied):  # menambah company di luar scope aktor
+            await scopes(on_x, t_x, [ScopeSpec(x), ScopeSpec(y)])
+        with pytest.raises(PermissionDenied):  # memberi scope_all
+            await scopes(on_x, t_x, [ScopeSpec(x)], scope_all=True)
+        with pytest.raises(PermissionDenied):
+            await scopes(on_branch_a, t_branch_a, [ScopeSpec(x, branch_id=branch_a), ScopeSpec(x)])
+        await scopes(
+            on_x, t_branch_a, [ScopeSpec(x, branch_id=branch_a), ScopeSpec(x, branch_id=branch_b)]
+        )
+        await scopes(on_branch_a, t_y, [])  # mengurangi scope di luar aktor tetap boleh
+        await scopes(on_all, t_x, [ScopeSpec(x)], scope_all=True)
+        await session.rollback()
