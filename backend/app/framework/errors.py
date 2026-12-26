@@ -107,10 +107,6 @@ _MESSAGES: dict[str, dict[str, tuple[str, str]]] = {
         "id": ("Berkas terlalu besar", "Ukuran berkas melebihi batas per berkas."),
         "en": ("File too large", "The file exceeds the per-file size limit."),
     },
-    "attachment.quota_exceeded": {
-        "id": ("Kuota penyimpanan penuh", "Kuota penyimpanan lampiran tenant telah terlampaui."),
-        "en": ("Storage quota exceeded", "The tenant attachment storage quota has been exceeded."),
-    },
     "attachment.type_not_allowed": {
         "id": ("Jenis berkas tidak diizinkan", "Isi berkas bukan jenis yang diizinkan."),
         "en": ("File type not allowed", "The file content is not an allowed type."),
