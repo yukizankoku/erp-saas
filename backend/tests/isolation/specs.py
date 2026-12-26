@@ -1188,6 +1188,7 @@ def _plan_spec() -> IsolationSpec:
                 {"t": env.tenant_id, "o": f'{{"max_users": {marker}}}'},
             )
         seeded.append(await state(env))
+        assert marker in seeded[-1], "override marker tenant A tidak tersimpan"
         return Call("GET", "/api/v1/tenant/plan", ids=(marker,))
 
     async def intact(env: SeedEnv) -> bool:

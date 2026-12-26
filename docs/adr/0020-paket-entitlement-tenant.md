@@ -195,7 +195,8 @@ Partisi bulanan dipakai bersama semua tenant (ADR 0010 §2), jadi retensi dipisa
    5 gudang, 2 GiB lampiran, audit 180 hari, import 5.000 baris; Business 50 user, 5 company, 20 cabang, 20 gudang,
    10 GiB, 365 hari, 10.000 baris. Perubahan berikutnya tetap lewat PR.
 9. **Paket default tenant hasil provisioning = trial.** `provision_tenant` memanggil `platform_start_trial` di transaksi
-   yang sama (setelah template role & Owner), jadi setiap tenant baru langsung punya baris `tenant_plans` dan tidak
+   yang sama (sejak tugas 5: sebelum membership Owner, agar kursi Owner dihitung), jadi setiap tenant baru langsung
+   punya baris `tenant_plans` dan tidak
    jatuh ke fail-closed saat penegakan aktif. Tenant pilot buatan platform dipindah ke paket lain lewat `scripts/plan.py`.
 10. **Role Admin template tenant lama disamakan dengan template saat ini** (migrasi `0020`): izin template Admin
     (`*.*.*` tanpa `*.*.purge`) yang belum dimiliki ditambahkan, termasuk `core.plan.view`. Konsekuensi yang diterima:
@@ -228,8 +229,64 @@ Partisi bulanan dipakai bersama semua tenant (ADR 0010 §2), jadi retensi dipisa
   `platform_start_trial` membuat perintah gagal (ulangi), tidak ditimpa.
 - Job `plans.lifecycle` (§7) belum termasuk; default paket tenant baru tidak diubah.
 
+## Catatan implementasi (tugas 3, kuota lampiran)
+- `AttachmentService.request_upload` membaca `limit("attachment_bytes")` lewat port `Entitlements` (default
+  `EntitlementService`, bisa disuntik). `None` = tanpa batas: pemakaian tidak dihitung, tetapi kunci kuota
+  `attachments-quota:<tenant>` tetap diambil.
+- Batas dibaca (dan di-cache per transaksi) sebelum kunci. Bila operator menurunkan paket saat unggahan sedang berjalan,
+  pemakaian bisa melewati batas baru satu kali, paling banyak sejumlah unggahan yang sedang berjalan ×
+  `attachment_max_bytes`. Ini diterima (sejalan dengan §5: downgrade tidak menghapus apa pun).
+- `details.limit`/`current` terlihat oleh setiap pengunggah (pemakaian agregat seluruh tenant), tidak hanya pemegang
+  `core.plan.view`. Ini bentuk galat §6 yang sudah disetujui.
+- Terlampaui → 409 `plan.limit_exceeded`, `details = {key: "attachment_bytes", limit, current}` dengan `current` =
+  pemakaian sebelum unggahan ini. Tenant tanpa baris paket → fail-closed (batas 0).
+- `Settings.attachment_tenant_quota_bytes` dan `attachment.quota_exceeded` dihapus dari backend. Kunci i18n web
+  `errors.attachment.quota_exceeded` dipertahankan satu rilis (§6).
+
 ## Catatan implementasi (tugas 4, #210)
 - `resolve_enabled` menerima `allowed` (wajib): core ∪ (baris aktif ∩ `allowed_modules()`), lalu penutupan dependensi.
   Semua konsumen lewat `ModuleService` (menu, `require_module`, konfigurasi modul, meta, recycle bin).
 - Menyalakan (level tenant maupun company) di luar allowlist → `plan.limit_exceeded`; `limit` = ukuran allowlist,
   `current` = modul non-core aktif di level tenant. Menonaktifkan selalu boleh; baris tak pernah diubah oleh downgrade.
+
+## Catatan implementasi (tugas 5, kuota hitungan)
+- `app/framework/plan_quota.py`: `ensure_capacity(key, count=...)` membaca batas lewat port `Entitlements`, selalu
+  mengambil kunci `plan-quota:<key>:<tenant>` (juga untuk batas `None`), lalu bila ada batas menghitung dan menolak
+  `current + 1 > limit` → 409 `plan.limit_exceeded`.
+- Model ber-`__plan_quota__` (`companies` → `max_companies`, `branches` → `max_branches`, `warehouses` →
+  `max_warehouses`) dicek otomatis di `TenantRepository.create` (setelah validasi & scope tulis) dan di restore Recycle
+  Bin (`_restore_tree`, termasuk anak sebatch). Hitungan = baris tenant `deleted_at IS NULL`, tanpa filter scope atau
+  company pengguna. Meta-test `test_quota_models_declare_known_limit_keys`.
+- Kursi `max_users`: `create_membership` dan `set_member_status(... "active")` dari status lain memanggil
+  `ensure_capacity("max_users")` setelah guard IAM dan kunci `iam_authz` (urutan kunci: authz → plan-quota).
+  Hitungan = `count_active_members`.
+- `provision_tenant` kini memasang trial SEBELUM membership Owner, jadi kursi Owner masuk batas trial.
+- Hanya benar di READ COMMITTED (COUNT sesudah kunci melihat commit lain); isolasi lain → `RuntimeError` (fail closed).
+  Tanpa `lock_timeout` dari pemanggil, tunggu kunci dibatasi 3 detik (55P03 → 409).
+- Bila kelak satu transaksi mengambil beberapa kunci kuota (restore campuran, template onboarding), ambil dengan
+  urutan tetap companies → branches → warehouses → users agar tidak deadlock.
+- Penegakan masih konvensi (hook create/restore + panggilan eksplisit di IAM); guard `before_flush` sebagai lapis
+  kedua: #217.
+- Fixture test memakai paket tanpa batas (`tests/integration/conftest.py::unlimited_plan`); kuota diuji di
+  `tests/integration/test_plan_quota.py`.
+
+## Catatan implementasi (tugas 6, mode baca-saja)
+- Ditegakkan di dependency akses tenant (`require_permission` setelah cek izin, dan `require_member`) lewat
+  `_enforce_plan_mode` di `app/modules/iam/access.py`, dari status efektif `EntitlementService.current()`. Port tidak
+  mendapat metode `ensure_writable` terpisah: satu titik penegakan, cache per transaksi yang sama.
+- `trial`/`active` → bebas. `read_only` (termasuk trial habis dan fail-closed tanpa paket) → hanya GET/HEAD/OPTIONS,
+  kecuali endpoint bertanda `allow_when_read_only`. `archived`/`purge_pending` → hanya endpoint bertanda
+  `allow_when_archived`, semua metode lain (termasuk GET) → 403 `plan.read_only`.
+- Penanda dibaca dari endpoint rute yang cocok (`request.scope["route"]`), jadi rute baru tanpa penanda fail-closed.
+  Daftar putih bernalasan dijaga `backend/tests/test_plan_mode_meta.py`:
+  - `allow_when_read_only`: status baca notifikasi (`read-all`, `{id}/read`), preferensi dan jam tenang notifikasi.
+  - `allow_when_archived`: `GET /tenant/plan`.
+- Rute tanpa tenant (login, refresh, logout, MFA, `/auth/me`, sesi, `switch-tenant`) tidak terpengaruh. Rute export
+  belum ada; saat dibuat, tandai `allow_when_archived` dan tambahkan ke daftar putih.
+- Izin dicek sebelum status paket: pemanggil tanpa izin tetap mendapat `permission.denied`.
+- Job/worker yang dipicu tenant hanya bisa diantre dari rute tulis, jadi ikut tertutup. Job sistem tidak dicek.
+- Meta-test juga memastikan setiap dependency bertanda `permission`/`member` memanggil `_enforce_plan_mode`, rute
+  non-tenant bermetode tak aman tercantum di daftar putih bernalasan, dan setiap status katalog terklasifikasi.
+- Batasan yang diterima: handler GET dianggap tanpa efek tulis (tidak ada yang `commit`; `get_session` tidak
+  auto-commit), belum dijaga guard flush. URL unggah presigned yang terbit sebelum transisi tetap berlaku sampai TTL,
+  tetapi `confirm` diblokir dan objeknya dibersihkan GC.

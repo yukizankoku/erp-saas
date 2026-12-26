@@ -36,7 +36,7 @@ from app.modules.enablement.guard import require_module
 from app.modules.enablement.service import ModuleService
 from app.modules.org.schemas import CompanyCreate
 from app.modules.org.services import CompanyService, create_tenant
-from tests.integration.conftest import APP_TEST_ROLE
+from tests.integration.conftest import APP_TEST_ROLE, unlimited_plan
 from tests.integration.test_rls_meta import _alembic_config
 
 Factory = async_sessionmaker[AsyncSession]
@@ -132,6 +132,7 @@ async def make_tenant(
     """`modules=None` = tanpa baris `tenant_plans` (fail-closed)."""
     async with AsyncSession(admin) as session:
         tenant = (await create_tenant(session, name="T", slug=f"t-{uuid7().hex}")).id
+        await unlimited_plan(session, tenant)
         await session.commit()
     if modules is not None:
         await set_plan(admin, tenant, modules)

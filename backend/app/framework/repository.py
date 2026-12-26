@@ -39,6 +39,7 @@ from app.framework.errors import (
     ScopeDenied,
     VersionConflict,
 )
+from app.framework.plan_quota import ensure_record_capacity
 from app.framework.record import SYSTEM_COLUMNS, BaseRecord
 from app.framework.recycle import collect_cascade, ensure_deletable, mark_deleted
 from app.framework.scope import active_company_criteria, row_in_scope, scope_criteria
@@ -114,6 +115,7 @@ class TenantRepository[T: BaseRecord]:
         ensure_status_not_written(self.model, values, creating=True)
         tenant_id = await ensure_tenant_bound(self.session)
         self.check_write_scope(lambda attr: values.get(attr))
+        await ensure_record_capacity(self.session, self.model)  # kuota paket (ADR 0020 §5)
         record = self.model()
         for key, value in values.items():
             setattr(record, key, _plain(value))

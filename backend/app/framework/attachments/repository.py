@@ -64,15 +64,19 @@ class AttachmentRepository(TenantRepository[Attachment]):
         )
         return (await self.session.execute(stmt)).scalar_one_or_none()
 
-    async def used_bytes(self, *, pending_ttl_seconds: int) -> int:
-        """`usage_bytes` di bawah kunci per tenant (untuk penegakan kuota)."""
+    async def lock_quota(self) -> None:
+        """Kunci advisory kuota per tenant sampai akhir transaksi: dua request_upload paralel tak
+        sama-sama lolos kuota. Diambil juga untuk paket tanpa batas, agar unggahan yang sedang
+        berjalan saat paket diturunkan tetap diserialkan dengan unggahan sesudahnya."""
         tenant_id = await ensure_tenant_bound(self.session)
-        # Kunci advisory per tenant sampai akhir transaksi: dua request_upload paralel tak
-        # sama-sama lolos kuota.
         await self.session.execute(
             sa.text("SELECT pg_advisory_xact_lock(hashtextextended(:k, 0))"),
             {"k": f"attachments-quota:{tenant_id}"},
         )
+
+    async def used_bytes(self, *, pending_ttl_seconds: int) -> int:
+        """`usage_bytes` di bawah kunci per tenant (untuk penegakan kuota)."""
+        await self.lock_quota()
         return await self.usage_bytes(pending_ttl_seconds=pending_ttl_seconds)
 
     async def usage_bytes(self, *, pending_ttl_seconds: int) -> int:

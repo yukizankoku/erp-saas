@@ -18,10 +18,12 @@ from app.core.tenancy.context import require_tenant_id
 from app.core.tenancy.scope import DataScope
 from app.core.tenancy.session import ensure_tenant_bound
 from app.framework.errors import LastOwnerRequired, PermissionDenied, RecordNotFound
+from app.framework.plan_quota import ensure_capacity
 from app.framework.repository import TenantRepository
 from app.modules.auth.models import SecurityEvent, User
 from app.modules.iam.models import (
     MEMBERSHIP_STATUSES,
+    SEAT_STATUSES,
     Membership,
     MembershipRole,
     MembershipScope,
@@ -123,6 +125,7 @@ async def create_membership(
                 raise PermissionDenied()
             await _guard_within_actor(session, actor_id, await _role_permissions(session, role_ids))
         await _guard_scope_within_actor(session, actor_id, scope_all=scope_all, rows=())
+    await _ensure_seat(session)
     membership = await MembershipRepository(session).create(
         {"user_id": user_id, "status": "active", "scope_all": scope_all}
     )
@@ -133,15 +136,25 @@ async def create_membership(
     return membership
 
 
+async def _ensure_seat(session: AsyncSession) -> None:
+    """Kursi `max_users` paket (ADR 0020 §5): member baru atau diaktifkan ulang = +1 kursi.
+    Dipanggil setelah guard (penolak tanpa hak tidak melihat batas paket) dan setelah kunci
+    `_serialize_authz_changes` (urutan kunci: authz → plan-quota)."""
+    await ensure_capacity(session, "max_users", count=lambda: count_active_members(session))
+
+
 async def count_active_members(session: AsyncSession) -> int:
-    """Kursi terpakai tenant konteks (membership `active` belum dihapus, ADR 0020 §5). Publik."""
-    # ADR 0020 §5: `max_users` juga mencakup `invited`. Status itu belum ada (lihat
-    # MEMBERSHIP_STATUSES); saat ditambahkan, filter di bawah wajib ikut menghitungnya.
+    """Kursi terpakai tenant konteks (ADR 0020 §5). Publik.
+
+    Dihitung: membership belum dihapus berstatus `active` atau `invited` (`SEAT_STATUSES`).
+    `invited` belum bisa tersimpan (CHECK constraint) sampai alur undangan ada. `inactive`
+    (suspend) tidak dihitung (Keputusan PO 7).
+    """
     tenant_id = await ensure_tenant_bound(session)
     stmt = sa.select(sa.func.count(Membership.id)).where(
         Membership.tenant_id == tenant_id,
         Membership.deleted_at.is_(None),
-        Membership.status == "active",
+        Membership.status.in_(SEAT_STATUSES),
     )
     return int((await session.execute(stmt)).scalar_one())
 
@@ -831,6 +844,8 @@ async def set_member_status(
         return membership
     if status != "active" and membership_id in await _active_owner_membership_ids(session):
         await _guard_not_last_owner(session, membership_id)
+    if status == "active":
+        await _ensure_seat(session)  # mengaktifkan ulang memakai kursi lagi
     updated = await repo.update(
         membership_id, {"status": status}, expected_version=membership.version
     )

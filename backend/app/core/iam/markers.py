@@ -17,6 +17,25 @@ PERMISSION = "permission"
 MEMBER = "member"  # keanggotaan tenant aktif tanpa kode permission (`require_member`)
 
 
+# Pengecualian mode baca-saja paket (ADR 0020 §6) pada fungsi endpoint; dijaga
+# `tests/test_plan_mode_meta.py` (daftar putih bernalasan).
+PLAN_MODE_ATTR = "__plan_mode__"
+ALLOW_READ_ONLY = "read_only"  # metode tak aman tetap boleh saat `read_only`
+ALLOW_ARCHIVED = "archived"  # boleh juga saat `archived`/`purge_pending` (semua metode)
+
+
+def allow_when_read_only[F: Callable[..., Any]](func: F) -> F:
+    """Endpoint tulis yang tetap boleh saat paket baca-saja (mis. preferensi pribadi)."""
+    setattr(func, PLAN_MODE_ATTR, ALLOW_READ_ONLY)
+    return func
+
+
+def allow_when_archived[F: Callable[..., Any]](func: F) -> F:
+    """Endpoint yang tetap boleh saat tenant diarsipkan (halaman paket, export)."""
+    setattr(func, PLAN_MODE_ATTR, ALLOW_ARCHIVED)
+    return func
+
+
 def mark[F: Callable[..., Any]](func: F, kind: str, permission: str | None = None) -> F:
     setattr(func, ACCESS_ATTR, kind)
     if permission is not None:
