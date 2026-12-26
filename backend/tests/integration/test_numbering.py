@@ -34,7 +34,7 @@ from app.modules.numbering.schemas import SeriesCreate, SeriesUpdate
 from app.modules.numbering.service import NumberingService
 from app.modules.org.schemas import BranchCreate, CompanyCreate
 from app.modules.org.services import BranchService, CompanyService, create_tenant
-from tests.integration.conftest import APP_TEST_ROLE
+from tests.integration.conftest import APP_TEST_ROLE, unlimited_plan
 from tests.integration.test_rls_meta import _alembic_config
 
 Factory = async_sessionmaker[AsyncSession]
@@ -93,6 +93,7 @@ async def make_world(
 ) -> World:
     async with AsyncSession(admin) as session:
         tenant = (await create_tenant(session, name="T", slug=f"t-{uuid7().hex}")).id
+        await unlimited_plan(session, tenant)
         await session.commit()
     async with scope(factory, tenant) as s:
         company = (

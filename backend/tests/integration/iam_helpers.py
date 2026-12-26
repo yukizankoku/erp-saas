@@ -16,6 +16,7 @@ from app.modules.iam import services
 from app.modules.iam.provisioning import provision_tenant
 from app.modules.org.schemas import BranchCreate, CompanyCreate, WarehouseCreate
 from app.modules.org.services import BranchService, CompanyService, WarehouseService
+from tests.integration.conftest import unlimited_plan
 
 PASSWORD = "kata sandi yang panjang 1"
 
@@ -89,6 +90,8 @@ async def build_world(admin: AsyncEngine) -> World:
             session, name="T", slug=f"t-{uuid7().hex}", owner_user_id=world.owner_id
         )
         world.tenant_id = tenant.id
+        # Fixture tanpa batas (2 company, 3 gudang, banyak member); kuota paket diuji terpisah.
+        await unlimited_plan(session, tenant.id)
         with tenant_context(tenant.id, user_id=world.owner_id):
             world.company_x = (await CompanyService(session).create(_company("X"))).id
             world.company_y = (await CompanyService(session).create(_company("Y"))).id

@@ -7,6 +7,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import Settings, get_settings
 from app.core.db import get_session
+from app.core.iam.markers import allow_when_archived
 from app.core.plans.service import EntitlementService
 from app.modules.iam.access import AccessContext, require_permission
 from app.modules.plans.permissions import PLAN_VIEW
@@ -20,6 +21,7 @@ View = Annotated[AccessContext, Depends(require_permission(PLAN_VIEW, company="n
 
 
 @router.get("/plan", response_model=TenantPlanRead)
+@allow_when_archived  # tenant diarsipkan tetap melihat paket & tawaran upgrade (ADR 0020 §6)
 async def get_tenant_plan(
     _: View,
     session: Annotated[AsyncSession, Depends(get_session)],

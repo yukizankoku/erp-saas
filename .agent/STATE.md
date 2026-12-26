@@ -1,7 +1,7 @@
 # STATE — status terkini proyek
 > Diperbarui setiap checkpoint oleh PM Agent. Maks. 150 baris; ganti isi lama, jangan menumpuk riwayat.
 
-**Diperbarui:** 2026-12-26 WIB (sesi manual PO, run 2026-12-26T1559, T1732, T1755 & T1852; s.d. PR #205 merged)
+**Diperbarui:** 2026-12-27 WIB (run 2026-12-27T0033 manual; s.d. PR #219 merged; PR #208/#209/#211 menunggu merge PO)
 **Fase aktif:** 1 — Platform Inti · **Mode:** active
 **Batas pemakaian:** berhenti bila mingguan ≥ 65% Sen–Jum; Sab–Min WIB s.d. 100% (keputusan PO 25 Nov). Terakhir: mingguan 6% (30 Nov 20:42 WIB).
 
@@ -24,28 +24,20 @@
   append-only, `approval_requests` UPDATE per kolom), modul `approval/` tanpa HTTP, hook `__approval__` + `approval_status` milik
   engine (409 `record.approval_pending`). Default fail-closed: tak ada route cocok → 422 `approval.no_route` (auto-approve hanya bila
   tak ada flow), self-approval dilarang + empat mata, jabatan/atasan → 422. **Head develop = `0017`**. Sisa #16: bagian B (HTTP, email, HR).
-- #21 Recycle Bin (PR #124, merged 19 Des `1d12dd6`): `GET /recycle-bin`, `POST /{model}/{id}/restore`, `DELETE` purge, 3 IsolationSpec,
-  halaman `/recycle-bin`. Batasan: purge meninggalkan lampiran/logo → #125 (wajib sebelum modul pertama memakai lampiran).
+- #21 Recycle Bin (PR #124, 19 Des): `GET /recycle-bin`, restore, purge, halaman `/recycle-bin`; purge lampiran/logo di #129.
 - **Merged 19 Des:** #127/#132/#133/#135 approval API, inbox, form alur, nama pengaju (#16; nit: kondisi route JSON mentah, level draf belum bisa
   diedit/hapus), #129 purge lampiran/logo, #130 ikon manifest, #131 halaman kurs, #134 `business_date_for` (**#18 ditutup**).
-- **Merged 20 Des (run 0011):** #136 (`4f6e85a`) halaman `/settings/modules` (#8; toggle tenant/company, core terkunci, konfirmasi).
-  #137 (`9f906cf`) `submitted_by_name` di detail request + `actor_name` di aksi/`/history` + filter `document_type` inbox, web `/approvals`
-  (#16; nit: test campuran jenis, empty-state filter). #138 (`8797a58`) pemilih company nyata (`GET /org/companies`, simpan per tenant,
-  `X-Company-Id` global hanya origin sendiri, bukan auth/daftar company) (#3; nit: fetch ganda saat company pertama, pemilih cabang belum ada).
+- **Merged 20 Des:** #136 halaman `/settings/modules` (#8); #137 nama pengaju/aktor + filter `document_type` + web `/approvals` (#16);
+  #138 pemilih company nyata (`X-Company-Id` hanya origin sendiri; pemilih cabang belum ada) (#3). Detail: git log.
 - **20 Des (run 0511+):** #140/#141/#143 halaman & pencarian company/cabang/gudang (#3; NPWP terisi tak bisa dikosongkan lewat UI;
   urutan tanpa company_id = (code, id)). #142 ADR 0019 metadata list/form (UI-META-1..5). #144 select jenis dokumen inbox. Detail: git log.
-- **Run 0011 (21 Des):** #146 (`41052ce`, #145 ditutup) UI-META-1: `framework/ui_meta.py` (`ModelUI`/`FieldUI`, registry,
-  `build_meta`, meta-test), `__ui__` org.company/branch/warehouse, kunci i18n `model.org.*`. QA PWN (nit: `_has_tenant_index`
-  terima kolom di posisi mana pun → uji EXPLAIN di #147; cek `endpoints.base`). Tanpa migrasi/route.
-- **21 Des:** #149 (`52b15a0`, #147) UI-META-3 `framework/list_query.py` (filter/sort/total/groups), dipakai list org. Nit: `in` berkoma, `filter[cf.*]`.
+- **21 Des:** #146 (#145) UI-META-1 `framework/ui_meta.py` + `__ui__` org; #149 (#147) UI-META-3 `framework/list_query.py`. Detail: git log/ADR 0019.
 - **Run 1811 (22 Des):** #153 (`1258956`, #9 B) audit `login` per tenant di `audit_log` tenant tujuan (login ber-tenant, MFA verify,
   switch-tenant; `details.via`), transaksi sama → fail-closed; `from_tenant_id` hanya di security_events; ditolak → tanpa audit.
   `_log_switched` → `_record_tenant_entry`. ADR 0010 addendum C. Security PWN (nit diperbaiki). Lokal 1106 test hijau. Tanpa migrasi.
   Sisa #9 (kembali `status:ready`): retensi per paket; API audit di PR #98.
-- **23 Des:** #155 (#154) log JSON §10.6 (`request_id`/`tenant_id`, redaksi); sisa: Sentry (DSN, PO). #158 (#157) GC logo lama saat diganti
-  (ADR 0013 addendum); `logo_key` terjadwal GC tak bisa dipasang lagi. Detail: git log/ADR.
-- **Run 0011 (24 Des):** #159 (`2682b8b`, #3) logo company: presign PUT/GET (png/jpeg/webp ≤1 MiB), PATCH verifikasi objek
-  (ukuran/tipe/magic bytes) → 422 `org.logo_*`; UI logo di form company. Sec & QA PWN. Unggahan yatim belum di-GC.
+- **23–24 Des:** #155 (#154) log JSON §10.6 (sisa: Sentry, PO); #158 (#157) GC logo lama; #159 (#3) logo company presign + verifikasi
+  objek (422 `org.logo_*`). Unggahan yatim belum di-GC. Detail: git log/ADR.
 - **Run 1811 (24 Des):** #162 (`79688ec`, #161 ditutup) route dev `PUT/GET /_local-storage/{key}` (HMAC saja, tenant dari `t/<uuid>`,
   403 seragam `storage.url_invalid`, 413 `storage.body_too_large` streaming, GET nosniff + CSP sandbox + no-store), **hanya
   ENVIRONMENT local/test** + backend local/memory; proxy Vite dev. Unggah logo kini end-to-end lokal. ADR 0009 addendum. Sec PWN 2 putaran.
@@ -95,14 +87,27 @@
   `populate_existing`. Sec 2 putaran PWN. #204 (`e4ff3d9`, #190 ditutup) pemilih company/cabang by nama + daftar nominal campuran.
   #205 (`295fa49`, #192 ditutup) meta memuat field kustom nyata (adapter `meta/custom_fields.py`, `require_member` kini isi `role_ids`/
   `grants_all`, ETag = digest field terlihat; `file` dilewati). Sec PWN. Tanpa migrasi.
+- **Run 2026-12-27T0033 (manual, PO "lanjutkan"):** ADR 0020 tugas 3, 5, 6 selesai. #215 (`265cb1a`, #212) kuota lampiran dari paket
+  (`attachment_bytes`, 409 `plan.limit_exceeded`; setting global dihapus). #218 (`75bc1f6`, #214) kuota user/company/cabang/gudang
+  (`framework/plan_quota.py`; `__plan_quota__` dicek di create & restore; kursi di IAM; READ COMMITTED + lock 3s; trial sebelum Owner).
+  #219 (`1d02504`, #216) mode baca-saja di `require_permission`/`require_member` (`allow_when_read_only`/`allow_when_archived` + meta-test).
+  Sec PWN ketiganya. Issue lanjutan: #213 (pending unggah per user), #217 (guard flush kuota). Tanpa migrasi.
 ## Dalam review / menunggu
+- **Run 2026-12-27T0011 — PR terbuka, QA lulus, merge agent ditolak auto mode (juga di run 0033) → PO merge.** **#208 & #211 kini
+  konflik** di ekor ADR 0020 (develop +#215/#218/#219) → run berikutnya merge develop ke branch-nya, catatan tugas 4/8A setelah tugas 6:
+  #208 (#207 ADR 0020 tugas 8A) API audit memfilter `occurred_at >= now - audit_retention_days` (port `Entitlements`; `visible_since`
+  wajib di `AuditService.search/history`; fail-closed → kosong; `date_from` lama dipotong). QA PWN (nit: kontrol positif fail-closed, uji tepi 89/91 hr).
+  #209 (#171) `count_active_members` hitung `active`+`invited` (`SEAT_STATUSES`), assert override tersimpan di IsolationSpec; butir lain sudah ada.
+  #211 (#210 ADR 0020 tugas 4) allowlist modul paket di `resolve_enabled`/`set_enabled` (409 `plan.limit_exceeded` key=modules); semua modul
+  kini core → runtime tak berubah. QA PWN, nit uji `require_module` diperbaiki (`212ba5a`, CI belum dicek). Tanpa migrasi.
 - **#165 ADR 0020 Diterima** (PO 25 Des): Trial 30 hr (PO 26 Des, migrasi `0021`; awalnya 14)/5 user/1 co/2 cab/2 gdg/200 MB; tenant lama `business`; audit lihat 90 hr,
   simpan fisik min 1 thn; baca-saja +profil/password/MFA/paket; arsip 30 hr→purge manual; user suspend tak dihitung.
-  Tugas 1, 2, 7 (CLI saja; job `plans.lifecycle` belum), 10A selesai; tenant dari provisioning kini Trial (#193). 3–6, 8, 9, 10B, 11
+  Tugas 1, 2, 3, 5, 6, 7 (CLI saja; job `plans.lifecycle` belum), 10A selesai; 4 & 8A di PR (#211/#208). 8B, 9, 10B, 11
   belum ada issue. Job partisi audit (8) tak mendesak (partisi s.d. 2028-12; butuh jalur owner). Nit #171 masih terbuka.
 ## Berikutnya (urutan)
-1. ADR 0020 tugas lanjutan 3–8 (penegakan paket; provisioning kini Trial); #171 nit. Penulis IAM baru (undangan, hapus role,
-   batas kursi) WAJIB `_serialize_authz_changes` pertama (ADR 0008).
+1. ADR 0020: konflik #208/#211 (lalu PO merge); 10B banner web `plan.read_only`/`plan.limit_exceeded`; 9 imx `import_max_rows`;
+   7 job `plans.lifecycle`; 8B job `audit.prune_partitions` (jalur owner); #213, #217. Penulis IAM baru WAJIB `_serialize_authz_changes`
+   pertama (ADR 0008); penambahan record ber-kuota hanya lewat repository/`ensure_capacity` (ADR 0020 §5).
 2. #16 sisa (tautan email, HR, admin-cancel); #65 sisa (undangan — `create_membership(actor_id=...)` sudah ber-guard; foto, API role/scope).
 3. Adapter storage nyata (S3-kompatibel; biaya/layanan → PO); route local-storage dev selesai (#162). Frontend: halaman nyata rute menu (iam — perlu API HTTP dulu, audit: API #98 sudah merged); UI `settings` company. Pemilih cabang
    butuh desain konteks cabang di backend (belum ada `X-Branch-Id`) — perlu architect dulu.
@@ -132,6 +137,7 @@
 - HOLD (jangan diingatkan): Resend (domain, secret, `MAILER_BACKEND`, `OUTBOX_DISPATCH_SECRET`) & penjadwal outbox.
 ## Catatan teknis
 - Uji backend akhir di database **baru** dengan `CI=true`: grant sisa di DB lokal menutupi fixture grant yang kurang (CI #182 sempat gagal).
+- Tenant test tanpa baris paket = fail-closed (batas 0, baca-saja): fixture pakai `unlimited_plan` (conftest) kecuali menguji paket.
 - Sesi agent cloud tidak bisa TCP ke Postgres Neon (hanya HTTPS); uji Neon lewat GitHub Actions (`neon-smoke`).
   Migrasi produksi: push commit ke `ops/db-migrate` → PO approve environment `db-production` (runbook neon.md).
   Token agent tidak bisa approve deployment (403) — harus PO di UI.

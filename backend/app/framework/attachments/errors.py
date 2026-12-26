@@ -20,11 +20,6 @@ class FileTooLarge(AttachmentError):
     status_code = 413
 
 
-class QuotaExceeded(AttachmentError):
-    code = "attachment.quota_exceeded"
-    status_code = 422
-
-
 class TypeNotAllowed(AttachmentError):
     code = "attachment.type_not_allowed"
     status_code = 422

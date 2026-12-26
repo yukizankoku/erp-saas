@@ -11,6 +11,7 @@ from fastapi import APIRouter, Depends, Header, Query
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.db import get_session
+from app.core.iam.markers import allow_when_read_only
 from app.core.ports.jobs import JobQueue
 from app.core.ports.providers import get_job_queue, get_realtime
 from app.core.ports.realtime import Realtime
@@ -97,6 +98,7 @@ async def unread_count(ctx: ViewCtx, service: Service) -> UnreadCountOut:
 
 
 @router.post("/read-all", response_model=MarkAllReadOut)
+@allow_when_read_only  # status pribadi pengguna, bukan data bisnis (ADR 0020 §6)
 async def mark_all_read(ctx: EditCtx, service: Service) -> MarkAllReadOut:
     updated = await service.mark_all_read(ctx.user_id)
     await service.session.commit()
@@ -104,6 +106,7 @@ async def mark_all_read(ctx: EditCtx, service: Service) -> MarkAllReadOut:
 
 
 @router.post("/{notification_id}/read", response_model=NotificationOut)
+@allow_when_read_only  # status pribadi pengguna, bukan data bisnis (ADR 0020 §6)
 async def mark_read(
     notification_id: UUID, ctx: EditCtx, service: Service, lang: Lang
 ) -> NotificationOut:
@@ -133,6 +136,7 @@ async def get_preferences(ctx: ViewCtx, service: Service, lang: Lang) -> Prefere
 
 
 @router.put("/preferences", response_model=PreferencesOut)
+@allow_when_read_only  # status pribadi pengguna, bukan data bisnis (ADR 0020 §6)
 async def put_preferences(
     body: PreferencesIn, ctx: EditCtx, service: Service, lang: Lang
 ) -> PreferencesOut:
@@ -151,6 +155,7 @@ async def get_quiet_hours(ctx: ViewCtx, service: Service) -> QuietHoursModel:
 
 
 @router.put("/quiet-hours", response_model=QuietHoursModel)
+@allow_when_read_only  # status pribadi pengguna, bukan data bisnis (ADR 0020 §6)
 async def put_quiet_hours(body: QuietHoursModel, ctx: EditCtx, service: Service) -> QuietHoursModel:
     saved = await service.set_quiet_hours(
         ctx.user_id, QuietHours(body.start, body.end, body.timezone)

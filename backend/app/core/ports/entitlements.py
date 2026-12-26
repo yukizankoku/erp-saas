@@ -1,8 +1,9 @@
 """Port `Entitlements`: satu API baca paket & batas tenant (ADR 0020 §4).
 
 Semua pemanggil (lampiran, modul, iam, org, import, audit) lewat port ini — tidak membaca
-`tenant_plans` langsung. Penegakan (`ensure_capacity`, `ensure_writable`) menyusul (ADR 0020 tugas
-lanjutan 5 & 6); sengaja belum dideklarasikan di sini agar tak ada implementasi setengah jadi.
+`tenant_plans` langsung. Penegakan memakai port ini: kuota hitungan di
+`app/framework/plan_quota.py` (tugas 5) dan mode baca-saja di dependency akses tenant
+`app/modules/iam/access.py::_enforce_plan_mode` (tugas 6, dari `current().status`).
 """
 
 from dataclasses import dataclass

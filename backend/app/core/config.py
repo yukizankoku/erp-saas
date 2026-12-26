@@ -59,9 +59,8 @@ class Settings(BaseSettings):
     # Rahasia penanda-tangan URL lokal. Kosong = acak per proses (URL tak valid setelah restart).
     storage_signing_secret: str | None = None
 
-    # Lampiran (CORE-ATT, ADR 0009). Kuota tenant = size_bytes aktif + pending.
+    # Lampiran (CORE-ATT, ADR 0009). Kuota tenant dari paket (`attachment_bytes`, ADR 0020).
     attachment_max_bytes: int = Field(default=25 * 1024 * 1024, ge=1)
-    attachment_tenant_quota_bytes: int = Field(default=2 * 1024**3, ge=1)
     attachment_upload_url_ttl_seconds: int = Field(default=300, ge=30, le=3600)
     attachment_download_url_ttl_seconds: int = Field(default=60, ge=10, le=900)
     # Upload pending lebih tua dari ini: tak dihitung kuota, tak bisa dikonfirmasi.

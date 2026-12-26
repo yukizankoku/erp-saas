@@ -41,7 +41,7 @@ from app.modules.org.schemas import (
     WarehouseUpdate,
 )
 from app.modules.org.services import BranchService, CompanyService, WarehouseService, create_tenant
-from tests.integration.conftest import APP_TEST_ROLE
+from tests.integration.conftest import APP_TEST_ROLE, unlimited_plan
 from tests.integration.test_rls_meta import _alembic_config
 
 Factory = async_sessionmaker[AsyncSession]
@@ -82,6 +82,7 @@ async def new_tenant(admin: AsyncEngine) -> UUID:
     async with AsyncSession(admin) as session:
         tenant = await create_tenant(session, name="T", slug=f"t-{uuid7().hex}")
         tenant_id = tenant.id
+        await unlimited_plan(session, tenant_id)
         await session.commit()
         return tenant_id
 

@@ -54,6 +54,7 @@ from app.framework.errors import (
     RestoreParentDeleted,
     VersionConflict,
 )
+from app.framework.plan_quota import ensure_record_capacity
 from app.framework.record import BaseRecord
 from app.framework.scope import active_company_criteria, scope_criteria
 
@@ -584,6 +585,7 @@ class RecycleBinService:
     ) -> None:
         model = type(record)
         await self._ensure_parents_active(record)
+        await ensure_record_capacity(self.session, model)  # restore = penambahan (ADR 0020 §5)
         record.deleted_at = None
         record.deleted_by = None
         record.delete_batch_id = None
