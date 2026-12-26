@@ -182,8 +182,12 @@ berlaku untuk role yang ditambahkan lewat `assign_roles`, isi `create_role`, dan
 memberi akses di dalam scope datanya sendiri. `assign_roles` yang **menambah** role menolak target ber-`scope_all` atau
 target dengan baris scope di luar aktor; `set_scopes` menolak `scope_all` baru dan baris scope **baru** di luar aktor
 (mengurangi tetap boleh). Tercakup = aktor `scope_all`, company penuh aktor, atau cabang/gudang yang sama persis (semantik
-`DataScope.from_rows`). Membership & baris scope aktor dikunci `FOR SHARE` seperti permission aktor. Jalur undangan
-(#65, `create_membership(role_ids=...)` oleh aktor) wajib memakai guard yang sama saat dibuat.
+`DataScope.from_rows`). Membership & baris scope aktor dikunci `FOR SHARE` seperti permission aktor (filter tenant
+eksplisit, tidak hanya RLS). Jalur lain yang memberi akses ikut dibatasi (review security 26 Des 2026):
+`set_member_status` ke `active` (mengaktifkan ulang), `set_role_permissions` yang **menambah** kode (setiap pemegang
+role, aktif maupun nonaktif, harus di dalam scope aktor), dan `create_membership(..., actor_id=...)` untuk jalur
+undangan #65 (role Owner hanya oleh Owner, permission ⊆ aktor, `scope_all` hanya oleh aktor ber-scope penuh).
+Mengurangi role/scope atau menonaktifkan member di luar scope aktor belum dibatasi (integritas, bukan kerahasiaan).
 Saat CORE-AUD tersedia, event ini dipindah/diduplikasi ke audit tenant ber-RLS (ADR lanjutan).
 
 ### 10. Kode error (Problem Details, pesan id+en di `framework/errors.py`)
