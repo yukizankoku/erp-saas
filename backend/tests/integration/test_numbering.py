@@ -453,11 +453,12 @@ async def test_pattern_reuse_rejected(admin_engine: AsyncEngine, factory: Factor
         await set_series(factory, w, new, pattern="INV/{YYYY}/{SEQ:5}")
     await set_series(factory, w, new, pattern="INV3/{YYYY}/{SEQ:5}")
     await set_series(factory, w, new, active=False)
-    with pytest.raises(PatternReused):  # `spare` berpola sama, walau belum pernah dipakai
-        await set_series(factory, w, old, active=True)
-    await set_series(factory, w, spare, pattern="SPARE/{SEQ}")
-    await set_series(factory, w, old, active=True)  # pola tak beririsan: boleh
+    # `spare` berpola sama tetapi belum pernah menerbitkan: `old` boleh aktif lagi dan melanjutkan
+    await set_series(factory, w, old, active=True)
     assert await issue(factory, w, at=at) == "INV/2026/00002"
+    await set_series(factory, w, old, active=False)
+    with pytest.raises(PatternReused):  # dari sisi `spare` tetap ditolak
+        await set_series(factory, w, spare, active=True)
     # scope lain (cabang/device) bukan saudara
     await add_series(factory, w, branch_id=w.branch)
     await add_series(factory, w, device_id="pos-1")

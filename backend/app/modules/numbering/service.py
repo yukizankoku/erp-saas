@@ -229,7 +229,6 @@ class NumberingService:
                     pattern,
                     values.get("active", current.active),
                     [r for r in rows if r.id != series_id],
-                    series_id,
                 )
             try:
                 return await self.series.update(
@@ -266,21 +265,17 @@ class NumberingService:
             raise RecordReferenceInvalid()
 
     async def _check_reuse(
-        self,
-        pattern: str,
-        active: bool,
-        siblings: Sequence[NumberSeries],
-        series_id: UUID | None = None,
+        self, pattern: str, active: bool, siblings: Sequence[NumberSeries]
     ) -> None:
-        """Tolak pola yang bisa mengulang nomor saudara bila salah satunya sudah menerbitkan."""
+        """Tolak pola yang bisa mengulang nomor yang sudah diterbitkan seri saudara.
+
+        Saudara tanpa counter boleh berpola sama: ia nonaktif, dan saat diaktifkan cek ini berjalan
+        dari sisinya terhadap seri yang sudah menerbitkan.
+        """
         if active and any(s.active for s in siblings):
             raise SeriesExists()
         ids = [s.id for s in siblings if patterns_overlap(pattern, s.pattern)]
-        if not ids:
-            return
-        if series_id is not None:
-            ids.append(series_id)
-        if await self.series.has_counters(*ids):
+        if ids and await self.series.has_counters(*ids):
             raise PatternReused()
 
     # --- Konteks org & pola (dipakai penerbitan dan pratinjau) ---

@@ -26,7 +26,8 @@ dibatalkan tidak boleh menghabiskan nomor.
    (mis. ganti awalan).
    **Nomor tak boleh berulang:** membuat seri, mengubah polanya, atau mengaktifkannya ditolak (409
    `numbering.pattern_reused`) bila polanya bisa merender string yang sama dengan seri saudara (tenant, company, cabang,
-   `doc_type`, device sama; belum dihapus) dan salah satunya sudah punya counter. `patterns_overlap` (`pattern.py`)
+   `doc_type`, device sama; belum dihapus) yang sudah punya counter. Saudara yang belum pernah menerbitkan tidak
+   menghalangi: saat diaktifkan, cek yang sama berjalan dari sisinya. `patterns_overlap` (`pattern.py`)
    sengaja konservatif: tanggal = sembarang digit, tiap `{COMPANY}`/`{BRANCH}` = sembarang kode; boleh menolak berlebih,
    tidak boleh meloloskan tabrakan.
 3. **Periode** dihitung di zona waktu **cabang bila diisi, kalau tidak company** (`Company.timezone` sudah ada; i18n/TZ lanjutan
