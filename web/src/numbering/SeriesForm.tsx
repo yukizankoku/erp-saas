@@ -36,9 +36,11 @@ interface Props {
   onSaved: (updated: Series | null) => void;
   onCancel: () => void;
   onReloaded: (fresh: Series) => void;
+  /** Ada isian yang belum disimpan (halaman meminta konfirmasi sebelum mengganti form). */
+  onDirtyChange: (dirty: boolean) => void;
 }
 
-export function SeriesForm({ api, companyId, companyName, branches, branchLabel, editing, onSaved, onCancel, onReloaded }: Props) {
+export function SeriesForm({ api, companyId, companyName, branches, branchLabel, editing, onSaved, onCancel, onReloaded, onDirtyChange }: Props) {
   const { t } = useI18n();
   const errorMessage = useErrorMessage();
   const [base, setBase] = useState(editing);
@@ -65,6 +67,13 @@ export function SeriesForm({ api, companyId, companyName, branches, branchLabel,
     // hanya saat form dibuka (komponen di-remount per seri lewat `key`)
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  const initial = base ? valuesOf(base) : BLANK;
+  const dirty = (Object.keys(initial) as (keyof Values)[]).some((k) => form[k] !== initial[k]);
+  useEffect(() => {
+    onDirtyChange(dirty);
+    return () => onDirtyChange(false);
+  }, [dirty, onDirtyChange]);
 
   const set = <K extends keyof Values>(k: K, v: Values[K]) => {
     setForm((p) => ({ ...p, [k]: v }));

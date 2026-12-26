@@ -91,8 +91,10 @@ describe("Penomoran: daftar", () => {
     expect(last().get("branch_id")).toBe(B1);
     await new Promise((r) => setTimeout(r, 400));
     expect(last().has("doc_type")).toBe(false);
+    expect(screen.getByText(/saringan ini belum dipakai/)).toBeInTheDocument();
     type("Saring jenis dokumen", "sales.invoice");
     await waitFor(() => expect(last().get("doc_type")).toBe("sales.invoice"));
+    expect(screen.queryByText(/saringan ini belum dipakai/)).not.toBeInTheDocument();
     click("Muat lagi");
     await waitFor(() => expect(last().get("page")).toBe("2"));
   });
@@ -227,6 +229,25 @@ describe("Penomoran: ubah dan aktif/nonaktif", () => {
     await screen.findByText("Seri disimpan.");
     expect(f.seen.filter((s) => s.key === PATCH).map((s) => s.ifMatch)).toEqual(['"3"', '"4"']);
     expect(f.calls.filter((c) => c.key === PATCH).at(-1)?.body).toEqual({ pattern: "A/{SEQ}" });
+  });
+
+  it("isian belum disimpan: membuka seri lain meminta konfirmasi dulu", async () => {
+    const other = { ...SERIES, id: `${S1.slice(0, -1)}2`, doc_type: "sales.order", pattern: "SO/{SEQ:4}" };
+    setup({ [`GET ${API}`]: () => page([SERIES, other]) });
+    fireEvent.click(await ready());
+    type("Pola nomor", "BARU/{SEQ:4}");
+    const openOther = () => click("Ubah sales.order Semua cabang (tingkat perusahaan)");
+    openOther();
+    fireEvent.click(await screen.findByRole("button", { name: "Lanjut mengisi" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+    expect(screen.getByLabelText("Pola nomor")).toHaveValue("BARU/{SEQ:4}");
+    openOther();
+    fireEvent.click(await screen.findByRole("button", { name: "Buang dan buka" }));
+    await waitFor(() => expect(screen.getByLabelText("Pola nomor")).toHaveValue("SO/{SEQ:4}"));
+    // Form baru belum diubah → langsung pindah tanpa dialog.
+    fireEvent.click(await ready());
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    expect(screen.getByLabelText("Pola nomor")).toHaveValue("INV/{SEQ:4}");
   });
 
   it("periode reset terkunci dijelaskan pada field-nya", async () => {

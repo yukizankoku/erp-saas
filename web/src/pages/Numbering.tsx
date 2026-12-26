@@ -1,5 +1,5 @@
 import { ApiError } from "@erp/api-client";
-import { Badge, Button, Input, Select, Table, Td, Th } from "@erp/ui";
+import { Badge, Button, Dialog, DialogClose, DialogContent, Input, Select, Table, Td, Th } from "@erp/ui";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { useAuth } from "../auth/AuthProvider";
@@ -56,6 +56,8 @@ function CompanySeries({ companyId, companyCode, companyName }: { companyId: str
   const [canWrite, setCanWrite] = useState<boolean | "error" | null>(null);
   const [probe, setProbe] = useState(0);
   const [editing, setEditing] = useState<Series | null>(null);
+  const [dirty, setDirty] = useState(false);
+  const [pendingEdit, setPendingEdit] = useState<Series | null>(null);
   const [rowError, setRowError] = useState<string | null>(null);
   const [toggling, setToggling] = useState<string | null>(null);
 
@@ -181,6 +183,11 @@ function CompanySeries({ companyId, companyCode, companyName }: { companyId: str
           <p id="num-f-doc-hint" className="w-full text-muted">
             {t("numbering.filter.doc_type_hint")}
           </p>
+          {typed && !docFilter ? (
+            <p role="status" className="w-full text-danger">
+              {t("numbering.filter.doc_type_invalid")}
+            </p>
+          ) : null}
         </div>
       ) : null}
 
@@ -248,7 +255,8 @@ function CompanySeries({ companyId, companyCode, companyName }: { companyId: str
                           aria-label={`${t("org.edit")} ${name}`}
                           onClick={() => {
                             setRowError(null);
-                            setEditing(s);
+                            if (dirty && s.id !== editing?.id) setPendingEdit(s);
+                            else setEditing(s);
                           }}
                         >
                           {t("org.edit")}
@@ -302,12 +310,31 @@ function CompanySeries({ companyId, companyCode, companyName }: { companyId: str
           editing={editing}
           onCancel={() => setEditing(null)}
           onReloaded={replace}
+          onDirtyChange={setDirty}
           onSaved={(updated) => {
             if (updated) replace(updated);
             else void load(1);
           }}
         />
       ) : null}
+      <Dialog open={pendingEdit !== null} onOpenChange={(open) => !open && setPendingEdit(null)}>
+        <DialogContent title={t("numbering.discard.title")} description={t("numbering.discard.body")}>
+          <div className="flex justify-end gap-2 p-4">
+            <DialogClose asChild>
+              <Button variant="secondary">{t("numbering.discard.keep")}</Button>
+            </DialogClose>
+            <Button
+              variant="primary"
+              onClick={() => {
+                setEditing(pendingEdit);
+                setPendingEdit(null);
+              }}
+            >
+              {t("numbering.discard.confirm")}
+            </Button>
+          </div>
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }
