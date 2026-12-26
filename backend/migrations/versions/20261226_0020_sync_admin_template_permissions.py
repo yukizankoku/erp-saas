@@ -12,6 +12,9 @@ Daftar izin dibekukan di sini (bukan dibaca dari registry saat migrasi) agar det
 memastikan daftar ⊆ ekspansi template Admin saat ini (tanpa `*.purge`). Izin yang terdaftar setelah
 migrasi ini butuh migrasi sinkronisasi baru.
 
+Mode offline (`alembic upgrade --sql`) melewati sinkronisasi karena butuh membaca data; jalankan
+online (workflow `db-migrate` menjalankan online).
+
 Downgrade tidak mencabut izin: tidak bisa dibedakan dari izin yang sudah dimiliki sebelumnya, dan
 skema tidak berubah.
 
@@ -139,6 +142,8 @@ def sync(connection: Connection, codes: Sequence[str]) -> int:
 
 
 def upgrade() -> None:
+    if op.get_context().as_sql:  # mode offline (--sql) tak bisa membaca data: jalankan online
+        return
     sync(op.get_bind(), ADMIN_PERMISSIONS)
 
 
