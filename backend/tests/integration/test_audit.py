@@ -302,29 +302,40 @@ async def test_history_search_filters_and_cursor_pagination(session_factory: Fac
     async with session_factory() as session:
         with tenant_context(tenant):
             svc = AuditService(session)
-            hist = await svc.history("rls_test_audit_probes", probe.id)
+            hist = await svc.history("rls_test_audit_probes", probe.id, visible_since=None)
             assert [r.action for r in hist.items] == ["status_change", "update", "create"]
             assert hist.next_cursor is None
 
-            by_actor = await svc.search(AuditFilters(actor_user_id=actor_b))
+            by_actor = await svc.search(
+                visible_since=None, filters=AuditFilters(actor_user_id=actor_b)
+            )
             assert [r.action for r in by_actor.items] == ["update"]
-            by_action = await svc.search(AuditFilters(action=["print", "create"]))
+            by_action = await svc.search(
+                visible_since=None, filters=AuditFilters(action=["print", "create"])
+            )
             assert sorted(r.action for r in by_action.items) == ["create", "print"]
-            by_company = await svc.search(AuditFilters(company_id=company))
+            by_company = await svc.search(
+                visible_since=None, filters=AuditFilters(company_id=company)
+            )
             assert [r.action for r in by_company.items] == ["print"]
             now = datetime.now(UTC)
             in_range = await svc.search(
-                AuditFilters(date_from=now - timedelta(hours=1), date_to=now + timedelta(hours=1))
+                visible_since=None,
+                filters=AuditFilters(
+                    date_from=now - timedelta(hours=1), date_to=now + timedelta(hours=1)
+                ),
             )
             assert len(in_range.items) == 4  # hanya tenant ini; "foreign" tidak terlihat
-            future = await svc.search(AuditFilters(date_from=now + timedelta(days=1)))
+            future = await svc.search(
+                visible_since=None, filters=AuditFilters(date_from=now + timedelta(days=1))
+            )
             assert future.items == []
 
             seen: list[UUID] = []
             cursor = None
             pages = 0
             while True:
-                page = await svc.search(limit=3, cursor=cursor)
+                page = await svc.search(visible_since=None, limit=3, cursor=cursor)
                 seen += [r.id for r in page.items]
                 pages += 1
                 cursor = page.next_cursor
@@ -334,17 +345,17 @@ async def test_history_search_filters_and_cursor_pagination(session_factory: Fac
             assert all(r.tenant_id == tenant for r in in_range.items)
 
             with pytest.raises(InvalidCursor):
-                await svc.search(cursor="garbage")
+                await svc.search(visible_since=None, cursor="garbage")
             with pytest.raises(ValueError):
-                await svc.search(AuditFilters(action="nuke"))
+                await svc.search(visible_since=None, filters=AuditFilters(action="nuke"))
             with pytest.raises(ValueError):
-                await svc.search(limit=0)
+                await svc.search(visible_since=None, limit=0)
 
 
 async def test_service_search_without_tenant_fails_closed(session_factory: Factory) -> None:
     async with session_factory() as session:
         with pytest.raises(TenantContextMissing):
-            await AuditService(session).search()
+            await AuditService(session).search(visible_since=None)
 
 
 # ---------------------------------------------------------------- RLS & hak akses

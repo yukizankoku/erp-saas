@@ -1,6 +1,8 @@
 # ruff: noqa: F811  # fixture pytest diimpor lalu dipakai sebagai parameter
-"""HTTP API audit read-only (#9 B, ADR 0010 addendum): izin, filter, kursor, scope company."""
+"""HTTP API audit read-only (#9 B, ADR 0010 addendum): izin, filter, kursor, scope company, retensi
+paket (#207, ADR 0020 §8)."""
 
+import json
 from datetime import UTC, datetime, timedelta
 from uuid import UUID
 
@@ -258,3 +260,108 @@ async def test_active_company_with_branch_only_scope_is_empty(
         EVENTS, headers={**h, "X-Company-Id": str(a.company_x)}, params={"entity_type": "bo"}
     )
     assert _ids(r) == []
+
+
+# ---------------------------------------------------------------- retensi paket (#207)
+
+
+async def _plan(
+    env: IsoEnv, world: World, code: str, overrides: dict[str, int] | None = None
+) -> None:
+    async with env.admin.begin() as conn:
+        result = await conn.execute(
+            text(
+                "UPDATE tenant_plans SET plan_code = :c, overrides = CAST(:o AS jsonb) "
+                "WHERE tenant_id = :t"
+            ),
+            {"c": code, "o": json.dumps(overrides or {}), "t": world.tenant_id},
+        )
+        assert result.rowcount == 1
+
+
+async def _aged(env: IsoEnv, world: World, entity: UUID, *ages: int) -> list[str]:
+    """Satu event per umur (hari) untuk `entity`; baris lama jatuh ke partisi default."""
+    now = datetime.now(UTC)
+    return [
+        str(
+            await _event(
+                env, world, entity_type="rt", entity_id=entity, when=now - timedelta(days=age)
+            )
+        )
+        for age in ages
+    ]
+
+
+async def _both(env: IsoEnv, headers: dict[str, str], entity: UUID) -> list[str]:
+    """Hasil kedua endpoint harus identik; kembalikan id-nya."""
+    events = _ids(await env.client.get(EVENTS, headers=headers, params={"entity_type": "rt"}))
+    history = _ids(await env.client.get(f"/api/v1/audit/records/rt/{entity}", headers=headers))
+    assert events == history
+    return events
+
+
+@pytest.mark.parametrize(
+    ("plan", "overrides", "visible"),
+    [
+        ("trial", None, 1),  # 90 hari
+        ("starter", None, 1),  # 180 hari
+        ("business", None, 2),  # 365 hari
+        ("enterprise", None, 3),  # tanpa batas
+        ("trial", {"audit_retention_days": 250}, 2),
+        ("enterprise", {"audit_retention_days": 30}, 1),
+        ("trial", {"audit_retention_days": 10**9}, 3),
+        ("trial", {"audit_retention_days": 0}, 0),
+    ],
+)
+async def test_retention_follows_effective_plan(
+    env: IsoEnv,
+    worlds: tuple[World, World],
+    plan: str,
+    overrides: dict[str, int] | None,
+    visible: int,
+) -> None:
+    a, _ = worlds
+    ent = uuid7()
+    rows = await _aged(env, a, ent, 1, 200, 500)
+    await _plan(env, a, plan, overrides)
+    assert await _both(env, await _viewer(env, a), ent) == rows[:visible]
+
+
+async def test_retention_cannot_be_bypassed_by_date_from_or_cursor(
+    env: IsoEnv, worlds: tuple[World, World]
+) -> None:
+    from app.modules.audit.services import encode_cursor
+
+    a, _ = worlds
+    ent = uuid7()
+    recent, _old = await _aged(env, a, ent, 1, 200)
+    await _plan(env, a, "trial")  # 90 hari; fixture dunia memakai paket tanpa batas
+    h = await _viewer(env, a)
+    ancient = (datetime.now(UTC) - timedelta(days=4000)).isoformat()
+    base = {"entity_type": "rt", "date_from": ancient}
+    assert _ids(await env.client.get(EVENTS, headers=h, params=base)) == [recent]
+    past_window = (datetime.now(UTC) - timedelta(days=100)).isoformat()
+    r = await env.client.get(EVENTS, headers=h, params={**base, "date_to": past_window})
+    assert _ids(r) == []
+    # Kursor hanya batas atas: kursor rakitan di luar jendela retensi tak membuka apa pun.
+    cursor = encode_cursor(datetime.now(UTC) - timedelta(days=150), uuid7())
+    for url in (f"{EVENTS}?entity_type=rt", f"/api/v1/audit/records/rt/{ent}?limit=50"):
+        assert _ids(await env.client.get(f"{url}&cursor={cursor}", headers=h)) == []
+    # Halaman terakhir di dalam jendela tidak menawarkan kursor ke baris lama.
+    r = await env.client.get(EVENTS, headers=h, params={**base, "limit": 1})
+    assert r.json()["next_cursor"] is None
+
+
+async def test_retention_fail_closed_plan_sees_nothing(
+    env: IsoEnv, worlds: tuple[World, World]
+) -> None:
+    a, _ = worlds
+    ent = uuid7()
+    rows = await _aged(env, a, ent, 0, 1)
+    h = await _viewer(env, a)
+    assert await _both(env, h, ent) == rows  # kontrol positif: terlihat selama paket ada
+    async with env.admin.begin() as conn:
+        await conn.execute(
+            text("DELETE FROM tenant_plans WHERE tenant_id = :t"), {"t": a.tenant_id}
+        )
+    assert await _both(env, h, ent) == []

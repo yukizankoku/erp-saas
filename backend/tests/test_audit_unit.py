@@ -1,9 +1,9 @@
 """Unit test audit trail tanpa database (CORE-AUD-01/02/04; ADR 0010)."""
 
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 from enum import Enum
-from typing import Any
+from typing import Any, cast
 from uuid import UUID
 
 import pytest
@@ -11,6 +11,7 @@ from sqlalchemy.orm import attributes
 
 from app.core.iam.registry import registry
 from app.core.ids import uuid7
+from app.core.ports.entitlements import Entitlements
 from app.framework.audit.context import (
     MAX_USER_AGENT,
     AuditContext,
@@ -23,7 +24,12 @@ from app.framework.audit.recorder import diff, snapshot
 from app.framework.audit.redaction import REDACTED, audit_value, is_sensitive_name, to_jsonable
 from app.modules import registry as _registry  # noqa: F401
 from app.modules.audit.permissions import AUDIT_VIEW
-from app.modules.audit.services import InvalidCursor, decode_cursor, encode_cursor
+from app.modules.audit.services import (
+    InvalidCursor,
+    decode_cursor,
+    encode_cursor,
+    retention_cutoff,
+)
 from tests.integration.models import AuditProbe
 
 
@@ -238,3 +244,27 @@ def test_collect_rows_skips_only_the_unmapped_object(monkeypatch: pytest.MonkeyP
     session = SimpleNamespace(new=[bad, good], dirty=[], deleted=[])
     rows = recorder.collect_rows(session)  # type: ignore[arg-type]
     assert [r["entity_id"] for r in rows] == [good.id]
+
+
+class _Limit:
+    def __init__(self, days: int | None) -> None:
+        self.days = days
+
+    async def limit(self, key: str) -> int | None:
+        assert key == "audit_retention_days"
+        return self.days
+
+
+@pytest.mark.parametrize(
+    ("days", "expected"),
+    [
+        (90, datetime(2027, 1, 1, tzinfo=UTC) - timedelta(days=90)),
+        (None, None),
+        (10**9, None),
+        (0, datetime(9000, 1, 1, tzinfo=UTC)),
+    ],
+)
+async def test_retention_cutoff(days: int | None, expected: datetime | None) -> None:
+    entitlements = cast(Entitlements, _Limit(days))
+    now = datetime(2027, 1, 1, tzinfo=UTC)
+    assert await retention_cutoff(entitlements, now=now) == expected
