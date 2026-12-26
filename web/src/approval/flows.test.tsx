@@ -179,6 +179,23 @@ describe("Alur approval", () => {
     expect(body(f, ROUTEK)).toEqual({ name: "Besar", priority: 0, condition: null });
   });
 
+  it("#190: antara terbalik diblokir; JSON dengan nominal 1.500 diberi peringatan", async () => {
+    const f = await open();
+    click("Tambah syarat");
+    fireEvent.change(screen.getByLabelText("Operator"), { target: { value: "between" } });
+    type("Dari", "100");
+    type("Sampai", "1");
+    click("Tambah route");
+    expect(await screen.findByText(/tidak akan pernah terpenuhi/)).toBeInTheDocument();
+    expect(f.calls.some((c) => c.key === ROUTEK)).toBe(false);
+    click("JSON");
+    const label = "Kondisi (JSON, kosongkan untuk route default)";
+    type(label, '{"field": "amount", "op": "gt", "value": "1.500"}');
+    expect(screen.getByRole("note")).toHaveTextContent("dibaca sebagai 1,5");
+    type(label, '{"field": "amount", "op": "gt", "value": "1500"}');
+    expect(screen.queryByRole("note")).not.toBeInTheDocument();
+  });
+
   it("JSON tak terwakili: pindah ke editor ditolak, isi utuh terkirim, galat server tampil", async () => {
     const text = '{"not": {"field": "amount", "op": "is_empty"}}';
     const f = await open({ [ROUTEK]: () => problem(422, "approval.condition_invalid") });

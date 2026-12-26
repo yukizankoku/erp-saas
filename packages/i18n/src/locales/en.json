@@ -547,6 +547,8 @@
   "approval_flows.cond.err.uuid": "Must be a valid UUID.",
   "approval_flows.cond.err.integer": "Must be a whole number; for decimals choose text or decimal.",
   "approval_flows.cond.err.key": "1-64 letters, digits or underscores.",
+  "approval_flows.cond.err.range": "The lower bound exceeds the upper bound; this condition can never match.",
+  "approval_flows.cond.json_grouped_warning": "Values like \"1.500\" are read as 1.5 (dot = decimal). Write amounts without thousands separators, e.g. \"1500\".",
   "approval_flows.type.user": "User",
   "approval_flows.type.role": "Role",
   "approval_flows.type.position": "Position",
