@@ -5,6 +5,7 @@ import type { ReactNode } from "react";
 import { CompanyProvider, useCompany } from "../company/CompanyContext";
 import { useOptionalAuth } from "../auth/AuthProvider";
 import { useI18n } from "../i18n-context";
+import { PlanBanner } from "../plan/PlanBanner";
 import { useRouter } from "../router";
 import { Breadcrumb } from "./Breadcrumb";
 import { CommandPalette } from "./CommandPalette";
@@ -26,13 +27,13 @@ export function AppShell(props: { children: ReactNode; menu?: MenuNode[] }) {
   return (
     <MenuProvider value={menuValue}>
       <CompanyProvider>
-        <Shell menu={menuValue.menu}>{props.children}</Shell>
+        <Shell menu={menuValue.menu} menuReady={menuValue.status === "ready"}>{props.children}</Shell>
       </CompanyProvider>
     </MenuProvider>
   );
 }
 
-function Shell({ children, menu }: { children: ReactNode; menu: MenuNode[] }) {
+function Shell({ children, menu, menuReady }: { children: ReactNode; menu: MenuNode[]; menuReady: boolean }) {
   const { companyId } = useCompany();
   const { t } = useI18n();
   const { path } = useRouter();
@@ -78,6 +79,7 @@ function Shell({ children, menu }: { children: ReactNode; menu: MenuNode[] }) {
               <button type="button" className="text-primary underline" onClick={auth.dismissTenantNotice}>{t("tenant.notice_dismiss")}</button>
             </div>
           ) : null}
+          <PlanBanner menu={menu} menuReady={menuReady} />
           <Breadcrumb menu={menu} />
           {children}
         </main>

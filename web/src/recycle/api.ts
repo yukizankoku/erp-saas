@@ -1,5 +1,6 @@
-import { ApiError } from "@erp/api-client";
 import type { ApiClient, components } from "@erp/api-client";
+
+export { isForbidden } from "../auth/errors";
 
 export type DeletedItem = components["schemas"]["DeletedItem"];
 export type DeletedPage = components["schemas"]["DeletedPage"];
@@ -21,5 +22,3 @@ export function createRecycleApi(client: ApiClient["client"]) {
   };
 }
 export type RecycleApi = ReturnType<typeof createRecycleApi>;
-
-export const isForbidden = (e: unknown): boolean => e instanceof ApiError && e.status === 403;

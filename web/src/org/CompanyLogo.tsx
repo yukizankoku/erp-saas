@@ -3,7 +3,7 @@ import { Button } from "@erp/ui";
 import { useEffect, useState } from "react";
 import type { ChangeEvent } from "react";
 
-import { useErrorMessage } from "../auth/errors";
+import { isForbidden, useErrorMessage } from "../auth/errors";
 import { useI18n } from "../i18n-context";
 import type { CompanyRow, LogoType, OrgApi } from "./api";
 
@@ -53,7 +53,7 @@ export function CompanyLogo({ company, api, onChanged, onStale }: Props) {
       onChanged(await action());
       setDone(message);
     } catch (err) {
-      if (err instanceof ApiError && err.status === 403) setError(t("companies.forbidden_write"));
+      if (isForbidden(err)) setError(t("companies.forbidden_write"));
       else if (err instanceof ApiError) {
         setError(errorMessage(err));
         if (err.status === 409 || err.status === 412) onStale();

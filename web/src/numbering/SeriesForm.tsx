@@ -3,7 +3,7 @@ import { Button, Input, Select } from "@erp/ui";
 import { useEffect, useRef, useState } from "react";
 import type { FormEvent } from "react";
 
-import { useErrorMessage } from "../auth/errors";
+import { isForbidden, useErrorMessage } from "../auth/errors";
 import { useI18n } from "../i18n-context";
 import type { Branch } from "../org/api";
 import { useDebouncedValue } from "../org/useDebouncedValue";
@@ -129,7 +129,7 @@ export function SeriesForm({ api, companyId, companyName, branches, branchLabel,
     if (err.code === "numbering.reset_period_locked") return setErrors({ reset_period: t("numbering.err.reset_locked") });
     if (err.code === "record.reference_invalid" && form.branch_id && !base) return setErrors({ branch_id: errorMessage(err) });
     if (err.code === "scope.denied") return setFormError(t(form.branch_id ? "numbering.err.scope_branch" : "numbering.err.scope_company"));
-    if (err.status === 403) return setFormError(t("numbering.forbidden_write"));
+    if (isForbidden(err)) return setFormError(t("numbering.forbidden_write"));
     if (err.status === 422) {
       const byField: Partial<Record<FieldKey, string>> = {};
       for (const fe of err.fieldErrors) {

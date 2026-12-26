@@ -7,7 +7,7 @@ import { createApprovalApi, isReasonValid, isStatus, newIdempotencyKey } from ".
 import type { InboxItem, RequestDetail } from "../approval/api";
 import { createFlowsApi } from "../approval/flowsApi";
 import { useAuth } from "../auth/AuthProvider";
-import { useErrorMessage } from "../auth/errors";
+import { isForbidden, useErrorMessage } from "../auth/errors";
 import { useI18n } from "../i18n-context";
 import { safeLink } from "../notifications/api";
 import { useRouter } from "../router";
@@ -62,7 +62,7 @@ export default function Approvals() {
         setListState("ok");
       } catch (e) {
         if (mine !== seq.current) return;
-        setListState(isStatus(e, 403) ? "forbidden" : "error");
+        setListState(isForbidden(e) ? "forbidden" : "error");
         setItems((prev) => prev ?? []);
       }
     },
@@ -109,7 +109,7 @@ export default function Approvals() {
       } catch (e) {
         if (mine !== dseq.current) return;
         setDetail(null);
-        setDetailState(isStatus(e, 403) ? "forbidden" : "error");
+        setDetailState(isForbidden(e) ? "forbidden" : "error");
       }
     },
     [api],
@@ -168,7 +168,7 @@ export default function Approvals() {
       if (isStatus(err, 409)) {
         setMessage({ tone: "error", text: t(err instanceof ApiError && err.code === "approval.idempotency_mismatch" ? "approvals.err.idempotency" : "approvals.err.stale") });
         await Promise.all([loadDetail(id), loadList(1)]);
-      } else if (isStatus(err, 403)) {
+      } else if (isForbidden(err)) {
         if (kind !== "comment") setActionForbidden(true);
         setMessage({ tone: "error", text: t("approvals.err.forbidden_action") });
       } else if (isStatus(err, 422)) {

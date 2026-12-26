@@ -11,7 +11,7 @@ import type { RowErrors } from "../approval/condition";
 import { APPROVER_TYPES, CODE_FIELD, createFlowsApi, isApiStatus } from "../approval/flowsApi";
 import type { ApproverType, FlowDetail, Flow, LevelRead, RouteRead, VersionRead } from "../approval/flowsApi";
 import { useAuth } from "../auth/AuthProvider";
-import { useErrorMessage } from "../auth/errors";
+import { isForbidden, useErrorMessage } from "../auth/errors";
 import { useI18n } from "../i18n-context";
 import { useRouter } from "../router";
 
@@ -38,7 +38,7 @@ function useSubmitter(fields: string[], onForbidden: () => void, t: (k: string) 
       setErrors({});
       return true;
     } catch (err) {
-      if (isApiStatus(err, 403)) {
+      if (isForbidden(err)) {
         onForbidden();
         setFormError(t("approval_flows.forbidden_write"));
       } else if (err instanceof ApiError && err.status === 422) {
@@ -115,7 +115,7 @@ function ApprovalFlowsPage() {
       setItems(res.items);
       setListState("ok");
     } catch (e) {
-      setListState(isApiStatus(e, 403) ? "forbidden" : "error");
+      setListState(isForbidden(e) ? "forbidden" : "error");
       setItems((p) => p ?? []);
     }
   }, [api]);
@@ -128,7 +128,7 @@ function ApprovalFlowsPage() {
         setDetailState(d ? "ok" : "error");
       } catch (e) {
         setDetail(null);
-        setDetailState(isApiStatus(e, 403) ? "forbidden" : "error");
+        setDetailState(isForbidden(e) ? "forbidden" : "error");
       }
     },
     [api],
@@ -162,7 +162,7 @@ function ApprovalFlowsPage() {
       setPendingPublish(null);
       await refresh("approval_flows.done.publish");
     } catch (e) {
-      if (isApiStatus(e, 403)) {
+      if (isForbidden(e)) {
         setCanWrite(false);
         setPendingPublish(null);
         setPublishError(t("approval_flows.forbidden_write"));

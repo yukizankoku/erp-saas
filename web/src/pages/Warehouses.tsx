@@ -1,17 +1,15 @@
-import { ApiError } from "@erp/api-client";
 import { Button, Input, Select, Table, Td, Th } from "@erp/ui";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { FormEvent } from "react";
 
 import { useAuth } from "../auth/AuthProvider";
-import { useErrorMessage } from "../auth/errors";
+import { isForbidden, useErrorMessage } from "../auth/errors";
 import { useCompany } from "../company/CompanyContext";
 import { useI18n } from "../i18n-context";
 import { createBranchApi, createWarehouseApi, listAllBranches } from "../org/api";
 import type { Branch, Warehouse } from "../org/api";
 import { useDebouncedValue } from "../org/useDebouncedValue";
 import { fieldErrorMap } from "../org/fieldErrors";
-import { isForbidden } from "../recycle/api";
 import { DeleteDialog } from "../org/DeleteDialog";
 
 const PAGE_SIZE = 50;
@@ -143,7 +141,7 @@ export default function Warehouses() {
     } catch (err) {
       const byField = fieldErrorMap(err, FIELDS, t("org.warehouse.err.invalid_field"));
       setErrors(byField);
-      if (err instanceof ApiError && err.status === 403) setFormError(t("org.warehouse.forbidden_write"));
+      if (isForbidden(err)) setFormError(t("org.warehouse.forbidden_write"));
       else if (Object.keys(byField).length === 0) setFormError(errorMessage(err));
     } finally {
       setBusy(false);

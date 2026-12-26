@@ -1,6 +1,8 @@
 import { ApiError } from "@erp/api-client";
 import type { ApiClient, components } from "@erp/api-client";
 
+import { isForbidden } from "../auth/errors";
+
 export type Series = components["schemas"]["SeriesRead"];
 export type SeriesPage = components["schemas"]["SeriesPage"];
 export type SeriesCreate = components["schemas"]["SeriesCreate"];
@@ -70,15 +72,16 @@ export function createNumberingApi(client: ApiClient["client"]) {
     },
     /**
      * Web belum punya sumber izin per user. Pratinjau memerlukan `core.numbering.configure` dan tidak
-     * menulis apa pun, jadi dipakai sebagai uji izin: 403 → hanya-baca; 404/422 berarti izin lolos.
+     * menulis apa pun, jadi dipakai sebagai uji izin: 403 → hanya-baca; 404/422 berarti izin lolos;
+     * begitu pula `plan.read_only` (server mengecek izin lebih dulu).
      */
     async canConfigure(companyId: string): Promise<boolean> {
       try {
         await this.preview({ company_id: companyId, pattern: "{SEQ}", reset_period: "never" });
         return true;
       } catch (e) {
-        if (e instanceof ApiError && e.status === 403) return false;
-        if (e instanceof ApiError && (e.status === 404 || e.status === 422)) return true;
+        if (isForbidden(e)) return false;
+        if (e instanceof ApiError && (e.code === "plan.read_only" || e.status === 404 || e.status === 422)) return true;
         throw e;
       }
     },
