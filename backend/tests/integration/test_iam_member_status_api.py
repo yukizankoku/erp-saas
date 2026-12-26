@@ -227,6 +227,37 @@ async def test_non_owner_cannot_change_status_of_member_with_more_permissions(
     assert (await client.post(f"{API}/{equal}/suspend", headers=headers)).status_code == 200
 
 
+async def test_non_owner_cannot_change_status_of_member_outside_own_scope(
+    app: Any, client: httpx.AsyncClient, world: World, admin_engine: AsyncEngine
+) -> None:
+    """#194: suspend/aktifkan ulang member di luar scope aktor → 403, juga bila status sudah sama
+    (tanpa oracle status); member di dalam scope tetap boleh."""
+    x, y = world.company_x, world.company_y
+    actor, email, *_ = await add_member(
+        admin_engine, world.tenant_id, permissions=[EDIT], scopes=[services.ScopeSpec(x)]
+    )
+    _, _, outside, _ = await add_member(
+        admin_engine, world.tenant_id, permissions=[], scopes=[services.ScopeSpec(y)]
+    )
+    _, _, asleep, _ = await add_member(
+        admin_engine,
+        world.tenant_id,
+        permissions=[],
+        scopes=[services.ScopeSpec(y)],
+        status="inactive",
+    )
+    _, _, inside, _ = await add_member(
+        admin_engine, world.tenant_id, permissions=[], scopes=[services.ScopeSpec(x)]
+    )
+    headers = await tenant_headers(app, client, actor, email, world.tenant_id)
+    for target, action in ((outside, "suspend"), (asleep, "suspend"), (asleep, "reactivate")):
+        r = await client.post(f"{API}/{target}/{action}", headers=headers)
+        assert r.status_code == 403 and r.json()["code"] == "permission.denied", r.text
+    assert await _status(admin_engine, outside) == "active"
+    assert await _status(admin_engine, asleep) == "inactive"
+    assert (await client.post(f"{API}/{inside}/suspend", headers=headers)).status_code == 200
+
+
 async def test_suspended_member_cannot_switch_tenant(
     app: Any, client: httpx.AsyncClient, world: World, admin_engine: AsyncEngine
 ) -> None:

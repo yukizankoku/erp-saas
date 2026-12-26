@@ -429,7 +429,8 @@ ScopeRow = tuple[UUID, UUID | None, UUID | None]  # (company_id, branch_id, ware
 
 
 async def _actor_scope(session: AsyncSession, actor_id: UUID) -> DataScope:
-    """Scope data membership AKTIF aktor di tenant konteks (tanpa membership aktif = kosong).
+    """Scope data membership AKTIF aktor di tenant konteks. Aktor non-Owner tanpa membership aktif
+    ditolak (bukan dianggap scope kosong; temuan review security #194).
 
     Baris membership & scope dikunci `FOR SHARE` seperti `_actor_permissions` (TOCTOU, §9)."""
     tenant_id = await ensure_tenant_bound(session)
@@ -446,7 +447,7 @@ async def _actor_scope(session: AsyncSession, actor_id: UUID) -> DataScope:
         )
     ).one_or_none()
     if member is None:
-        return DataScope()
+        raise PermissionDenied()
     rows = (
         await session.execute(
             sa.select(
@@ -662,6 +663,9 @@ async def assign_roles(
     wanted = set(role_ids)
     current = {mr.role_id: mr for mr in await repo.for_membership(membership_id)}
     changed = (wanted - current.keys()) | (current.keys() - wanted)
+    # Sebelum cek perubahan: no-op pun ditolak di luar scope, agar tidak jadi oracle isi role
+    # member di luar scope aktor (#194, temuan review security).
+    await _guard_target_within_actor(session, actor_id, membership)
     if changed:
         _guard_not_self(membership, actor_id)
         owner_changed = await _owner_role_ids(session, changed)
@@ -672,8 +676,6 @@ async def assign_roles(
                 await _guard_not_last_owner(session, membership_id)
         added_roles = wanted - current.keys()
         await _guard_within_actor(session, actor_id, await _role_permissions(session, added_roles))
-        # Memberi maupun melepas role: target harus di dalam scope aktor (#72, #194).
-        await _guard_target_within_actor(session, actor_id, membership)
     for role_id in sorted(wanted - current.keys()):
         await repo.create({"membership_id": membership_id, "role_id": role_id})
     for role_id in sorted(current.keys() - wanted):
@@ -707,6 +709,8 @@ async def set_scopes(
     if membership is None:
         raise RecordNotFound()
     await _guard_owner_target(session, actor_id, membership_id)
+    # Scope target saat ini ⊆ aktor (#194), juga untuk no-op (tanpa oracle).
+    await _guard_target_within_actor(session, actor_id, membership)
     repo = MembershipScopeRepository(session)
     wanted = {spec.key(): spec for spec in scopes}
     current = {
@@ -717,8 +721,7 @@ async def set_scopes(
         scope_all is not None and scope_all != membership.scope_all
     ):
         _guard_not_self(membership, actor_id)
-        # Scope target saat ini ⊆ aktor (#194, termasuk mengurangi), lalu yang ditambahkan (#72).
-        await _guard_target_within_actor(session, actor_id, membership)
+        # Yang ditambahkan juga ⊆ aktor (#72).
         granted_all = scope_all is True and not membership.scope_all
         added_rows = wanted.keys() - current.keys()
         await _guard_scope_within_actor(session, actor_id, scope_all=granted_all, rows=added_rows)
@@ -773,11 +776,12 @@ async def set_member_status(
         raise RecordNotFound()
     _guard_not_self(membership, actor_id)
     await _guard_owner_target(session, actor_id, membership_id)
+    # Mengaktifkan ulang (#72) maupun menonaktifkan (#194): target di dalam scope aktor, dicek
+    # sebelum no-op agar status member di luar scope tidak terbaca lewat 200 vs 403.
+    await _guard_target_within_actor(session, actor_id, membership)
     before = membership.status
     if before == status:
         return membership
-    # Mengaktifkan ulang (#72) maupun menonaktifkan (#194): target di dalam scope aktor.
-    await _guard_target_within_actor(session, actor_id, membership)
     if status != "active" and membership_id in await _active_owner_membership_ids(session):
         await _guard_not_last_owner(session, membership_id)
     updated = await repo.update(

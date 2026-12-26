@@ -184,8 +184,10 @@ mengurangi. Perubahan apa pun lewat `assign_roles` (memberi/melepas role), `set_
 memberi/mencabut `scope_all`), dan `set_member_status` (menonaktifkan/mengaktifkan ulang) menolak target ber-`scope_all`
 atau target dengan baris scope di luar aktor; `set_scopes` juga menolak `scope_all` baru dan baris scope **baru** di luar
 aktor. `set_role_permissions` yang menambah atau mencabut kode mensyaratkan setiap pemegang role (aktif maupun nonaktif)
-di dalam scope aktor. Permintaan tanpa perubahan (no-op) tidak dijaga. Member tanpa baris scope dan tanpa `scope_all`
-(tanpa akses data) tercakup aktor mana pun. Tercakup = aktor `scope_all`, company penuh aktor, atau cabang/gudang yang
+di dalam scope aktor. Untuk member, guard berjalan **sebelum** cek perubahan: permintaan tanpa perubahan (mis. suspend
+member yang sudah nonaktif) di luar scope tetap 403, sehingga status/role/scope member lain tidak terbaca lewat 200 vs
+403. Aktor non-Owner tanpa membership aktif ditolak. Member tanpa baris scope dan tanpa `scope_all` (tanpa akses data)
+tercakup aktor mana pun. Tercakup = aktor `scope_all`, company penuh aktor, atau cabang/gudang yang
 sama persis (semantik `DataScope.from_rows`). Membership & baris scope aktor dikunci `FOR SHARE` seperti permission
 aktor (filter tenant eksplisit, tidak hanya RLS). `create_membership(..., actor_id=...)` untuk jalur undangan #65: role
 Owner hanya oleh Owner, permission ⊆ aktor, `scope_all` hanya oleh aktor ber-scope penuh.

@@ -1096,13 +1096,19 @@ async def test_non_owner_changes_only_members_within_own_scope(
             with pytest.raises(PermissionDenied):
                 await attempt
 
-        await scopes(on_x, t_y, [ScopeSpec(y)])  # tanpa perubahan: tidak ada yang dijaga
-        await status(on_x, t_y, "active")  # status sama: no-op
+        # No-op pun ditolak di luar scope: tidak jadi oracle status/role/scope member lain.
+        for no_op in (
+            scopes(on_x, t_y, [ScopeSpec(y)]),
+            status(on_x, t_y, "active"),
+            roles(on_x, t_y, [r_y]),
+        ):
+            with pytest.raises(PermissionDenied):
+                await no_op
         # Kontrol positif: member di dalam scope aktor boleh dikurangi & dinonaktifkan.
+        await services.set_role_permissions(session, actor_id=on_x, role_id=r_x, permissions=[])
         await roles(on_x, t_x, [])
         await scopes(on_x, t_x, [])
         await status(on_x, t_x, "inactive")
-        await services.set_role_permissions(session, actor_id=on_x, role_id=r_x, permissions=[])
         # Aktor scope_all & Owner tidak dibatasi scope.
         await status(on_all, t_y, "inactive")
         await scopes(on_all, t_all, [ScopeSpec(x)], scope_all=False)
