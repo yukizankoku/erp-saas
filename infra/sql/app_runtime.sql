@@ -58,6 +58,15 @@ BEGIN
   IF to_regclass('public.tenants') IS NOT NULL THEN
     REVOKE INSERT, UPDATE, DELETE, TRUNCATE ON public.tenants FROM app_runtime;
   END IF;
+  -- Paket tenant (migrasi 0018, ADR 0020): global tanpa RLS, SELECT saja; trial baru hanya lewat
+  -- fungsi SECURITY DEFINER `platform_start_trial`.
+  IF to_regclass('public.tenant_plans') IS NOT NULL THEN
+    REVOKE INSERT, UPDATE, DELETE, TRUNCATE, REFERENCES, TRIGGER ON public.tenant_plans FROM app_runtime;
+  END IF;
+  -- Migrasi yang berjalan sebelum role ada melewati GRANT EXECUTE; berikan di sini (idempoten).
+  IF to_regprocedure('public.platform_start_trial(uuid)') IS NOT NULL THEN
+    GRANT EXECUTE ON FUNCTION public.platform_start_trial(uuid) TO app_runtime;
+  END IF;
   -- Antrean job (migrasi 0002): SELECT/INSERT/UPDATE saja; riwayat dipangkas role owner.
   IF to_regclass('public.jobs') IS NOT NULL THEN
     REVOKE DELETE, TRUNCATE ON public.jobs FROM app_runtime;
@@ -138,6 +147,10 @@ BEGIN
   IF COALESCE(has_table_privilege('app_runtime', to_regclass('public.tenants'),
                                   'INSERT, UPDATE, DELETE, TRUNCATE'), false) THEN
     RAISE EXCEPTION 'app_runtime can still modify public.tenants';
+  END IF;
+  IF COALESCE(has_table_privilege('app_runtime', to_regclass('public.tenant_plans'),
+                                  'INSERT, UPDATE, DELETE, TRUNCATE'), false) THEN
+    RAISE EXCEPTION 'app_runtime can still modify public.tenant_plans';
   END IF;
   IF COALESCE(has_table_privilege('app_runtime', to_regclass('public.jobs'),
                                   'DELETE, TRUNCATE'), false) THEN

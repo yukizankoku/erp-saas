@@ -144,9 +144,9 @@ class MemoryStorage(_SignedStorage):
     async def put(self, key: str, data: bytes, content_type: str) -> None:
         self._objects[assert_tenant_owned(key)] = (data, content_type)
 
-    async def get(self, key: str) -> bytes:
+    async def get(self, key: str, *, max_bytes: int | None = None) -> bytes:
         try:
-            return self._objects[assert_tenant_owned(key)][0]
+            return self._objects[assert_tenant_owned(key)][0][:max_bytes]
         except KeyError:
             raise FileNotFoundError(key) from None
 
@@ -177,8 +177,9 @@ class LocalFileStorage(_SignedStorage):
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_bytes(data)
 
-    async def get(self, key: str) -> bytes:
-        return self._path(key).read_bytes()
+    async def get(self, key: str, *, max_bytes: int | None = None) -> bytes:
+        with self._path(key).open("rb") as file:
+            return file.read(-1 if max_bytes is None else max_bytes)
 
     async def delete(self, key: str) -> None:
         self._path(key).unlink(missing_ok=True)

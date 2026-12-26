@@ -565,6 +565,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/auth/sessions/revoke-others": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Revoke Other Sessions
+         * @description Cabut semua sesi sendiri selain sesi yang sedang dipakai.
+         */
+        post: operations["revoke_other_sessions_api_v1_auth_sessions_revoke_others_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/auth/sessions/{session_id}": {
         parameters: {
             query?: never;
@@ -886,6 +906,62 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/numbering/preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Preview Number
+         * @description Contoh nomor untuk sebuah pola; tidak menulis apa pun.
+         */
+        post: operations["preview_number_api_v1_numbering_preview_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/numbering/series": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Series */
+        get: operations["list_series_api_v1_numbering_series_get"];
+        put?: never;
+        /** Create Series */
+        post: operations["create_series_api_v1_numbering_series_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/numbering/series/{series_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Series */
+        get: operations["get_series_api_v1_numbering_series__series_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /** Update Series */
+        patch: operations["update_series_api_v1_numbering_series__series_id__patch"];
+        trace?: never;
+    };
     "/api/v1/org/branches": {
         parameters: {
             query?: never;
@@ -915,7 +991,8 @@ export interface paths {
         get: operations["get_branch_api_v1_org_branches__branch_id__get"];
         put?: never;
         post?: never;
-        delete?: never;
+        /** Delete Branch */
+        delete: operations["delete_branch_api_v1_org_branches__branch_id__delete"];
         options?: never;
         head?: never;
         /** Update Branch */
@@ -951,11 +1028,46 @@ export interface paths {
         get: operations["get_company_api_v1_org_companies__company_id__get"];
         put?: never;
         post?: never;
-        delete?: never;
+        /** Delete Company */
+        delete: operations["delete_company_api_v1_org_companies__company_id__delete"];
         options?: never;
         head?: never;
         /** Update Company */
         patch: operations["update_company_api_v1_org_companies__company_id__patch"];
+        trace?: never;
+    };
+    "/api/v1/org/companies/{company_id}/logo/download-url": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Logo Download Url */
+        get: operations["logo_download_url_api_v1_org_companies__company_id__logo_download_url_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/org/companies/{company_id}/logo/upload-url": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Request Logo Upload */
+        post: operations["request_logo_upload_api_v1_org_companies__company_id__logo_upload_url_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
         trace?: never;
     };
     "/api/v1/org/companies/{company_id}/settings": {
@@ -1004,7 +1116,8 @@ export interface paths {
         get: operations["get_warehouse_api_v1_org_warehouses__warehouse_id__get"];
         put?: never;
         post?: never;
-        delete?: never;
+        /** Delete Warehouse */
+        delete: operations["delete_warehouse_api_v1_org_warehouses__warehouse_id__delete"];
         options?: never;
         head?: never;
         /** Update Warehouse */
@@ -1059,6 +1172,23 @@ export interface paths {
         put?: never;
         /** Restore */
         post: operations["restore_api_v1_recycle_bin__model___record_id__restore_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/tenant/plan": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Tenant Plan */
+        get: operations["get_tenant_plan_api_v1_tenant_plan_get"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -1699,6 +1829,32 @@ export interface components {
             /** Tenant Id */
             tenant_id?: string | null;
         };
+        /** LogoDownloadResponse */
+        LogoDownloadResponse: {
+            /**
+             * Expires At
+             * Format: date-time
+             */
+            expires_at: string;
+            /** Url */
+            url: string;
+        };
+        /** LogoUploadRequest */
+        LogoUploadRequest: {
+            /**
+             * Content Type
+             * @enum {string}
+             */
+            content_type: "image/png" | "image/jpeg" | "image/webp";
+            /** Size */
+            size: number;
+        };
+        /** LogoUploadResponse */
+        LogoUploadResponse: {
+            /** Logo Key */
+            logo_key: string;
+            upload: components["schemas"]["UploadTarget"];
+        };
         /** MarkAllReadOut */
         MarkAllReadOut: {
             /** Updated */
@@ -1938,6 +2094,41 @@ export interface components {
             /** Email */
             email: string;
         };
+        /**
+         * PlanLimits
+         * @description Batas efektif; `None` = tanpa batas. Field wajib (tanpa default) agar selalu dikirim.
+         */
+        PlanLimits: {
+            /** Attachment Bytes */
+            attachment_bytes: number | null;
+            /** Audit Retention Days */
+            audit_retention_days: number | null;
+            /** Import Max Rows */
+            import_max_rows: number | null;
+            /** Max Branches */
+            max_branches: number | null;
+            /** Max Companies */
+            max_companies: number | null;
+            /** Max Users */
+            max_users: number | null;
+            /** Max Warehouses */
+            max_warehouses: number | null;
+            /** Modules */
+            modules: string[];
+        };
+        /** PlanUsage */
+        PlanUsage: {
+            /** Attachment Bytes */
+            attachment_bytes: number;
+            /** Branches */
+            branches: number;
+            /** Companies */
+            companies: number;
+            /** Users */
+            users: number;
+            /** Warehouses */
+            warehouses: number;
+        };
         /** PreferenceIn */
         PreferenceIn: {
             /** Email */
@@ -1967,6 +2158,29 @@ export interface components {
         PreferencesOut: {
             /** Items */
             items: components["schemas"]["PreferenceOut"][];
+        };
+        /** PreviewRead */
+        PreviewRead: {
+            /** Sample */
+            sample: string;
+        };
+        /** PreviewRequest */
+        PreviewRequest: {
+            /** Branch Id */
+            branch_id?: string | null;
+            /**
+             * Company Id
+             * Format: uuid
+             */
+            company_id: string;
+            /** Pattern */
+            pattern: string;
+            /**
+             * Reset Period
+             * @default never
+             * @enum {string}
+             */
+            reset_period: "never" | "yearly" | "monthly";
         };
         /**
          * QuietHoursModel
@@ -2159,6 +2373,11 @@ export interface components {
             /** Model */
             model: string;
         };
+        /** RevokedSessionsResponse */
+        RevokedSessionsResponse: {
+            /** Revoked */
+            revoked: number;
+        };
         /** RouteCreate */
         RouteCreate: {
             /** Condition */
@@ -2187,6 +2406,95 @@ export interface components {
             name: string;
             /** Priority */
             priority: number;
+        };
+        /** SeriesCreate */
+        SeriesCreate: {
+            /**
+             * Active
+             * @default true
+             */
+            active: boolean;
+            /** Branch Id */
+            branch_id?: string | null;
+            /**
+             * Company Id
+             * Format: uuid
+             */
+            company_id: string;
+            /** Device Id */
+            device_id?: string | null;
+            /** Doc Type */
+            doc_type: string;
+            /**
+             * Gapless
+             * @default true
+             */
+            gapless: boolean;
+            /** Pattern */
+            pattern: string;
+            /**
+             * Reset Period
+             * @default never
+             * @enum {string}
+             */
+            reset_period: "never" | "yearly" | "monthly";
+        };
+        /** SeriesPage */
+        SeriesPage: {
+            /** Has More */
+            has_more: boolean;
+            /** Items */
+            items: components["schemas"]["SeriesRead"][];
+            /** Page */
+            page: number;
+            /** Page Size */
+            page_size: number;
+        };
+        /** SeriesRead */
+        SeriesRead: {
+            /** Active */
+            active: boolean;
+            /** Branch Id */
+            branch_id: string | null;
+            /**
+             * Company Id
+             * Format: uuid
+             */
+            company_id: string;
+            /** Device Id */
+            device_id: string | null;
+            /** Doc Type */
+            doc_type: string;
+            /** Gapless */
+            gapless: boolean;
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Pattern */
+            pattern: string;
+            /**
+             * Reset Period
+             * @enum {string}
+             */
+            reset_period: "never" | "yearly" | "monthly";
+            /** Version */
+            version: number;
+        };
+        /**
+         * SeriesUpdate
+         * @description Field yang tak dikirim tidak diubah. company/cabang/doc_type/device tak bisa diubah.
+         */
+        SeriesUpdate: {
+            /** Active */
+            active?: boolean | null;
+            /** Gapless */
+            gapless?: boolean | null;
+            /** Pattern */
+            pattern?: string | null;
+            /** Reset Period */
+            reset_period?: ("never" | "yearly" | "monthly") | null;
         };
         /** SessionOut */
         SessionOut: {
@@ -2234,6 +2542,20 @@ export interface components {
              * Format: uuid
              */
             tenant_id: string;
+        };
+        /** TenantPlanRead */
+        TenantPlanRead: {
+            limits: components["schemas"]["PlanLimits"];
+            /** Plan Code */
+            plan_code: string | null;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "trial" | "active" | "read_only" | "archived" | "purge_pending";
+            /** Trial Ends At */
+            trial_ends_at: string | null;
+            usage: components["schemas"]["PlanUsage"];
         };
         /** TokenResponse */
         TokenResponse: {
@@ -3507,6 +3829,26 @@ export interface operations {
             };
         };
     };
+    revoke_other_sessions_api_v1_auth_sessions_revoke_others_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RevokedSessionsResponse"];
+                };
+            };
+        };
+    };
     revoke_session_api_v1_auth_sessions__session_id__delete: {
         parameters: {
             query?: never;
@@ -4192,6 +4534,185 @@ export interface operations {
             };
         };
     };
+    preview_number_api_v1_numbering_preview_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                "X-Company-Id"?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PreviewRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PreviewRead"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_series_api_v1_numbering_series_get: {
+        parameters: {
+            query?: {
+                page?: number;
+                page_size?: number;
+                company_id?: string | null;
+                branch_id?: string | null;
+                doc_type?: string | null;
+                active?: boolean | null;
+            };
+            header?: {
+                "X-Company-Id"?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SeriesPage"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    create_series_api_v1_numbering_series_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                "X-Company-Id"?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SeriesCreate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SeriesRead"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_series_api_v1_numbering_series__series_id__get: {
+        parameters: {
+            query?: never;
+            header?: {
+                "X-Company-Id"?: string | null;
+            };
+            path: {
+                series_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SeriesRead"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    update_series_api_v1_numbering_series__series_id__patch: {
+        parameters: {
+            query?: never;
+            header?: {
+                "X-Company-Id"?: string | null;
+                "If-Match"?: string | null;
+            };
+            path: {
+                series_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SeriesUpdate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SeriesRead"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     list_branches_api_v1_org_branches_get: {
         parameters: {
             query?: {
@@ -4288,6 +4809,38 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["BranchRead"];
                 };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    delete_branch_api_v1_org_branches__branch_id__delete: {
+        parameters: {
+            query?: never;
+            header?: {
+                "X-Company-Id"?: string | null;
+                "If-Match"?: string | null;
+            };
+            path: {
+                branch_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             /** @description Validation Error */
             422: {
@@ -4445,6 +4998,38 @@ export interface operations {
             };
         };
     };
+    delete_company_api_v1_org_companies__company_id__delete: {
+        parameters: {
+            query?: never;
+            header?: {
+                "X-Company-Id"?: string | null;
+                "If-Match"?: string | null;
+            };
+            path: {
+                company_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     update_company_api_v1_org_companies__company_id__patch: {
         parameters: {
             query?: never;
@@ -4470,6 +5055,76 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["CompanyRead"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    logo_download_url_api_v1_org_companies__company_id__logo_download_url_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                "X-Company-Id"?: string | null;
+            };
+            path: {
+                company_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LogoDownloadResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    request_logo_upload_api_v1_org_companies__company_id__logo_upload_url_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                "X-Company-Id"?: string | null;
+            };
+            path: {
+                company_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["LogoUploadRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LogoUploadResponse"];
                 };
             };
             /** @description Validation Error */
@@ -4630,6 +5285,38 @@ export interface operations {
             };
         };
     };
+    delete_warehouse_api_v1_org_warehouses__warehouse_id__delete: {
+        parameters: {
+            query?: never;
+            header?: {
+                "X-Company-Id"?: string | null;
+                "If-Match"?: string | null;
+            };
+            path: {
+                warehouse_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     update_warehouse_api_v1_org_warehouses__warehouse_id__patch: {
         parameters: {
             query?: never;
@@ -4756,6 +5443,37 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["RestoreResult"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_tenant_plan_api_v1_tenant_plan_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                "X-Company-Id"?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TenantPlanRead"];
                 };
             };
             /** @description Validation Error */

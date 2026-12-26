@@ -93,6 +93,29 @@ aktor dipakai service (company/cabang di luar scope tak terlihat).
   dikosongkan (`filename="purged"`, `sha256`/`content_type` null; `filename`/`sha256` diredaksi dari audit), jadi
   baris tersisa tanpa data pribadi. Penghapusan baris itu oleh peran maintenance setelah `REJECTED_RETENTION` =
   follow-up. `CompanyService.soft_delete` memanggil `soft_delete_for_parent` (lampiran ikut satu batch).
+- Kunci storage yang **diganti/dikosongkan** saat update (#157): `release_replaced_storage_key` (dipanggil
+  `CompanyService.update` di transaksi yang sama, setelah UPDATE ber-versi; nilai lama dibaca pada `expected_version`)
+  menjadwalkan kunci lama lewat baris `rejected` alasan `replaced` dengan aturan yang sama (prefiks kolom, tak dirujuk
+  record/lampiran hidup). Kunci yang sudah tercatat di baris `rejected` tak bisa dipasang lagi (422 `request.invalid`),
+  agar GC tak menghapus objek yang kembali dirujuk.
+  Konsekuensi: pemegang izin ubah company kini menghapus objek logo lama secara permanen (tanpa undo Recycle Bin).
+  Rujukan record lain di Recycle Bin juga menahan penjadwalan. Follow-up: verifikasi objek ada (`stat`/HEAD
+  storage, #69) sebelum `logo_key` diterima, agar kunci karangan tak menambah baris GC.
+
+## Addendum: unggah logo company (CORE-ORG-01)
+
+- Alur: `POST /org/companies/{id}/logo/upload-url` (`org.company.edit`, scope penuh company sama dengan PATCH) →
+  klien PUT langsung ke storage (URL berlaku 60 dtk, mengikat content type dan ukuran) → `PATCH` company dengan `logo_key` +
+  `If-Match`. Pratinjau: `GET .../logo/download-url` (`org.company.view`, URL singkat, `Content-Type` dipaksakan dari
+  ekstensi,
+  `Content-Disposition: inline; filename="logo.<ext>"` + `nosniff`).
+- Kunci selalu dibuat server: `t/<tenant>/logos/<company_id>/<uuid7>.{png,jpg,webp}`. Hanya PNG/JPEG/WebP (SVG
+  ditolak), maks. 1 MiB.
+- Menutup follow-up #69 untuk logo: sebelum `logo_key` baru diterima, `stat` (ada, ukuran, content type) lalu magic
+  bytes (hanya 16 byte awal, `get(max_bytes=…)`) harus cocok dengan ekstensi → 422 `org.logo_missing` / `org.logo_too_large` / `org.logo_type_not_allowed`.
+- Keterbatasan: (1) berbeda dari lampiran, objek tidak disalin ke kunci final, jadi URL PUT yang belum kedaluwarsa
+  (60 dtk, `LOGO_UPLOAD_URL_TTL_SECONDS`) masih bisa menimpa isi setelah verifikasi (ukuran/tipe tetap terikat URL; tipe respons dipaksa);
+  (2) unggahan yang tak pernah dipasang (atau ditolak) menjadi objek yatim, belum ada GC-nya.
 
 ## Alternatif
 - Cascade otomatis dari semua FK: menghapus anak yang seharusnya memblokir (`RecordInUse`) → ditolak, eksplisit dipilih.

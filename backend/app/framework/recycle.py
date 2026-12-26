@@ -172,6 +172,73 @@ def storage_key_allowed(model: type[BaseRecord], column: str, record_id: UUID, k
     return key.startswith(prefix) and len(key) > len(prefix)
 
 
+async def _storage_key_releasable(
+    session: AsyncSession, record: BaseRecord, column: str, key: str
+) -> bool:
+    """Kunci boleh dihapus GC: berprefiks kolom (milik record ini) dan tak dirujuk record lain
+    (hidup maupun di Recycle Bin; logo bersama) maupun lampiran hidup. Selain itu dilewati
+    (kunci tak ditulis ke log)."""
+    from app.framework.attachments.repository import AttachmentRepository  # lokal: melingkar
+
+    model = type(record)
+    if not storage_key_allowed(model, column, record.id, key):
+        logger.warning("storage key gc: key outside column prefix, skipped (%s)", column)
+        return False
+    col = getattr(model, column)
+    shared = await session.scalar(
+        sa.select(model.id)
+        .where(
+            model.tenant_id == require_tenant_id(),
+            col == key,
+            model.id != record.id,
+            # Termasuk record di Recycle Bin: restore-nya kelak tetap menemukan objeknya.
+        )
+        .limit(1)
+    )
+    in_use = await AttachmentRepository(session).key_in_use(key, exclude_parent=record.id)
+    if shared is not None or in_use:
+        logger.warning("storage key gc: key still referenced, skipped (%s)", column)
+        return False
+    return True
+
+
+async def storage_key_reusable(session: AsyncSession, key: str) -> bool:
+    """False bila `key` sudah dijadwalkan/dihapus GC: memasangnya lagi akan menunjuk objek yang
+    (akan) hilang, jadi penulis kolom kunci storage wajib menolaknya (#157)."""
+    from app.framework.attachments.repository import AttachmentRepository  # lokal: melingkar
+
+    return not await AttachmentRepository(session).key_scheduled_for_gc(key)
+
+
+async def release_replaced_storage_key(
+    session: AsyncSession, record: BaseRecord, column: str, old_key: str | None
+) -> bool:
+    """Kunci lama kolom `__purge_storage_keys__` yang diganti/dikosongkan → jadwalkan GC (#157).
+
+    Dipanggil service induk di transaksi yang sama dengan UPDATE (rollback = tak terjadwal).
+    Butuh `__attachment_parent__` model; kunci tak sah/masih dirujuk dilewati. True = terjadwal.
+    """
+    from app.framework.attachments.repository import AttachmentRepository  # lokal: melingkar
+
+    model = type(record)
+    parent_model: str | None = getattr(model, "__attachment_parent__", None)
+    if (
+        not old_key
+        or parent_model is None
+        or column not in getattr(model, "__purge_storage_keys__", ())
+        or getattr(record, column, None) == old_key
+    ):
+        return False
+    if not await _storage_key_releasable(session, record, column, old_key):
+        return False
+    if not await storage_key_reusable(session, old_key):
+        return False  # sudah terjadwal (baris ganda tak perlu)
+    await AttachmentRepository(session).schedule_storage_keys(
+        parent_model, record.id, (old_key,), reason="replaced"
+    )
+    return True
+
+
 def _company_of(record: BaseRecord) -> UUID | None:
     """Company pemilik: kolom `company_id`, atau id record sendiri bila tabelnya `companies`."""
     if getattr(type(record), "__tablename__", None) == "companies":
@@ -606,27 +673,8 @@ class RecycleBinService:
             candidate = str(value)
             # Hanya kunci berprefiks kolom (milik record ini), tak dirujuk lampiran hidup maupun
             # record hidup lain (logo bersama); selain itu dilewati (kunci tak ditulis ke log).
-            if not storage_key_allowed(model, column, record.id, candidate):
-                logger.warning(
-                    "recycle purge: storage key outside column prefix, skipped (%s)", column
-                )
-                continue
-            col = getattr(model, column)
-            shared = await self.session.scalar(
-                sa.select(model.id)
-                .where(
-                    model.tenant_id == require_tenant_id(),
-                    col == candidate,
-                    model.id != record.id,
-                    model.deleted_at.is_(None),
-                )
-                .limit(1)
-            )
-            in_use = await attachments.key_in_use(candidate, exclude_parent=record.id)
-            if shared is not None or in_use:
-                logger.warning("recycle purge: storage key still referenced, skipped (%s)", column)
-                continue
-            keys.append(candidate)
+            if await _storage_key_releasable(self.session, record, column, candidate):
+                keys.append(candidate)
         foreign = await attachments.purge_for_parent(
             parent_model, record.id, tuple(keys) if parent_model else ()
         )

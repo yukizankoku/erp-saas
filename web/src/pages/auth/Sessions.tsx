@@ -17,8 +17,8 @@ export default function Sessions() {
   const [sessions, setSessions] = useState<Session[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
-  const [confirming, setConfirming] = useState<Session | null>(null);
-  const busy = useRef(false); // cegah DELETE ganda bila konfirmasi diklik dua kali
+  const [confirming, setConfirming] = useState<Session | "others" | null>(null);
+  const busy = useRef(false); // cegah pencabutan ganda bila konfirmasi diklik dua kali
 
   const load = useCallback(async () => {
     try {
@@ -34,6 +34,24 @@ export default function Sessions() {
     // eslint-disable-next-line react-hooks/set-state-in-effect
     void load();
   }, [load]);
+
+  async function revokeOthers() {
+    if (busy.current) return;
+    busy.current = true;
+    setConfirming(null);
+    setError(null);
+    setNotice(null);
+    try {
+      const { data } = await api.POST("/api/v1/auth/sessions/revoke-others");
+      const count = data?.revoked ?? 0;
+      setNotice(count > 0 ? t("auth.sessions.revoked_others", { count }) : t("auth.sessions.revoked_others_none"));
+      await load();
+    } catch (err) {
+      setError(errorMessage(err));
+    } finally {
+      busy.current = false;
+    }
+  }
 
   async function revoke(s: Session) {
     if (busy.current) return;
@@ -53,12 +71,28 @@ export default function Sessions() {
     }
   }
 
+  let dialogTitle = "";
+  let dialogBody = "";
+  if (confirming === "others") {
+    dialogTitle = t("auth.sessions.confirm_others_title");
+    dialogBody = t("auth.sessions.confirm_others_body");
+  } else if (confirming) {
+    const device = confirming.user_agent || t("auth.sessions.unknown_device");
+    dialogTitle = t(confirming.current ? "auth.sessions.confirm_logout_title" : "auth.sessions.confirm_title");
+    dialogBody = t(confirming.current ? "auth.sessions.confirm_logout_body" : "auth.sessions.confirm_body", { device });
+  }
+
   return (
     <div>
       <h1 className="text-xl font-semibold">{t("auth.sessions.title")}</h1>
       <p className="mt-1 mb-4 text-muted">{t("auth.sessions.intro")}</p>
       <FormError message={error} />
       <p role="status" className="mb-2 text-success">{notice}</p>
+      {sessions?.some((s) => !s.current) ? (
+        <div className="mb-2 flex justify-end">
+          <Button variant="danger" onClick={() => setConfirming("others")}>{t("auth.sessions.revoke_others")}</Button>
+        </div>
+      ) : null}
       {sessions === null ? (
         <p role="status" className="text-muted">{t("page.loading")}</p>
       ) : sessions.length === 0 ? (
@@ -102,15 +136,18 @@ export default function Sessions() {
         </Table>
       )}
       <Dialog open={confirming !== null} onOpenChange={(o) => { if (!o) setConfirming(null); }}>
-        <DialogContent
-          title={t(confirming?.current ? "auth.sessions.confirm_logout_title" : "auth.sessions.confirm_title")}
-          description={t(confirming?.current ? "auth.sessions.confirm_logout_body" : "auth.sessions.confirm_body", {
-            device: confirming?.user_agent || t("auth.sessions.unknown_device"),
-          })}
-        >
+        <DialogContent title={dialogTitle} description={dialogBody}>
           <div className="flex justify-end gap-2 p-4">
             <Button variant="secondary" onClick={() => setConfirming(null)}>{t("auth.sessions.confirm_cancel")}</Button>
-            <Button variant="danger" onClick={() => confirming && void revoke(confirming)}>{t("auth.sessions.confirm_ok")}</Button>
+            <Button
+              variant="danger"
+              onClick={() => {
+                if (confirming === "others") void revokeOthers();
+                else if (confirming) void revoke(confirming);
+              }}
+            >
+              {t("auth.sessions.confirm_ok")}
+            </Button>
           </div>
         </DialogContent>
       </Dialog>

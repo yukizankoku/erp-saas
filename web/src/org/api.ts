@@ -4,6 +4,8 @@ export type CompanyRow = components["schemas"]["CompanyRead"];
 export type CompanyPageData = components["schemas"]["CompanyPage"];
 export type CompanyInput = components["schemas"]["CompanyCreate"];
 export type CompanyPatch = components["schemas"]["CompanyUpdate"];
+export type LogoType = components["schemas"]["LogoUploadRequest"]["content_type"];
+export type LogoTicket = components["schemas"]["LogoUploadResponse"];
 
 /** NPWP disamarkan di UI (keputusan PO): hanya 4 digit terakhir yang terlihat. */
 export function maskNpwp(npwp: string | null | undefined): string {
@@ -20,14 +22,38 @@ export function createOrgApi(client: ApiClient["client"]) {
       const { data } = await client.GET("/api/v1/org/companies", { params: { query: { page, page_size: pageSize, ...searchParam(q) } } });
       return data ?? empty(pageSize);
     },
+    async company(id: string): Promise<CompanyRow> {
+      const { data } = await client.GET("/api/v1/org/companies/{company_id}", { params: { path: { company_id: id } } });
+      return data!;
+    },
     async create(body: CompanyInput): Promise<void> {
       await client.POST("/api/v1/org/companies", { body });
     },
-    async update(id: string, version: number, body: CompanyPatch): Promise<void> {
-      await client.PATCH("/api/v1/org/companies/{company_id}", {
+    async update(id: string, version: number, body: CompanyPatch): Promise<CompanyRow> {
+      const { data } = await client.PATCH("/api/v1/org/companies/{company_id}", {
         params: { path: { company_id: id }, header: { "If-Match": String(version) } },
         body,
       });
+      return data!; // non-2xx sudah dilempar klien
+    },
+    /** Soft delete (masuk Recycle Bin); company dengan cabang/gudang aktif → 409 `org.in_use`. */
+    async remove(row: CompanyRow): Promise<void> {
+      await client.DELETE("/api/v1/org/companies/{company_id}", {
+        params: { path: { company_id: row.id }, header: { "If-Match": String(row.version) } },
+      });
+    },
+    async logoUploadUrl(id: string, content_type: LogoType, size: number): Promise<LogoTicket> {
+      const { data } = await client.POST("/api/v1/org/companies/{company_id}/logo/upload-url", {
+        params: { path: { company_id: id } },
+        body: { content_type, size },
+      });
+      return data!;
+    },
+    async logoUrl(id: string): Promise<string> {
+      const { data } = await client.GET("/api/v1/org/companies/{company_id}/logo/download-url", {
+        params: { path: { company_id: id } },
+      });
+      return data!.url;
     },
   };
 }
@@ -88,6 +114,12 @@ export function createBranchApi(client: ApiClient["client"]) {
         body,
       });
     },
+    async remove(companyId: string, row: Branch): Promise<void> {
+      await client.DELETE("/api/v1/org/branches/{branch_id}", {
+        params: { path: { branch_id: row.id } },
+        headers: { ...companyHeader(companyId), "If-Match": `"${row.version}"` },
+      });
+    },
   };
 }
 export type BranchApi = ReturnType<typeof createBranchApi>;
@@ -114,6 +146,12 @@ export function createWarehouseApi(client: ApiClient["client"]) {
         params: { path: { warehouse_id: row.id } },
         headers: { ...companyHeader(companyId), "If-Match": `"${row.version}"` },
         body,
+      });
+    },
+    async remove(companyId: string, row: Warehouse): Promise<void> {
+      await client.DELETE("/api/v1/org/warehouses/{warehouse_id}", {
+        params: { path: { warehouse_id: row.id } },
+        headers: { ...companyHeader(companyId), "If-Match": `"${row.version}"` },
       });
     },
   };

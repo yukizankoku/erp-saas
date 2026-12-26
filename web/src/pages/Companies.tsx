@@ -8,9 +8,11 @@ import { useErrorMessage } from "../auth/errors";
 import { useCompany } from "../company/CompanyContext";
 import { useI18n } from "../i18n-context";
 import { createOrgApi, maskNpwp } from "../org/api";
+import { CompanyLogo } from "../org/CompanyLogo";
 import { useDebouncedValue } from "../org/useDebouncedValue";
 import type { CompanyPatch, CompanyRow } from "../org/api";
 import { isForbidden } from "../recycle/api";
+import { DeleteDialog } from "../org/DeleteDialog";
 
 const PAGE_SIZE = 50;
 type FieldKey = "code" | "legal_name" | "npwp" | "address" | "functional_currency" | "timezone" | "default_language" | "fiscal_year_start_month";
@@ -51,7 +53,7 @@ const fromRow = (c: CompanyRow): FormState => ({
 
 /**
  * Perusahaan (CORE-ORG-01..04). Izin per-tombol tidak diketahui web: form selalu tersedia,
- * 403/409/422 dari backend (otoritatif) ditampilkan dengan aman. `settings` & logo di luar cakupan.
+ * 403/409/422 dari backend (otoritatif) ditampilkan dengan aman. `settings` di luar cakupan.
  */
 export default function Companies() {
   const { t } = useI18n();
@@ -59,6 +61,7 @@ export default function Companies() {
   const { api: client } = useAuth();
   const { reload } = useCompany();
   const api = useMemo(() => createOrgApi(client), [client]);
+  const [deleting, setDeleting] = useState<CompanyRow | null>(null);
   const [items, setItems] = useState<CompanyRow[] | null>(null);
   const [page, setPage] = useState(1);
   const [hasMore, setHasMore] = useState(false);
@@ -101,7 +104,9 @@ export default function Companies() {
   }, [load]);
 
   const setF = (k: FieldKey) => (e: { target: { value: string } }) => setForm((p) => ({ ...p, [k]: e.target.value }));
+  const editingId = useRef<string | null>(null);
   const startEdit = (c: CompanyRow | null) => {
+    editingId.current = c?.id ?? null;
     setEditing(c);
     setForm(c ? fromRow(c) : EMPTY);
     setErrors({});
@@ -170,9 +175,27 @@ export default function Companies() {
   };
   // Setelah sukses: form kembali ke mode tambah (versi lama sudah basi), pesan sukses tetap tampil.
   const startEditKeepSaved = () => {
+    editingId.current = null;
     setEditing(null);
     setForm(EMPTY);
     setErrors({});
+  };
+
+  // Versi basi dari aksi logo: ambil baris terbaru agar percobaan ulang tak konflik lagi. Field yang
+  // belum disentuh pengguna mengikuti nilai terbaru, supaya Simpan tak menimpa perubahan orang lain.
+  const refreshEditing = async (old: CompanyRow) => {
+    void load(1);
+    let row: CompanyRow;
+    try {
+      row = await api.company(old.id);
+    } catch {
+      return; // pesan konflik sudah tampil; daftar yang dimuat ulang tetap bisa dipakai
+    }
+    if (editingId.current !== row.id) return;
+    const before = fromRow(old);
+    const after = fromRow(row);
+    setEditing(row);
+    setForm((prev) => Object.fromEntries(FIELDS.map((k) => [k, prev[k] === before[k] ? after[k] : prev[k]])) as unknown as FormState);
   };
 
   const fieldErr = (k: FieldKey) =>
@@ -254,6 +277,9 @@ export default function Companies() {
                   <Button variant="secondary" aria-label={t("companies.edit_row", { name: c.legal_name })} onClick={() => startEdit(c)}>
                     {t("companies.edit")}
                   </Button>
+                  <Button variant="ghost" className="ml-2" aria-label={`${t("org.delete")} ${c.code}`} onClick={() => setDeleting(c)}>
+                    {t("org.delete")}
+                  </Button>
                 </Td>
               </tr>
             ))}
@@ -295,6 +321,18 @@ export default function Companies() {
           </Select>
           {fieldErr("fiscal_year_start_month")}
         </div>
+        {editing ? (
+          <CompanyLogo
+            key={editing.id}
+            company={editing}
+            api={api}
+            onChanged={(row) => {
+              setEditing((cur) => (cur?.id === row.id ? row : cur));
+              setItems((prev) => prev?.map((c) => (c.id === row.id ? row : c)) ?? prev);
+            }}
+            onStale={() => void refreshEditing(editing)}
+          />
+        ) : null}
         {formError ? (
           <p role="alert" className="text-danger">
             {formError}
@@ -316,6 +354,20 @@ export default function Companies() {
           ) : null}
         </div>
       </form>
+      <DeleteDialog
+        label={deleting ? deleting.code : null}
+        onClose={() => setDeleting(null)}
+        onStale={() => void load(1)}
+        onConfirm={async () => {
+          if (!deleting) return;
+          // Versi terbaru dari daftar (dimuat ulang setelah konflik versi) → coba lagi tidak 409 terus.
+          const row = items?.find((x) => x.id === deleting.id) ?? deleting;
+          await api.remove(row);
+          if (editing?.id === deleting.id) startEdit(null);
+          await load(1);
+          reload(); // pemilih company: company aktif yang dihapus diganti company pertama
+        }}
+      />
     </div>
   );
 }

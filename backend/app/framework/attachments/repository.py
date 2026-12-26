@@ -65,7 +65,7 @@ class AttachmentRepository(TenantRepository[Attachment]):
         return (await self.session.execute(stmt)).scalar_one_or_none()
 
     async def used_bytes(self, *, pending_ttl_seconds: int) -> int:
-        """Kuota terpakai: `ready` aktif + `pending` yang belum kedaluwarsa. Serial per tenant."""
+        """`usage_bytes` di bawah kunci per tenant (untuk penegakan kuota)."""
         tenant_id = await ensure_tenant_bound(self.session)
         # Kunci advisory per tenant sampai akhir transaksi: dua request_upload paralel tak
         # sama-sama lolos kuota.
@@ -73,6 +73,11 @@ class AttachmentRepository(TenantRepository[Attachment]):
             sa.text("SELECT pg_advisory_xact_lock(hashtextextended(:k, 0))"),
             {"k": f"attachments-quota:{tenant_id}"},
         )
+        return await self.usage_bytes(pending_ttl_seconds=pending_ttl_seconds)
+
+    async def usage_bytes(self, *, pending_ttl_seconds: int) -> int:
+        """Pemakaian: `ready` aktif + `pending` yang belum kedaluwarsa (tanpa kunci; baca saja)."""
+        await ensure_tenant_bound(self.session)
         cutoff = datetime.now(UTC) - timedelta(seconds=pending_ttl_seconds)
         stmt = (
             self.select()
@@ -160,24 +165,63 @@ class AttachmentRepository(TenantRepository[Attachment]):
         if storage_keys:
             if parent_model is None:
                 raise ValueError("parent_model required to schedule storage keys")
-            for key in storage_keys:
-                self.session.add(
-                    Attachment(
-                        tenant_id=tenant_id,
-                        parent_model=parent_model,
-                        parent_id=parent_id,
-                        storage_key=key,
-                        filename="purged",
-                        size_bytes=1,
-                        uploaded_by=current_user_id() or UUID(int=0),
-                        status=STATUS_REJECTED,
-                        reject_reason="parent_purged",
-                        deleted_at=now,
-                        deleted_by=current_user_id(),
-                    )
-                )
+            self._add_gc_rows(
+                tenant_id, parent_model, parent_id, storage_keys, "parent_purged", now
+            )
         await self.session.flush()
         return []
+
+    async def schedule_storage_keys(
+        self, parent_model: str, parent_id: UUID, storage_keys: tuple[str, ...], *, reason: str
+    ) -> None:
+        """Jadwalkan objek storage luar skema lampiran (mis. logo lama yang diganti, #157) ke GC
+        lewat baris `rejected` soft-deleted. Pemanggil WAJIB sudah memvalidasi prefiks & bahwa
+        kunci tak dirujuk lagi. Tanpa I/O storage; objek dihapus GC setelah commit."""
+        tenant_id = await ensure_tenant_bound(self.session)
+        self._add_gc_rows(
+            tenant_id, parent_model, parent_id, storage_keys, reason, datetime.now(UTC)
+        )
+        await self.session.flush()
+
+    def _add_gc_rows(
+        self,
+        tenant_id: UUID,
+        parent_model: str,
+        parent_id: UUID,
+        storage_keys: tuple[str, ...],
+        reason: str,
+        now: datetime,
+    ) -> None:
+        for key in storage_keys:
+            self.session.add(
+                Attachment(
+                    tenant_id=tenant_id,
+                    parent_model=parent_model,
+                    parent_id=parent_id,
+                    storage_key=key,
+                    filename="purged",
+                    size_bytes=1,
+                    uploaded_by=current_user_id() or UUID(int=0),
+                    status=STATUS_REJECTED,
+                    reject_reason=reason,
+                    deleted_at=now,
+                    deleted_by=current_user_id(),
+                )
+            )
+
+    async def key_scheduled_for_gc(self, key: str) -> bool:
+        """Apakah `key` tercatat di baris `rejected` (objeknya dihapus/akan dihapus GC)."""
+        tenant_id = await ensure_tenant_bound(self.session)
+        stmt = (
+            sa.select(Attachment.id)
+            .where(
+                Attachment.tenant_id == tenant_id,
+                Attachment.storage_key == key,
+                Attachment.status == STATUS_REJECTED,
+            )
+            .limit(1)
+        )
+        return (await self.session.scalar(stmt)) is not None
 
     async def key_in_use(self, key: str, *, exclude_parent: UUID) -> bool:
         """Apakah `key` dirujuk lampiran hidup (belum dihapus/ditolak) milik induk lain."""

@@ -4,15 +4,22 @@ Input tervalidasi oleh schema (NPWP, zona waktu, mata uang). Service tidak commi
 pemanggil (dependency sesi). Setelah error dari service, sesi wajib di-rollback oleh pemanggil.
 """
 
+import contextlib
+from collections.abc import Callable
+from dataclasses import dataclass
 from datetime import UTC, date, datetime
 from typing import Any
 from uuid import UUID
 
+import sqlalchemy as sa
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.business_date import business_date, resolve_timezone
+from app.core.ports.providers import get_storage
+from app.core.ports.storage import ObjectStorage, PresignedUrl
 from app.core.tenancy.context import get_context
+from app.core.tenancy.session import ensure_tenant_bound
 from app.framework.attachments.service import soft_delete_for_parent
 from app.framework.errors import (
     CodeConflict,
@@ -21,10 +28,22 @@ from app.framework.errors import (
     RecordNotFound,
     RecordReferenceInvalid,
     ScopeDenied,
+    VersionConflict,
 )
 from app.framework.list_query import DEFAULT_LIST_PARAMS, ListParams, ListResult
-from app.framework.recycle import storage_key_allowed
+from app.framework.recycle import (
+    release_replaced_storage_key,
+    storage_key_allowed,
+    storage_key_reusable,
+)
 from app.framework.repository import UNIQUE_VIOLATION, Page
+from app.modules.org.logo import (
+    LOGO_TYPES,
+    LOGO_UPLOAD_URL_TTL_SECONDS,
+    logo_content_type,
+    new_logo_key,
+    verify_logo_object,
+)
 from app.modules.org.models import Branch, Company, Tenant, Warehouse
 from app.modules.org.repositories import BranchRepository, CompanyRepository, WarehouseRepository
 from app.modules.org.schemas import (
@@ -36,6 +55,42 @@ from app.modules.org.schemas import (
     WarehouseUpdate,
     validate_settings,
 )
+
+
+@dataclass(frozen=True, slots=True)
+class OrgUnitCounts:
+    companies: int
+    branches: int
+    warehouses: int
+
+
+async def count_org_units(session: AsyncSession) -> OrgUnitCounts:
+    """Company/cabang/gudang belum dihapus di SELURUH tenant konteks (ADR 0020 §5). API publik.
+
+    Sengaja mengabaikan DataScope dan company aktif: kuota berlaku per tenant, bukan per user.
+    """
+    tenant_id = await ensure_tenant_bound(session)
+
+    def count(model: type[Company] | type[Branch] | type[Warehouse]) -> sa.ScalarSelect[int]:
+        stmt = sa.select(sa.func.count(model.id)).where(
+            model.tenant_id == tenant_id, model.deleted_at.is_(None)
+        )
+        return stmt.scalar_subquery()
+
+    row = (await session.execute(sa.select(count(Company), count(Branch), count(Warehouse)))).one()
+    return OrgUnitCounts(companies=row[0], branches=row[1], warehouses=row[2])
+
+
+async def find_tenants(session: AsyncSession, ref: str) -> list[tuple[UUID, str, str]]:
+    """`(id, slug, name)` semua tenant yang id **atau** slug-nya = `ref` (tooling platform).
+
+    Bisa lebih dari satu (slug menyerupai UUID tenant lain); pemanggil yang memutuskan.
+    """
+    criterion = Tenant.slug == ref
+    with contextlib.suppress(ValueError):
+        criterion = sa.or_(criterion, Tenant.id == UUID(ref))
+    rows = await session.execute(sa.select(Tenant.id, Tenant.slug, Tenant.name).where(criterion))
+    return [(row.id, row.slug, row.name) for row in rows]
 
 
 async def create_tenant(
@@ -57,15 +112,16 @@ def _is_unique_violation(exc: IntegrityError) -> bool:
 ATTACHMENT_PARENT = "org.company"
 
 
-def _check_logo_key(company_id: UUID, key: str | None) -> None:
-    """`logo_key` bebas dari klien: wajib di bawah `t/<tenant>/logos/<company_id>/` (#125)."""
-    if key is not None and not storage_key_allowed(Company, "logo_key", company_id, key):
-        raise InvalidInput()
+StorageProvider = Callable[[], ObjectStorage]
 
 
 class CompanyService:
-    def __init__(self, session: AsyncSession) -> None:
+    def __init__(
+        self, session: AsyncSession, storage_provider: StorageProvider = get_storage
+    ) -> None:
         self.session = session
+        # Malas: storage hanya diperlukan operasi logo, bukan setiap operasi company.
+        self.storage_provider = storage_provider
         self.companies = CompanyRepository(session)
         self.branches = BranchRepository(session)
         self.warehouses = WarehouseRepository(session)
@@ -88,8 +144,51 @@ class CompanyService:
             if _is_unique_violation(exc):
                 raise CodeConflict() from exc
             raise
-        _check_logo_key(company.id, company.logo_key)  # id baru diketahui setelah create
+        await self._check_logo_key(company.id, company.logo_key)  # id baru setelah create
         return company
+
+    async def _check_logo_key(self, company_id: UUID, key: str | None) -> None:
+        """`logo_key` bebas dari klien: wajib di bawah `t/<tenant>/logos/<company_id>/` (#125),
+        belum dijadwalkan dihapus GC (#157: logo lama yang sudah diganti tak bisa dipasang lagi),
+        dan objeknya sudah terunggah serta valid (#69)."""
+        if key is None:
+            return
+        if not storage_key_allowed(Company, "logo_key", company_id, key):
+            raise InvalidInput()
+        if not await storage_key_reusable(self.session, key):
+            raise InvalidInput()
+        await verify_logo_object(self.storage_provider(), key)
+
+    async def request_logo_upload(
+        self, company_id: UUID, content_type: str, size: int
+    ) -> tuple[str, PresignedUrl]:
+        """Izin & scope sama dengan PATCH company. Kunci dibuat server, tak pernah dari klien."""
+        await self._require_full_company(company_id)
+        key = new_logo_key(company_id, content_type)
+        upload = await self.storage_provider().presigned_upload_url(
+            key, content_type, size, LOGO_UPLOAD_URL_TTL_SECONDS
+        )
+        return key, upload
+
+    async def logo_download_url(self, company_id: UUID, expires_in: int) -> PresignedUrl:
+        key = (await self.get(company_id)).logo_key
+        # Data lama di luar prefiks/tipe tak pernah diberi URL (sama dengan tak ada logo).
+        if not key or not storage_key_allowed(Company, "logo_key", company_id, key):
+            raise RecordNotFound()
+        content_type = logo_content_type(key)
+        if content_type is None:
+            raise RecordNotFound()
+        # Tipe dipaksakan dari ekstensi tervalidasi + nosniff: isi yang ditimpa lewat URL
+        # unggahan yang belum kedaluwarsa tetap tak pernah dirender sebagai HTML.
+        return await self.storage_provider().presigned_download_url(
+            key,
+            expires_in,
+            response_headers={
+                "Content-Disposition": f'inline; filename="logo.{LOGO_TYPES[content_type]}"',
+                "Content-Type": content_type,
+                "X-Content-Type-Options": "nosniff",
+            },
+        )
 
     async def _require_full_company(self, company_id: UUID) -> None:
         """Tulis profil/pengaturan company hanya untuk scope penuh company (fail-closed)."""
@@ -107,17 +206,42 @@ class CompanyService:
     ) -> Company:
         await self._require_full_company(company_id)
         values = data.model_dump(exclude_unset=True)
-        _check_logo_key(company_id, values.get("logo_key"))
+        old_logo: str | None = None
+        if "logo_key" in values:
+            # Nilai lama hanya sah bila dibaca pada versi `expected_version`: UPDATE ber-versi
+            # (StaleDataError → 409) lalu menjamin tak ada penulis lain di antaranya; 409 →
+            # transaksi batal dan penjadwalan GC ikut batal.
+            current = await self.get(company_id)
+            if current.version != expected_version:
+                raise VersionConflict()
+            old_logo = current.logo_key
+            if values["logo_key"] != old_logo:  # kirim ulang nilai sama tak pernah ditolak
+                await self._check_logo_key(company_id, values["logo_key"])
         try:
-            return await self.companies.update(
+            company = await self.companies.update(
                 company_id, values, expected_version=expected_version
             )
         except IntegrityError as exc:
             if _is_unique_violation(exc):
                 raise CodeConflict() from exc
             raise
+        # Logo lama yang diganti/dikosongkan → objeknya dihapus GC lampiran setelah commit (#157).
+        await release_replaced_storage_key(self.session, company, "logo_key", old_logo)
+        return company
 
     async def soft_delete(self, company_id: UUID, *, expected_version: int) -> UUID:
+        # Visibilitas & scope tulis dicek sebelum cek anak: tak terlihat → 404; scope cabang saja →
+        # 403 (bukan 409 `org.in_use`). Seperti `check_write_scope`: konteks tanpa DataScope
+        # (job/seed internal) tidak dibatasi; HTTP selalu memasang scope (`require_permission`).
+        await self.get(company_id)
+        ctx = get_context()
+        if (
+            ctx is not None
+            and ctx.scope is not None
+            and not ctx.scope.all
+            and company_id not in ctx.scope.full_companies
+        ):
+            raise ScopeDenied()
         if await self.branches.has_any_for_company(
             company_id
         ) or await self.warehouses.has_any_for_company(company_id):
@@ -197,6 +321,8 @@ class BranchService:
             raise
 
     async def soft_delete(self, branch_id: UUID, *, expected_version: int) -> UUID:
+        branch = await self.get(branch_id)  # 404 bila di luar scope/tenant, sebelum cek anak
+        self.branches.check_write_scope(lambda attr: getattr(branch, attr))
         if await self.warehouses.has_any_for_branch(branch_id):
             raise RecordInUse()
         return await self.branches.soft_delete(branch_id, expected_version=expected_version)

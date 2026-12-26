@@ -12,11 +12,17 @@ lokal. Migrasi ke Neon wajib eksplisit: `set -a; . ../.env.local; set +a` (lihat
 
 from collections.abc import Mapping
 from dataclasses import dataclass
-from urllib.parse import parse_qs, unquote, urlsplit
+from typing import Any
+
+from sqlalchemy.dialects.postgresql.asyncpg import dialect as asyncpg_dialect
+from sqlalchemy.engine import make_url
+
+from app.core.db import to_async_url
 
 MIGRATION_ENV_VARS = ("DATABASE_URL_UNPOOLED", "DATABASE_URL_DIRECT", "DATABASE_URL")
 X_ARG_NAME = "db_url"
 _DEFAULT_PORT = 5432
+_UNKNOWN_TARGET = "tujuan tidak dapat dibaca"
 
 
 @dataclass(frozen=True, slots=True)
@@ -47,19 +53,27 @@ def select_migration_target(
 
 
 def describe_target(url: str) -> str:
-    """Ringkasan tujuan tanpa password: `host=… port=… database=… user=…`."""
-    parts = urlsplit(url)
-    query = parse_qs(parts.query)
+    """Ringkasan tujuan tanpa password: `host=… port=… database=… user=…`.
 
-    def from_query(key: str) -> str | None:
-        values = query.get(key)
-        return values[0] if values else None
-
-    host = parts.hostname or from_query("host") or "?"
+    Memakai parsing yang sama dengan engine (termasuk override `?host=`/`?port=`). Bila URL tak
+    terbaca atau ambigu (`@` mentah di password), tidak satu pun bagian URL ditampilkan.
+    """
+    if url.count("@") > 1:
+        return _UNKNOWN_TARGET
     try:
-        port: int | str = parts.port or int(from_query("port") or _DEFAULT_PORT)
-    except ValueError:
-        port = "?"
-    database = unquote(parts.path.lstrip("/")) or from_query("dbname") or "?"
-    user = unquote(parts.username or "") or from_query("user") or "?"
-    return f"host={host} port={port} database={database} user={user}"
+        parsed = make_url(to_async_url(url))
+        dialect = asyncpg_dialect()  # type: ignore[no-untyped-call]
+        _, args = dialect.create_connect_args(parsed)  # type: ignore[no-untyped-call]
+    except Exception:  # pesan parser bisa memuat potongan URL: jangan diteruskan
+        return _UNKNOWN_TARGET
+
+    def show(value: Any, default: object = "?") -> str:
+        if isinstance(value, list | tuple):
+            return ",".join(show(v, default) for v in value)
+        return str(value or default)
+
+    fields = (
+        f"host={show(args.get('host'))} port={show(args.get('port'), _DEFAULT_PORT)} "
+        f"database={show(args.get('database'))} user={show(args.get('user'))}"
+    )
+    return _UNKNOWN_TARGET if "@" in fields else fields

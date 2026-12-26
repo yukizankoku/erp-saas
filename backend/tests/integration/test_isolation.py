@@ -19,7 +19,12 @@ from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 from app.core.adapters.mailer import MemoryMailer
 from app.core.db import get_session
 from app.core.ids import uuid7
-from app.core.ports.providers import get_access_token_codec, get_mailer, get_storage
+from app.core.ports.providers import (
+    get_access_token_codec,
+    get_mailer,
+    get_storage,
+    get_storage_provider,
+)
 from app.core.security.tokens import AccessTokenCodec
 from app.core.tenancy.context import tenant_context
 from app.main import create_app
@@ -34,6 +39,7 @@ from tests.integration.test_auth import _client, auth_tables  # noqa: F401
 from tests.integration.test_currency import currency_tables  # noqa: F401
 from tests.integration.test_iam import iam_tables  # noqa: F401
 from tests.integration.test_module_enablement import mod_tables  # noqa: F401
+from tests.integration.test_numbering import seq_tables  # noqa: F401
 from tests.integration.test_org import org_tables  # noqa: F401
 from tests.isolation.harness import (
     Call,
@@ -59,6 +65,7 @@ def factory(
     mod_tables: None,  # noqa: F811
     att_tables: None,  # noqa: F811
     currency_tables: None,  # noqa: F811
+    seq_tables: None,  # noqa: F811
 ) -> Factory:
     return session_factory
 
@@ -73,6 +80,7 @@ def _make_app(factory: Factory) -> Any:
     application.dependency_overrides[get_session] = _session
     application.dependency_overrides[get_mailer] = lambda: MemoryMailer()
     application.dependency_overrides[get_storage] = lambda: ISO_STORAGE
+    application.dependency_overrides[get_storage_provider] = lambda: lambda: ISO_STORAGE
     application.dependency_overrides[get_module_registry] = lambda: ISO_REGISTRY
     application.dependency_overrides[get_access_token_codec] = lambda: AccessTokenCodec(
         "t" * 48, 900

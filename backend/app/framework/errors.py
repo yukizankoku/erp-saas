@@ -66,6 +66,18 @@ _MESSAGES: dict[str, dict[str, tuple[str, str]]] = {
             "Send an If-Match header with the record version you saw (e.g. If-Match: 3).",
         ),
     },
+    "org.logo_missing": {
+        "id": ("Logo belum diunggah", "Berkas logo belum ada di penyimpanan. Unggah ulang."),
+        "en": ("Logo not uploaded", "The logo file is not in storage. Upload it again."),
+    },
+    "org.logo_too_large": {
+        "id": ("Logo terlalu besar", "Ukuran logo maksimal 1 MB."),
+        "en": ("Logo too large", "The logo must be at most 1 MB."),
+    },
+    "org.logo_type_not_allowed": {
+        "id": ("Jenis logo tidak diizinkan", "Logo harus berupa gambar PNG, JPEG, atau WebP."),
+        "en": ("Logo type not allowed", "The logo must be a PNG, JPEG or WebP image."),
+    },
     "org.code_conflict": {
         "id": (
             "Kode sudah dipakai",
@@ -75,6 +87,15 @@ _MESSAGES: dict[str, dict[str, tuple[str, str]]] = {
             "Code already in use",
             "This code is already used by another record. Use another code.",
         ),
+    },
+    "storage.url_invalid": {
+        # Sengaja generik: penyebab (tanda tangan, kedaluwarsa, kunci) tak dibedakan.
+        "id": ("Tautan berkas tidak berlaku", "Minta tautan baru lalu coba lagi."),
+        "en": ("Invalid file link", "Request a new link and try again."),
+    },
+    "storage.body_too_large": {
+        "id": ("Berkas terlalu besar", "Ukuran berkas melebihi batas unggahan."),
+        "en": ("File too large", "The file exceeds the upload limit."),
     },
     "attachment.parent_forbidden": {
         "id": ("Akses ditolak", "Anda tidak berhak mengelola lampiran pada data ini."),
@@ -333,6 +354,23 @@ _MESSAGES: dict[str, dict[str, tuple[str, str]]] = {
             "The record cannot be deleted because it still has active branches or warehouses.",
         ),
     },
+    "plan.limit_exceeded": {
+        "id": (
+            "Batas paket tercapai",
+            "Batas paket tercapai — upgrade paket atau kurangi pemakaian.",
+        ),
+        "en": ("Plan limit reached", "Plan limit reached — upgrade your plan or reduce usage."),
+    },
+    "plan.read_only": {
+        "id": (
+            "Akun baca-saja",
+            "Langganan tidak aktif sehingga data hanya dapat dibaca. Upgrade paket untuk menulis.",
+        ),
+        "en": (
+            "Account is read-only",
+            "Your subscription is not active, so data is read-only. Upgrade your plan to write.",
+        ),
+    },
     "module.unknown": {
         "id": ("Modul tidak dikenal", "Modul yang diminta tidak terdaftar."),
         "en": ("Unknown module", "The requested module is not registered."),
@@ -585,6 +623,10 @@ class ProblemError(Exception):
     retry_after: int | None = None
     # Parameter penyebab (mis. `("query", "sort")`) → `errors[].loc` di respons; opsional.
     loc: tuple[str, ...] | None = None
+    # Data terstruktur untuk klien → `details` (hanya nilai milik tenant sendiri, tanpa rahasia).
+    # Set per instance (`self.details = {...}`); jangan diisi/dimutasi di level class, karena dict
+    # class dipakai bersama semua request (bisa bocor antar-tenant).
+    details: dict[str, object] | None = None
 
 
 class RecordError(ProblemError):
@@ -675,6 +717,26 @@ class RecordInUse(RecordError):
 
     code = "org.in_use"
     status_code = 409
+
+
+class PlanLimitExceeded(RecordError):
+    """Penambahan melampaui batas paket (ADR 0020 §6); 409 karena bergantung keadaan tenant."""
+
+    code = "plan.limit_exceeded"
+    status_code = 409
+
+    def __init__(self, key: str, *, limit: int, current: int, module: str | None = None) -> None:
+        super().__init__(self.code)
+        self.details = {"key": key, "limit": limit, "current": current}
+        if module is not None:
+            self.details["module"] = module
+
+
+class PlanReadOnly(RecordError):
+    """Hak tulis tenant dicabut (`read_only`/`archived`/fail-closed, ADR 0020 §6)."""
+
+    code = "plan.read_only"
+    status_code = 403
 
 
 class RecordPostedLocked(RecordError):
@@ -822,6 +884,8 @@ def problem_response(exc: ProblemError, request: Request) -> JSONResponse:
         "detail": detail,
         "code": exc.code,
     }
+    if exc.details is not None:
+        content["details"] = exc.details
     if exc.loc is not None:
         content["errors"] = [{"type": exc.code, "loc": list(exc.loc), "msg": title}]
     return JSONResponse(
@@ -860,6 +924,18 @@ async def _validation_error_handler(request: Request, exc: Exception) -> JSONRes
         media_type=PROBLEM_JSON,
         headers={"Content-Language": lang},
     )
+
+
+class StorageUrlInvalid(ProblemError):
+    """URL storage bertanda tangan tak sah (rute dev `/_local-storage`, #161)."""
+
+    code = "storage.url_invalid"
+    status_code = 403
+
+
+class StorageBodyTooLarge(ProblemError):
+    code = "storage.body_too_large"
+    status_code = 413
 
 
 class CryptoUnavailable(ProblemError):

@@ -36,7 +36,14 @@ from app.modules.notifications.models import (
     NotificationPreference,
     NotificationSettings,
 )
-from app.modules.org.schemas import BranchCreate, CompanyCreate, WarehouseCreate
+from app.modules.numbering.schemas import SeriesCreate
+from app.modules.numbering.service import NumberingService
+from app.modules.org.schemas import (
+    BranchCreate,
+    CompanyCreate,
+    CompanyUpdate,
+    WarehouseCreate,
+)
 from app.modules.org.services import BranchService, CompanyService, WarehouseService
 from app.modules.registry import MANIFESTS
 from tests.integration.iam_helpers import new_user, tenant_session
@@ -49,6 +56,11 @@ _AUTH_USER_SCOPED = (
     "isolasi antar-user: test_auth.test_cannot_see_or_revoke_sessions_of_other_users"
 )
 _PUBLIC = "publik tanpa autentikasi dan tanpa data tenant"
+
+_SIGNED_URL = (
+    "publik (hanya dev/test, #161); otorisasi lewat HMAC yang terikat kunci `t/<tenant>/...`; "
+    "isolasi: test_local_storage_routes.test_signature_is_bound_to_tenant_key"
+)
 
 EXEMPT: dict[RouteKey, str] = {
     ("POST", f"{A}/login"): f"{_PUBLIC} (login; menghasilkan token)",
@@ -64,6 +76,10 @@ EXEMPT: dict[RouteKey, str] = {
     ),
     ("GET", f"{A}/sessions"): _AUTH_USER_SCOPED,
     ("DELETE", f"{A}/sessions/{{session_id}}"): _AUTH_USER_SCOPED,
+    ("POST", f"{A}/sessions/revoke-others"): (
+        "terautentikasi tanpa tenant; hanya sesi `principal.user_id` (tanpa parameter); "
+        "isolasi antar-user: test_auth.test_revoke_other_sessions_keeps_current_and_other_users"
+    ),
     ("GET", f"{A}/mfa/status"): _AUTH_USER_SCOPED,
     ("POST", f"{A}/mfa/totp/setup"): _AUTH_USER_SCOPED,
     ("POST", f"{A}/mfa/totp/activate"): _AUTH_USER_SCOPED,
@@ -89,6 +105,8 @@ EXEMPT: dict[RouteKey, str] = {
         "integration.test_modules_api."
         "test_menu_is_tenant_scoped_and_requires_membership"
     ),
+    ("PUT", "/_local-storage/{key:path}"): _SIGNED_URL,
+    ("GET", "/_local-storage/{key:path}"): _SIGNED_URL,
     ("GET", "/api/v1/health"): f"{_PUBLIC}; tanpa akses data",
     ("GET", "/api/v1/health/db"): f"{_PUBLIC}; hanya `SELECT current_database()`",
 }
@@ -250,6 +268,24 @@ def _patch_spec(
     return IsolationSpec(seed=seed, intact=intact)
 
 
+def _delete_spec(
+    path: str, table: str, fresh: Callable[[SeedEnv], Awaitable[UUID]]
+) -> IsolationSpec:
+    ids: list[UUID] = []
+
+    async def seed(env: SeedEnv) -> Call:
+        ids.append(await fresh(env))
+        return Call("DELETE", f"{_ORG}/{path}/{ids[-1]}", headers=_V1)
+
+    async def intact(env: SeedEnv) -> bool:
+        sql = f"SELECT deleted_at IS NULL FROM {table} WHERE tenant_id = :t AND id = :v"  # noqa: S608
+        async with env.admin.connect() as conn:
+            alive = await conn.scalar(text(sql), {"t": env.tenant_id, "v": ids[-1]})
+        return alive is True and await _version(env, table, "id", ids[-1]) == 1
+
+    return IsolationSpec(seed=seed, intact=intact)
+
+
 def _get_spec(path: str, fresh: Callable[[SeedEnv], Awaitable[UUID]]) -> IsolationSpec:
     async def seed(env: SeedEnv) -> Call:
         return Call("GET", f"{_ORG}/{path}/{await fresh(env)}")
@@ -287,6 +323,9 @@ SPECS.update(
     {
         ("GET", f"{_ORG}/companies"): _list_spec("companies", _fresh_company),
         ("GET", f"{_ORG}/companies/{{company_id}}"): _get_spec("companies", _fresh_company),
+        ("DELETE", f"{_ORG}/companies/{{company_id}}"): _delete_spec(
+            "companies", "companies", _fresh_company
+        ),
         ("POST", f"{_ORG}/companies"): _post_spec(
             "companies",
             "companies",
@@ -302,6 +341,9 @@ SPECS.update(
         ),
         ("GET", f"{_ORG}/branches"): _list_spec("branches", _fresh_branch),
         ("GET", f"{_ORG}/branches/{{branch_id}}"): _get_spec("branches", _fresh_branch),
+        ("DELETE", f"{_ORG}/branches/{{branch_id}}"): _delete_spec(
+            "branches", "branches", _fresh_branch
+        ),
         ("POST", f"{_ORG}/branches"): _post_spec(
             "branches",
             "branches",
@@ -313,6 +355,9 @@ SPECS.update(
         ),
         ("GET", f"{_ORG}/warehouses"): _list_spec("warehouses", _fresh_warehouse),
         ("GET", f"{_ORG}/warehouses/{{warehouse_id}}"): _get_spec("warehouses", _fresh_warehouse),
+        ("DELETE", f"{_ORG}/warehouses/{{warehouse_id}}"): _delete_spec(
+            "warehouses", "warehouses", _fresh_warehouse
+        ),
         ("POST", f"{_ORG}/warehouses"): _post_spec(
             "warehouses",
             "warehouses",
@@ -322,6 +367,49 @@ SPECS.update(
         ("PATCH", f"{_ORG}/warehouses/{{warehouse_id}}"): _patch_spec(
             "warehouses", "warehouses", _fresh_warehouse, {"name": "Diubah"}
         ),
+    }
+)
+
+
+# ---------------------------------------------------------------------- logo company (CORE-ORG-01)
+_PNG = b"\x89PNG\r\n\x1a\n" + b"x" * 32
+
+
+def _logo_upload_spec() -> IsolationSpec:
+    ids: list[UUID] = []
+
+    async def seed(env: SeedEnv) -> Call:
+        ids.append(await _fresh_company(env))
+        body = {"content_type": "image/png", "size": len(_PNG)}
+        return Call("POST", f"{_ORG}/companies/{ids[-1]}/logo/upload-url", json=body)
+
+    # Trivial: presign tak menulis apa pun ke DB; `intact` hanya memenuhi syarat harness.
+    async def intact(env: SeedEnv) -> bool:
+        return await _version(env, "companies", "id", ids[-1]) == 1
+
+    return IsolationSpec(seed=seed, intact=intact)
+
+
+def _logo_download_spec() -> IsolationSpec:
+    async def seed(env: SeedEnv) -> Call:
+        company_id = await _fresh_company(env)
+        scope = DataScope(all=True)
+        with tenant_context(env.tenant_id, user_id=env.world.owner_id, scope=scope):
+            key = f"t/{env.tenant_id}/logos/{company_id}/{uuid7()}.png"
+            await ISO_STORAGE.put(key, _PNG, "image/png")
+            async with env.factory() as session:
+                service = CompanyService(session, lambda: ISO_STORAGE)
+                await service.update(company_id, CompanyUpdate(logo_key=key), expected_version=1)
+                await session.commit()
+        return Call("GET", f"{_ORG}/companies/{company_id}/logo/download-url")
+
+    return IsolationSpec(seed=seed)
+
+
+SPECS.update(
+    {
+        ("POST", f"{_ORG}/companies/{{company_id}}/logo/upload-url"): _logo_upload_spec(),
+        ("GET", f"{_ORG}/companies/{{company_id}}/logo/download-url"): _logo_download_spec(),
     }
 )
 
@@ -1017,6 +1105,107 @@ async def _meta_intact(env: SeedEnv) -> bool:
     return True  # rute GET tanpa mutasi; hanya memenuhi kontrak mode "self"
 
 
+# ------------------------------------------------------------------ paket & pemakaian (#169)
+def _plan_spec() -> IsolationSpec:
+    marker = "424242"  # override unik milik tenant A; tak boleh muncul di respons B
+    row_sql = (
+        "SELECT plan_code || status || overrides::text || version FROM tenant_plans "
+        "WHERE tenant_id = :t"
+    )
+    seeded: list[str] = []
+
+    async def state(env: SeedEnv) -> str:
+        async with env.admin.connect() as conn:
+            return str(await conn.scalar(text(row_sql), {"t": env.tenant_id}))
+
+    async def seed(env: SeedEnv) -> Call:
+        async with env.admin.begin() as conn:
+            await conn.execute(
+                text(
+                    "INSERT INTO tenant_plans (tenant_id, plan_code, status, overrides) "
+                    "VALUES (:t, 'business', 'active', CAST(:o AS jsonb)) "
+                    # Timpa baris yang mungkin sudah ada agar marker pasti tersimpan.
+                    "ON CONFLICT (tenant_id) DO UPDATE SET plan_code = excluded.plan_code, "
+                    "status = excluded.status, overrides = excluded.overrides"
+                ),
+                {"t": env.tenant_id, "o": f'{{"max_users": {marker}}}'},
+            )
+        seeded.append(await state(env))
+        return Call("GET", "/api/v1/tenant/plan", ids=(marker,))
+
+    async def intact(env: SeedEnv) -> bool:
+        return await state(env) == seeded[-1]
+
+    # "empty": kontrol A wajib memuat marker (kontrol positif), respons B tidak boleh.
+    return IsolationSpec(seed=seed, intact=intact, cross_tenant="empty")
+
+
+SPECS[("GET", "/api/v1/tenant/plan")] = _plan_spec()
+
+
+# ------------------------------------------------------------------ penomoran (CORE-SEQ-01)
+_NUM = "/api/v1/numbering"
+
+
+def _series_body(env: SeedEnv, **extra: object) -> dict[str, object]:
+    return {"company_id": str(env.world.company_x), "doc_type": f"iso.d{_code()}",
+            "pattern": "N/{SEQ:4}", **extra}  # fmt: skip
+
+
+async def _fresh_series(env: SeedEnv) -> UUID:
+    async def make(s: AsyncSession) -> UUID:
+        data = SeriesCreate.model_validate(_series_body(env))
+        return (await NumberingService(s).create_series(data)).id
+
+    return await _fresh(env, make)
+
+
+async def _series_list_seed(env: SeedEnv) -> Call:
+    return Call("GET", f"{_NUM}/series", ids=(str(await _fresh_series(env)),))
+
+
+async def _series_get_seed(env: SeedEnv) -> Call:
+    return Call("GET", f"{_NUM}/series/{await _fresh_series(env)}")
+
+
+def _series_patch_spec() -> IsolationSpec:
+    ids: list[UUID] = []
+
+    async def seed(env: SeedEnv) -> Call:
+        ids.append(await _fresh_series(env))
+        return Call("PATCH", f"{_NUM}/series/{ids[-1]}", json={"active": False}, headers=_V1)
+
+    async def intact(env: SeedEnv) -> bool:
+        return await _version(env, "number_series", "id", ids[-1]) == 1
+
+    return IsolationSpec(seed=seed, intact=intact)
+
+
+def _series_post_spec() -> IsolationSpec:
+    doc_types: list[object] = []
+
+    async def seed(env: SeedEnv) -> Call:
+        body = _series_body(env)
+        doc_types.append(body["doc_type"])
+        return Call("POST", f"{_NUM}/series", json=body)
+
+    async def intact(env: SeedEnv) -> bool:
+        return await _version(env, "number_series", "doc_type", doc_types[-1]) is None
+
+    return IsolationSpec(seed=seed, intact=intact, cross_tenant="reference_invalid")
+
+
+async def _preview_seed(env: SeedEnv) -> Call:
+    body = {"company_id": str(env.world.company_x), "pattern": "{COMPANY}/{SEQ:4}"}
+    return Call("POST", f"{_NUM}/preview", json=body)
+
+
+async def _no_counters(env: SeedEnv) -> bool:
+    sql = "SELECT count(*) FROM number_series_counters WHERE tenant_id = :t"
+    async with env.admin.connect() as conn:
+        return await conn.scalar(text(sql), {"t": env.tenant_id}) == 0
+
+
 SPECS.update(
     {
         # Rute `member` yang sengaja TIDAK di-EXEMPT: respons memuat definisi custom field tenant.
@@ -1029,5 +1218,10 @@ SPECS.update(
             no_permission_status=404,
             intact=_meta_intact,
         ),
+        ("GET", f"{_NUM}/series"): IsolationSpec(seed=_series_list_seed, cross_tenant="empty"),
+        ("GET", f"{_NUM}/series/{{series_id}}"): IsolationSpec(seed=_series_get_seed),
+        ("PATCH", f"{_NUM}/series/{{series_id}}"): _series_patch_spec(),
+        ("POST", f"{_NUM}/series"): _series_post_spec(),
+        ("POST", f"{_NUM}/preview"): IsolationSpec(seed=_preview_seed, intact=_no_counters),
     }
 )

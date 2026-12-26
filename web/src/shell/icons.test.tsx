@@ -15,6 +15,7 @@ const MANIFEST_ICONS = [
   "hash",
   "building",
   "trash",
+  "gauge",
 ];
 
 describe("ikon manifest modul", () => {

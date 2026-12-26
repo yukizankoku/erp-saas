@@ -12,13 +12,16 @@ from app.core.config import get_settings
 from app.core.db import get_engine
 from app.core.iam.markers import public_endpoint
 from app.core.internal_api import router as internal_router
+from app.core.logging import configure_logging
 from app.core.ports.providers import warn_unsafe_backends
 
 # Mendaftarkan listener `after_begin` (set_config app.tenant_id per transaksi) untuk semua Session.
 from app.core.tenancy import session as _tenancy_session  # noqa: F401
 from app.framework.attachments import gc as _attachments_gc  # noqa: F401  (daftar job handler)
-from app.framework.audit.middleware import AuditContextMiddleware
+from app.framework.audit.middleware import AuditContextMiddleware, internal_error_response
 from app.framework.errors import register_record_error_handlers
+from app.framework.local_storage import local_storage_routes_enabled
+from app.framework.local_storage import router as local_storage_router
 from app.modules.approval.controllers import router as approval_router
 from app.modules.attachments.controllers import router as attachments_router
 from app.modules.auth.controllers import client_ip
@@ -28,8 +31,10 @@ from app.modules.enablement.controllers import router as modules_router
 from app.modules.iam.tenant_access import IamTenantAccess
 from app.modules.meta.controllers import router as meta_router
 from app.modules.notifications.controllers import router as notifications_router
+from app.modules.numbering.controllers import router as numbering_router
 from app.modules.org.attachments import register_attachment_access
 from app.modules.org.controllers import router as org_router
+from app.modules.plans.controllers import router as plans_router
 from app.modules.recycle.controllers import router as recycle_router
 from app.modules.registry import (
     module_registry,
@@ -53,6 +58,7 @@ class DatabaseHealthResponse(BaseModel):
 
 def create_app() -> FastAPI:
     settings = get_settings()
+    configure_logging(settings)
     app = FastAPI(
         title=f"{settings.app_name} API",
         version=__version__,
@@ -61,6 +67,7 @@ def create_app() -> FastAPI:
         redoc_url=None,
     )
     register_record_error_handlers(app)
+    app.add_exception_handler(Exception, internal_error_response)
     # IP klien: logika CLIENT_IP_HEADER milik auth (tanpa model kepercayaan baru; ADR 0010 §4).
     app.add_middleware(
         AuditContextMiddleware, ip_resolver=lambda request: client_ip(request, settings)
@@ -75,11 +82,15 @@ def create_app() -> FastAPI:
     app.include_router(attachments_router, prefix=settings.api_prefix)
     app.include_router(org_router, prefix=settings.api_prefix)
     app.include_router(currency_router, prefix=settings.api_prefix)
+    app.include_router(numbering_router, prefix=settings.api_prefix)
     app.include_router(modules_router, prefix=settings.api_prefix)
     app.include_router(meta_router, prefix=settings.api_prefix)
+    app.include_router(plans_router, prefix=settings.api_prefix)
     app.include_router(notifications_router, prefix=settings.api_prefix)
     app.include_router(recycle_router, prefix=settings.api_prefix)
     app.include_router(internal_router, prefix="/api")  # /api/internal/* (bukan versi publik)
+    if local_storage_routes_enabled(settings):  # URL bertanda tangan adapter dev (#161)
+        app.include_router(local_storage_router)
 
     @app.get(
         f"{settings.api_prefix}/health",

@@ -22,6 +22,7 @@ from app.modules.meta.manifest import manifest as _meta
 from app.modules.notifications.manifest import manifest as _notifications
 from app.modules.numbering.manifest import manifest as _numbering
 from app.modules.org.manifest import manifest as _org
+from app.modules.plans.manifest import manifest as _plans
 from app.modules.recycle.manifest import manifest as _recycle
 
 MANIFESTS: tuple[ModuleManifest, ...] = (
@@ -37,6 +38,7 @@ MANIFESTS: tuple[ModuleManifest, ...] = (
     _attachments,
     _approval,
     _meta,
+    _plans,
 )
 
 

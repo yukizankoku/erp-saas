@@ -12,6 +12,7 @@ import type { Branch, Warehouse } from "../org/api";
 import { useDebouncedValue } from "../org/useDebouncedValue";
 import { fieldErrorMap } from "../org/fieldErrors";
 import { isForbidden } from "../recycle/api";
+import { DeleteDialog } from "../org/DeleteDialog";
 
 const PAGE_SIZE = 50;
 type FieldKey = "code" | "name" | "branch_id";
@@ -25,6 +26,7 @@ export default function Warehouses() {
   const { api: client } = useAuth();
   const { companyId, status: companyStatus } = useCompany();
   const api = useMemo(() => createWarehouseApi(client), [client]);
+  const [deleting, setDeleting] = useState<Warehouse | null>(null);
   const branchApi = useMemo(() => createBranchApi(client), [client]);
   const [branches, setBranches] = useState<Branch[]>([]);
   const [items, setItems] = useState<Warehouse[] | null>(null);
@@ -228,6 +230,9 @@ export default function Warehouses() {
                   <Button variant="secondary" aria-label={`${t("org.edit")} ${w.code}`} onClick={() => edit(w)}>
                     {t("org.edit")}
                   </Button>
+                  <Button variant="ghost" className="ml-2" aria-label={`${t("org.delete")} ${w.code}`} onClick={() => setDeleting(w)}>
+                    {t("org.delete")}
+                  </Button>
                 </Td>
               </tr>
             ))}
@@ -290,6 +295,19 @@ export default function Warehouses() {
           ) : null}
         </div>
       </form>
+      <DeleteDialog
+        label={deleting ? deleting.code : null}
+        onClose={() => setDeleting(null)}
+        onStale={() => void load(1)}
+        onConfirm={async () => {
+          if (!deleting || !companyId) return;
+          // Versi terbaru dari daftar (dimuat ulang setelah konflik versi) → coba lagi tidak 409 terus.
+          const row = items?.find((x) => x.id === deleting.id) ?? deleting;
+          await api.remove(companyId, row);
+          if (editing?.id === deleting.id) reset();
+          await load(1);
+        }}
+      />
     </div>
   );
 }
