@@ -39,7 +39,7 @@ ENTITLEMENT_KEYS: Final[tuple[str, ...]] = (*LIMIT_KEYS, "modules")
 class Plan:
     code: str
     entitlements: Entitlements
-    # Hanya paket trial; durasi juga dikunci di fungsi SQL `platform_start_trial` (migrasi 0018).
+    # Hanya paket trial; durasi juga dikunci di fungsi SQL `platform_start_trial` (migrasi 0021).
     trial_days: int | None = None
 
     @property
@@ -54,7 +54,8 @@ _ALL_NON_CORE_MODULES: Final[frozenset[str]] = frozenset()
 
 TRIAL = Plan(
     code="trial",
-    # Keputusan PO 1 & 3 (ADR 0020): 14 hari, 5 user, 1 company, 2 branch, 2 gudang, 200 MB,
+    # Keputusan PO 1, 3 & 11 (ADR 0020): 30 hari (diubah PO 26 Des 2026 dari 14), 5 user,
+    # 1 company, 2 branch, 2 gudang, 200 MB,
     # import 1.000 baris, retensi audit (visibilitas) 90 hari, modul = modul Fase 2 inti.
     entitlements=Entitlements(
         max_users=5,
@@ -67,7 +68,7 @@ TRIAL = Plan(
         # Belum ada modul Fase 2 terdaftar → kosong; isi dengan modul Fase 2 inti saat tersedia.
         modules=frozenset(),
     ),
-    trial_days=14,
+    trial_days=30,
 )
 
 # Angka disetujui PO 26 Des 2026 (ADR 0020 Keputusan PO 8). Penegakan: tugas lanjutan 3-6.

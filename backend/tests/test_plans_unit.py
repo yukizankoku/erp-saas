@@ -46,9 +46,9 @@ EXPECTED_KEYS = {
 }
 
 
-def _migration() -> ModuleType:
-    path = next((BACKEND_DIR / "migrations" / "versions").glob("*_0018_tenant_plans.py"))
-    spec = spec_from_file_location("migration_0018", path)
+def _migration(pattern: str = "*_0018_tenant_plans.py") -> ModuleType:
+    path = next((BACKEND_DIR / "migrations" / "versions").glob(pattern))
+    spec = spec_from_file_location(f"migration_{path.stem}", path)
     assert spec is not None and spec.loader is not None
     module = module_from_spec(spec)
     spec.loader.exec_module(module)
@@ -98,11 +98,26 @@ def test_enterprise_and_business_allow_every_non_core_module() -> None:
 def test_trial_matches_po_decision() -> None:
     trial = PLANS["trial"]
     ent = trial.entitlements
-    assert trial.trial_days == 14 and trial.trial_duration == timedelta(days=14)
+    assert trial.trial_days == 30 and trial.trial_duration == timedelta(days=30)
     assert (ent.max_users, ent.max_companies, ent.max_branches, ent.max_warehouses) == (5, 1, 2, 2)
     assert ent.attachment_bytes == 200 * 1024 * 1024
     assert (ent.import_max_rows, ent.audit_retention_days) == (1000, 90)
     assert all(p.trial_days is None for c, p in PLANS.items() if c != "trial")
+
+
+def test_trial_function_migration_matches_catalog() -> None:
+    """Durasi di fungsi SQL terbaru (0021) = katalog; badan fungsi lain identik dengan 0018 sehingga
+    downgrade 0021 mengembalikan fungsi 0018 apa adanya."""
+    original, latest = _migration(), _migration("*_0021_trial_30_days.py")
+    assert PLANS["trial"].trial_days == latest.TRIAL_DAYS
+    assert f"interval '{latest.TRIAL_DAYS} days'" in latest.start_trial_fn(latest.TRIAL_DAYS)
+    assert latest.PREVIOUS_TRIAL_DAYS == original.TRIAL_DAYS
+    assert latest.start_trial_fn(original.TRIAL_DAYS) == original.START_TRIAL_FN.replace(
+        "CREATE FUNCTION", "CREATE OR REPLACE FUNCTION", 1
+    )
+    for bad in (0, -1, 367, True, "30"):
+        with pytest.raises(ValueError):
+            latest.start_trial_fn(bad)
 
 
 def test_enterprise_is_unlimited() -> None:
@@ -114,7 +129,6 @@ def test_migration_check_lists_match_catalog_and_model() -> None:
     mig = _migration()
     assert tuple(mig.PLAN_CODES) == PLAN_CODES
     assert tuple(mig.STATUSES) == STATUSES
-    assert PLANS["trial"].trial_days == mig.TRIAL_DAYS
     assert f"interval '{mig.TRIAL_DAYS} days'" in mig.START_TRIAL_FN
     assert tuple(mig._AUDIT_AFTER) == ACTIONS
     assert "plan_change" not in mig._AUDIT_BEFORE
