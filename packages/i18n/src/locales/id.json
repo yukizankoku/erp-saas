@@ -531,6 +531,7 @@
   "approval_flows.cond.value_n": "Nilai {n}",
   "approval_flows.cond.from": "Dari",
   "approval_flows.cond.to": "Sampai",
+  "approval_flows.cond.pick": "Pilih…",
   "approval_flows.cond.and": "dan",
   "approval_flows.cond.or": "atau",
   "approval_flows.cond.add_row": "Tambah syarat",

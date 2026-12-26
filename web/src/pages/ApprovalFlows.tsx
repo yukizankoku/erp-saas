@@ -5,6 +5,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { FormEvent, ReactNode } from "react";
 
 import { ConditionEditor } from "../approval/ConditionEditor";
+import { ConditionChoicesProvider, useConditionChoices } from "../approval/choices";
 import { describe, emptyDraft, parseCondition, parseText, serialize, validate } from "../approval/condition";
 import type { RowErrors } from "../approval/condition";
 import { APPROVER_TYPES, CODE_FIELD, createFlowsApi, isApiStatus } from "../approval/flowsApi";
@@ -82,6 +83,14 @@ const FormError = ({ msg }: { msg: string | null }) =>
   ) : null;
 
 export default function ApprovalFlows() {
+  return (
+    <ConditionChoicesProvider>
+      <ApprovalFlowsPage />
+    </ConditionChoicesProvider>
+  );
+}
+
+function ApprovalFlowsPage() {
   const { t, locale, timeZone } = useI18n();
   const errorMessage = useErrorMessage();
   const { api: client } = useAuth();
@@ -426,6 +435,7 @@ function VersionCard(p: {
 
 function RouteBlock({ r, typeName }: { r: RouteRead; typeName: (s: string) => string }) {
   const { t, locale } = useI18n();
+  const { names } = useConditionChoices();
   const model = r.condition === null ? null : parseCondition(r.condition);
   const levels = [...r.levels].sort((a, b) => a.level_no - b.level_no);
   const approver = (l: LevelRead): string => {
@@ -441,7 +451,7 @@ function RouteBlock({ r, typeName }: { r: RouteRead; typeName: (s: string) => st
       </h4>
       <p className="break-words text-muted">
         {t("approval_flows.condition")}:{" "}
-        {r.condition === null ? t("approval_flows.condition.default") : model ? describe(model, t, locale) : <code className="break-all">{JSON.stringify(r.condition)}</code>}
+        {r.condition === null ? t("approval_flows.condition.default") : model ? describe(model, t, locale, names) : <code className="break-all">{JSON.stringify(r.condition)}</code>}
       </p>
       {levels.length === 0 ? (
         <p className="text-muted">{t("approval_flows.levels.empty")}</p>
