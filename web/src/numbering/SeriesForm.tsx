@@ -124,7 +124,7 @@ export function SeriesForm({ api, companyId, companyName, branches, branchLabel,
   const showError = (err: unknown) => {
     if (!(err instanceof ApiError)) return setFormError(errorMessage(err));
     if (err.code === "record.version_conflict") return setConflict(true);
-    if (err.code === "numbering.series_exists") return setErrors({ doc_type: t("numbering.err.series_exists") });
+    if (err.code === "numbering.series_exists") return base ? setFormError(t("numbering.err.series_exists")) : setErrors({ doc_type: t("numbering.err.series_exists") });
     if (err.code === "numbering.invalid_pattern" || err.code === "numbering.pattern_reused") return setErrors({ pattern: errorMessage(err) });
     if (err.code === "numbering.reset_period_locked") return setErrors({ reset_period: t("numbering.err.reset_locked") });
     if (err.code === "record.reference_invalid" && form.branch_id && !base) return setErrors({ branch_id: errorMessage(err) });

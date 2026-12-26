@@ -208,6 +208,15 @@ describe("Penomoran: ubah dan aktif/nonaktif", () => {
     expect(screen.getByRole("cell", { name: "A/{SEQ}" })).toBeInTheDocument();
   });
 
+  it("aktivasi yang bentrok dengan seri aktif lain dijelaskan di form ubah", async () => {
+    setup({ [PATCH]: () => problem(409, "numbering.series_exists") });
+    await ready();
+    click(EDIT);
+    type("Pola nomor", "A/{SEQ}");
+    click("Simpan");
+    expect(await screen.findByText(/Sudah ada seri aktif/)).toBeInTheDocument();
+  });
+
   it("konflik versi: isian dipertahankan, muat ulang menggabungkan, simpan memakai versi baru", async () => {
     let n = 0;
     const fresh = { ...SERIES, gapless: false, version: 4 };

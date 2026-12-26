@@ -118,8 +118,15 @@ class SeriesRepository(TenantRepository[NumberSeries]):
     async def lock_scope(
         self, company_id: UUID, branch_id: UUID | None, doc_type: str, device_id: str | None
     ) -> Sequence[NumberSeries]:
-        """Kunci FOR UPDATE semua seri (aktif/nonaktif) satu scope, urut id agar tak deadlock."""
-        await ensure_tenant_bound(self.session)
+        """Kunci FOR UPDATE semua seri (aktif/nonaktif) satu scope, urut id agar tak deadlock.
+
+        Advisory lock lebih dulu: scope yang masih kosong tak punya baris untuk dikunci.
+        """
+        tenant_id = await ensure_tenant_bound(self.session)
+        key = f"number-series:{tenant_id}:{company_id}:{branch_id}:{doc_type}:{device_id}"
+        await self.session.execute(
+            sa.text("SELECT pg_advisory_xact_lock(hashtextextended(:k, 0))"), {"k": key}
+        )
         m = self.model
         stmt = (
             self.select()

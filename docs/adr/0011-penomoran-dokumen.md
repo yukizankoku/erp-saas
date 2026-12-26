@@ -52,7 +52,7 @@ dibatalkan tidak boleh menghabiskan nomor.
 8. **Penguncian seri (TOCTOU):** `next_number` mengambil baris seri `FOR SHARE` sebelum counter; `update_series`
    mengambilnya `FOR UPDATE` sebelum cek `reset_period`/counter. Penerbitan nomor pertama yang belum commit
    tidak bisa dilewati perubahan `reset_period` (`ResetPeriodLocked`).
-   Buat/ubah seri mengunci `FOR UPDATE` **semua seri satu scope** (urut id, agar dua perubahan bersamaan tak deadlock)
+   Buat/ubah seri mengambil advisory lock per scope (scope kosong tak punya baris), lalu mengunci `FOR UPDATE` **semua seri satu scope** (urut id, agar dua perubahan bersamaan tak deadlock)
    dengan `SET LOCAL lock_timeout = 3s`; gagal mendapat lock → 409 `numbering.series_busy` (boleh diulang). Akibatnya
    mengubah seri nonaktif pun menunggu penerbitan pada seri aktif di scope yang sama. `next_number` tanpa timeout. Pemanggil yang mengambil **beberapa seri
    dalam satu transaksi wajib mengurutkannya secara tetap** (mis. per `doc_type`) agar tidak deadlock.
@@ -71,6 +71,8 @@ dibatalkan tidak boleh menghabiskan nomor.
   tidak diperiksa. Perubahan kode company/cabang setelah nomor terbit juga tidak diperiksa.
 - Keunikan hanya dijaga dalam satu scope. Seri company, cabang, dan device dengan pola sama dapat menghasilkan nomor
   sama; bedakan lewat awalan atau `{BRANCH}`.
+- Token yang menempel tanpa pemisah bisa ambigu dalam satu seri: `{BRANCH}{SEQ}` memberi `A11` untuk cabang `A1` nomor 1 dan
+  cabang `A` nomor 11. Pakai pemisah yang tidak ada di kode cabang, mis. `/`.
 - Penghapusan company/cabang yang berbalapan dengan buat/aktivasi seri dapat menyisakan seri yatim. Hanya baris yatim:
   `next_number` tetap menolak company/cabang terhapus.
 

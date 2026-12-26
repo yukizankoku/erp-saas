@@ -499,3 +499,16 @@ async def test_config_write_times_out_but_issuing_waits(
         assert not waiter.done()  # penerbitan tetap menunggu melewati 3 detik
     assert (await asyncio.wait_for(waiter, 10)).endswith("00002")
     await set_series(factory, w, sid, gapless=False)
+
+
+async def test_config_writes_on_empty_scope_are_serialized(
+    admin_engine: AsyncEngine, factory: Factory
+) -> None:
+    """Tanpa baris untuk dikunci, pembuatan kedua tetap menunggu yang pertama."""
+    w = await make_world(admin_engine, factory)
+    async with scope(factory, w.tenant) as first:
+        await NumberingService(first).create_series(
+            SeriesCreate(company_id=w.company, doc_type="inv", pattern="P-{SEQ}", active=False)
+        )
+        with pytest.raises(SeriesBusy):
+            await add_series(factory, w, pattern="Q-{SEQ}", active=False)
