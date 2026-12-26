@@ -613,6 +613,32 @@ async def test_concurrent_revoke_others_leaves_exactly_one_session(
         assert sorted(alive) == [200, 401]
 
 
+async def test_revoke_other_sessions_waits_for_inflight_login(
+    app: Any, ip: str, factory: Factory, admin_engine: AsyncEngine
+) -> None:
+    """Login memegang kunci user sampai commit; sesinya harus ikut tercabut, bukan lolos."""
+    email = await _new_user(factory)
+    async with _client(app, ip) as laptop:
+        a = await _login(laptop, email)
+        async with admin_engine.begin() as login_tx:
+            user_id = await login_tx.scalar(
+                text("SELECT id FROM users WHERE email = :e FOR UPDATE"), {"e": email}
+            )
+            await login_tx.execute(
+                text(
+                    "INSERT INTO auth_sessions (id, user_id, expires_at) "
+                    "VALUES (:id, :u, now() + interval '1 day')"
+                ),
+                {"id": uuid7(), "u": user_id},
+            )
+            revoke = asyncio.create_task(
+                laptop.post("/api/v1/auth/sessions/revoke-others", headers=_bearer(a))
+            )
+            done, _ = await asyncio.wait({revoke}, timeout=0.5)
+            assert not done  # menunggu kunci user
+        assert (await revoke).json() == {"revoked": 1}
+
+
 async def test_revoke_other_sessions_requires_authentication(client: httpx.AsyncClient) -> None:
     response = await client.post("/api/v1/auth/sessions/revoke-others")
     assert response.status_code == 401
