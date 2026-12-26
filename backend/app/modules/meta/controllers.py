@@ -13,18 +13,19 @@ from app.core.db import get_session
 from app.core.modules.registry import ModuleRegistry
 from app.modules.enablement.controllers import get_module_registry
 from app.modules.iam.access import AccessContext, require_member
-from app.modules.meta.ports import CustomFieldSource, NoCustomFields
+from app.modules.meta.custom_fields import CustomFieldsMetaSource
+from app.modules.meta.ports import CustomFieldSource
 from app.modules.meta.schemas import ModelMetaRead
 from app.modules.meta.service import MetaService
 
 router = APIRouter(prefix="/meta", tags=["meta"])
 
-_NO_CF = NoCustomFields()
 
-
-def get_custom_field_source() -> CustomFieldSource:
-    """Sumber definisi custom field; default kosong, di-override modul customization/test."""
-    return _NO_CF
+def get_custom_field_source(
+    session: Annotated[AsyncSession, Depends(get_session)],
+) -> CustomFieldSource:
+    """Definisi field kustom efektif (ADR 0014) untuk sesi request ini; di-override test."""
+    return CustomFieldsMetaSource(session)
 
 
 _CACHE_HEADERS = {"Cache-Control": "private, no-cache", "Vary": "Authorization, X-Company-Id"}

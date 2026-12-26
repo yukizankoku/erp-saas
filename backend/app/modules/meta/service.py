@@ -80,9 +80,16 @@ def _custom_meta(d: CustomFieldDef) -> dict[str, Any]:
         "custom": True,
     }
     if d.filterable:
-        out["filterOps"] = list(filter_ops(d.type))
+        out["filterOps"] = list(d.filter_ops or filter_ops(d.type))
     if d.type == "select":
-        out["options"] = [{"value": v, "label": {"id": v, "en": v}} for v in d.options]
+        out["options"] = [
+            {"value": o.value, "label": {"id": o.label_id, "en": o.label_en}} for o in d.options
+        ]
+    if d.multiple:
+        out["multiple"] = True
+    if d.ref_model is not None:
+        pair = ui_models().get(d.ref_model)
+        out["ref"] = {"model": d.ref_model, "labelField": pair[0].title_field if pair else "id"}
     return out
 
 
@@ -114,10 +121,7 @@ class MetaService:
     ) -> MetaResult:
         await self._authorize(access, key)
         cf: CustomFieldSet = await self.custom.definitions(
-            key,
-            company_id=access.company_id,
-            permissions=access.permissions,
-            user_id=access.user_id,
+            key, company_id=access.company_id, audience=access
         )
         etag = make_etag(key, access.permissions, access.company_id, cf.marker)
         if etag_matches(if_none_match, etag):

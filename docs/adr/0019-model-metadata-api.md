@@ -78,9 +78,19 @@ isolasi tenant.
   i18n → `label: {id, en}`), `filterable` sesuai definisi; `editable_role_ids` → `readOnly`. Tanpa company aktif:
   definisi tenant saja (aturan ADR 0014 §6). Bila PR #82 belum merged, langkah ini *no-op* lewat port
   `CustomFieldSource` (default kosong) — ADR ini tidak bergantung padanya.
+  **Tersambung (#192):** adapter `app/modules/meta/custom_fields.py` membaca `CustomFieldService.effective_fields`
+  dan menyaring dengan `is_visible`/`is_editable` (role & `grants_all` dari `AccessContext`; `require_member` kini
+  mengisinya). Pemetaan tipe:
+  - `text` → `text`; `integer`/`decimal` → `number`; `money`, `date`, `datetime`, `boolean` tetap.
+  - `choice` → `select` dengan label opsi dari definisi; `multi_choice` → `select` + `multiple: true` (kunci aditif).
+  - `relation` → `reference` dengan `ref.model = target_model`.
+  - `file` dilewati: tidak ada tipe metadata, lampiran lewat panel.
+  - `filterOps` mengikuti operator field kustom: `eq`/`in`, atau `contains` untuk `multi_choice`.
+  - Urutan: `tab`, `section`, `sort_order`, key.
 - **Cache/ETag:** metadata dihitung di server per request (murah: registry in-memory + 1 query definisi custom
   field). `ETag` lemah = hash(`meta_version`, hash registry saat startup/build, hash himpunan permission terurut,
-  `company_id`, `max(updated_at)`+jumlah definisi custom field). `Cache-Control: private, no-cache`,
+  `company_id`, penanda definisi custom field). Penanda = digest isi field kustom yang dikirim ke pemanggil
+  (#192), sehingga ETag juga berubah saat visibilitas/label/opsi berubah. `Cache-Control: private, no-cache`,
   `Vary: Authorization, X-Company-Id`; `If-None-Match` cocok → 304. Tidak ada cache bersama/CDN dan tidak ada cache
   server lintas user. Frontend menyimpan di memori per sesi (bukan `localStorage`) dan membuang saat ganti
   tenant/company/logout.

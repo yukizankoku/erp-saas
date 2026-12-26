@@ -24,6 +24,11 @@ from app.framework.approval import engine_transition
 from app.framework.attachments.repository import AttachmentRepository
 from app.framework.attachments.service import final_key, upload_key
 from app.framework.audit.recorder import record_event
+from app.framework.custom_fields.service import (
+    FIELDS_CONFIGURE,
+    CustomFieldService,
+    DefinitionCreate,
+)
 from app.modules.approval.permissions import (
     APPROVAL_APPROVE,
     APPROVAL_VIEW,
@@ -1140,11 +1145,21 @@ SPECS.update(
 
 # ------------------------------------------------------------------ metadata model (UI-META-2)
 async def _meta_seed(env: SeedEnv) -> Call:
-    return Call("GET", "/api/v1/meta/models/org.company")
-
-
-async def _meta_intact(env: SeedEnv) -> bool:
-    return True  # rute GET tanpa mutasi; hanya memenuhi kontrak mode "self"
+    """Field kustom BARU di tenant A (#192): kontrol A wajib melihat `cf.<key>`, tenant B tidak."""
+    key = f"iso{_code()}"
+    with tenant_context(env.tenant_id, user_id=env.world.owner_id, scope=DataScope(all=True)):
+        async with env.factory() as session:
+            await CustomFieldService(session).create_definition(
+                DefinitionCreate(
+                    model_key="org.company",
+                    field_key=key,
+                    field_type="text",
+                    label={"id": key, "en": key},
+                ),
+                permissions={FIELDS_CONFIGURE},
+            )
+            await session.commit()
+    return Call("GET", "/api/v1/meta/models/org.company", ids=(f"cf.{key}",))
 
 
 # ------------------------------------------------------------------ paket & pemakaian (#169)
@@ -1255,10 +1270,9 @@ SPECS.update(
         # semua tenant; isolasi definisi custom field diuji di tests/integration/test_meta_api.py.
         ("GET", "/api/v1/meta/models/{model_key}"): IsolationSpec(
             seed=_meta_seed,
-            cross_tenant="self",
+            cross_tenant="empty",
             extra_permissions=("org.company.view",),
             no_permission_status=404,
-            intact=_meta_intact,
         ),
         ("GET", f"{_NUM}/series"): IsolationSpec(seed=_series_list_seed, cross_tenant="empty"),
         ("GET", f"{_NUM}/series/{{series_id}}"): IsolationSpec(seed=_series_get_seed),

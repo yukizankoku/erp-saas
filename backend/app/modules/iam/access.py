@@ -263,6 +263,9 @@ def require_member(
                 company_id=company_id,
                 permissions=grant.permissions,
                 scope=grant.scope,
+                # Visibilitas field kustom per role (meta, #192): dulu kosong di rute member.
+                role_ids=grant.role_ids,
+                grants_all=grant.grants_all,
             )
 
     mark(dependency, MEMBER)

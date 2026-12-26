@@ -12,23 +12,35 @@ from uuid import UUID
 
 import httpx
 import pytest
+from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
 
 from app.core.adapters.mailer import MemoryMailer
 from app.core.db import get_session
+from app.core.ids import uuid7
 from app.core.modules.manifest import MenuItem, ModuleManifest
 from app.core.modules.registry import ModuleRegistry
 from app.core.ports.providers import get_access_token_codec, get_mailer
 from app.core.security.tokens import AccessTokenCodec
+from app.core.tenancy.context import tenant_context
+from app.core.tenancy.scope import DataScope
 from app.framework import ui_meta
+from app.framework.custom_fields.service import (
+    FIELDS_CONFIGURE,
+    CustomFieldService,
+    DefinitionCreate,
+    DefinitionUpdate,
+)
+from app.framework.custom_fields.visibility import FieldAudience
 from app.framework.ui_meta import FieldUI
 from app.main import create_app
 from app.modules.enablement.controllers import get_module_registry
 from app.modules.meta import service as meta_service
 from app.modules.meta.controllers import get_custom_field_source
-from app.modules.meta.ports import CustomFieldDef, CustomFieldSet
+from app.modules.meta.ports import CustomFieldDef, CustomFieldSet, CustomOption
 from tests.integration.iam_helpers import World, add_member, tenant_headers
 from tests.integration.test_auth import Factory, _client, auth_tables  # noqa: F401
+from tests.integration.test_custom_fields import cf_tables  # noqa: F401
 from tests.integration.test_iam import client, iam_tables, world  # noqa: F401
 from tests.integration.test_module_enablement import mod_tables  # noqa: F401
 from tests.integration.test_org import org_tables  # noqa: F401
@@ -54,14 +66,16 @@ class FakeCustomFields:
         self.calls: list[dict[str, Any]] = []
 
     async def definitions(
-        self, model_key: str, *, company_id: UUID | None, permissions: frozenset[str], user_id: UUID
+        self, model_key: str, *, company_id: UUID | None, audience: FieldAudience
     ) -> CustomFieldSet:
         self.calls.append({"key": model_key, "company_id": company_id})
         return CustomFieldSet(tuple(self.defs), self.marker)
 
 
 @pytest.fixture
-def factory(session_factory: Factory, iam_tables: None, mod_tables: None) -> Factory:
+def factory(
+    session_factory: Factory, iam_tables: None, mod_tables: None, cf_tables: None
+) -> Factory:
     return session_factory
 
 
@@ -219,7 +233,7 @@ async def test_custom_fields_are_merged(
             label_id="Kelas",
             label_en="Tier",
             type="select",
-            options=("a", "b"),
+            options=(CustomOption("a", "A", "A"), CustomOption("b", "B", "Bee")),
             read_only=True,
         ),
     ]
@@ -231,6 +245,7 @@ async def test_custom_fields_are_merged(
     assert cf["cf.grade"]["filterable"] is True and "eq" in cf["cf.grade"]["filterOps"]
     assert cf["cf.tier"]["readOnly"] is True
     assert [o["value"] for o in cf["cf.tier"]["options"]] == ["a", "b"]
+    assert cf["cf.tier"]["options"][1]["label"] == {"id": "B", "en": "Bee"}
     assert _keys(body)[-2:] == ["cf.grade", "cf.tier"]  # custom setelah field model
 
 
@@ -241,3 +256,157 @@ async def test_default_source_has_no_custom_fields(
     h = await _hdr(app, client, admin_engine, world, [VIEW])
     body = (await client.get(URL, headers=h)).json()
     assert not [f for f in body["fields"] if f.get("custom")]
+
+
+# ------------------------------------------------------------------ sumber nyata (#192)
+OWNER_SCOPE = DataScope.from_rows([], scope_all=True)
+
+
+async def _define(
+    admin: AsyncEngine,
+    tenant: UUID,
+    key: str,
+    field_type: str = "text",
+    *,
+    model_key: str = "org.company",
+    **kw: Any,
+) -> UUID:
+    kw.setdefault("label", {"id": f"Label {key}", "en": f"{key} label"})
+    async with AsyncSession(admin) as s:
+        with tenant_context(tenant, user_id=uuid7(), scope=OWNER_SCOPE):
+            row = await CustomFieldService(s).create_definition(
+                DefinitionCreate(model_key=model_key, field_key=key, field_type=field_type, **kw),
+                permissions={FIELDS_CONFIGURE},
+            )
+            definition_id = row.id  # sebelum commit: atribut kedaluwarsa setelahnya
+            await s.commit()
+            return definition_id
+
+
+async def _relabel(admin: AsyncEngine, tenant: UUID, definition_id: UUID, label: str) -> None:
+    async with AsyncSession(admin) as s:
+        with tenant_context(tenant, user_id=uuid7(), scope=OWNER_SCOPE):
+            svc = CustomFieldService(s)
+            row = await svc.get_definition(definition_id, permissions={FIELDS_CONFIGURE})
+            await svc.update_definition(
+                definition_id,
+                DefinitionUpdate(label={"id": label}),
+                expected_version=row.version,
+                permissions={FIELDS_CONFIGURE},
+            )
+            await s.commit()
+
+
+@pytest.fixture
+def real_source(app: Any) -> None:
+    del app.dependency_overrides[get_custom_field_source]
+
+
+def _custom(body: dict[str, Any]) -> dict[str, dict[str, Any]]:
+    return {f["key"]: f for f in body["fields"] if f.get("custom")}
+
+
+async def test_real_source_maps_types_and_follows_role_visibility(
+    app: Any, client: httpx.AsyncClient, admin_engine: AsyncEngine, world: World, real_source: None
+) -> None:
+    tenant = world.tenant_id
+    seer_user, seer_email, _, seer_role = await add_member(
+        admin_engine, tenant, permissions=[VIEW], scope_all=True
+    )
+    assert seer_role is not None
+    seer = await tenant_headers(app, client, seer_user, seer_email, tenant)
+    other = await _hdr(app, client, admin_engine, world, [VIEW])
+    opts = [
+        {"value": "a", "label": {"id": "Satu", "en": "One"}},
+        {"value": "b", "label": {"id": "Dua"}},
+    ]
+    await _define(admin_engine, tenant, "grade", "integer", filterable=True, required=True)
+    await _define(admin_engine, tenant, "tier", "choice", config={"options": opts})
+    await _define(
+        admin_engine, tenant, "tags", "multi_choice", config={"options": opts}, filterable=True
+    )
+    await _define(
+        admin_engine, tenant, "parent", "relation", config={"target_model": "org.company"}
+    )
+    await _define(admin_engine, tenant, "doc", "file")
+    await _define(admin_engine, tenant, "secret", visible_role_ids=[seer_role])
+    await _define(admin_engine, tenant, "locked", editable_role_ids=[seer_role])
+    await _define(admin_engine, tenant, "gone", active=False)
+
+    mine = _custom((await client.get(URL, headers=seer)).json())
+    assert set(mine) == {"cf.grade", "cf.tier", "cf.tags", "cf.parent", "cf.secret", "cf.locked"}
+    assert mine["cf.grade"]["type"] == "number" and mine["cf.grade"]["required"] is True
+    assert mine["cf.grade"]["filterOps"] == ["eq", "in"]
+    assert mine["cf.grade"]["label"] == {"id": "Label grade", "en": "grade label"}
+    assert mine["cf.tier"]["type"] == "select" and "multiple" not in mine["cf.tier"]
+    assert mine["cf.tier"]["options"] == [
+        {"value": "a", "label": {"id": "Satu", "en": "One"}},
+        {"value": "b", "label": {"id": "Dua", "en": "Dua"}},
+    ]
+    assert mine["cf.tags"]["multiple"] is True and mine["cf.tags"]["filterOps"] == ["contains"]
+    assert mine["cf.parent"]["type"] == "reference"
+    assert mine["cf.parent"]["ref"] == {"model": "org.company", "labelField": "legal_name"}
+    assert mine["cf.locked"]["readOnly"] is False
+
+    theirs = _custom((await client.get(URL, headers=other)).json())
+    assert "cf.secret" not in theirs and "cf.doc" not in theirs and "cf.gone" not in theirs
+    assert theirs["cf.locked"]["readOnly"] is True
+
+
+async def test_real_source_company_override_and_etag(
+    app: Any, client: httpx.AsyncClient, admin_engine: AsyncEngine, world: World, real_source: None
+) -> None:
+    tenant = world.tenant_id
+    h = await _hdr(app, client, admin_engine, world, [VIEW])
+    base = await client.get(URL, headers=h)
+    etag0 = base.headers["etag"]
+    assert not _custom(base.json())
+
+    definition = await _define(admin_engine, tenant, "grade")
+    first = await client.get(URL, headers={**h, "If-None-Match": etag0})
+    assert first.status_code == 200 and first.headers["etag"] != etag0
+    assert "cf.grade" in _custom(first.json())
+
+    same = await client.get(URL, headers={**h, "If-None-Match": first.headers["etag"]})
+    assert same.status_code == 304
+
+    await _relabel(admin_engine, tenant, definition, "Tingkat")
+    changed = await client.get(URL, headers={**h, "If-None-Match": first.headers["etag"]})
+    assert changed.status_code == 200 and changed.headers["etag"] != first.headers["etag"]
+    assert _custom(changed.json())["cf.grade"]["label"]["id"] == "Tingkat"
+
+
+async def test_real_source_company_override_and_owner_sees_all(
+    app: Any, client: httpx.AsyncClient, admin_engine: AsyncEngine, world: World, real_source: None
+) -> None:
+    """Definisi company menimpa definisi tenant ber-key sama hanya saat company itu aktif; Owner
+    (`grants_all`) melihat field yang dibatasi role dan dapat mengubahnya."""
+    tenant, branch_url = world.tenant_id, "/api/v1/meta/models/org.branch"
+    h = await _hdr(app, client, admin_engine, world, ["org.branch.view"])
+    await _define(admin_engine, tenant, "area", model_key="org.branch")
+    await _define(
+        admin_engine,
+        tenant,
+        "area",
+        model_key="org.branch",
+        company_id=world.company_x,
+        label={"id": "Wilayah X"},
+    )
+    on_x = await client.get(branch_url, headers={**h, "X-Company-Id": str(world.company_x)})
+    assert _custom(on_x.json())["cf.area"]["label"] == {"id": "Wilayah X", "en": "Wilayah X"}
+    on_y = await client.get(branch_url, headers={**h, "X-Company-Id": str(world.company_y)})
+    assert _custom(on_y.json())["cf.area"]["label"]["id"] == "Label area"
+
+    nobody = uuid7()  # role yang tidak dipegang siapa pun
+    await _define(admin_engine, tenant, "hidden", visible_role_ids=[nobody])
+    await _define(admin_engine, tenant, "frozen", editable_role_ids=[nobody])
+    member_h = await _hdr(app, client, admin_engine, world, [VIEW])
+    plain = _custom((await client.get(URL, headers=member_h)).json())
+    assert "cf.hidden" not in plain and plain["cf.frozen"]["readOnly"] is True
+    async with admin_engine.connect() as conn:
+        email = await conn.scalar(
+            text("SELECT email FROM users WHERE id = :u"), {"u": world.owner_id}
+        )
+    owner_h = await tenant_headers(app, client, world.owner_id, email, tenant)
+    owner = _custom((await client.get(URL, headers=owner_h)).json())
+    assert "cf.hidden" in owner and owner["cf.frozen"]["readOnly"] is False
