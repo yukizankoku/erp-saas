@@ -88,7 +88,8 @@ export default function Plan() {
         </dl>
 
         <h2 className="mt-4 font-semibold">{t("plan.usage.title")}</h2>
-        <Table>
+        {/* Padding sel dirapatkan di layar sempit agar 4 kolom muat di 390px. */}
+        <Table className="max-md:[&_:is(th,td)]:px-2">
           <thead>
             <tr>
               <Th>{t("plan.col.resource")}</Th>

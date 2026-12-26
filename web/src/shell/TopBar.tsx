@@ -111,11 +111,12 @@ export function TopBar({ prefs, onOpenMenu, onOpenPalette }: Props) {
         <button
           type="button"
           onClick={onOpenPalette}
-          aria-label={t("shell.search.global")}
           aria-keyshortcuts="Control+K Meta+K"
           className="flex h-ctl items-center gap-2 rounded-md border border-border px-2 text-muted hover:bg-surface-2 md:w-64 md:px-3"
         >
           <Icon name="search" className="size-4" />
+          {/* Tanpa aria-label: nama aksesibel = teks yang terlihat; di mobile (teks tersembunyi) pakai ini. */}
+          <span className="sr-only md:hidden">{t("shell.search.global")}</span>
           <span className="hidden flex-1 truncate text-left md:inline">{t("shell.search.hint")}</span>
           <kbd className="hidden rounded border border-border px-1.5 text-xs md:inline">{isMac ? "⌘K" : "Ctrl K"}</kbd>
         </button>
