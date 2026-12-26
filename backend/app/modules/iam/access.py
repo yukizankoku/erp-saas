@@ -16,13 +16,17 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.db import get_session
 from app.core.iam.markers import (
+    ALLOW_ARCHIVED,
+    ALLOW_READ_ONLY,
     MEMBER,
     PERMISSION,
+    PLAN_MODE_ATTR,
     authenticated_only,
     mark,
     public_endpoint,
 )
 from app.core.iam.registry import registry
+from app.core.plans.service import ARCHIVED_STATUSES, WRITABLE_STATUSES, EntitlementService
 from app.core.tenancy.context import tenant_context
 from app.core.tenancy.scope import DataScope
 from app.core.tenancy.session import ensure_tenant_bound
@@ -31,6 +35,7 @@ from app.framework.errors import (
     CompanyRequired,
     InvalidInput,
     PermissionDenied,
+    PlanReadOnly,
     TenantAccessDenied,
     TenantNotSelected,
 )
@@ -163,6 +168,32 @@ async def _load_grant(request: Request, session: AsyncSession, principal: Princi
     return grant
 
 
+_SAFE_METHODS = frozenset({"GET", "HEAD", "OPTIONS"})
+
+
+async def _enforce_plan_mode(request: Request, session: AsyncSession, grant: _Grant) -> None:
+    """Mode baca-saja paket (ADR 0020 §6) untuk semua rute bertenant.
+
+    `trial`/`active` → bebas. `read_only` (termasuk trial habis & fail-closed tanpa paket) → hanya
+    metode aman, kecuali endpoint bertanda `allow_when_read_only`. `archived`/`purge_pending` →
+    hanya endpoint bertanda `allow_when_archived` (halaman paket, export). Penanda dibaca dari
+    endpoint rute yang cocok; rute baru tanpa penanda = fail-closed.
+    """
+    with tenant_context(grant.tenant_id, user_id=grant.user_id):
+        status = (await EntitlementService(session).current()).status
+    if status in WRITABLE_STATUSES:
+        return
+    endpoint = getattr(request.scope.get("route"), "endpoint", None)
+    allowed = getattr(endpoint, PLAN_MODE_ATTR, None)
+    if allowed == ALLOW_ARCHIVED:
+        return
+    if status not in ARCHIVED_STATUSES and (
+        request.method in _SAFE_METHODS or allowed == ALLOW_READ_ONLY
+    ):
+        return
+    raise PlanReadOnly()
+
+
 async def _resolve_company(
     session: AsyncSession, grant: _Grant, header: str | None, mode: CompanyMode
 ) -> UUID | None:
@@ -214,6 +245,7 @@ def require_permission(
         # Permission sebelum company: user tanpa izin tidak bisa menguji keberadaan company.
         if code not in grant.permissions:
             raise PermissionDenied()
+        await _enforce_plan_mode(request, session, grant)
         company_id = await _resolve_company(session, grant, x_company_id, company)
         with tenant_context(
             grant.tenant_id, user_id=grant.user_id, company_id=company_id, scope=grant.scope
@@ -252,6 +284,7 @@ def require_member(
         x_company_id: Annotated[str | None, Header(alias="X-Company-Id")] = None,
     ) -> AsyncIterator[AccessContext]:
         grant = await _load_grant(request, session, principal)
+        await _enforce_plan_mode(request, session, grant)
         company_id = await _resolve_company(session, grant, x_company_id, company)
         with tenant_context(
             grant.tenant_id, user_id=grant.user_id, company_id=company_id, scope=grant.scope

@@ -33,6 +33,8 @@ logger = logging.getLogger(__name__)
 
 CACHE_KEY = "plans.current"
 READ_ONLY = "read_only"
+WRITABLE_STATUSES = frozenset({"trial", "active"})  # status efektif; trial habis → read_only
+ARCHIVED_STATUSES = frozenset({"archived", "purge_pending"})
 START_TRIAL_SQL = sa.text("SELECT platform_start_trial(:tenant_id)")
 
 FAIL_CLOSED_PLAN = TenantPlan(
