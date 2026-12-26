@@ -24,16 +24,19 @@ from app.framework.local_storage import local_storage_routes_enabled
 from app.framework.local_storage import router as local_storage_router
 from app.modules.approval.controllers import router as approval_router
 from app.modules.attachments.controllers import router as attachments_router
+from app.modules.audit.controllers import router as audit_router
 from app.modules.auth.controllers import client_ip
 from app.modules.auth.controllers import router as auth_router
 from app.modules.currency.controllers import router as currency_router
 from app.modules.enablement.controllers import router as modules_router
 from app.modules.iam.controllers import router as iam_router
 from app.modules.iam.tenant_access import IamTenantAccess
+from app.modules.meta.controllers import router as meta_router
 from app.modules.notifications.controllers import router as notifications_router
 from app.modules.numbering.controllers import router as numbering_router
 from app.modules.org.attachments import register_attachment_access
 from app.modules.org.controllers import router as org_router
+from app.modules.org.custom_fields import register_custom_fields
 from app.modules.plans.controllers import router as plans_router
 from app.modules.recycle.controllers import router as recycle_router
 from app.modules.registry import (
@@ -75,16 +78,19 @@ def create_app() -> FastAPI:
     logger.info("modules loaded: %s", ", ".join(module_registry.topological_order()))
     warn_unsafe_backends(settings)
     register_attachment_access()
+    register_custom_fields()
     # Titik rakit: `auth` memakai port keanggotaan yang diimplementasikan `iam` (ADR 0008 §1).
     app.state.tenant_access = IamTenantAccess()
     app.include_router(auth_router, prefix=settings.api_prefix)
     app.include_router(approval_router, prefix=settings.api_prefix)
     app.include_router(attachments_router, prefix=settings.api_prefix)
+    app.include_router(audit_router, prefix=settings.api_prefix)
     app.include_router(org_router, prefix=settings.api_prefix)
     app.include_router(iam_router, prefix=settings.api_prefix)
     app.include_router(currency_router, prefix=settings.api_prefix)
     app.include_router(numbering_router, prefix=settings.api_prefix)
     app.include_router(modules_router, prefix=settings.api_prefix)
+    app.include_router(meta_router, prefix=settings.api_prefix)
     app.include_router(plans_router, prefix=settings.api_prefix)
     app.include_router(notifications_router, prefix=settings.api_prefix)
     app.include_router(recycle_router, prefix=settings.api_prefix)

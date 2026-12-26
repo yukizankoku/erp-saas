@@ -1,3 +1,5 @@
 # False positive generic-api-key (PR #129): argumen fungsi di recycle.py dan baris komentar file ini, bukan secret.
 399e0db6f9c70af4f4502252bd94cdf70228e195:backend/app/framework/recycle.py:generic-api-key:625
 1aef339011f9b2f0a4047654841aaa31f25ff124:.gitleaksignore:generic-api-key:1
+# PR #151: argumen access.company_id di meta/service.py terdeteksi pola kunci generik; bukan secret (keputusan PO 26 Des).
+6d6885c6c9a7867dc345d3345ef945717b07812a:backend/app/modules/meta/service.py:generic-api-key:107

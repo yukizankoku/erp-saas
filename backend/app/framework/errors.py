@@ -5,6 +5,8 @@ untuk klien dan pesan i18n id+en (dipilih dari `Accept-Language`, default `id`).
 ke paket i18n bersama saat P1-17 tersedia.
 """
 
+from typing import Any
+
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
@@ -129,6 +131,39 @@ _MESSAGES: dict[str, dict[str, tuple[str, str]]] = {
             "Attachment not uploaded",
             "The file is not in storage yet or the upload has expired.",
         ),
+    },
+    "imx.file_too_large": {
+        "id": ("Berkas terlalu besar", "Ukuran berkas impor melebihi batas yang diizinkan."),
+        "en": ("File too large", "The import file exceeds the allowed size."),
+    },
+    "imx.zip_bomb": {
+        "id": (
+            "Berkas ditolak",
+            "Struktur berkas tidak aman (ukuran terurai atau rasio kompresi).",
+        ),
+        "en": ("File rejected", "The file structure is unsafe (uncompressed size or ratio)."),
+    },
+    "imx.too_many_rows": {
+        "id": (
+            "Baris terlalu banyak",
+            "Jumlah baris melebihi batas per paket impor. Pecah berkas.",
+        ),
+        "en": (
+            "Too many rows",
+            "The row count exceeds the per-package import limit. Split the file.",
+        ),
+    },
+    "imx.unsupported_format": {
+        "id": ("Format tidak didukung", "Gunakan berkas .xlsx atau .csv."),
+        "en": ("Unsupported format", "Use an .xlsx or .csv file."),
+    },
+    "imx.invalid_file": {
+        "id": ("Berkas tidak valid", "Berkas rusak, terenkripsi, atau tidak dapat dibaca."),
+        "en": ("Invalid file", "The file is corrupt, encrypted or unreadable."),
+    },
+    "imx.field_too_large": {
+        "id": ("Isian terlalu panjang", "Ada sel dengan isi melebihi batas panjang."),
+        "en": ("Field too large", "A cell exceeds the maximum length."),
     },
     "notification.event_unknown": {
         "id": ("Jenis notifikasi tidak dikenal", "Jenis event notifikasi tidak terdaftar."),
@@ -402,6 +437,11 @@ _MESSAGES: dict[str, dict[str, tuple[str, str]]] = {
         "id": ("Tidak ditemukan", "Fitur ini tidak tersedia."),
         "en": ("Not found", "This feature is not available."),
     },
+    "meta.model_unknown": {
+        # Sengaja satu pesan untuk key tak dikenal / modul nonaktif / tanpa izin view (anti-oracle).
+        "id": ("Tidak ditemukan", "Model yang diminta tidak tersedia."),
+        "en": ("Not found", "The requested model is not available."),
+    },
     "currency.rate_not_found": {
         "id": (
             "Kurs tidak ditemukan",
@@ -482,6 +522,116 @@ _MESSAGES: dict[str, dict[str, tuple[str, str]]] = {
             "Reset period locked",
             "The reset period cannot be changed once the series has issued numbers.",
         ),
+    },
+    "custom_field.invalid": {
+        "id": ("Field kustom tidak valid", "Satu atau lebih field kustom tidak valid."),
+        "en": ("Invalid custom fields", "One or more custom fields are invalid."),
+    },
+    "custom_field.model_invalid": {
+        "id": (
+            "Model tidak mendukung field kustom",
+            "Model yang diminta tidak mendukung field kustom.",
+        ),
+        "en": (
+            "Model does not support custom fields",
+            "The requested model does not support custom fields.",
+        ),
+    },
+    "custom_field.definition_invalid": {
+        "id": (
+            "Definisi field tidak valid",
+            "Definisi field kustom tidak valid atau tidak dapat diubah.",
+        ),
+        "en": (
+            "Invalid field definition",
+            "The custom field definition is invalid or cannot be changed.",
+        ),
+    },
+    "custom_field.type_mismatch": {
+        "id": (
+            "Tipe field berbeda",
+            "Key field ini sudah dipakai dengan tipe lain pada model yang sama.",
+        ),
+        "en": (
+            "Field type mismatch",
+            "This field key is already used with a different type on the same model.",
+        ),
+    },
+    "custom_field.key_reserved": {
+        "id": (
+            "Key field dicadangkan",
+            "Key field ini pernah dipakai dengan tipe lain; gunakan key baru.",
+        ),
+        "en": (
+            "Field key reserved",
+            "This field key was used with a different type before; use a new key.",
+        ),
+    },
+    "custom_field.limit_exceeded": {
+        "id": (
+            "Batas field tercapai",
+            "Jumlah definisi field kustom untuk model ini sudah mencapai batas.",
+        ),
+        "en": (
+            "Field limit reached",
+            "The number of custom field definitions for this model has reached the limit.",
+        ),
+    },
+    "custom_field.not_filterable": {
+        "id": (
+            "Field tidak dapat difilter",
+            "Field kustom ini tidak dapat dipakai sebagai filter.",
+        ),
+        "en": ("Field not filterable", "This custom field cannot be used as a filter."),
+    },
+    # Pesan per field (`errors[].msg` pada `custom_field.invalid`); tidak pernah memuat nilai input.
+    "custom_field.item.required": {
+        "id": ("Wajib diisi", "Field ini wajib diisi."),
+        "en": ("Required", "This field is required."),
+    },
+    "custom_field.item.type": {
+        "id": ("Tipe tidak sesuai", "Nilai tidak sesuai dengan tipe field."),
+        "en": ("Wrong type", "The value does not match the field type."),
+    },
+    "custom_field.item.min_length": {
+        "id": ("Terlalu pendek", "Teks lebih pendek dari batas minimum."),
+        "en": ("Too short", "The text is shorter than the minimum length."),
+    },
+    "custom_field.item.max_length": {
+        "id": ("Terlalu panjang", "Teks lebih panjang dari batas maksimum."),
+        "en": ("Too long", "The text is longer than the maximum length."),
+    },
+    "custom_field.item.min": {
+        "id": ("Di bawah batas", "Nilai lebih kecil dari batas minimum."),
+        "en": ("Below minimum", "The value is smaller than the minimum."),
+    },
+    "custom_field.item.max": {
+        "id": ("Di atas batas", "Nilai lebih besar dari batas maksimum."),
+        "en": ("Above maximum", "The value is larger than the maximum."),
+    },
+    "custom_field.item.scale": {
+        "id": ("Desimal berlebih", "Jumlah angka desimal melebihi skala field."),
+        "en": ("Too many decimals", "The number of decimals exceeds the field scale."),
+    },
+    "custom_field.item.choice": {
+        "id": ("Pilihan tidak valid", "Nilai bukan salah satu pilihan yang tersedia."),
+        "en": ("Invalid choice", "The value is not one of the available options."),
+    },
+    "custom_field.item.currency": {
+        "id": ("Mata uang tidak valid", "Mata uang tidak valid atau tidak sesuai dengan field."),
+        "en": ("Invalid currency", "The currency is invalid or does not match the field."),
+    },
+    "custom_field.item.reference_invalid": {
+        "id": ("Referensi tidak valid", "Data yang dirujuk tidak ada atau tidak dapat diakses."),
+        "en": ("Invalid reference", "The referenced record does not exist or is not accessible."),
+    },
+    "custom_field.item.unknown": {
+        "id": ("Field tidak dikenal", "Field ini tidak dikenal atau tidak dapat diubah."),
+        "en": ("Unknown field", "This field is unknown or cannot be changed."),
+    },
+    "custom_field.item.too_large": {
+        "id": ("Terlalu besar", "Ukuran field kustom melebihi batas."),
+        "en": ("Too large", "The custom fields exceed the size limit."),
     },
     "record.approval_pending": {
         "id": (
@@ -642,6 +792,10 @@ class ProblemError(Exception):
     status_code: int = 500
     # Detik sampai boleh mencoba lagi → header `Retry-After` (429).
     retry_after: int | None = None
+    # Temuan per item (mis. per field): `[{"loc": [...], "code": ...}]`; `msg` dirender dari
+    # `_MESSAGES["<code>.item.<item code>"]` menurut bahasa permintaan (tanpa nilai input).
+    errors: tuple[dict[str, Any], ...] | None = None
+    item_message_prefix: str = ""
     # Parameter penyebab (mis. `("query", "sort")`) → `errors[].loc` di respons; opsional.
     loc: tuple[str, ...] | None = None
     # Data terstruktur untuk klien → `details` (hanya nilai milik tenant sendiri, tanpa rahasia).
@@ -738,6 +892,17 @@ class RecordInUse(RecordError):
 
     code = "org.in_use"
     status_code = 409
+
+
+class ImxError(ProblemError):
+    """Penolakan berkas impor/ekspor (CORE-IMX); `code` stabil `imx.*` diberikan saat konstruksi."""
+
+    status_code = 422
+
+    def __init__(self, code: str, status_code: int = 422) -> None:
+        super().__init__(code)
+        self.code = code
+        self.status_code = status_code
 
 
 class PlanLimitExceeded(RecordError):
@@ -905,7 +1070,7 @@ def problem_response(exc: ProblemError, request: Request) -> JSONResponse:
         headers["Retry-After"] = str(max(1, exc.retry_after))
     if exc.status_code == 401:
         headers["WWW-Authenticate"] = "Bearer"
-    content: dict[str, object] = {
+    content: dict[str, Any] = {
         "type": "about:blank",
         "title": title,
         "status": exc.status_code,
@@ -914,7 +1079,16 @@ def problem_response(exc: ProblemError, request: Request) -> JSONResponse:
     }
     if exc.details is not None:
         content["details"] = exc.details
-    if exc.loc is not None:
+    if exc.errors is not None:
+        content["errors"] = [
+            {
+                "loc": list(item["loc"]),
+                "code": item["code"],
+                "msg": _MESSAGES[f"{exc.item_message_prefix}{item['code']}"][lang][1],
+            }
+            for item in exc.errors
+        ]
+    elif exc.loc is not None:
         content["errors"] = [{"type": exc.code, "loc": list(exc.loc), "msg": title}]
     return JSONResponse(
         status_code=exc.status_code, content=content, media_type=PROBLEM_JSON, headers=headers

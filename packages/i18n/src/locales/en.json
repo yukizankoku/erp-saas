@@ -51,6 +51,7 @@
   "errors.module.in_use": "Another enabled module depends on it. Disable that one first.",
   "errors.module.tenant_required": "Enable the module at tenant level first.",
   "errors.module.disabled": "This feature is not available.",
+  "errors.meta.model_unknown": "The requested model is not available.",
   "errors.numbering.invalid_pattern": "The numbering pattern or document type is invalid.",
   "errors.numbering.series_unavailable": "There is no active numbering series for this document.",
   "errors.numbering.context_invalid": "The branch is invalid or required by this pattern.",
