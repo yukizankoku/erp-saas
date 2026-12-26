@@ -21,6 +21,7 @@ from tests.integration.test_currency import currency_tables  # noqa: F401
 from tests.integration.test_iam import iam_tables  # noqa: F401
 from tests.integration.test_isolation import env, factory, worlds  # noqa: F401
 from tests.integration.test_module_enablement import mod_tables  # noqa: F401
+from tests.integration.test_numbering import seq_tables  # noqa: F401
 from tests.integration.test_org import org_tables  # noqa: F401
 from tests.isolation.harness import IsoEnv, principal_headers
 
