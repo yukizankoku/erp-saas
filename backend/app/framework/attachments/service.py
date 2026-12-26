@@ -94,7 +94,9 @@ class AttachmentService:
         if size_bytes <= 0 or size_bytes > self.settings.attachment_max_bytes:
             raise FileTooLarge()
         quota = await self.entitlements.limit("attachment_bytes")
-        if quota is not None:
+        if quota is None:  # tanpa batas: tetap diserialkan, pemakaian tak perlu dihitung
+            await self.attachments.lock_quota()
+        else:
             used = await self.attachments.used_bytes(  # di bawah kunci kuota per tenant
                 pending_ttl_seconds=self.settings.attachment_pending_ttl_seconds
             )
