@@ -40,6 +40,7 @@ from app.modules.auth.schemas import (
     PasswordResetConfirm,
     PasswordResetRequest,
     RefreshRequest,
+    RevokedSessionsResponse,
     SessionOut,
     SwitchTenantRequest,
     TenantOut,
@@ -280,6 +281,18 @@ async def list_sessions(principal: CurrentPrincipal, service: Service) -> list[S
         )
         for s in await service.list_sessions(principal)
     ]
+
+
+@router.post(
+    "/sessions/revoke-others",
+    response_model=RevokedSessionsResponse,
+    dependencies=[Depends(authenticated_only)],
+)
+async def revoke_other_sessions(
+    principal: CurrentPrincipal, service: Service, meta: Meta
+) -> RevokedSessionsResponse:
+    """Cabut semua sesi sendiri selain sesi yang sedang dipakai."""
+    return RevokedSessionsResponse(revoked=await service.revoke_other_sessions(principal, meta))
 
 
 @router.delete(
