@@ -55,6 +55,7 @@ class Tenant(Base):
 class Company(BaseRecord, Base):
     __tablename__ = "companies"
     __custom_fields_model__: ClassVar[str] = "org.company"
+    __plan_quota__ = "max_companies"
     __recyclable__ = True
     __recycle_search__ = ("code", "legal_name")
     # Purge (#125): lampiran induk `org.company` + objek logo dibersihkan GC lampiran.
@@ -120,6 +121,7 @@ class Company(BaseRecord, Base):
 class Branch(BaseRecord, Base):
     __tablename__ = "branches"
     __custom_fields_model__: ClassVar[str] = "org.branch"
+    __plan_quota__ = "max_branches"
     __recyclable__ = True
     __recycle_search__ = ("code", "name")
     __recycle_permissions__: ClassVar[dict[str, str]] = {
@@ -165,6 +167,7 @@ class Branch(BaseRecord, Base):
 class Warehouse(BaseRecord, Base):
     __tablename__ = "warehouses"
     __custom_fields_model__: ClassVar[str] = "org.warehouse"
+    __plan_quota__ = "max_warehouses"
     __recyclable__ = True
     __recycle_search__ = ("code", "name")
     __recycle_permissions__: ClassVar[dict[str, str]] = {

@@ -20,6 +20,7 @@ from app.modules.auth.services import Principal
 from app.modules.iam import services
 from app.modules.iam.tenant_access import list_user_tenants
 from app.modules.org.services import create_tenant
+from tests.integration.conftest import unlimited_plan
 from tests.integration.iam_helpers import PASSWORD, World, add_member, new_user
 from tests.integration.test_auth import Factory, _bearer, _login, auth_tables  # noqa: F401
 from tests.integration.test_iam import (  # noqa: F401
@@ -51,6 +52,7 @@ async def _new_tenant(admin: AsyncEngine, name: str, status: str = "active") -> 
         tenant = await create_tenant(session, name=name, slug=f"t-{uuid7().hex}")
         tenant.status = status
         tenant_id = tenant.id
+        await unlimited_plan(session, tenant_id)
         await session.commit()
     return tenant_id
 

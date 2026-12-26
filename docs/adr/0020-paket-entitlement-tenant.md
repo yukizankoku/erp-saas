@@ -227,3 +227,19 @@ Partisi bulanan dipakai bersama semua tenant (ADR 0010 §2), jadi retensi dipisa
 - Antar-CLI diserialkan dengan advisory lock `tenant-plan:<tenant>` + `FOR UPDATE`; baris yang muncul bersamaan dari
   `platform_start_trial` membuat perintah gagal (ulangi), tidak ditimpa.
 - Job `plans.lifecycle` (§7) belum termasuk; default paket tenant baru tidak diubah.
+
+## Catatan implementasi (tugas 5, kuota hitungan)
+- `app/framework/plan_quota.py`: `ensure_capacity(key, count=...)` membaca batas lewat port `Entitlements`, selalu
+  mengambil kunci `plan-quota:<key>:<tenant>` (juga untuk batas `None`), lalu bila ada batas menghitung dan menolak
+  `current + 1 > limit` → 409 `plan.limit_exceeded`.
+- Model ber-`__plan_quota__` (`companies` → `max_companies`, `branches` → `max_branches`, `warehouses` →
+  `max_warehouses`) dicek otomatis di `TenantRepository.create` (setelah validasi & scope tulis) dan di restore Recycle
+  Bin (`_restore_tree`, termasuk anak sebatch). Hitungan = baris tenant `deleted_at IS NULL`, tanpa filter scope atau
+  company pengguna. Meta-test `test_quota_models_declare_known_limit_keys`.
+- Kursi `max_users`: `create_membership` dan `set_member_status(... "active")` dari status lain memanggil
+  `ensure_capacity("max_users")` setelah guard IAM dan kunci `iam_authz` (urutan kunci: authz → plan-quota).
+  Hitungan = `count_active_members`.
+- `provision_tenant` kini memasang trial SEBELUM membership Owner, jadi kursi Owner masuk batas trial.
+- Fixture test memakai paket tanpa batas (`tests/integration/conftest.py::unlimited_plan`); kuota diuji di
+  `tests/integration/test_plan_quota.py`.
+

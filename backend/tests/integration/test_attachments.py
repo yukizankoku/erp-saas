@@ -52,7 +52,7 @@ from app.framework.errors import RecordNotFound
 from app.modules.org.attachments import PARENT_MODEL, CompanyAttachmentAccess
 from app.modules.org.schemas import CompanyCreate
 from app.modules.org.services import CompanyService, create_tenant
-from tests.integration.conftest import APP_TEST_ROLE
+from tests.integration.conftest import APP_TEST_ROLE, unlimited_plan
 from tests.integration.test_rls_meta import _alembic_config
 
 Factory = async_sessionmaker[AsyncSession]
@@ -108,6 +108,7 @@ async def new_tenant(admin: AsyncEngine) -> UUID:
     async with AsyncSession(admin) as session:
         tenant = await create_tenant(session, name="T", slug=f"t-{uuid7().hex}")
         tenant_id = tenant.id
+        await unlimited_plan(session, tenant_id)
         await session.commit()
         return tenant_id
 
