@@ -35,10 +35,11 @@ from app.framework.custom_fields.visibility import FieldAudience
 from app.framework.ui_meta import FieldUI
 from app.main import create_app
 from app.modules.enablement.controllers import get_module_registry
+from app.modules.iam.services import ScopeSpec
 from app.modules.meta import service as meta_service
 from app.modules.meta.controllers import get_custom_field_source
 from app.modules.meta.ports import CustomFieldDef, CustomFieldSet, CustomOption
-from tests.integration.iam_helpers import World, add_member, tenant_headers
+from tests.integration.iam_helpers import World, add_member, build_world, tenant_headers
 from tests.integration.test_auth import Factory, _client, auth_tables  # noqa: F401
 from tests.integration.test_custom_fields import cf_tables  # noqa: F401
 from tests.integration.test_iam import client, iam_tables, world  # noqa: F401
@@ -410,3 +411,49 @@ async def test_real_source_company_override_and_owner_sees_all(
     owner_h = await tenant_headers(app, client, world.owner_id, email, tenant)
     owner = _custom((await client.get(URL, headers=owner_h)).json())
     assert "cf.hidden" in owner and owner["cf.frozen"]["readOnly"] is False
+
+
+async def test_real_source_rejects_company_outside_scope(
+    app: Any, client: httpx.AsyncClient, admin_engine: AsyncEngine, world: World, real_source: None
+) -> None:
+    """Review #192: company di luar scope pemanggil atau milik tenant lain → 403, tanpa label
+    override company itu; tanpa company hanya definisi tenant."""
+    tenant, branch_url = world.tenant_id, "/api/v1/meta/models/org.branch"
+    user_id, email, *_ = await add_member(
+        admin_engine, tenant, permissions=["org.branch.view"], scopes=[ScopeSpec(world.company_x)]
+    )
+    h = await tenant_headers(app, client, user_id, email, tenant)
+    await _define(admin_engine, tenant, "area", model_key="org.branch")
+    secret = {"id": "Khusus company Y"}
+    y = world.company_y
+    await _define(admin_engine, tenant, "area", model_key="org.branch", company_id=y, label=secret)
+    await _define(admin_engine, tenant, "yonly", model_key="org.branch", company_id=y)
+
+    outside = await client.get(branch_url, headers={**h, "X-Company-Id": str(y)})
+    assert outside.status_code == 403 and "Khusus" not in outside.text
+    foreign = (await build_world(admin_engine)).company_x
+    assert (
+        await client.get(branch_url, headers={**h, "X-Company-Id": str(foreign)})
+    ).status_code == 403
+    for headers in (h, {**h, "X-Company-Id": str(world.company_x)}):
+        r = await client.get(branch_url, headers=headers)
+        assert r.status_code == 200 and "Khusus" not in r.text
+        assert set(_custom(r.json())) == {"cf.area"}
+
+
+async def test_hidden_field_changes_do_not_move_the_etag(
+    app: Any, client: httpx.AsyncClient, admin_engine: AsyncEngine, world: World, real_source: None
+) -> None:
+    """Review #192: ETag/304 bukan oracle — field yang tidak terlihat oleh role pemanggil tidak
+    mengubah penanda, saat ditambah maupun diubah."""
+    tenant = world.tenant_id
+    h = await _hdr(app, client, admin_engine, world, [VIEW])
+    etag = (await client.get(URL, headers=h)).headers["etag"]
+    hidden = await _define(
+        admin_engine, tenant, "hid", visible_role_ids=[uuid7()], label={"id": "Tersembunyi"}
+    )
+    assert (await client.get(URL, headers={**h, "If-None-Match": etag})).status_code == 304
+    await _relabel(admin_engine, tenant, hidden, "Tersembunyi 2")
+    assert (await client.get(URL, headers={**h, "If-None-Match": etag})).status_code == 304
+    body = await client.get(URL, headers=h)
+    assert "Tersembunyi" not in body.text and body.headers["etag"] == etag

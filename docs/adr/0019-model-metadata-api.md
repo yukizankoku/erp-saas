@@ -87,6 +87,10 @@ isolasi tenant.
   - `file` dilewati: tidak ada tipe metadata, lampiran lewat panel.
   - `filterOps` mengikuti operator field kustom: `eq`/`in`, atau `contains` untuk `multi_choice`.
   - Urutan: `tab`, `section`, `sort_order`, key.
+  - Label dan opsi adalah teks bebas dari admin tenant: frontend wajib merendernya sebagai teks saja (bukan HTML,
+    Markdown, atau `href`).
+  - Tanpa `X-Company-Id`, field level tenant tetap tampil walau override company menyembunyikannya (ADR 0014 §6).
+    Endpoint record yang kelak memakai `CustomFieldService.serialize` wajib menjaga nilai field seperti itu.
 - **Cache/ETag:** metadata dihitung di server per request (murah: registry in-memory + 1 query definisi custom
   field). `ETag` lemah = hash(`meta_version`, hash registry saat startup/build, hash himpunan permission terurut,
   `company_id`, penanda definisi custom field). Penanda = digest isi field kustom yang dikirim ke pemanggil
