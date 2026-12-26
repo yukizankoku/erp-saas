@@ -1,7 +1,7 @@
 # STATE — status terkini proyek
 > Diperbarui setiap checkpoint oleh PM Agent. Maks. 150 baris; ganti isi lama, jangan menumpuk riwayat.
 
-**Diperbarui:** 2026-12-26 11:00 WIB (run 2026-12-26T1011, Sabtu — normal; PR #181, #182 merged; #184 menunggu CI)
+**Diperbarui:** 2026-12-26 11:00 WIB (run 2026-12-26T1011, Sabtu — normal; PR #181, #182, #184 merged)
 **Fase aktif:** 1 — Platform Inti · **Mode:** active
 **Batas pemakaian:** berhenti bila mingguan ≥ 65% Sen–Jum; Sab–Min WIB s.d. 100% (keputusan PO 25 Nov). Terakhir: mingguan 6% (30 Nov 20:42 WIB).
 
@@ -74,7 +74,7 @@
 - **Run 1011 (26 Des):** #181 (`1990c3b`, #179) nama aksesibel tombol pencarian TopBar + tabel paket muat di 390px.
   #182 (`009f998`, #178) API `/api/v1/numbering/series` (GET/POST/PATCH If-Match) & `POST /numbering/preview` (tanpa tulis);
   `NumberSeries` kini ber-`__scope_columns__` company+cabang (seri company butuh scope company penuh; `next_number` sengaja tanpa
-  scope seri); helper `app/framework/http_version.py`. Sec & QA PWN. #184 (#180, menunggu CI lalu merge) halaman `/settings/numbering`; izin tulis web
+  scope seri); helper `app/framework/http_version.py`. Sec & QA PWN. #184 (`8690175`, #180) halaman `/settings/numbering`; izin tulis web
   diuji lewat preview (403 = hanya-baca). QA PASS terhadap backend nyata. Tanpa migrasi. Tindak lanjut: #183.
 ## Dalam review / menunggu
 - **#165 ADR 0020 Diterima** (PO 25 Des): Trial 14 hr/5 user/1 co/2 cab/2 gdg/200 MB; tenant lama `business`; audit lihat 90 hr,
