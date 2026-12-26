@@ -1089,14 +1089,27 @@ async def test_every_iam_writer_waits_for_the_tenant_authz_lock(
         ),
     }
     assert set(calls) == set(_AUTHZ_WRITERS)
+    statements: list[str] = []
+
+    def record(conn: Any, cursor: Any, statement: str, *args: Any) -> None:
+        statements.append(statement)
+
     async with app_session(factory, tenant) as holding:
         await services._serialize_authz_changes(holding)
         async with app_session(factory, tenant) as s:
             await s.execute(text("SET LOCAL lock_timeout = '300ms'"))
-            with pytest.raises(DBAPIError, match="lock timeout"):
-                await calls[writer](s)
+            sync_conn = (await s.connection()).sync_connection
+            event.listen(sync_conn, "before_cursor_execute", record)
+            try:
+                with pytest.raises(DBAPIError, match="lock timeout"):
+                    await calls[writer](s)
+            finally:
+                event.remove(sync_conn, "before_cursor_execute", record)
             await s.rollback()
         await holding.rollback()
+    # Berhenti di kunci advisory tanpa pernah membaca/mengunci tabel IAM lebih dulu.
+    assert "pg_advisory_xact_lock" in statements[-1]
+    assert not [q for q in statements if "iam_" in q]
     async with app_session(factory, tenant) as s:  # tanpa pemegang kunci: berhasil
         await calls[writer](s)
         await s.rollback()
