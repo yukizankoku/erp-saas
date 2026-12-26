@@ -24,6 +24,7 @@ from app.framework.local_storage import local_storage_routes_enabled
 from app.framework.local_storage import router as local_storage_router
 from app.modules.approval.controllers import router as approval_router
 from app.modules.attachments.controllers import router as attachments_router
+from app.modules.audit.controllers import router as audit_router
 from app.modules.auth.controllers import client_ip
 from app.modules.auth.controllers import router as auth_router
 from app.modules.currency.controllers import router as currency_router
@@ -82,6 +83,7 @@ def create_app() -> FastAPI:
     app.include_router(auth_router, prefix=settings.api_prefix)
     app.include_router(approval_router, prefix=settings.api_prefix)
     app.include_router(attachments_router, prefix=settings.api_prefix)
+    app.include_router(audit_router, prefix=settings.api_prefix)
     app.include_router(org_router, prefix=settings.api_prefix)
     app.include_router(currency_router, prefix=settings.api_prefix)
     app.include_router(numbering_router, prefix=settings.api_prefix)
