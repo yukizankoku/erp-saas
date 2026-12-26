@@ -4,6 +4,9 @@ import { Badge, Button, Dialog, DialogClose, DialogContent, Input, Select, Table
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { FormEvent, ReactNode } from "react";
 
+import { ConditionEditor } from "../approval/ConditionEditor";
+import { describe, emptyDraft, parseCondition, parseText, serialize, validate } from "../approval/condition";
+import type { RowErrors } from "../approval/condition";
 import { APPROVER_TYPES, CODE_FIELD, createFlowsApi, isApiStatus } from "../approval/flowsApi";
 import type { ApproverType, FlowDetail, Flow, LevelRead, RouteRead, VersionRead } from "../approval/flowsApi";
 import { useAuth } from "../auth/AuthProvider";
@@ -422,7 +425,8 @@ function VersionCard(p: {
 }
 
 function RouteBlock({ r, typeName }: { r: RouteRead; typeName: (s: string) => string }) {
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
+  const model = r.condition === null ? null : parseCondition(r.condition);
   const levels = [...r.levels].sort((a, b) => a.level_no - b.level_no);
   const approver = (l: LevelRead): string => {
     if (l.approver_type === "position") return l.approver_ref ?? "—";
@@ -435,9 +439,9 @@ function RouteBlock({ r, typeName }: { r: RouteRead; typeName: (s: string) => st
       <h4 className="font-medium">
         {r.name} <span className="text-muted">({t("approval_flows.priority_n", { n: r.priority })})</span>
       </h4>
-      <p className="text-muted">
+      <p className="break-words text-muted">
         {t("approval_flows.condition")}:{" "}
-        {r.condition === null ? t("approval_flows.condition.default") : <code>{JSON.stringify(r.condition)}</code>}
+        {r.condition === null ? t("approval_flows.condition.default") : model ? describe(model, t, locale) : <code className="break-all">{JSON.stringify(r.condition)}</code>}
       </p>
       {levels.length === 0 ? (
         <p className="text-muted">{t("approval_flows.levels.empty")}</p>
@@ -469,7 +473,9 @@ function RouteBlock({ r, typeName }: { r: RouteRead; typeName: (s: string) => st
 
 function RouteForm({ api, versionId, onForbidden, onDone }: { api: ReturnType<typeof createFlowsApi>; versionId: string; onForbidden: () => void; onDone: () => void }) {
   const { t } = useI18n();
-  const [form, setForm] = useState({ name: "", priority: "0", condition: "" });
+  const [form, setForm] = useState({ name: "", priority: "0" });
+  const [draft, setDraft] = useState(emptyDraft);
+  const [rowErrors, setRowErrors] = useState<RowErrors>({});
   const s = useSubmitter(["name", "priority", "condition"], onForbidden, t);
   const submit = async (e: FormEvent) => {
     e.preventDefault();
@@ -478,20 +484,27 @@ function RouteForm({ api, versionId, onForbidden, onDone }: { api: ReturnType<ty
     const prio = Number(form.priority);
     if (form.priority.trim() === "" || !Number.isInteger(prio) || prio < 0 || prio > 10000) next.priority = t("approval_flows.err.priority");
     let condition: Record<string, unknown> | null = null;
-    if (form.condition.trim()) {
-      try {
-        const parsed: unknown = JSON.parse(form.condition);
-        if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) throw new Error("not object");
-        condition = parsed as Record<string, unknown>;
-      } catch {
-        next.condition = t("approval_flows.err.condition_json");
-      }
+    let invalidRows: RowErrors = {};
+    if (draft.mode === "json") {
+      const parsed = parseText(draft.text);
+      if (parsed.ok) condition = parsed.value;
+      else next.condition = t(parsed.reason === "json" ? "approval_flows.err.condition_json" : "approval_flows.cond.switch.number");
+    } else {
+      invalidRows = validate(draft.model);
+      if (Object.keys(invalidRows).length === 0) condition = serialize(draft.model);
     }
+    setRowErrors(invalidRows);
     s.setErrors(next);
-    if (Object.keys(next).length > 0) return;
+    if (Object.keys(next).length > 0 || Object.keys(invalidRows).length > 0) {
+      // Fokus ke kontrol tak valid pertama setelah galat dirender.
+      const el = e.target as HTMLFormElement;
+      setTimeout(() => el.querySelector<HTMLElement>("[aria-invalid=true]")?.focus());
+      return;
+    }
     const ok = await s.run(() => api.addRoute(versionId, { name: form.name.trim(), priority: prio, condition }));
     if (ok) {
-      setForm({ name: "", priority: "0", condition: "" });
+      setForm({ name: "", priority: "0" });
+      setDraft(emptyDraft());
       onDone();
     }
   };
@@ -505,10 +518,17 @@ function RouteForm({ api, versionId, onForbidden, onDone }: { api: ReturnType<ty
       <Field id={id("priority")} label={t("approval_flows.route.priority")} error={s.errors.priority}>
         {(p) => <Input {...p} inputMode="numeric" value={form.priority} onChange={(e) => setForm((f) => ({ ...f, priority: e.target.value }))} />}
       </Field>
-      <Field id={id("condition")} label={t("approval_flows.route.condition")} error={s.errors.condition}>
-        {(p) => <Input {...p} autoComplete="off" spellCheck={false} placeholder='{"field": "amount", "op": "gt", "value": "50000000"}' value={form.condition} onChange={(e) => setForm((f) => ({ ...f, condition: e.target.value }))} />}
-      </Field>
-      <p className="text-muted">{t("approval_flows.route.condition_hint")}</p>
+      <ConditionEditor
+        id={id("condition")}
+        draft={draft}
+        errors={rowErrors}
+        error={s.errors.condition}
+        onChange={(d) => {
+          setDraft(d);
+          setRowErrors({});
+          s.setErrors((prev) => Object.fromEntries(Object.entries(prev).filter(([k]) => k !== "condition")));
+        }}
+      />
       <FormError msg={s.formError} />
       <div>
         <Button type="submit" disabled={s.busy}>

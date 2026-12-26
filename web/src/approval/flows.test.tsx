@@ -117,4 +117,78 @@ describe("Alur approval", () => {
     expect(screen.queryByRole("button", { name: "Tambah jenjang" })).toBeNull();
     expect(screen.getByText("Versi 2")).toBeInTheDocument();
   });
+
+  const URL_DETAIL = `/settings/approval-flows?id=${FID}`;
+  const ROUTEK = `POST /api/v1/approval/versions/${VID}/routes`;
+  const click = (name: string) => fireEvent.click(screen.getByRole("button", { name }));
+  const open = async (handlers: Record<string, (r: Request) => Response> = {}) => {
+    const f = setup({ [ROUTEK]: () => jsonResponse(201, route), ...handlers }, URL_DETAIL);
+    render(<App />);
+    await screen.findByText("Versi 2");
+    type("Nama route", "Besar");
+    return f;
+  };
+
+  it("kondisi ditampilkan sebagai kalimat; yang tak terwakili tetap JSON", async () => {
+    const nested = { not: { field: "amount", op: "is_empty" } };
+    const v = { ...draft, routes: [{ ...route, condition: { field: "amount", op: "gt", value: "50000000" } }, { ...route, id: "r2", condition: nested }] };
+    setup({ [DETK]: () => jsonResponse(200, { ...FLOW, versions: [v] }) }, URL_DETAIL);
+    render(<App />);
+    expect(await screen.findByText(/Nominal lebih dari 50\.000\.000/)).toBeInTheDocument();
+    expect(screen.getByText(JSON.stringify(nested)).tagName).toBe("CODE");
+  });
+
+  it("editor: tambah/hapus syarat memindah fokus, lolos axe, dan mengirim kondisi terstruktur", async () => {
+    const f = await open();
+    click("Tambah syarat");
+    expect(screen.getByLabelText("Field")).toHaveFocus();
+    type("Nilai", "50000000");
+    click("Tambah syarat");
+    const fields = screen.getAllByLabelText("Field");
+    expect(fields[1]).toHaveFocus();
+    fireEvent.change(fields[1]!, { target: { value: "custom" } });
+    type("Kode kolom khusus", "cost_center");
+    fireEvent.change(screen.getAllByLabelText("Operator")[1]!, { target: { value: "in" } });
+    type("Nilai 1", "OPS");
+    click("Tambah nilai syarat 2");
+    expect(screen.getByLabelText("Nilai 2")).toHaveFocus();
+    type("Nilai 2", "HR, GA");
+    type("Gabungan syarat", "any");
+    expect(await seriousViolations(document.body)).toEqual([]);
+    click("Tambah route");
+    expect(await screen.findByText("Route ditambahkan.")).toBeInTheDocument();
+    expect(body(f, ROUTEK)).toEqual({
+      name: "Besar",
+      priority: 0,
+      condition: { any: [{ field: "amount", op: "gt", value: "50000000" }, { field: "custom.cost_center", op: "in", value: ["OPS", "HR, GA"] }] },
+    });
+  });
+
+  it("editor: hapus syarat terakhir mengembalikan route default; nilai salah diblokir", async () => {
+    const f = await open();
+    click("Tambah syarat");
+    type("Nilai", "50.000.000");
+    click("Tambah route");
+    expect(await screen.findByText(/tanpa pemisah ribuan\.$/)).toBeInTheDocument();
+    await waitFor(() => expect(screen.getByLabelText("Nilai")).toHaveFocus());
+    expect(f.calls.some((c) => c.key === ROUTEK)).toBe(false);
+    click("Hapus syarat 1");
+    expect(screen.getByRole("button", { name: "Tambah syarat" })).toHaveFocus();
+    click("Tambah route");
+    await screen.findByText("Route ditambahkan.");
+    expect(body(f, ROUTEK)).toEqual({ name: "Besar", priority: 0, condition: null });
+  });
+
+  it("JSON tak terwakili: pindah ke editor ditolak, isi utuh terkirim, galat server tampil", async () => {
+    const text = '{"not": {"field": "amount", "op": "is_empty"}}';
+    const f = await open({ [ROUTEK]: () => problem(422, "approval.condition_invalid") });
+    click("JSON");
+    type("Kondisi (JSON, kosongkan untuk route default)", text);
+    click("Editor");
+    expect(screen.getByRole("alert")).toHaveTextContent("tidak dapat ditampilkan di editor");
+    expect(screen.getByLabelText("Kondisi (JSON, kosongkan untuk route default)")).toHaveValue(text);
+    click("Tambah route");
+    await waitFor(() => expect(screen.getByLabelText("Kondisi (JSON, kosongkan untuk route default)")).toHaveAttribute("aria-invalid", "true"));
+    expect(body(f, ROUTEK)).toEqual({ name: "Besar", priority: 0, condition: JSON.parse(text) });
+  });
 });

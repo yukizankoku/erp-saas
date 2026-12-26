@@ -3048,6 +3048,19 @@
         "title": "RestoredRef",
         "type": "object"
       },
+      "RevokedSessionsResponse": {
+        "properties": {
+          "revoked": {
+            "title": "Revoked",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "revoked"
+        ],
+        "title": "RevokedSessionsResponse",
+        "type": "object"
+      },
       "RouteCreate": {
         "additionalProperties": false,
         "properties": {
@@ -6008,6 +6021,33 @@
           }
         ],
         "summary": "List Sessions",
+        "tags": [
+          "auth"
+        ]
+      }
+    },
+    "/api/v1/auth/sessions/revoke-others": {
+      "post": {
+        "description": "Cabut semua sesi sendiri selain sesi yang sedang dipakai.",
+        "operationId": "revoke_other_sessions_api_v1_auth_sessions_revoke_others_post",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RevokedSessionsResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Revoke Other Sessions",
         "tags": [
           "auth"
         ]

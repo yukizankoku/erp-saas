@@ -586,6 +586,47 @@ class AuthService:
         )
         await self.session.commit()
 
+    async def revoke_other_sessions(self, principal: Principal, meta: RequestMeta) -> int:
+        """Cabut semua sesi user sendiri selain sesi ini; kembalikan jumlah sesi aktif yang dicabut.
+
+        Urutan kunci: user → sesi (urut id), searah dengan jalur MFA & reset password, sehingga
+        tidak deadlock. Refresh/logout hanya memegang satu sesi dan tidak pernah mengunci user.
+        """
+        # NO KEY UPDATE: serial dengan jalur yang mengunci user, tanpa memblokir INSERT ber-FK.
+        await self.session.execute(
+            select(User.id).where(User.id == principal.user_id).with_for_update(key_share=True)
+        )
+        rows = await self.session.scalars(
+            select(AuthSession)
+            .where(AuthSession.user_id == principal.user_id, AuthSession.revoked_at.is_(None))
+            .order_by(AuthSession.id)
+            .with_for_update()
+            .execution_options(populate_existing=True)
+        )
+        sessions = list(rows)
+        # Dicek ulang di bawah kunci: sesi pemanggil yang baru saja dicabut (mis. oleh panggilan
+        # yang sama dari perangkat lain) tidak boleh mencabut sesi yang tersisa.
+        if all(s.id != principal.session_id for s in sessions):
+            await self.session.commit()
+            raise Unauthenticated()
+        now = _now()
+        count = 0
+        for auth_session in sessions:
+            if auth_session.id == principal.session_id:
+                continue
+            count += auth_session.expires_at > now  # hitungan = yang tampil di `list_sessions`
+            self._revoke(auth_session, "revoked", now)
+        if count:
+            self._log(
+                "session.revoked_others",
+                meta,
+                user_id=principal.user_id,
+                session_id=principal.session_id,
+                details={"count": count},
+            )
+        await self.session.commit()
+        return count
+
     # ------------------------------------------------------------------ reset password
 
     async def request_password_reset(self, email: str, meta: RequestMeta, lang: str = "id") -> None:
