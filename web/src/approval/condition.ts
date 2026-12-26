@@ -72,7 +72,7 @@ const UUID = /^[0-9a-f]{8}-?[0-9a-f]{4}-?[0-9a-f]{4}-?[0-9a-f]{4}-?[0-9a-f]{12}$
 const CUSTOM_KEY = /^(?=.*[\p{L}\p{N}])[\p{L}\p{N}_]{1,64}$/u;
 const isSafeIntegerText = (s: string) => INTEGER.test(s) && Number.isSafeInteger(Number(s));
 
-export type RowError = "required" | "decimal" | "uuid" | "integer" | "key";
+export type RowError = "required" | "decimal" | "uuid" | "integer" | "key" | "range";
 /** Kunci: `<rowId>.key` atau `<rowId>.<indeks nilai>`. */
 export type RowErrors = Record<string, RowError>;
 
@@ -85,6 +85,21 @@ function valueError(row: Row, v: string): RowError | null {
   return ORDER_OPS.includes(row.op) && !DECIMAL.test(v) ? "decimal" : null;
 }
 
+/** Bandingkan dua desimal string tanpa float (-1, 0, 1). */
+export function compareDecimal(a: string, b: string): number {
+  const split = (v: string) => {
+    const negative = v.startsWith("-");
+    const [int = "0", fraction = ""] = (negative ? v.slice(1) : v).split(".");
+    return { negative, int, fraction };
+  };
+  const x = split(a);
+  const y = split(b);
+  const scale = Math.max(x.fraction.length, y.fraction.length);
+  const big = (d: ReturnType<typeof split>) => (d.negative ? -1n : 1n) * BigInt(d.int + d.fraction.padEnd(scale, "0"));
+  const diff = big(x) - big(y);
+  return diff === 0n ? 0 : diff > 0n ? 1 : -1;
+}
+
 export function validate(model: Model): RowErrors {
   const out: RowErrors = {};
   for (const row of model.rows) {
@@ -93,8 +108,28 @@ export function validate(model: Model): RowErrors {
       const e = valueError(row, v);
       if (e) out[`${row.id}.${i}`] = e;
     });
+    // "antara 100 dan 1" tidak pernah terpenuhi; backend juga menolaknya (#190).
+    const [low, high] = row.values;
+    if (
+      row.op === "between" && low !== undefined && high !== undefined &&
+      !out[`${row.id}.0`] && !out[`${row.id}.1`] && DECIMAL.test(low) && DECIMAL.test(high) &&
+      compareDecimal(low, high) > 0
+    ) {
+      out[`${row.id}.1`] = "range";
+    }
   }
   return out;
+}
+
+/** Mode JSON: nominal string seperti "1.500" terbaca 1,5 (bukan seribu lima ratus) — beri peringatan. */
+export function hasGroupedAmount(value: unknown): boolean {
+  if (Array.isArray(value)) return value.some(hasGroupedAmount);
+  if (!isObject(value)) return false;
+  if (value.field === "amount" || (typeof value.field === "string" && value.field.startsWith("custom."))) {
+    const values = Array.isArray(value.value) ? value.value : [value.value];
+    if (values.some((v) => typeof v === "string" && DECIMAL.test(v) && LOOKS_GROUPED.test(v))) return true;
+  }
+  return Object.values(value).some((v) => typeof v === "object" && hasGroupedAmount(v));
 }
 
 type Scalar = string | number | boolean;

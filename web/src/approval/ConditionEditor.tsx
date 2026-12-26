@@ -8,9 +8,11 @@ import {
   MAX_ROWS,
   MAX_VALUES,
   describe,
+  hasGroupedAmount,
   isListOp,
   newRow,
   opsFor,
+  parseText,
   toEditorMode,
   toJsonMode,
   validate,
@@ -246,6 +248,14 @@ export function ConditionEditor({ id, draft, onChange, errors, error }: Props) {
             )}
           </Labeled>
           <p className="text-muted">{t("approval_flows.route.condition_hint")}</p>
+          {(() => {
+            const parsed = parseText(draft.text);
+            return parsed.ok && hasGroupedAmount(parsed.value) ? (
+              <p role="note" className="rounded-md bg-warning-bg p-2 text-warning">
+                {t("approval_flows.cond.json_grouped_warning")}
+              </p>
+            ) : null;
+          })()}
         </>
       ) : (
         <>
