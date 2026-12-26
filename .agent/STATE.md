@@ -1,7 +1,7 @@
 # STATE — status terkini proyek
 > Diperbarui setiap checkpoint oleh PM Agent. Maks. 150 baris; ganti isi lama, jangan menumpuk riwayat.
 
-**Diperbarui:** 2026-12-27 WIB (run 2026-12-27T0033 manual; s.d. PR #219 merged; PR #208/#209/#211 menunggu merge PO)
+**Diperbarui:** 2026-12-27 WIB (run 2026-12-27T0511 terjadwal; s.d. PR #223)
 **Fase aktif:** 1 — Platform Inti · **Mode:** active
 **Batas pemakaian:** berhenti bila mingguan ≥ 65% Sen–Jum; Sab–Min WIB s.d. 100% (keputusan PO 25 Nov). Terakhir: mingguan 6% (30 Nov 20:42 WIB).
 
@@ -92,21 +92,20 @@
   (`framework/plan_quota.py`; `__plan_quota__` dicek di create & restore; kursi di IAM; READ COMMITTED + lock 3s; trial sebelum Owner).
   #219 (`1d02504`, #216) mode baca-saja di `require_permission`/`require_member` (`allow_when_read_only`/`allow_when_archived` + meta-test).
   Sec PWN ketiganya. Issue lanjutan: #213 (pending unggah per user), #217 (guard flush kuota). Tanpa migrasi.
+- **Run 2026-12-27T0511 (terjadwal):** ADR 0020 tugas 4, 8A, 10B selesai. #208 (`efa517d`, #207 ditutup) retensi audit per paket di API audit
+  (`visible_since` wajib di `AuditService`). #211 (`bffd9e8`, #210 ditutup) allowlist modul paket di `resolve_enabled`/`set_enabled`; cache
+  entitlement kini dibedakan per registry modul. #223 (`90eb78b`, #222 ditutup) banner trial ≤ 7 hari/baca-saja/arsip di shell
+  (`web/src/plan/`), `useErrorMessage` merinci `plan.limit_exceeded`, `isForbidden` web (`auth/errors.ts`) tidak mencakup `plan.read_only` —
+  pakai itu, jangan `status === 403`. QA FAIL → PWN, Sec PWN. Nit: uji filter `userId`/`wanted` & pembuangan sinyal di jalur refresh;
+  banner pengguna tanpa `core.plan.view` bertahan sampai muat ulang/ganti tenant/logout walau paket sudah pulih. #209 merged. Tanpa migrasi.
 ## Dalam review / menunggu
-- **Run 2026-12-27T0011 — PR terbuka, QA lulus, merge agent ditolak auto mode (juga di run 0033) → PO merge.** **#208 & #211 kini
-  konflik** di ekor ADR 0020 (develop +#215/#218/#219) → run berikutnya merge develop ke branch-nya, catatan tugas 4/8A setelah tugas 6:
-  #208 (#207 ADR 0020 tugas 8A) API audit memfilter `occurred_at >= now - audit_retention_days` (port `Entitlements`; `visible_since`
-  wajib di `AuditService.search/history`; fail-closed → kosong; `date_from` lama dipotong). QA PWN (nit: kontrol positif fail-closed, uji tepi 89/91 hr).
-  #209 (#171) `count_active_members` hitung `active`+`invited` (`SEAT_STATUSES`), assert override tersimpan di IsolationSpec; butir lain sudah ada.
-  #211 (#210 ADR 0020 tugas 4) allowlist modul paket di `resolve_enabled`/`set_enabled` (409 `plan.limit_exceeded` key=modules); semua modul
-  kini core → runtime tak berubah. QA PWN, nit uji `require_module` diperbaiki (`212ba5a`, CI belum dicek). Tanpa migrasi.
+- Tidak ada PR terbuka.
 - **#165 ADR 0020 Diterima** (PO 25 Des): Trial 30 hr (PO 26 Des, migrasi `0021`; awalnya 14)/5 user/1 co/2 cab/2 gdg/200 MB; tenant lama `business`; audit lihat 90 hr,
   simpan fisik min 1 thn; baca-saja +profil/password/MFA/paket; arsip 30 hr→purge manual; user suspend tak dihitung.
-  Tugas 1, 2, 3, 5, 6, 7 (CLI saja; job `plans.lifecycle` belum), 10A selesai; 4 & 8A di PR (#211/#208). 8B, 9, 10B, 11
-  belum ada issue. Job partisi audit (8) tak mendesak (partisi s.d. 2028-12; butuh jalur owner). Nit #171 masih terbuka.
+  Tugas 1–6, 7 (CLI saja; job `plans.lifecycle` belum), 8A, 10A, 10B selesai. 8B, 9, 11 belum ada issue. Job partisi audit (8) tak mendesak (partisi s.d. 2028-12; butuh jalur owner). Nit #171 masih terbuka.
 ## Berikutnya (urutan)
-1. ADR 0020: konflik #208/#211 (lalu PO merge); 10B banner web `plan.read_only`/`plan.limit_exceeded`; 9 imx `import_max_rows`;
-   7 job `plans.lifecycle`; 8B job `audit.prune_partitions` (jalur owner); #213, #217. Penulis IAM baru WAJIB `_serialize_authz_changes`
+1. ADR 0020: 9 imx `import_max_rows`;
+   7 job `plans.lifecycle`; 8B job `audit.prune_partitions` (jalur owner); #213, #217; #224 (fixture grant test bergantung urutan). Penulis IAM baru WAJIB `_serialize_authz_changes`
    pertama (ADR 0008); penambahan record ber-kuota hanya lewat repository/`ensure_capacity` (ADR 0020 §5).
 2. #16 sisa (tautan email, HR, admin-cancel); #65 sisa (undangan — `create_membership(actor_id=...)` sudah ber-guard; foto, API role/scope).
 3. Adapter storage nyata (S3-kompatibel; biaya/layanan → PO); route local-storage dev selesai (#162). Frontend: halaman nyata rute menu (iam — perlu API HTTP dulu, audit: API #98 sudah merged); UI `settings` company. Pemilih cabang
@@ -136,6 +135,7 @@
 ## Menunggu PO
 - HOLD (jangan diingatkan): Resend (domain, secret, `MAILER_BACKEND`, `OUTBOX_DISPATCH_SECRET`) & penjadwal outbox.
 ## Catatan teknis
+- Uji backend penuh bisa dipecah ke 4 cluster `dev_pg.sh` (`PG_DEV_PORT`/`PG_DEV_DIR` berbeda; ±4 mnt vs 5,5), tetapi 5 test gagal grant bila filenya terpisah (#224).
 - Uji backend akhir di database **baru** dengan `CI=true`: grant sisa di DB lokal menutupi fixture grant yang kurang (CI #182 sempat gagal).
 - Tenant test tanpa baris paket = fail-closed (batas 0, baca-saja): fixture pakai `unlimited_plan` (conftest) kecuali menguji paket.
 - Sesi agent cloud tidak bisa TCP ke Postgres Neon (hanya HTTPS); uji Neon lewat GitHub Actions (`neon-smoke`).
