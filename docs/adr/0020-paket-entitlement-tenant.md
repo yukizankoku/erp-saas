@@ -227,3 +227,9 @@ Partisi bulanan dipakai bersama semua tenant (ADR 0010 §2), jadi retensi dipisa
 - Antar-CLI diserialkan dengan advisory lock `tenant-plan:<tenant>` + `FOR UPDATE`; baris yang muncul bersamaan dari
   `platform_start_trial` membuat perintah gagal (ulangi), tidak ditimpa.
 - Job `plans.lifecycle` (§7) belum termasuk; default paket tenant baru tidak diubah.
+
+## Catatan implementasi (tugas 8A, #207)
+- Viewer audit (`/audit/events`, `/audit/records/...`): `retention_cutoff` membaca `limit("audit_retention_days")`
+  lewat port `Entitlements`; `AuditService.search/history` mewajibkan `visible_since` (batas bawah `occurred_at`).
+- `date_from` yang lebih tua dipotong diam-diam (bukan 422); kursor hanya batas atas. Retensi 0 → tak ada yang terlihat.
+- Jam aplikasi (`datetime.now(UTC)`), tanpa cache lintas transaksi. Job pemangkas partisi (§8) belum termasuk.
