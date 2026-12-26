@@ -58,6 +58,15 @@ BEGIN
   IF to_regclass('public.tenants') IS NOT NULL THEN
     REVOKE INSERT, UPDATE, DELETE, TRUNCATE ON public.tenants FROM app_runtime;
   END IF;
+  -- Paket tenant (migrasi 0018, ADR 0020): global tanpa RLS, SELECT saja; trial baru hanya lewat
+  -- fungsi SECURITY DEFINER `platform_start_trial`.
+  IF to_regclass('public.tenant_plans') IS NOT NULL THEN
+    REVOKE INSERT, UPDATE, DELETE, TRUNCATE, REFERENCES, TRIGGER ON public.tenant_plans FROM app_runtime;
+  END IF;
+  -- Migrasi yang berjalan sebelum role ada melewati GRANT EXECUTE; berikan di sini (idempoten).
+  IF to_regprocedure('public.platform_start_trial(uuid)') IS NOT NULL THEN
+    GRANT EXECUTE ON FUNCTION public.platform_start_trial(uuid) TO app_runtime;
+  END IF;
   -- Antrean job (migrasi 0002): SELECT/INSERT/UPDATE saja; riwayat dipangkas role owner.
   IF to_regclass('public.jobs') IS NOT NULL THEN
     REVOKE DELETE, TRUNCATE ON public.jobs FROM app_runtime;
@@ -97,6 +106,16 @@ BEGIN
     REVOKE DELETE, TRUNCATE ON public.notifications, public.notification_preferences,
       public.notification_settings FROM app_runtime;
   END IF;
+  -- Approval engine (migrasi 0017, ADR 0018): tanpa DELETE (soft delete); log aksi append-only.
+  IF to_regclass('public.approval_requests') IS NOT NULL THEN
+    REVOKE DELETE, TRUNCATE ON public.approval_flows, public.approval_flow_versions,
+      public.approval_flow_routes, public.approval_flow_levels, public.approval_requests,
+      public.approval_actions FROM app_runtime;
+    REVOKE UPDATE ON public.approval_actions, public.approval_requests FROM app_runtime;
+    -- Instance: hanya kolom keputusan yang boleh di-UPDATE (snapshot/dokumen/pengaju immutable).
+    GRANT UPDATE (status, current_level, decided_at, updated_at, updated_by, version)
+      ON public.approval_requests TO app_runtime;
+  END IF;
   -- Audit trail (migrasi 0009, ADR 0010): append-only — induk hanya SELECT + INSERT; partisi (termasuk
   -- DEFAULT dan yang dibuat helper kelak) tanpa hak apa pun, akses hanya lewat induk.
   IF to_regclass('public.audit_log') IS NOT NULL THEN
@@ -128,6 +147,10 @@ BEGIN
   IF COALESCE(has_table_privilege('app_runtime', to_regclass('public.tenants'),
                                   'INSERT, UPDATE, DELETE, TRUNCATE'), false) THEN
     RAISE EXCEPTION 'app_runtime can still modify public.tenants';
+  END IF;
+  IF COALESCE(has_table_privilege('app_runtime', to_regclass('public.tenant_plans'),
+                                  'INSERT, UPDATE, DELETE, TRUNCATE'), false) THEN
+    RAISE EXCEPTION 'app_runtime can still modify public.tenant_plans';
   END IF;
   IF COALESCE(has_table_privilege('app_runtime', to_regclass('public.jobs'),
                                   'DELETE, TRUNCATE'), false) THEN
@@ -168,6 +191,24 @@ BEGIN
      OR COALESCE(has_table_privilege('app_runtime', to_regclass('public.notification_settings'),
                                      'DELETE, TRUNCATE'), false) THEN
     RAISE EXCEPTION 'app_runtime can still DELETE/TRUNCATE notification tables';
+  END IF;
+  IF to_regclass('public.approval_requests') IS NOT NULL AND (
+       has_table_privilege('app_runtime', to_regclass('public.approval_requests'), 'UPDATE, DELETE, TRUNCATE')
+       OR has_table_privilege('app_runtime', to_regclass('public.approval_flows'), 'DELETE, TRUNCATE')
+       OR has_table_privilege('app_runtime', to_regclass('public.approval_flow_versions'), 'DELETE, TRUNCATE')
+       OR has_table_privilege('app_runtime', to_regclass('public.approval_flow_routes'), 'DELETE, TRUNCATE')
+       OR has_table_privilege('app_runtime', to_regclass('public.approval_flow_levels'), 'DELETE, TRUNCATE')
+       OR has_table_privilege('app_runtime', to_regclass('public.approval_actions'),
+                              'UPDATE, DELETE, TRUNCATE')
+       OR has_column_privilege('app_runtime', to_regclass('public.approval_requests'),
+                               'document_id', 'UPDATE')
+       OR has_column_privilege('app_runtime', to_regclass('public.approval_requests'),
+                               'route_snapshot', 'UPDATE')
+       OR has_column_privilege('app_runtime', to_regclass('public.approval_requests'),
+                               'submitted_by', 'UPDATE')
+       OR NOT has_column_privilege('app_runtime', to_regclass('public.approval_requests'),
+                                   'status', 'UPDATE')) THEN
+    RAISE EXCEPTION 'app_runtime can still modify approval tables beyond the allowed grants';
   END IF;
   IF COALESCE(has_table_privilege('app_runtime', to_regclass('public.audit_log'),
                                   'UPDATE, DELETE, TRUNCATE, REFERENCES, TRIGGER'), false) THEN

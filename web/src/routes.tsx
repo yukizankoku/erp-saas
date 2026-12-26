@@ -1,6 +1,7 @@
 import { lazy } from "react";
 import type { ComponentType, LazyExoticComponent, ReactElement } from "react";
 
+import { useCompany } from "./company/CompanyContext";
 import MenuRoute from "./pages/MenuRoute";
 
 /** Lazy-load per modul: tiap entri jadi chunk sendiri. Kunci = segmen pertama path. */
@@ -23,10 +24,26 @@ const SelectTenant = lazy(() => import("./pages/auth/SelectTenant"));
 const Sessions = lazy(() => import("./pages/auth/Sessions"));
 const Notifications = lazy(() => import("./pages/Notifications"));
 const NotificationPreferences = lazy(() => import("./pages/NotificationPreferences"));
+const RecycleBin = lazy(() => import("./pages/RecycleBin"));
+const ExchangeRates = lazy(() => import("./pages/ExchangeRates"));
+const Companies = lazy(() => import("./pages/Companies"));
+const Modules = lazy(() => import("./pages/Modules"));
+const Plan = lazy(() => import("./pages/Plan"));
+const ApprovalFlows = lazy(() => import("./pages/ApprovalFlows"));
+const Approvals = lazy(() => import("./pages/Approvals"));
+const Branches = lazy(() => import("./pages/Branches"));
+const Warehouses = lazy(() => import("./pages/Warehouses"));
+const Numbering = lazy(() => import("./pages/Numbering"));
 const Home = lazy(() => import("./pages/Home"));
 
 /** Halaman dev yang sengaja tidak memerlukan login. */
 export const isOpenDevRoute = (path: string): boolean => path.split("/")[1] === "_catalog" || path.split("/")[1] === "_records";
+
+/** `Modules` menerima company aktif dari konteks (kolom company tampil bila ada). */
+function ModulesRoute() {
+  const { companyId } = useCompany();
+  return <Modules companyId={companyId} />;
+}
 
 export function renderRoute(path: string): ReactElement {
   const Auth = authPages[path];
@@ -34,6 +51,16 @@ export function renderRoute(path: string): ReactElement {
   if (path === "/select-tenant") return <SelectTenant />;
   if (path === "/account/sessions") return <Sessions />;
   if (path === "/notifications") return <Notifications />;
+  if (path === "/approvals") return <Approvals />;
+  if (path === "/recycle-bin") return <RecycleBin />;
+  if (path === "/settings/approval-flows") return <ApprovalFlows />;
+  if (path === "/settings/modules") return <ModulesRoute />;
+  if (path === "/settings/plan") return <Plan />;
+  if (path === "/org/companies") return <Companies />;
+  if (path === "/settings/exchange-rates") return <ExchangeRates />;
+  if (path === "/settings/numbering") return <Numbering />;
+  if (path === "/org/branches") return <Branches />;
+  if (path === "/org/warehouses") return <Warehouses />;
   if (path === "/notifications/preferences") return <NotificationPreferences />;
   const seg = path.split("/")[1] ?? "";
   const Page = path === "/" ? Home : (modules[seg] ?? MenuRoute);

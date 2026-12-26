@@ -1,5 +1,7 @@
 """Unit pola penomoran (ADR 0011): parser, validasi, kunci periode, render."""
 
+import random
+import time
 from datetime import datetime
 from uuid import uuid4
 from zoneinfo import ZoneInfo
@@ -8,8 +10,14 @@ import pytest
 from pydantic import ValidationError
 
 from app.modules.numbering.errors import InvalidPattern
-from app.modules.numbering.pattern import parse_pattern, period_key, render, validate_doc_type
-from app.modules.numbering.schemas import SeriesCreate, SeriesUpdate
+from app.modules.numbering.pattern import (
+    parse_pattern,
+    patterns_overlap,
+    period_key,
+    render,
+    validate_doc_type,
+)
+from app.modules.numbering.schemas import PreviewRequest, SeriesCreate, SeriesUpdate
 
 LOCAL = datetime(2026, 3, 9, 8, 0, tzinfo=ZoneInfo("Asia/Jakarta"))
 
@@ -75,19 +83,83 @@ def test_doc_type() -> None:
             validate_doc_type(bad)
 
 
-def test_schema_rejects_invalid_pattern() -> None:
-    with pytest.raises(ValidationError):
-        SeriesCreate(company_id=uuid4(), doc_type="inv", pattern="INV-{FOO}")
-    with pytest.raises(ValidationError):
-        SeriesCreate(
-            company_id=uuid4(), doc_type="inv", pattern="INV-{SEQ:4}", reset_period="yearly"
-        )
-    ok = SeriesCreate(
-        company_id=uuid4(), doc_type="inv", pattern="INV-{YYYY}-{SEQ:4}", reset_period="yearly"
-    )
+def test_schema_forbids_unknown_fields_and_null() -> None:
+    ok = SeriesCreate(company_id=uuid4(), doc_type="inv", pattern="INV-{SEQ:4}")
     assert ok.gapless and ok.active
     with pytest.raises(ValidationError):
         SeriesUpdate(pattern=None)
+    for model, data in (
+        (SeriesCreate, {"company_id": uuid4(), "doc_type": "inv", "pattern": "{SEQ}"}),
+        (SeriesUpdate, {}),
+        (PreviewRequest, {"company_id": uuid4(), "pattern": "{SEQ}"}),
+    ):
+        with pytest.raises(ValidationError, match="extra_forbidden"):
+            model.model_validate({**data, "doc_typ": "x"})
+
+
+@pytest.mark.parametrize(
+    ("a", "b", "expected"),
+    [
+        ("INV/{SEQ:4}", "INV/{SEQ:4}", True),
+        ("INV/{SEQ:4}", "INV/{SEQ:6}", True),  # seq 10000+ memanjang
+        ("INV/{SEQ:4}", "FKT/{SEQ:4}", False),
+        ("INV/{SEQ}", "INV-{SEQ}", False),
+        ("{SEQ}", "1{SEQ}", True),
+        ("INV/{SEQ}", "INV/{SEQ}A", False),
+        ("INV/{YYYY}/{SEQ}", "INV/2026/{SEQ}", True),
+        ("INV/{YYYY}/{SEQ}", "INV/{YY}/{SEQ}", False),
+        ("INV/{YY}{MM}{SEQ:3}", "INV/{SEQ:7}", True),
+        ("{COMPANY}/INV/{SEQ}", "{COMPANY}/FKT/{SEQ}", False),
+        ("{COMPANY}/{SEQ}", "HQ/{SEQ}", True),
+        ("{BRANCH}-{SEQ}", "{COMPANY}-{SEQ}", True),
+        ("{COMPANY}/{SEQ}", "INV/{COMPANY}/{SEQ}", False),  # kode tak mungkin memuat "/"
+    ],
+)
+def test_patterns_overlap(a: str, b: str, expected: bool) -> None:
+    assert patterns_overlap(a, b) is expected
+    assert patterns_overlap(b, a) is expected
+
+
+def test_patterns_overlap_never_misses_a_collision() -> None:
+    """Acak berbenih: dua render yang sama ⇒ `patterns_overlap` wajib True."""
+    rnd = random.Random(183)  # noqa: S311
+    pieces = ["A", "1", "0", "-", "20", "{YY}", "{YYYY}", "{MM}", "{DD}", "{BRANCH}", "{COMPANY}"]
+    local = [datetime(2001, 1, 1), datetime(2026, 10, 11)]
+    codes = ["A", "1", "A-1", "01", "20"]
+
+    def pattern() -> str:
+        head, tail = (rnd.choices(pieces, k=rnd.randint(0, 2)) for _ in range(2))
+        return "".join([*head, rnd.choice(["{SEQ}", "{SEQ:1}", "{SEQ:3}"]), *tail])
+
+    def samples(p: str) -> set[str]:
+        parsed = parse_pattern(p)
+        return {
+            render(parsed, seq=seq, local=at, branch=rnd.choice(codes), company=rnd.choice(codes))
+            for seq in (1, 2, 10, 11, 100, 2026)
+            for at in local
+        }
+
+    collisions = 0
+    for _ in range(3000):
+        a, b = pattern(), pattern()
+        try:
+            shared = samples(a) & samples(b)
+        except InvalidPattern:  # hasil melebihi anggaran panjang
+            continue
+        if shared:
+            collisions += 1
+            assert patterns_overlap(a, b), (a, b, shared)
+    assert collisions > 100
+
+
+def test_patterns_overlap_is_fast_at_max_length() -> None:
+    a = "A" * 45 + "{SEQ:18}"
+    b = "A" * 46 + "{SEQ}"
+    started = time.perf_counter()
+    for _ in range(100):
+        assert patterns_overlap(a, b) is False
+        assert patterns_overlap(a, a) is True
+    assert time.perf_counter() - started < 5
 
 
 def test_render_rejects_unsafe_codes_and_overlong_numbers() -> None:

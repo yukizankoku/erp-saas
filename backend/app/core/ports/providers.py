@@ -159,6 +159,11 @@ def get_storage() -> ObjectStorage:
     return build_storage(settings)
 
 
+def get_storage_provider() -> Callable[[], ObjectStorage]:
+    """Dependency untuk endpoint yang hanya kadang butuh storage (guard tak dijalankan dini)."""
+    return get_storage
+
+
 @lru_cache
 def get_mailer() -> Mailer:
     settings = get_settings()

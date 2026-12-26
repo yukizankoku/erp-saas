@@ -15,6 +15,7 @@ dependencies = [
     "argon2-cffi>=23.1",
     "pyjwt>=2.9",
     "cryptography>=51.0.0",
+    "tzdata>=2026.6",
 ]
 
 [dependency-groups]
@@ -58,3 +59,6 @@ disallow_untyped_defs = false
 asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "function"
 testpaths = ["tests"]
+markers = [
+    "perf: uji waktu/EXPLAIN pada data besar (peka beban mesin; jalankan terpisah bila CI lambat)",
+]

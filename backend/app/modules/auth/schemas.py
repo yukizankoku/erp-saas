@@ -1,11 +1,13 @@
 """Schema API autentikasi. Password memakai `SecretStr` (repr disamarkan) tanpa batasan Pydantic:
 batas panjang dicek di service agar error 422 Pydantic tidak pernah memantulkan isi password."""
 
+import unicodedata
 from datetime import datetime
 from typing import Literal
 from uuid import UUID
+from zoneinfo import available_timezones
 
-from pydantic import BaseModel, ConfigDict, Field, SecretStr, model_validator
+from pydantic import BaseModel, ConfigDict, Field, SecretStr, field_validator, model_validator
 
 ClientKind = Literal["web", "mobile"]
 
@@ -60,6 +62,48 @@ class UserOut(BaseModel):
     id: UUID
     email: str
     full_name: str
+    locale: str | None = None
+    timezone: str | None = None
+
+
+# Himpunan zona IANA dihitung sekali (available_timezones() memindai berkas tz tiap panggilan).
+# `localtime`/`posixrules`/`Factory` ada di data tz tetapi bukan zona sungguhan.
+_NOT_REAL_ZONES = frozenset({"localtime", "posixrules", "Factory"})
+_VALID_TIMEZONES: frozenset[str] = frozenset(available_timezones()) - _NOT_REAL_ZONES
+_FORBIDDEN_NAME_CATEGORIES = frozenset({"Cc", "Cf", "Zl", "Zp"})
+
+
+class UserProfileUpdate(_Strict):
+    """PATCH /auth/me: field yang tidak dikirim tidak diubah; `locale`/`timezone` null = reset."""
+
+    full_name: str | None = Field(default=None, min_length=1, max_length=200)
+    locale: Literal["id", "en"] | None = None
+    timezone: str | None = Field(default=None, max_length=64)
+
+    @field_validator("full_name", mode="before")
+    @classmethod
+    def _clean_name(cls, value: object) -> object:
+        if value is None:
+            return value
+        if not isinstance(value, str):
+            raise ValueError("must be a string")
+        value = unicodedata.normalize("NFC", value).strip()
+        if any(unicodedata.category(ch) in _FORBIDDEN_NAME_CATEGORIES for ch in value):
+            raise ValueError("control or formatting characters are not allowed")
+        return value
+
+    @field_validator("timezone")
+    @classmethod
+    def _check_timezone(cls, value: str | None) -> str | None:
+        if value is not None and value not in _VALID_TIMEZONES:
+            raise ValueError("unknown IANA time zone")
+        return value
+
+    @model_validator(mode="after")
+    def _no_null_name(self) -> "UserProfileUpdate":
+        if "full_name" in self.model_fields_set and self.full_name is None:
+            raise ValueError("full_name cannot be null")
+        return self
 
 
 class TokenResponse(BaseModel):
@@ -79,6 +123,10 @@ class SessionOut(BaseModel):
     user_agent: str
     ip_address: str | None
     current: bool
+
+
+class RevokedSessionsResponse(BaseModel):
+    revoked: int
 
 
 class MfaChallengeResponse(BaseModel):

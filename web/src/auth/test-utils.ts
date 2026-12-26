@@ -16,12 +16,12 @@ type Handler = (req: Request) => Response | Promise<Response>;
 
 /** fetch palsu: kunci "METHOD /path"; tidak ada jaringan. `calls` mencatat request (body sudah dibaca). */
 export function mockApi(handlers: Record<string, Handler>) {
-  const calls: { key: string; body: unknown; auth: string | null; lang: string | null }[] = [];
+  const calls: { key: string; body: unknown; auth: string | null; lang: string | null; search: string }[] = [];
   const fn = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const req = input instanceof Request ? input : new Request(new URL(String(input), window.location.origin), init);
     const key = `${req.method} ${new URL(req.url).pathname}`;
     const text = await req.clone().text();
-    calls.push({ key, body: text ? JSON.parse(text) : null, auth: req.headers.get("authorization"), lang: req.headers.get("accept-language") });
+    calls.push({ key, body: text ? JSON.parse(text) : null, auth: req.headers.get("authorization"), lang: req.headers.get("accept-language"), search: new URL(req.url).search });
     const h = handlers[key] ?? (key === "GET /api/v1/auth/tenants" ? () => jsonResponse(200, []) : undefined);
     return h ? h(req) : jsonResponse(404, { code: "not_found" }, "application/problem+json");
   });

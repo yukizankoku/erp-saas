@@ -47,6 +47,7 @@ class Settings(BaseSettings):
     database_pool_size: int = 5
 
     api_prefix: str = "/api/v1"
+    log_format: Literal["json", "text"] = "json"  # env LOG_FORMAT (PRD §10.6)
 
     # Ports & adapters (ADR 0005). Nilai tak dikenal ditolak saat provider dibangun.
     storage_backend: str = "local"  # local | memory

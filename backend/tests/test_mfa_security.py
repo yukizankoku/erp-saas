@@ -273,6 +273,7 @@ def test_every_authenticated_route_requires_full_principal_except_allowlist() ->
     assert setup_ok == {
         ("POST", f"{p}/logout"),
         ("GET", f"{p}/me"),
+        ("PATCH", f"{p}/me"),
         ("GET", f"{p}/mfa/status"),
         ("POST", f"{p}/mfa/totp/setup"),
         ("POST", f"{p}/mfa/totp/activate"),
@@ -287,6 +288,9 @@ def test_every_authenticated_route_requires_full_principal_except_allowlist() ->
         ("GET", "/api/v1/health"),
         ("GET", "/api/v1/health/db"),
         ("POST", "/api/internal/email-outbox/dispatch"),
+        # Dev/test saja (#161): otorisasi lewat tanda tangan HMAC pada URL.
+        ("PUT", "/_local-storage/{key:path}"),
+        ("GET", "/_local-storage/{key:path}"),
     }
 
 

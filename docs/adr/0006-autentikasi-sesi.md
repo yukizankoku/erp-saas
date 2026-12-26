@@ -86,14 +86,20 @@ selisih waktu < 1 ms pada permintaan reset akun terdaftar — diterima. Penyedia
 
 ### 7. Log keamanan (`security_events`)
 `login.succeeded`, `login.failed`, `login.locked`, `login.blocked`, `logout`, `token.reuse_detected`,
-`session.revoked`, `password_reset.requested`, `password_reset.completed` dengan `user_id`, `session_id`, IP,
+`session.revoked`, `session.revoked_others`, `password_reset.requested`, `password_reset.completed` dengan `user_id`, `session_id`, IP,
 user agent, `details` (email disamarkan `a***@domain`, tanpa password/token). Tanpa FK ke `users` (log hidup lebih lama
 dari akun). Partisi bulanan & retensi menyusul bersama audit trail (CORE-AUD-04).
 
 ### 8. Endpoint (`/api/v1/auth`)
 `POST /login`, `POST /refresh`, `POST /logout`, `GET /me`, `GET /sessions`, `DELETE /sessions/{id}`,
+`POST /sessions/revoke-others`,
 `POST /password-reset/request`, `POST /password-reset/confirm`. Dependency `get_current_principal` (deny-by-default)
 dipakai endpoint lain; resolusi tenant/company dari keanggotaan menyusul (PRD §6.8: autentikasi → tenant → permission).
+
+`POST /sessions/revoke-others` (#185) mencabut semua sesi user sendiri selain sesi pemanggil (alasan `revoked`) dan
+menjawab `{"revoked": n}` (hanya sesi yang belum kedaluwarsa); satu event `session.revoked_others` berisi jumlah
+(n = 0 → tanpa event). Urutan kunci user (`FOR NO KEY UPDATE`) → sesi (urut id); sesi pemanggil dicek ulang di bawah
+kunci, sehingga dua panggilan bersamaan dari dua perangkat tidak saling mengeluarkan keduanya.
 
 ## Konsekuensi
 - Endpoint bisnis berikutnya cukup memakai `CurrentPrincipal`; konteks tenant diset setelah keanggotaan tersedia.

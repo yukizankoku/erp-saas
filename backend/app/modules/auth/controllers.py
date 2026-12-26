@@ -40,11 +40,13 @@ from app.modules.auth.schemas import (
     PasswordResetConfirm,
     PasswordResetRequest,
     RefreshRequest,
+    RevokedSessionsResponse,
     SessionOut,
     SwitchTenantRequest,
     TenantOut,
     TokenResponse,
     UserOut,
+    UserProfileUpdate,
 )
 from app.modules.auth.services import (
     IssuedTokens,
@@ -233,6 +235,15 @@ async def me(principal: SetupPrincipal, service: Service) -> UserOut:
     return UserOut.model_validate(await service.current_user(principal))
 
 
+@router.patch("/me", response_model=UserOut, dependencies=[Depends(authenticated_only)])
+async def update_me(
+    body: UserProfileUpdate, principal: SetupPrincipal, service: Service, meta: Meta
+) -> UserOut:
+    """Ubah profil sendiri (nama, bahasa, zona waktu); tanpa parameter id → hanya diri sendiri."""
+    user = await service.update_profile(principal, body.model_dump(exclude_unset=True), meta)
+    return UserOut.model_validate(user)
+
+
 @router.post(
     "/switch-tenant", response_model=AccessTokenResponse, dependencies=[Depends(authenticated_only)]
 )
@@ -270,6 +281,18 @@ async def list_sessions(principal: CurrentPrincipal, service: Service) -> list[S
         )
         for s in await service.list_sessions(principal)
     ]
+
+
+@router.post(
+    "/sessions/revoke-others",
+    response_model=RevokedSessionsResponse,
+    dependencies=[Depends(authenticated_only)],
+)
+async def revoke_other_sessions(
+    principal: CurrentPrincipal, service: Service, meta: Meta
+) -> RevokedSessionsResponse:
+    """Cabut semua sesi sendiri selain sesi yang sedang dipakai."""
+    return RevokedSessionsResponse(revoked=await service.revoke_other_sessions(principal, meta))
 
 
 @router.delete(

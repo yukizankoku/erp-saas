@@ -223,6 +223,14 @@ async def test_login_with_mfa_issues_no_tokens_until_code_is_valid(
     assert (
         await client.get(f"{API}/me", headers={"Authorization": f"Bearer {body['mfa_token']}"})
     ).status_code == 401
+    # ... termasuk untuk PATCH /me (sesi MFA belum terverifikasi).
+    assert (
+        await client.patch(
+            f"{API}/me",
+            json={"locale": "en"},
+            headers={"Authorization": f"Bearer {body['mfa_token']}"},
+        )
+    ).status_code == 401
     async with admin_engine.connect() as conn:
         sessions = await conn.scalar(
             text(
@@ -418,6 +426,7 @@ async def test_forced_enrollment_blocks_every_other_endpoint(
     for method, path in (
         ("GET", "/sessions"),
         ("DELETE", f"/sessions/{uuid7()}"),
+        ("POST", "/sessions/revoke-others"),
         ("POST", "/mfa/totp/disable"),
         ("POST", "/mfa/recovery-codes/regenerate"),
     ):

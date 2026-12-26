@@ -81,6 +81,10 @@ def test_global_registry_has_part_a_permissions() -> None:
         "core.currency.configure",
         "core.notifications.view",
         "core.notifications.edit",
+        "core.approval.view",
+        "core.approval.approve",
+        "core.approval.configure",
+        "core.plan.view",
     }
     assert registry.codes() == org | iam | extra
 

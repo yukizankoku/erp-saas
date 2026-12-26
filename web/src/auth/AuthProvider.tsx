@@ -1,3 +1,4 @@
+import { getCurrentCompanyId, shouldSendCompanyHeader } from "../company/companyStore";
 import { createApiClient } from "@erp/api-client";
 import type { ApiClient, components } from "@erp/api-client";
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
@@ -68,7 +69,7 @@ export const useOptionalAuth = (): AuthValue | null => useContext(AuthContext);
 
 export function AuthProvider({ children, fetchFn }: { children: ReactNode; fetchFn?: typeof fetch }) {
   const { navigate } = useRouter();
-  const { locale } = useI18n();
+  const { locale, applyServerPrefs, registerPrefsSync } = useI18n();
   const localeRef = useRef(locale);
   localeRef.current = locale;
   const [status, setStatus] = useState<AuthStatus>("loading");
@@ -76,6 +77,7 @@ export function AuthProvider({ children, fetchFn }: { children: ReactNode; fetch
   const [mfaToken, setMfaToken] = useState<string | null>(null);
   const [sessionExpired, setSessionExpired] = useState(false);
   const hadSession = useRef(false);
+  const prefsApplied = useRef(false);
   const [tenants, setTenants] = useState<TenantInfo[] | null>(null);
   const [activeTenantId, setActiveTenantId] = useState<string | null>(null);
   const [tenantResolved, setTenantResolved] = useState(false);
@@ -102,6 +104,7 @@ export function AuthProvider({ children, fetchFn }: { children: ReactNode; fetch
     activeRef.current = null;
     setTenantLoadFailed(false);
     setTenantChangedNotice(false);
+    prefsApplied.current = false;
     setUser(null);
     setMfaToken(null);
     setTenants(null);
@@ -133,11 +136,17 @@ export function AuthProvider({ children, fetchFn }: { children: ReactNode; fetch
       }
     }
     setUser(data.user);
+    // Preferensi tersimpan di server (login & pemulihan sesi) menimpa localStorage.
+    // Hanya sekali per sesi: refresh token berkala tidak boleh menimpa pilihan lokal yang gagal tersinkron.
+    if (!prefsApplied.current) {
+      prefsApplied.current = true;
+      applyServerPrefs({ locale: data.user.locale, timezone: data.user.timezone });
+    }
     setMfaToken(null);
     setSessionExpired(false);
     hadSession.current = true;
     setStatus("authenticated");
-  }, [setActive, navigate]);
+  }, [setActive, navigate, applyServerPrefs]);
 
   /** Tukar cookie refresh (HttpOnly) dengan access token; single-flight (aman untuk StrictMode). */
   const refreshSession = useCallback((): Promise<string | null> => {
@@ -169,6 +178,9 @@ export function AuthProvider({ children, fetchFn }: { children: ReactNode; fetch
       baseUrl: window.location.origin,
       fetch: (req) => {
         req.headers.set("Accept-Language", localeRef.current);
+        // Company aktif; pemanggil yang sudah mengirim header eksplisit tidak ditimpa.
+        const cid = getCurrentCompanyId();
+        if (cid && !req.headers.has("X-Company-Id") && shouldSendCompanyHeader(req.url)) req.headers.set("X-Company-Id", cid);
         return doFetch(req);
       },
       refresh: () => refreshSession(),
@@ -176,6 +188,16 @@ export function AuthProvider({ children, fetchFn }: { children: ReactNode; fetch
     });
   }
   const api = apiRef.current;
+
+  // Perubahan bahasa/zona waktu oleh user disimpan ke server selama sesi aktif.
+  useEffect(() => {
+    if (status !== "authenticated") return;
+    registerPrefsSync(async (patch) => {
+      const { error } = await api.client.PATCH("/api/v1/auth/me", { body: patch });
+      if (error) throw new Error("PATCH /auth/me gagal");
+    });
+    return () => registerPrefsSync(null);
+  }, [status, api, registerPrefsSync]);
 
   /** Tukar tenant aktif sesi; token baru hanya di memori. */
   const applySwitch = useCallback(

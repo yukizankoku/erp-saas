@@ -116,6 +116,19 @@ async def create_membership(
     return membership
 
 
+async def count_active_members(session: AsyncSession) -> int:
+    """Kursi terpakai tenant konteks (membership `active` belum dihapus, ADR 0020 §5). Publik."""
+    # ADR 0020 §5: `max_users` juga mencakup `invited`. Status itu belum ada (lihat
+    # MEMBERSHIP_STATUSES); saat ditambahkan, filter di bawah wajib ikut menghitungnya.
+    tenant_id = await ensure_tenant_bound(session)
+    stmt = sa.select(sa.func.count(Membership.id)).where(
+        Membership.tenant_id == tenant_id,
+        Membership.deleted_at.is_(None),
+        Membership.status == "active",
+    )
+    return int((await session.execute(stmt)).scalar_one())
+
+
 async def active_member_contacts(
     session: AsyncSession, user_ids: Iterable[UUID]
 ) -> dict[UUID, str]:
@@ -139,6 +152,133 @@ async def active_member_contacts(
         )
     )
     return {row.user_id: row.email for row in await session.execute(stmt)}
+
+
+async def member_display_names(session: AsyncSession, user_ids: Iterable[UUID]) -> dict[UUID, str]:
+    """`user_id -> nama lengkap` untuk member tenant konteks (API publik; notifikasi/approval)."""
+    ids = list(dict.fromkeys(user_ids))
+    if not ids:
+        return {}
+    tenant_id = await ensure_tenant_bound(session)
+    stmt = (
+        sa.select(Membership.user_id, User.full_name)
+        .join(User, User.id == Membership.user_id)
+        .where(
+            Membership.tenant_id == tenant_id,
+            Membership.deleted_at.is_(None),
+            Membership.user_id.in_(ids),
+        )
+    )
+    return {row.user_id: row.full_name for row in await session.execute(stmt)}
+
+
+def _scope_access_clause(
+    company_id: UUID | None, branch_id: UUID | None, warehouse_id: UUID | None
+) -> list[sa.ColumnElement[bool]]:
+    """Syarat akses data (ADR 0008 §6): `scope_all`, company penuh, atau cabang/gudang barisnya.
+
+    `company_id=None` = dokumen tanpa dimensi company (tanpa pembatasan scope).
+    """
+    if company_id is None:
+        return []
+
+    def has_row(*criteria: sa.ColumnElement[bool]) -> sa.ColumnElement[bool]:
+        return (
+            sa.select(sa.literal(1))
+            .where(
+                MembershipScope.tenant_id == Membership.tenant_id,
+                MembershipScope.membership_id == Membership.id,
+                MembershipScope.company_id == company_id,
+                MembershipScope.deleted_at.is_(None),
+                *criteria,
+            )
+            .exists()
+        )
+
+    options: list[sa.ColumnElement[bool]] = [
+        Membership.scope_all.is_(True),
+        has_row(MembershipScope.branch_id.is_(None), MembershipScope.warehouse_id.is_(None)),
+    ]
+    if branch_id is not None:
+        options.append(has_row(MembershipScope.branch_id == branch_id))
+    if warehouse_id is not None:
+        options.append(has_row(MembershipScope.warehouse_id == warehouse_id))
+    return [sa.or_(*options)]
+
+
+async def members_with_role(
+    session: AsyncSession,
+    role_id: UUID,
+    *,
+    company_id: UUID | None = None,
+    branch_id: UUID | None = None,
+    warehouse_id: UUID | None = None,
+) -> set[UUID]:
+    """`user_id` member AKTIF pemegang role `role_id` kini (opsional: punya akses `company_id`).
+
+    API publik untuk modul lain (mis. approval): role terhapus / member nonaktif tidak muncul.
+    """
+    tenant_id = await ensure_tenant_bound(session)
+    stmt = (
+        sa.select(Membership.user_id)
+        .join(
+            MembershipRole,
+            sa.and_(
+                MembershipRole.tenant_id == Membership.tenant_id,
+                MembershipRole.membership_id == Membership.id,
+            ),
+        )
+        .join(
+            Role,
+            sa.and_(Role.tenant_id == MembershipRole.tenant_id, Role.id == MembershipRole.role_id),
+        )
+        .join(User, User.id == Membership.user_id)
+        .where(
+            Membership.tenant_id == tenant_id,
+            Membership.deleted_at.is_(None),
+            Membership.status == "active",
+            MembershipRole.deleted_at.is_(None),
+            MembershipRole.role_id == role_id,
+            Role.deleted_at.is_(None),
+            User.is_active.is_(True),
+            *_scope_access_clause(company_id, branch_id, warehouse_id),
+        )
+    )
+    return set((await session.scalars(stmt)).all())
+
+
+async def role_is_active(session: AsyncSession, role_id: UUID) -> bool:
+    """Role ada dan belum dihapus di tenant konteks (API publik)."""
+    tenant_id = await ensure_tenant_bound(session)
+    stmt = sa.select(Role.id).where(
+        Role.tenant_id == tenant_id, Role.id == role_id, Role.deleted_at.is_(None)
+    )
+    return await session.scalar(stmt) is not None
+
+
+async def active_user_of_membership(
+    session: AsyncSession,
+    membership_id: UUID,
+    *,
+    company_id: UUID | None = None,
+    branch_id: UUID | None = None,
+    warehouse_id: UUID | None = None,
+) -> UUID | None:
+    """`user_id` bila membership itu aktif (dan punya akses `company_id`), selain itu `None`."""
+    tenant_id = await ensure_tenant_bound(session)
+    stmt = (
+        sa.select(Membership.user_id)
+        .join(User, User.id == Membership.user_id)
+        .where(
+            Membership.tenant_id == tenant_id,
+            Membership.id == membership_id,
+            Membership.deleted_at.is_(None),
+            Membership.status == "active",
+            User.is_active.is_(True),
+            *_scope_access_clause(company_id, branch_id, warehouse_id),
+        )
+    )
+    return await session.scalar(stmt)
 
 
 # ------------------------------------------------------------------------------- guard (§9)

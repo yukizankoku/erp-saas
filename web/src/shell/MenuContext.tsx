@@ -1,4 +1,4 @@
-import { createContext, useContext, useEffect, useState } from "react";
+import { createContext, useCallback, useContext, useEffect, useState } from "react";
 
 import { useOptionalAuth } from "../auth/AuthProvider";
 import { STATIC_MENU } from "./menu";
@@ -26,6 +26,8 @@ export function composeMenu(api: MenuNode[], dev = import.meta.env.DEV): MenuNod
 interface MenuValue {
   menu: MenuNode[];
   status: MenuStatus;
+  /** Muat ulang menu dari server (mis. setelah modul diaktifkan/dinonaktifkan). */
+  refresh?: () => void;
 }
 
 const STATIC_VALUE: MenuValue = { menu: STATIC_MENU, status: "static" };
@@ -44,6 +46,8 @@ export function useServerMenu(): MenuValue {
   const client = auth?.status === "authenticated" ? auth.api : null;
   // Hasil disimpan bersama client pemiliknya; client lain (ganti sesi) → dianggap belum dimuat.
   const [loaded, setLoaded] = useState<{ client: unknown; value: MenuValue } | null>(null);
+  const [reload, setReload] = useState(0);
+  const refresh = useCallback(() => setReload((n) => n + 1), []);
 
   useEffect(() => {
     if (!client) return;
@@ -58,10 +62,10 @@ export function useServerMenu(): MenuValue {
     return () => {
       alive = false;
     };
-  }, [client]);
+  }, [client, reload]);
 
   if (!client) return STATIC_VALUE;
-  if (loaded?.client === client) return loaded.value;
+  if (loaded?.client === client) return { ...loaded.value, refresh };
   return LOADING_VALUE;
 }
 

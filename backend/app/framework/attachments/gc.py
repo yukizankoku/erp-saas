@@ -3,8 +3,9 @@
 Job tenant `attachments.gc_pending` (dijalankan runner dalam `tenant_context`):
 - `pending` lewat `attachment_pending_ttl_seconds` → `rejected` (alasan `expired`) + hapus objek
   `<id>.upload`. Tanpa DELETE baris (`app_runtime` tak punya hak itu).
-- `rejected` dalam jendela retensi → pastikan objek upload/final terhapus (retry bila penghapusan
-  sebelumnya gagal; `delete` idempoten).
+- `rejected` (juga `parent_purged` dari purge Recycle Bin, #125) dalam jendela retensi → pastikan
+  objek upload/final/`storage_key` terhapus (retry bila penghapusan sebelumnya gagal; `delete`
+  idempoten).
 Status `rejected` di-commit lebih dulu, baru objek dihapus di luar transaksi.
 Batch terbatas (`BATCH_SIZE` x `MAX_BATCHES` per run); baris dikunci `FOR UPDATE SKIP LOCKED`
 sehingga GC paralel/konfirmasi bersamaan tak saling timpa. Kegagalan hapus objek per baris dicatat
@@ -25,7 +26,7 @@ from app.core.config import Settings, get_settings
 from app.core.db import get_engine
 from app.core.ports.jobs import JobQueue, job_handlers
 from app.core.ports.providers import get_storage
-from app.core.ports.storage import ObjectStorage
+from app.core.ports.storage import InvalidStorageKey, ObjectStorage, assert_tenant_owned
 from app.core.tenancy.context import require_tenant_id, tenant_context
 from app.core.tenancy.session import ensure_tenant_bound
 from app.framework.attachments.models import STATUS_PENDING, STATUS_REJECTED, Attachment
@@ -55,10 +56,22 @@ def _utcnow() -> datetime:
     return datetime.now(UTC)
 
 
-async def _purge(storage: ObjectStorage, attachment_id: UUID) -> bool:
-    """Hapus objek upload & final milik lampiran; False bila ada yang gagal (sudah di-log)."""
+async def _purge(storage: ObjectStorage, attachment_id: UUID, storage_key: str) -> bool:
+    """Hapus objek upload, final & `storage_key` lampiran; False bila ada yang gagal (di-log).
+
+    `storage_key` mencakup objek luar skema lampiran yang dijadwalkan purge (mis. logo, #125);
+    hanya kunci milik tenant konteks yang dihapus (kunci asing diabaikan, tak pernah lintas tenant).
+    """
+    keys = [upload_key(attachment_id), final_key(attachment_id)]
+    try:
+        extra = assert_tenant_owned(storage_key)
+    except InvalidStorageKey:
+        logger.warning("attachment gc: storage key not tenant-owned, skipped")
+    else:
+        if extra not in keys:
+            keys.append(extra)
     ok = True
-    for key in (upload_key(attachment_id), final_key(attachment_id)):
+    for key in keys:
         try:
             await storage.delete(key)
         except Exception:
@@ -104,11 +117,11 @@ async def gc_pending_attachments(
             for row in rows:
                 row.status = STATUS_REJECTED
                 row.reject_reason = "expired"
-            expired_ids = [row.id for row in rows]
+            expired_ids = [(row.id, row.storage_key) for row in rows]
         # Status `rejected` sudah commit; objek dihapus di luar transaksi (lock baris dilepas).
         # Kegagalan hapus dicoba ulang oleh tahap 2 di run berikutnya.
-        for attachment_id in expired_ids:
-            if not await _purge(storage, attachment_id):
+        for attachment_id, storage_key in expired_ids:
+            if not await _purge(storage, attachment_id, storage_key):
                 failures += 1
         expired += len(expired_ids)
         if len(expired_ids) < batch_size:
@@ -120,7 +133,7 @@ async def gc_pending_attachments(
         async with factory() as session, session.begin():
             await ensure_tenant_bound(session)
             stmt = (
-                sa.select(Attachment.id)
+                sa.select(Attachment.id, Attachment.storage_key)
                 .where(
                     Attachment.tenant_id == tenant_id,
                     Attachment.status == STATUS_REJECTED,
@@ -131,15 +144,15 @@ async def gc_pending_attachments(
             )
             if after is not None:
                 stmt = stmt.where(Attachment.id > after)
-            ids = list((await session.scalars(stmt)).all())
-        for attachment_id in ids:
-            if await _purge(storage, attachment_id):
+            ids = [(r[0], r[1]) for r in (await session.execute(stmt)).all()]
+        for attachment_id, storage_key in ids:
+            if await _purge(storage, attachment_id, storage_key):
                 cleaned += 1
             else:
                 failures += 1
         if len(ids) < batch_size:
             break
-        after = ids[-1]
+        after = ids[-1][0]
     if failures:
         logger.warning("attachment gc: %d object deletions failed; retried next run", failures)
     return GcResult(expired, cleaned, failures)

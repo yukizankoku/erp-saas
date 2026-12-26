@@ -5,10 +5,11 @@ from decimal import Decimal
 from typing import ClassVar
 from uuid import UUID
 
-from sqlalchemy import Date, Index, MetaData, Numeric, String, text
+from sqlalchemy import Date, Index, MetaData, Numeric, String, Uuid, text
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
 
 from app.core.db import NAMING_CONVENTION
+from app.framework.approval import ApprovalSpec, approval_status_column
 from app.framework.record import BaseRecord, tenant_fk, tenant_fk_column
 from app.framework.repository import TenantRepository
 
@@ -151,3 +152,54 @@ class LegalDocRepository(TenantRepository[LegalDoc]):
 
 class LockedNoteRepository(TenantRepository[LockedNote]):
     model = LockedNote
+
+
+class ApprovalDoc(BaseRecord, IntegrationBase):
+    """Dokumen uji ber-`__approval__` (PO-like): nominal, cabang, departemen, company."""
+
+    __tablename__ = "rls_test_approval_docs"
+    __table_args__ = (Index("ix_rls_test_approval_docs_tenant_id_number", "tenant_id", "number"),)
+    __scope_columns__: ClassVar[dict[str, str]] = {"company": "company_id", "branch": "branch_id"}
+    __approval__ = ApprovalSpec(
+        document_type="test.approval_doc",
+        context={
+            "amount": "total_amount",
+            "branch_id": "branch_id",
+            "department_id": "department_id",
+        },
+        link="/test/approval-docs/{id}",
+        label_column="number",
+    )
+
+    number: Mapped[str] = mapped_column(String(50))
+    title: Mapped[str] = mapped_column(String(100), server_default=text("''"))
+    company_id: Mapped[UUID | None] = mapped_column(Uuid)
+    branch_id: Mapped[UUID | None] = mapped_column(Uuid)
+    department_id: Mapped[UUID | None] = mapped_column(Uuid)
+    total_amount: Mapped[Decimal | None] = mapped_column(Numeric(20, 4))
+    approval_status: Mapped[str] = approval_status_column()
+
+
+class ApprovalDocRepository(TenantRepository[ApprovalDoc]):
+    model = ApprovalDoc
+
+
+class ApprovalDocB(BaseRecord, IntegrationBase):
+    """Jenis dokumen kedua ber-`__approval__` (uji filter inbox lintas jenis)."""
+
+    __tablename__ = "rls_test_approval_docs_b"
+    __scope_columns__: ClassVar[dict[str, str]] = {"company": "company_id"}
+    __approval__ = ApprovalSpec(
+        document_type="test.approval_doc_b",
+        context={"amount": "total_amount"},
+        label_column="number",
+    )
+
+    number: Mapped[str] = mapped_column(String(50))
+    company_id: Mapped[UUID | None] = mapped_column(Uuid)
+    total_amount: Mapped[Decimal | None] = mapped_column(Numeric(20, 4))
+    approval_status: Mapped[str] = approval_status_column()
+
+
+class ApprovalDocBRepository(TenantRepository[ApprovalDocB]):
+    model = ApprovalDocB

@@ -4,6 +4,7 @@ import { SUPPORTED_LOCALES } from "@erp/i18n";
 import type { Locale } from "@erp/i18n";
 import { useState } from "react";
 
+import { useCompany } from "../company/CompanyContext";
 import { useOptionalAuth } from "../auth/AuthProvider";
 import { useErrorMessage } from "../auth/errors";
 import { useI18n } from "../i18n-context";
@@ -11,12 +12,6 @@ import { Icon } from "./icons";
 import { NotificationBell } from "../notifications/NotificationBell";
 import { Link, useRouter } from "../router";
 import { Popover } from "./Popover";
-
-/** Data dummy sampai API tenant/company tersedia. */
-export const DEMO_COMPANIES = [
-  { id: "c1", name: "PT Contoh Makmur", branches: ["Pusat Jakarta", "Cabang Surabaya"] },
-  { id: "c2", name: "PT Contoh Retail", branches: ["Toko Bandung", "Toko Medan"] },
-];
 
 const TIME_ZONES = ["Asia/Jakarta", "Asia/Makassar", "Asia/Jayapura", "UTC"];
 
@@ -72,9 +67,7 @@ export function TopBar({ prefs, onOpenMenu, onOpenPalette }: Props) {
       setSwitching(false);
     }
   }
-  const [companyId, setCompanyId] = useState(DEMO_COMPANIES[0]!.id);
-  const company = DEMO_COMPANIES.find((c) => c.id === companyId) ?? DEMO_COMPANIES[0]!;
-  const [branch, setBranch] = useState(company.branches[0]!);
+  const { companyId, companies, status: companyStatus, setCompany } = useCompany();
 
   return (
     <header className="flex h-14 shrink-0 items-center gap-2 border-b border-border bg-surface px-3 md:px-4">
@@ -101,27 +94,16 @@ export function TopBar({ prefs, onOpenMenu, onOpenPalette }: Props) {
             {tenantError ? <span role="alert" className="text-sm text-danger">{tenantError}</span> : null}
           </div>
         ) : null}
-        <label className="sr-only" htmlFor="company-switch">{t("shell.company")}</label>
-        <Select
-          id="company-switch"
-          value={companyId}
-          className="min-w-0 max-w-40 truncate md:max-w-56"
-          onChange={(e) => {
-            const c = DEMO_COMPANIES.find((x) => x.id === e.target.value)!;
-            setCompanyId(c.id);
-            setBranch(c.branches[0]!);
-          }}
-        >
-          {DEMO_COMPANIES.map((c) => (
-            <option key={c.id} value={c.id}>{c.name}</option>
-          ))}
-        </Select>
-        <label className="sr-only" htmlFor="branch-switch">{t("shell.branch")}</label>
-        <Select id="branch-switch" value={branch} onChange={(e) => setBranch(e.target.value)} className="hidden max-w-48 truncate md:block">
-          {company.branches.map((b) => (
-            <option key={b}>{b}</option>
-          ))}
-        </Select>
+        {companyStatus === "ready" && companies.length > 0 ? (
+          <>
+            <label className="sr-only" htmlFor="company-switch">{t("shell.company")}</label>
+            <Select id="company-switch" value={companyId ?? ""} className="min-w-0 max-w-40 truncate md:max-w-56" onChange={(e) => setCompany(e.target.value)}>
+              {companies.map((c) => (
+                <option key={c.id} value={c.id}>{c.legal_name}</option>
+              ))}
+            </Select>
+          </>
+        ) : null}
       </div>
 
       <div className="ml-auto flex items-center gap-1">
@@ -129,11 +111,12 @@ export function TopBar({ prefs, onOpenMenu, onOpenPalette }: Props) {
         <button
           type="button"
           onClick={onOpenPalette}
-          aria-label={t("shell.search.global")}
           aria-keyshortcuts="Control+K Meta+K"
           className="flex h-ctl items-center gap-2 rounded-md border border-border px-2 text-muted hover:bg-surface-2 md:w-64 md:px-3"
         >
           <Icon name="search" className="size-4" />
+          {/* Tanpa aria-label: nama aksesibel = teks yang terlihat; di mobile (teks tersembunyi) pakai ini. */}
+          <span className="sr-only md:hidden">{t("shell.search.global")}</span>
           <span className="hidden flex-1 truncate text-left md:inline">{t("shell.search.hint")}</span>
           <kbd className="hidden rounded border border-border px-1.5 text-xs md:inline">{isMac ? "⌘K" : "Ctrl K"}</kbd>
         </button>

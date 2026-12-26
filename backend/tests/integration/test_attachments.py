@@ -473,9 +473,9 @@ class CountingStorage(MemoryStorage):
         self.gets = 0
         self.fail_delete = False
 
-    async def get(self, key: str) -> bytes:
+    async def get(self, key: str, *, max_bytes: int | None = None) -> bytes:
         self.gets += 1
-        return await super().get(key)
+        return await super().get(key, max_bytes=max_bytes)
 
     async def delete(self, key: str) -> None:
         if self.fail_delete:

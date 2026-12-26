@@ -328,7 +328,7 @@ class AuthService:
         refresh, refresh_expires = self._new_refresh_token(auth_session, now)
         self._log("login.succeeded", meta, user_id=user.id, session_id=auth_session.id)
         if tenant_id is not None:
-            self._log_switched(meta, user.id, auth_session.id, tenant_id, via="login")
+            await self._record_tenant_entry(meta, user.id, auth_session.id, tenant_id, via="login")
         await self.session.commit()
         return self._issue(user, auth_session, refresh, refresh_expires, now, mfa_enabled=False)
 
@@ -464,12 +464,47 @@ class AuthService:
             await self.session.commit()
         except Exception:
             await self.session.rollback()
-            logger.exception("audit: failed to record logout (session already revoked)")
+            logger.exception(
+                "audit: failed to record logout (session already revoked)",
+                extra={
+                    "event": "audit.write_failed",
+                    "audit_action": "logout",
+                    "tenant_id": str(principal.tenant_id) if principal.tenant_id else None,
+                },
+            )
 
     async def current_user(self, principal: Principal) -> User:
         user = await self.session.get(User, principal.user_id)
         if user is None:
             raise Unauthenticated()
+        return user
+
+    async def update_profile(
+        self, principal: Principal, changes: dict[str, Any], meta: RequestMeta
+    ) -> User:
+        """Ubah profil user sendiri (`full_name`, `locale`, `timezone`); hanya kunci yang ada.
+
+        `users` global (bukan BaseRecord): tidak diaudit otomatis; hanya `updated_at` diperbarui.
+        """
+        user = await self.current_user(principal)
+        allowed = {"full_name", "locale", "timezone"}
+        changed: list[str] = []
+        for key, value in changes.items():
+            if key in allowed and getattr(user, key) != value:
+                setattr(user, key, value)
+                changed.append(key)
+        if changed:
+            user.updated_at = datetime.now(UTC)
+            # Hanya nama field (bukan nilai) → tidak ada data pribadi di log keamanan.
+            self._log(
+                "profile_updated",
+                meta,
+                user_id=user.id,
+                session_id=principal.session_id,
+                details={"fields": sorted(changed)},
+            )
+        await self.session.commit()
+        await self.session.refresh(user)
         return user
 
     # ------------------------------------------------------------------ tenant (ADR 0008 §4)
@@ -497,7 +532,7 @@ class AuthService:
         await self._require_membership(principal.user_id, tenant_id, meta, auth_session.id)
         previous = auth_session.active_tenant_id  # baris terkunci, bukan klaim token
         auth_session.active_tenant_id = tenant_id
-        self._log_switched(
+        await self._record_tenant_entry(
             meta, principal.user_id, auth_session.id, tenant_id, via="switch",
             previous=previous,
         )  # fmt: skip
@@ -550,6 +585,47 @@ class AuthService:
             details={"revoked_session_id": str(session_id)},
         )
         await self.session.commit()
+
+    async def revoke_other_sessions(self, principal: Principal, meta: RequestMeta) -> int:
+        """Cabut semua sesi user sendiri selain sesi ini; kembalikan jumlah sesi aktif yang dicabut.
+
+        Urutan kunci: user → sesi (urut id), searah dengan jalur MFA & reset password, sehingga
+        tidak deadlock. Refresh/logout hanya memegang satu sesi dan tidak pernah mengunci user.
+        """
+        # NO KEY UPDATE: serial dengan jalur yang mengunci user, tanpa memblokir INSERT ber-FK.
+        await self.session.execute(
+            select(User.id).where(User.id == principal.user_id).with_for_update(key_share=True)
+        )
+        rows = await self.session.scalars(
+            select(AuthSession)
+            .where(AuthSession.user_id == principal.user_id, AuthSession.revoked_at.is_(None))
+            .order_by(AuthSession.id)
+            .with_for_update()
+            .execution_options(populate_existing=True)
+        )
+        sessions = list(rows)
+        # Dicek ulang di bawah kunci: sesi pemanggil yang baru saja dicabut (mis. oleh panggilan
+        # yang sama dari perangkat lain) tidak boleh mencabut sesi yang tersisa.
+        if all(s.id != principal.session_id for s in sessions):
+            await self.session.commit()
+            raise Unauthenticated()
+        now = _now()
+        count = 0
+        for auth_session in sessions:
+            if auth_session.id == principal.session_id:
+                continue
+            count += auth_session.expires_at > now  # hitungan = yang tampil di `list_sessions`
+            self._revoke(auth_session, "revoked", now)
+        if count:
+            self._log(
+                "session.revoked_others",
+                meta,
+                user_id=principal.user_id,
+                session_id=principal.session_id,
+                details={"count": count},
+            )
+        await self.session.commit()
+        return count
 
     # ------------------------------------------------------------------ reset password
 
@@ -712,7 +788,7 @@ class AuthService:
         await self.session.commit()
         raise TenantAccessDenied()
 
-    def _log_switched(
+    async def _record_tenant_entry(
         self,
         meta: RequestMeta,
         user_id: UUID,
@@ -722,10 +798,26 @@ class AuthService:
         via: str,
         previous: UUID | None = None,
     ) -> None:
+        """Masuk ke tenant (login ber-tenant / MFA verify / switch) — setelah cek keanggotaan.
+
+        Dua jejak: `security_events` global (`tenant.switched`, termasuk tenant asal) dan
+        `audit_log` tenant tujuan (aksi `login`, #9 B). Audit ikut transaksi yang menerbitkan
+        token: gagal mencatat → login/switch gagal (tidak ada masuk tenant tanpa jejak audit).
+        Tenant asal tidak ditulis ke audit tenant tujuan (tidak membocorkan tenant lain).
+        """
         details: dict[str, Any] = {"tenant_id": str(tenant_id), "via": via}
         if previous is not None:
             details["from_tenant_id"] = str(previous)
         self._log("tenant.switched", meta, user_id=user_id, session_id=session_id, details=details)
+        await record_auth_event(
+            self.session,
+            "login",
+            tenant_id=tenant_id,
+            user_id=user_id,
+            ip=meta.ip_address,
+            user_agent=meta.user_agent,
+            details={"via": via},
+        )
 
     async def _mfa_enabled(self, user_id: UUID) -> bool:
         enabled_at = await self.session.scalar(
