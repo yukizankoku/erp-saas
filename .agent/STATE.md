@@ -1,7 +1,7 @@
 # STATE — status terkini proyek
 > Diperbarui setiap checkpoint oleh PM Agent. Maks. 150 baris; ganti isi lama, jangan menumpuk riwayat.
 
-**Diperbarui:** 2026-12-26 WIB (sesi manual PO, run 2026-12-26T1559, T1732, T1755 & T1852; s.d. PR #205 merged)
+**Diperbarui:** 2026-12-27 WIB (run 2026-12-27T0011; s.d. PR #205 merged; PR #208/#209/#211 menunggu merge PO)
 **Fase aktif:** 1 — Platform Inti · **Mode:** active
 **Batas pemakaian:** berhenti bila mingguan ≥ 65% Sen–Jum; Sab–Min WIB s.d. 100% (keputusan PO 25 Nov). Terakhir: mingguan 6% (30 Nov 20:42 WIB).
 
@@ -96,12 +96,18 @@
   #205 (`295fa49`, #192 ditutup) meta memuat field kustom nyata (adapter `meta/custom_fields.py`, `require_member` kini isi `role_ids`/
   `grants_all`, ETag = digest field terlihat; `file` dilewati). Sec PWN. Tanpa migrasi.
 ## Dalam review / menunggu
+- **Run 2026-12-27T0011 — PR terbuka, CI hijau, QA lulus, merge diblokir auto mode (squash-merge agent ditolak) → PO merge:**
+  #208 (#207 ADR 0020 tugas 8A) API audit memfilter `occurred_at >= now - audit_retention_days` (port `Entitlements`; `visible_since`
+  wajib di `AuditService.search/history`; fail-closed → kosong; `date_from` lama dipotong). QA PWN (nit: kontrol positif fail-closed, uji tepi 89/91 hr).
+  #209 (#171) `count_active_members` hitung `active`+`invited` (`SEAT_STATUSES`), assert override tersimpan di IsolationSpec; butir lain sudah ada.
+  #211 (#210 ADR 0020 tugas 4) allowlist modul paket di `resolve_enabled`/`set_enabled` (409 `plan.limit_exceeded` key=modules); semua modul
+  kini core → runtime tak berubah. QA PWN, nit uji `require_module` diperbaiki (`212ba5a`, CI belum dicek). Tanpa migrasi.
 - **#165 ADR 0020 Diterima** (PO 25 Des): Trial 30 hr (PO 26 Des, migrasi `0021`; awalnya 14)/5 user/1 co/2 cab/2 gdg/200 MB; tenant lama `business`; audit lihat 90 hr,
   simpan fisik min 1 thn; baca-saja +profil/password/MFA/paket; arsip 30 hr→purge manual; user suspend tak dihitung.
   Tugas 1, 2, 7 (CLI saja; job `plans.lifecycle` belum), 10A selesai; tenant dari provisioning kini Trial (#193). 3–6, 8, 9, 10B, 11
   belum ada issue. Job partisi audit (8) tak mendesak (partisi s.d. 2028-12; butuh jalur owner). Nit #171 masih terbuka.
 ## Berikutnya (urutan)
-1. ADR 0020 tugas lanjutan 3–8 (penegakan paket; provisioning kini Trial); #171 nit. Penulis IAM baru (undangan, hapus role,
+1. ADR 0020 tugas 3, 5, 6, 8B (job `audit.prune_partitions`, jalur owner) (penegakan paket; provisioning kini Trial). Penulis IAM baru (undangan, hapus role,
    batas kursi) WAJIB `_serialize_authz_changes` pertama (ADR 0008).
 2. #16 sisa (tautan email, HR, admin-cancel); #65 sisa (undangan — `create_membership(actor_id=...)` sudah ber-guard; foto, API role/scope).
 3. Adapter storage nyata (S3-kompatibel; biaya/layanan → PO); route local-storage dev selesai (#162). Frontend: halaman nyata rute menu (iam — perlu API HTTP dulu, audit: API #98 sudah merged); UI `settings` company. Pemilih cabang
