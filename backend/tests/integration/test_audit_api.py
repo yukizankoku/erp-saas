@@ -335,6 +335,7 @@ async def test_retention_cannot_be_bypassed_by_date_from_or_cursor(
     a, _ = worlds
     ent = uuid7()
     recent, _old = await _aged(env, a, ent, 1, 200)
+    await _plan(env, a, "trial")  # 90 hari; fixture dunia memakai paket tanpa batas
     h = await _viewer(env, a)
     ancient = (datetime.now(UTC) - timedelta(days=4000)).isoformat()
     base = {"entity_type": "rt", "date_from": ancient}
@@ -356,8 +357,9 @@ async def test_retention_fail_closed_plan_sees_nothing(
 ) -> None:
     a, _ = worlds
     ent = uuid7()
-    await _aged(env, a, ent, 0, 1)
+    rows = await _aged(env, a, ent, 0, 1)
     h = await _viewer(env, a)
+    assert await _both(env, h, ent) == rows  # kontrol positif: terlihat selama paket ada
     async with env.admin.begin() as conn:
         await conn.execute(
             text("DELETE FROM tenant_plans WHERE tenant_id = :t"), {"t": a.tenant_id}
