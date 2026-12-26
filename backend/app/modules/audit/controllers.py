@@ -1,7 +1,8 @@
 """Endpoint `/api/v1/audit/*`: penampil audit read-only (CORE-AUD-02/04, ADR 0010 addendum B).
 
 Controller tipis: izin `core.audit.view` → validasi query → `AuditService`. Batas company
-(DataScope + `X-Company-Id`) diterapkan service. Sengaja tanpa POST/PUT/PATCH/DELETE (append-only).
+(DataScope + `X-Company-Id`) dan retensi paket (`audit_retention_days`, lewat `EntitlementService`)
+diterapkan service. Sengaja tanpa POST/PUT/PATCH/DELETE (append-only).
 """
 
 from datetime import datetime
@@ -12,6 +13,7 @@ from fastapi import APIRouter, Depends, Path, Query
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.db import get_session
+from app.core.plans.service import EntitlementService
 from app.framework.audit.models import ACTIONS
 from app.framework.errors import InvalidInput
 from app.modules.audit.permissions import AUDIT_VIEW
@@ -25,6 +27,7 @@ from app.modules.audit.services import (
     InvalidCursor,
     as_utc,
     in_date_bounds,
+    retention_cutoff,
 )
 from app.modules.iam.access import AccessContext, require_permission
 
@@ -59,6 +62,7 @@ async def record_history(
         page = await AuditService(session).history(
             entity_type,
             entity_id,
+            visible_since=await retention_cutoff(EntitlementService(session)),
             limit=limit,
             cursor=cursor,
             scope=access.scope,
@@ -106,6 +110,7 @@ async def list_events(
     try:
         page = await AuditService(session).search(
             filters,
+            visible_since=await retention_cutoff(EntitlementService(session)),
             limit=limit,
             cursor=cursor,
             scope=access.scope,
