@@ -795,50 +795,52 @@ async def test_secret_is_reencrypted_with_active_key_after_successful_verify(
 
 # ------------------------------------------------------------------ sesi dicabut di tengah re-auth
 
+_REVOKE = (
+    "UPDATE auth_sessions SET revoked_at = now(), revoked_reason = 'revoked' "
+    "WHERE revoked_at IS NULL AND user_id = (SELECT id FROM users WHERE email = :e)"
+)
+_EXPIRE = (
+    "UPDATE auth_sessions SET expires_at = now() - interval '1 second' "
+    "WHERE user_id = (SELECT id FROM users WHERE email = :e)"
+)
 
-async def _revoke_sessions_during_hashing(
-    monkeypatch: pytest.MonkeyPatch, admin: AsyncEngine, email: str
+
+def _during_hashing(
+    monkeypatch: pytest.MonkeyPatch, admin: AsyncEngine, email: str, sql: str = _REVOKE
 ) -> None:
-    """Selama Argon2 (transaksi service sudah di-commit), transaksi lain yang nyata mencabut semua
-    sesi user, seperti "cabut semua sesi lain" dari perangkat lain (#189)."""
+    """Selama Argon2 (transaksi service sudah di-commit), transaksi lain yang nyata mencabut atau
+    mengedaluwarsakan sesi user, seperti "cabut semua sesi lain" dari perangkat lain (#189)."""
     from app.modules.auth import mfa_service
 
     real = mfa_service.run_in_hasher
 
-    async def revoking(fn: Any, *args: Any) -> Any:
+    async def interfering(fn: Any, *args: Any) -> Any:
         async with admin.begin() as conn:
-            await conn.execute(
-                text(
-                    "UPDATE auth_sessions SET revoked_at = now(), revoked_reason = 'revoked' "
-                    "WHERE revoked_at IS NULL "
-                    "AND user_id = (SELECT id FROM users WHERE email = :e)"
-                ),
-                {"e": email},
-            )
+            await conn.execute(text(sql), {"e": email})
         return await real(fn, *args)
 
-    monkeypatch.setattr(mfa_service, "run_in_hasher", revoking)
+    monkeypatch.setattr(mfa_service, "run_in_hasher", interfering)
 
 
-async def _mfa_row(admin: AsyncEngine, email: str) -> tuple[Any, ...]:
+async def _mfa_row(admin: AsyncEngine, email: str) -> tuple[Any, ...] | None:
+    """(enabled, ada secret, ada pending, last_used_step, id kode pemulihan aktif) atau None."""
     async with admin.connect() as conn:
         row = (
             await conn.execute(
                 text(
                     "SELECT m.enabled_at IS NOT NULL, m.secret_enc IS NOT NULL, "
-                    "(SELECT count(*) FROM mfa_recovery_codes r "
-                    " WHERE r.user_id = m.user_id AND r.used_at IS NULL), "
+                    "m.pending_secret_enc IS NOT NULL, m.last_used_step, "
                     "(SELECT array_agg(r.id ORDER BY r.id) FROM mfa_recovery_codes r "
                     " WHERE r.user_id = m.user_id AND r.used_at IS NULL) "
                     "FROM user_mfa m JOIN users u ON u.id = m.user_id WHERE u.email = :e"
                 ),
                 {"e": email},
             )
-        ).one()
-    return tuple(row)
+        ).one_or_none()
+    return None if row is None else tuple(row)
 
 
-async def test_activate_fails_when_session_is_revoked_during_reauth(
+async def test_setup_fails_when_session_is_revoked_during_reauth(
     client: httpx.AsyncClient,
     factory: Factory,
     admin_engine: AsyncEngine,
@@ -846,38 +848,84 @@ async def test_activate_fails_when_session_is_revoked_during_reauth(
 ) -> None:
     email = await _new_user(factory)
     headers = _bearer(await _login(client, email))
+    _during_hashing(monkeypatch, admin_engine, email)
+    setup = await client.post(f"{API}/mfa/totp/setup", headers=headers, json={"password": PASSWORD})
+    assert setup.status_code == 401, setup.text
+    assert await _mfa_row(admin_engine, email) is None  # tidak ada secret pending
+    events = await _events(admin_engine, email)
+    assert "mfa.reauth_aborted" in events and "mfa.setup_started" not in events
+
+
+@pytest.mark.parametrize("sql", [_REVOKE, _EXPIRE], ids=["revoked", "expired"])
+async def test_activate_fails_when_session_ends_during_reauth(
+    client: httpx.AsyncClient,
+    factory: Factory,
+    admin_engine: AsyncEngine,
+    monkeypatch: pytest.MonkeyPatch,
+    sql: str,
+) -> None:
+    email = await _new_user(factory)
+    headers = _bearer(await _login(client, email))
     setup = await client.post(f"{API}/mfa/totp/setup", headers=headers, json={"password": PASSWORD})
     assert setup.status_code == 200, setup.text
-    await _revoke_sessions_during_hashing(monkeypatch, admin_engine, email)
+    before = await _mfa_row(admin_engine, email)
+    _during_hashing(monkeypatch, admin_engine, email, sql)
     activate = await client.post(
         f"{API}/mfa/totp/activate",
         headers=headers,
         json={"password": PASSWORD, "code": _code(setup.json()["secret"])},
     )
     assert activate.status_code == 401, activate.text
-    enabled, _, live_codes, _ = await _mfa_row(admin_engine, email)
-    assert enabled is False and live_codes == 0
-    assert "mfa.enabled" not in await _events(admin_engine, email)
+    assert await _mfa_row(admin_engine, email) == before  # masih pending, tanpa kode pemulihan
+    assert await _fail_count(admin_engine, "mfa-fail", email) is None  # kode tidak dicoba
+    events = await _events(admin_engine, email)
+    assert "mfa.reauth_aborted" in events and "mfa.enabled" not in events
 
 
 @pytest.mark.parametrize("path", ["totp/disable", "recovery-codes/regenerate"])
+@pytest.mark.parametrize("factor", ["code", "recovery_code"])
 async def test_manage_fails_when_session_is_revoked_during_reauth(
     client: httpx.AsyncClient,
     factory: Factory,
     admin_engine: AsyncEngine,
     monkeypatch: pytest.MonkeyPatch,
     path: str,
+    factor: str,
 ) -> None:
     email = await _new_user(factory)
-    secret, _, access = await _enroll(client, email, admin_engine)
+    secret, codes, access = await _enroll(client, email, admin_engine)
     before = await _mfa_row(admin_engine, email)
-    await _revoke_sessions_during_hashing(monkeypatch, admin_engine, email)
+    fails_before = await _fail_count(admin_engine, "mfa-fail", email)
+    _during_hashing(monkeypatch, admin_engine, email)
+    second = _code(secret) if factor == "code" else codes[0]
     response = await client.post(
         f"{API}/mfa/{path}",
         headers={"Authorization": f"Bearer {access}"},
-        json={"password": PASSWORD, "code": _code(secret)},
+        json={"password": PASSWORD, factor: second},
     )
     assert response.status_code == 401, response.text
-    assert await _mfa_row(admin_engine, email) == before  # MFA & kode pemulihan tidak berubah
+    # Faktor kedua belum diperiksa: langkah TOTP, kode pemulihan, dan penghitung tebakan utuh.
+    assert await _mfa_row(admin_engine, email) == before
+    assert await _fail_count(admin_engine, "mfa-fail", email) == fails_before
     events = await _events(admin_engine, email)
-    assert "mfa.disabled" not in events and "mfa.recovery_codes_regenerated" not in events
+    assert "mfa.reauth_aborted" in events
+    assert not {"mfa.disabled", "mfa.recovery_codes_regenerated", "mfa.recovery_code_used"} & set(
+        events
+    )
+
+
+async def test_challenge_issued_before_password_change_is_rejected(
+    client: httpx.AsyncClient, factory: Factory, admin_engine: AsyncEngine
+) -> None:
+    """Tantangan dari password lama tidak bisa dipakai setelah password diganti (review #189)."""
+    email = await _new_user(factory)
+    secret, _, _ = await _enroll(client, email, admin_engine)
+    stale = await _challenge(client, email)
+    async with admin_engine.begin() as conn:  # ganti password di transaksi lain, setelah tantangan
+        await conn.execute(
+            text("UPDATE users SET password_changed_at = now() WHERE email = :e"), {"e": email}
+        )
+    rejected = await _verify(client, stale, code=_code(secret))
+    assert rejected.status_code == 401 and rejected.json()["code"] == "auth.mfa_invalid_challenge"
+    fresh = await _challenge(client, email)  # tantangan baru setelah ganti password tetap jalan
+    assert (await _verify(client, fresh, code=_code(secret))).status_code == 200
