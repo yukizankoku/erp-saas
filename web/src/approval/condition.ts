@@ -26,6 +26,11 @@ export interface Row {
   /** Tipe JSON nilai (dipertahankan saat round-trip). */
   kind: ValueKind;
   values: string[];
+  /**
+   * Nominal dengan daftar bertipe campuran (`[100, "200.5"]`, #190): nilai mana yang aslinya angka JSON.
+   * Backend membandingkan nominal sebagai Decimal, jadi angka dan teks desimal setara.
+   */
+  numeric?: boolean[];
 }
 export interface Model {
   match: Match;
@@ -56,12 +61,12 @@ export function withOp(row: Row, op: Op): Row {
 
 export function withField(row: Row, field: Field): Row {
   const op = field === "amount" ? "gt" : field === "category_ids" ? "contains_any" : "eq";
-  return { ...row, field, key: "", kind: "text", op, values: [""] };
+  return { id: row.id, field, key: "", kind: "text", op, values: [""] };
 }
 
 export function withKind(row: Row, kind: ValueKind): Row {
   const op = opsFor(row.field, kind).includes(row.op) ? row.op : "eq";
-  return withOp({ ...row, kind, values: [] }, op);
+  return withOp({ id: row.id, field: row.field, key: row.key, op: row.op, kind, values: [] }, op);
 }
 
 const DECIMAL = /^-?\d+(\.\d+)?$/;
@@ -134,17 +139,17 @@ export function hasGroupedAmount(value: unknown): boolean {
 
 type Scalar = string | number | boolean;
 
-function scalar(row: Row, v: string): Scalar {
+function scalar(row: Row, v: string, index: number): Scalar {
   if (row.kind === "boolean") return v === "true";
   // Nominal desimal selalu string; integer hanya bila aslinya integer dan masih presisi.
-  if (row.kind === "integer" && isSafeIntegerText(v)) return Number(v);
+  if ((row.kind === "integer" || row.numeric?.[index]) && isSafeIntegerText(v)) return Number(v);
   return v;
 }
 
 function predicate(row: Row): Record<string, unknown> {
   const field = row.field === "custom" ? `custom.${row.key}` : row.field;
   if (row.op === "is_empty") return { field, op: row.op };
-  const values = row.values.map((v) => scalar(row, v));
+  const values = row.values.map((v, i) => scalar(row, v, i));
   return { field, op: row.op, value: isListOp(row.op) || row.op === "between" ? values : values[0] };
 }
 
@@ -168,15 +173,19 @@ function parseRow(node: unknown): Row | null {
   if (!Array.isArray(raw) || raw.length > MAX_VALUES || (op !== "is_empty" && raw.length === 0)) return null;
   if (op === "between" && raw.length !== 2) return null;
   const types = new Set(raw.map((v) => typeof v));
-  if (types.size > 1) return null; // tipe campuran tidak terwakili
-  const type = [...types][0] ?? "string";
+  // Nominal: angka & teks desimal setara di backend (Decimal), jadi daftar campuran tetap terwakili (#190).
+  // Field kustom tidak: di sana "100" dan 100 dibandingkan berbeda.
+  const mixedAmount = field === "amount" && types.size === 2 && types.has("number") && types.has("string");
+  if (types.size > 1 && !mixedAmount) return null; // tipe campuran lain tidak terwakili
+  const type = mixedAmount ? "string" : ([...types][0] ?? "string");
   const kind: ValueKind | null = type === "string" ? "text" : type === "number" ? "integer" : type === "boolean" ? "boolean" : null;
   if (!kind || (kind === "boolean" && field !== "custom") || (kind === "integer" && field !== "custom" && field !== "amount")) return null;
   if (!opsFor(field, kind).includes(op)) return null;
   // Input satu baris membuang baris baru, jadi teks berbaris-ganda tetap di mode JSON.
   if (raw.some((v) => typeof v === "string" && /[\r\n]/.test(v))) return null;
   if (raw.some((v) => typeof v === "number" && !Number.isSafeInteger(v))) return null;
-  return { ...newRow(), field, key: custom ? node.field.slice("custom.".length) : "", op, kind, values: raw.map(String) };
+  const row: Row = { ...newRow(), field, key: custom ? node.field.slice("custom.".length) : "", op, kind, values: raw.map(String) };
+  return mixedAmount ? { ...row, numeric: raw.map((v) => typeof v === "number") } : row;
 }
 
 const canonical = (v: unknown): string =>
@@ -254,12 +263,13 @@ export function formatDecimal(value: string, locale: keyof typeof TAG): string {
 
 type Translate = (key: string, params?: Record<string, string | number>) => string;
 
-/** Kalimat terlokalisasi, atau `null` bila kondisi tak terwakili. */
-export function describe(model: Model, t: Translate, locale: keyof typeof TAG): string {
+/** Kalimat terlokalisasi. `names`: UUID huruf kecil → nama company/cabang (selain itu awalan UUID). */
+export function describe(model: Model, t: Translate, locale: keyof typeof TAG, names: Readonly<Record<string, string>> = {}): string {
   const value = (row: Row, v: string): string => {
     if (row.kind === "boolean") return t(v === "true" ? "common.yes" : "common.no");
     if (row.field === "amount" || row.kind === "integer") return formatDecimal(v, locale);
-    return row.field === "custom" ? `"${v}"` : v.slice(0, 8);
+    if (row.field === "custom") return `"${v}"`;
+    return names[v.toLowerCase()] ?? v.slice(0, 8);
   };
   const sentence = (row: Row): string => {
     const field = row.field === "custom" ? t("approval_flows.cond.field.custom_named", { key: row.key }) : t(`approval_flows.cond.field.${row.field}`);

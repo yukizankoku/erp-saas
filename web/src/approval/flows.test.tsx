@@ -196,6 +196,47 @@ describe("Alur approval", () => {
     expect(screen.queryByRole("note")).not.toBeInTheDocument();
   });
 
+  const C1 = "0192a000-0000-7000-8000-0000000000c1";
+  const B1 = "0192a000-0000-7000-8000-0000000000b1";
+  const ORG = {
+    "GET /api/v1/org/companies": () => jsonResponse(200, { items: [{ id: C1, code: "PT1", legal_name: "PT Satu" }], page: 1, page_size: 200, has_more: false }),
+    "GET /api/v1/org/branches": () => jsonResponse(200, { items: [{ id: B1, code: "JKT", name: "Cabang Jakarta", company_id: C1 }], page: 1, page_size: 200, has_more: false }),
+  };
+
+  it("#190: daftar route menampilkan nama company/cabang dan nominal campuran sebagai kalimat", async () => {
+    const conds = [
+      { all: [{ field: "company_id", op: "eq", value: C1 }, { field: "branch_id", op: "in", value: [B1] }] },
+      { field: "amount", op: "in", value: [100, "200.5"] },
+    ];
+    const v = { ...draft, routes: conds.map((condition, i) => ({ ...route, id: `r${i}`, condition })) };
+    setup({ ...ORG, [DETK]: () => jsonResponse(200, { ...FLOW, versions: [v] }) }, URL_DETAIL);
+    render(<App />);
+    expect(await screen.findByText(/Perusahaan sama dengan PT Satu dan Cabang salah satu dari Cabang Jakarta/)).toBeInTheDocument();
+    expect(screen.getByText(/Nominal salah satu dari 100, 200,5/)).toBeInTheDocument();
+    expect(screen.queryByText(/"200\.5"/)).not.toBeInTheDocument();
+  });
+
+  it("#190: company dan cabang dipilih dari daftar bernama", async () => {
+    const f = await open(ORG);
+    click("Tambah syarat");
+    fireEvent.change(screen.getByLabelText("Field"), { target: { value: "company_id" } });
+    await screen.findByRole("option", { name: "PT1 — PT Satu" });
+    type("Nilai", C1);
+    click("Tambah syarat");
+    fireEvent.change(screen.getAllByLabelText("Field")[1]!, { target: { value: "branch_id" } });
+    await screen.findByRole("option", { name: "JKT — Cabang Jakarta" });
+    fireEvent.change(screen.getAllByLabelText("Nilai")[1]!, { target: { value: B1 } });
+    expect(screen.getByText(/Pratinjau.*PT Satu.*Cabang Jakarta/)).toBeInTheDocument();
+    expect(await seriousViolations(document.body)).toEqual([]);
+    click("Tambah route");
+    await screen.findByText("Route ditambahkan.");
+    expect(body(f, ROUTEK)).toEqual({
+      name: "Besar",
+      priority: 0,
+      condition: { all: [{ field: "company_id", op: "eq", value: C1 }, { field: "branch_id", op: "eq", value: B1 }] },
+    });
+  });
+
   it("JSON tak terwakili: pindah ke editor ditolak, isi utuh terkirim, galat server tampil", async () => {
     const text = '{"not": {"field": "amount", "op": "is_empty"}}';
     const f = await open({ [ROUTEK]: () => problem(422, "approval.condition_invalid") });

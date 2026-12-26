@@ -3,6 +3,7 @@ import { useEffect, useRef, useState } from "react";
 import type { ReactNode } from "react";
 
 import { useI18n } from "../i18n-context";
+import { useConditionChoices } from "./choices";
 import {
   FIELDS,
   MAX_ROWS,
@@ -49,6 +50,7 @@ function Labeled({ id, label, error, children }: { id: string; label: string; er
 
 export function ConditionEditor({ id, draft, onChange, errors, error }: Props) {
   const { t, locale } = useI18n();
+  const choices = useConditionChoices();
   const [switchError, setSwitchError] = useState<string | null>(null);
   const focusId = useRef<string | null>(null);
   useEffect(() => {
@@ -96,6 +98,9 @@ export function ConditionEditor({ id, draft, onChange, errors, error }: Props) {
           ? t("approval_flows.cond.value_n", { n: index + 1 })
           : t("approval_flows.cond.value");
     const set = (next: string) => setRow({ ...row, values: row.values.map((x, i) => (i === index ? next : x)) });
+    // Company/cabang dipilih dari daftar bernama (#190); nilai di luar daftar tetap dapat dipilih apa adanya.
+    const options = row.field === "company_id" || row.field === "branch_id" ? choices[row.field] : [];
+    const known = options.find((c) => c.id === v.toLowerCase());
     return (
       <Labeled key={index} id={inputId} label={label} error={message(`${row.id}.${index}`)}>
         {(p) =>
@@ -103,6 +108,16 @@ export function ConditionEditor({ id, draft, onChange, errors, error }: Props) {
             <Select {...p} value={v} onChange={(e) => set(e.target.value)}>
               <option value="true">{t("common.yes")}</option>
               <option value="false">{t("common.no")}</option>
+            </Select>
+          ) : options.length ? (
+            <Select {...p} value={known?.id ?? v} onChange={(e) => set(e.target.value)}>
+              <option value="">{t("approval_flows.cond.pick")}</option>
+              {v && !known ? <option value={v}>{v}</option> : null}
+              {options.map((c) => (
+                <option key={c.id} value={c.id}>
+                  {c.label}
+                </option>
+              ))}
             </Select>
           ) : (
             <Input
@@ -278,7 +293,7 @@ export function ConditionEditor({ id, draft, onChange, errors, error }: Props) {
           </div>
           {model.rows.length && Object.keys(validate(model)).length === 0 ? (
             <p className="break-words text-muted">
-              {t("approval_flows.cond.preview")}: {describe(model, t, locale)}
+              {t("approval_flows.cond.preview")}: {describe(model, t, locale, choices.names)}
             </p>
           ) : null}
         </>

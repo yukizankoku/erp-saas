@@ -18,6 +18,8 @@ suite("round-trip kondisi", () => {
     ["between", p("amount", "between", ["-1.5", "10"])],
     ["custom teks mirip boolean/angka", { all: [p("custom.a", "eq", "true"), p("custom.a", "eq", "5"), p("custom.a", "eq", " x, y ")] }],
     ["custom boolean dan integer", { all: [p("custom.a", "eq", false), p("custom.b", "in", [1, -2]), p("custom.kode_1", "gt", 0)] }],
+    ["nominal daftar campuran (#190)", p("amount", "in", [100, "200.5"])],
+    ["nominal daftar campuran dalam grup", { any: [p("amount", "not_in", ["1.25", 7, "8"])] }],
   ])("%s", (_, cond) => {
     const model = parseCondition(cond);
     expect(model).not.toBeNull();
@@ -102,5 +104,27 @@ suite("#190: batas terbalik & nominal berkelompok", () => {
     expect(hasGroupedAmount(p("amount", "gt", "1500"))).toBe(false);
     expect(hasGroupedAmount(p("amount", "gt", "1.5"))).toBe(false);
     expect(hasGroupedAmount(p("branch_id", "eq", U))).toBe(false);
+  });
+});
+
+suite("#190: daftar nominal campuran & nama company/cabang", () => {
+  const U2 = "0192A000-0000-7000-8000-000000000002";
+  const U3 = "0192a000-0000-7000-8000-000000000003";
+
+  it("nominal campuran tetap persis saat diedit, nilai baru menjadi teks", () => {
+    const model = parseCondition(p("amount", "in", [100, "200.5"]))!;
+    const row = model.rows[0]!;
+    expect(serialize({ ...model, rows: [{ ...row, values: [...row.values, "300"] }] })).toStrictEqual(p("amount", "in", [100, "200.5", "300"]));
+    expect(validate(model)).toStrictEqual({});
+  });
+
+  it("kalimat memakai nama company/cabang bila dikenal (tanpa peka huruf), selain itu awalan UUID", () => {
+    const model = parseCondition({ all: [p("company_id", "eq", U), p("branch_id", "in", [U2, U3])] })!;
+    const names = { [U]: "PT Satu", [U2.toLowerCase()]: "Cabang Utama" };
+    const text = describe(model, t, "id", names);
+    expect(text).toContain("PT Satu");
+    expect(text).toContain("Cabang Utama");
+    expect(text).toContain(U3.slice(0, 8));
+    expect(describe(model, t, "id")).not.toContain("PT Satu");
   });
 });

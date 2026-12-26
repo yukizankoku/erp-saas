@@ -531,6 +531,7 @@
   "approval_flows.cond.value_n": "Value {n}",
   "approval_flows.cond.from": "From",
   "approval_flows.cond.to": "To",
+  "approval_flows.cond.pick": "Select…",
   "approval_flows.cond.and": "and",
   "approval_flows.cond.or": "or",
   "approval_flows.cond.add_row": "Add condition",
