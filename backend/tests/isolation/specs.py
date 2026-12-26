@@ -23,6 +23,7 @@ from app.core.tenancy.scope import DataScope
 from app.framework.approval import engine_transition
 from app.framework.attachments.repository import AttachmentRepository
 from app.framework.attachments.service import final_key, upload_key
+from app.framework.audit.recorder import record_event
 from app.modules.approval.permissions import (
     APPROVAL_APPROVE,
     APPROVAL_VIEW,
@@ -112,6 +113,42 @@ EXEMPT: dict[RouteKey, str] = {
 }
 
 
+_AUD = "/api/v1/audit"
+
+
+async def _audit_row(env: SeedEnv) -> tuple[UUID, UUID]:
+    """Event audit BARU di tenant A dengan entity_id unik → (entity_id, id baris)."""
+    entity_id = uuid7()
+    async with AsyncSession(env.admin) as session:
+        with tenant_context(env.tenant_id, user_id=env.world.owner_id):
+            row_id = await record_event(
+                session,
+                "print",
+                entity_type="isolation_probe",
+                entity_id=entity_id,
+                company_id=env.world.company_x,
+            )
+        await session.commit()
+    return entity_id, row_id
+
+
+async def _seed_audit_history(env: SeedEnv) -> Call:
+    entity_id, row_id = await _audit_row(env)
+    return Call(
+        "GET", f"{_AUD}/records/isolation_probe/{entity_id}", ids=(str(entity_id), str(row_id))
+    )
+
+
+async def _seed_audit_events(env: SeedEnv) -> Call:
+    entity_id, row_id = await _audit_row(env)
+    return Call(
+        "GET",
+        f"{_AUD}/events",
+        params={"entity_type": "isolation_probe", "entity_id": str(entity_id)},
+        ids=(str(entity_id), str(row_id)),
+    )
+
+
 # ------------------------------------------------------------------- lampiran (#71, CORE-ATT)
 ISO_STORAGE = MemoryStorage(UrlSigner("iso-test-secret-not-real-0123456789"))  # dipakai app uji
 _ATT = "/api/v1/attachments"
@@ -197,6 +234,11 @@ def _att_download_spec() -> IsolationSpec:
 
 
 SPECS: dict[RouteKey, IsolationSpec] = {
+    # Audit (#9 B): read-only; tenant B hanya melihat auditnya sendiri (kosong untuk id A).
+    ("GET", f"{_AUD}/records/{{entity_type}}/{{entity_id}}"): IsolationSpec(
+        seed=_seed_audit_history, cross_tenant="empty"
+    ),
+    ("GET", f"{_AUD}/events"): IsolationSpec(seed=_seed_audit_events, cross_tenant="empty"),
     ("POST", f"{_ATT}/uploads"): _att_upload_spec(),
     ("POST", f"{_ATT}/{{attachment_id}}/confirm"): _att_confirm_spec(),
     ("GET", _ATT): _att_list_spec(),
