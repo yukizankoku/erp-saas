@@ -268,3 +268,59 @@ async def test_data_scope(
                 company["doc_type"], world.company_x, world.branch_a
             )
     assert number == "INV/0001"
+
+
+async def test_company_scope_and_unfiltered_list_stay_in_company(
+    app: Any, client: httpx.AsyncClient, admin_engine: AsyncEngine, world: World
+) -> None:
+    admin = await _hdr(app, client, admin_engine, world)
+    company = await _create(client, admin, world.company_x)
+    branch = await _create(client, admin, world.company_x, branch_id=str(world.branch_b))
+    other = await _create(client, admin, world.company_y)
+    full = await _hdr(
+        app, client, admin_engine, world, scopes=[ScopeSpec(company_id=world.company_x)]
+    )
+    # Scope company penuh (bukan scope_all) dan X-Company-Id, keduanya tanpa filter query.
+    for headers in (full, {**admin, "X-Company-Id": str(world.company_x)}):
+        res = await client.get(f"{API}/series", params={"page_size": 200}, headers=headers)
+        listed = {s["id"] for s in res.json()["items"]}
+        assert {company["id"], branch["id"]} <= listed and other["id"] not in listed
+        assert {s["company_id"] for s in res.json()["items"]} == {str(world.company_x)}
+
+
+async def test_patch_noop_and_null_fields(
+    app: Any, client: httpx.AsyncClient, admin_engine: AsyncEngine, world: World
+) -> None:
+    h = await _hdr(app, client, admin_engine, world)
+    res = await client.post(f"{API}/series", json=_body(world.company_x), headers=h)
+    assert res.headers["etag"] == '"1"'
+    url = f"{API}/series/{res.json()['id']}"
+    im = {**h, "If-Match": "1"}
+    for name in ("pattern", "reset_period", "gapless", "active"):
+        assert _err(await client.patch(url, json={name: None}, headers=im)) == (
+            422,
+            "request.invalid",
+        )
+    empty = await client.patch(url, json={}, headers=im)
+    assert empty.status_code == 200 and empty.json() == res.json()
+
+
+async def test_preview_creates_no_series_or_audit_row(
+    app: Any, client: httpx.AsyncClient, admin_engine: AsyncEngine, world: World
+) -> None:
+    h = await _hdr(app, client, admin_engine, world)
+
+    async def rows() -> list[int]:
+        async with admin_engine.connect() as conn:
+            return [
+                await conn.scalar(
+                    text(f"SELECT count(*) FROM {table} WHERE tenant_id = :t"),  # noqa: S608
+                    {"t": world.tenant_id},
+                )
+                for table in ("number_series", "number_series_counters", "audit_log")
+            ]
+
+    before = await rows()
+    body = {"company_id": str(world.company_x), "pattern": "{COMPANY}/{SEQ}"}
+    assert (await client.post(f"{API}/preview", json=body, headers=h)).status_code == 200
+    assert await rows() == before
