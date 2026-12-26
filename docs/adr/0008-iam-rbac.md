@@ -187,7 +187,8 @@ eksplisit, tidak hanya RLS). Jalur lain yang memberi akses ikut dibatasi (review
 `set_member_status` ke `active` (mengaktifkan ulang), `set_role_permissions` yang **menambah** kode (setiap pemegang
 role, aktif maupun nonaktif, harus di dalam scope aktor), dan `create_membership(..., actor_id=...)` untuk jalur
 undangan #65 (role Owner hanya oleh Owner, permission ⊆ aktor, `scope_all` hanya oleh aktor ber-scope penuh).
-Mengurangi role/scope atau menonaktifkan member di luar scope aktor belum dibatasi (integritas, bukan kerahasiaan).
+Mengurangi role/scope atau menonaktifkan member di luar scope aktor belum dibatasi di sini; PO 26 Des 2026 memutuskan
+ikut dibatasi → #194.
 Saat CORE-AUD tersedia, event ini dipindah/diduplikasi ke audit tenant ber-RLS (ADR lanjutan).
 
 ### 10. Kode error (Problem Details, pesan id+en di `framework/errors.py`)
