@@ -10,6 +10,10 @@ from zoneinfo import available_timezones
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
+from app.framework.attachments.schemas import UploadTarget
+from app.framework.list_query import ListGroup
+from app.modules.org.logo import LOGO_MAX_BYTES
+
 _NPWP_SEPARATORS = re.compile(r"[.\-\s]")
 _CURRENCY = re.compile(r"[A-Z]{3}")
 
@@ -110,6 +114,21 @@ class CompanyCreate(_Validated):
     timezone: str = "Asia/Jakarta"
     default_language: Literal["id", "en"] = "id"
     fiscal_year_start_month: int = Field(default=1, ge=1, le=12)
+
+
+class LogoUploadRequest(_Strict):
+    content_type: Literal["image/png", "image/jpeg", "image/webp"]
+    size: int = Field(ge=1, le=LOGO_MAX_BYTES)
+
+
+class LogoUploadResponse(BaseModel):
+    logo_key: str
+    upload: UploadTarget
+
+
+class LogoDownloadResponse(BaseModel):
+    url: str
+    expires_at: datetime
 
 
 class CompanyUpdate(_Update):
@@ -262,11 +281,18 @@ class WarehouseRead(_Read):
 
 
 class _PageOut(BaseModel):
-    """Halaman hasil list (tanpa COUNT(*); `has_more` menandai halaman berikutnya)."""
+    """Halaman hasil list (grammar standar, ADR 0019 §3); perluasan aditif dari `has_more`.
+
+    `total` = hitungan terbatas (maks. 100000); `total_exact=False` bila lebih banyak.
+    """
 
     page: int
     page_size: int
     has_more: bool
+    total: int
+    total_exact: bool
+    groups: list[ListGroup] | None = None
+    groups_truncated: bool = False
 
 
 class CompanyPage(_PageOut):

@@ -4,7 +4,9 @@ from sqlalchemy import MetaData, Table, UniqueConstraint
 
 # Log append-only berpartisi: unique wajib memuat kunci partisi (UNIQUE (tenant_id, id) mustahil);
 # tidak ada FK yang merujuknya (ADR 0010 §1).
-EXEMPT_TABLES = frozenset({"audit_log"})
+# `tenant_plans`: tabel global platform ber-PK `tenant_id` (tanpa kolom id), FK hanya ke `tenants`
+# (ADR 0020 §3).
+EXEMPT_TABLES = frozenset({"audit_log", "tenant_plans"})
 
 
 def _has_tenant_id(table: Table) -> bool:

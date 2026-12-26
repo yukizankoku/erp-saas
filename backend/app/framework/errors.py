@@ -66,6 +66,18 @@ _MESSAGES: dict[str, dict[str, tuple[str, str]]] = {
             "Send an If-Match header with the record version you saw (e.g. If-Match: 3).",
         ),
     },
+    "org.logo_missing": {
+        "id": ("Logo belum diunggah", "Berkas logo belum ada di penyimpanan. Unggah ulang."),
+        "en": ("Logo not uploaded", "The logo file is not in storage. Upload it again."),
+    },
+    "org.logo_too_large": {
+        "id": ("Logo terlalu besar", "Ukuran logo maksimal 1 MB."),
+        "en": ("Logo too large", "The logo must be at most 1 MB."),
+    },
+    "org.logo_type_not_allowed": {
+        "id": ("Jenis logo tidak diizinkan", "Logo harus berupa gambar PNG, JPEG, atau WebP."),
+        "en": ("Logo type not allowed", "The logo must be a PNG, JPEG or WebP image."),
+    },
     "org.code_conflict": {
         "id": (
             "Kode sudah dipakai",
@@ -75,6 +87,15 @@ _MESSAGES: dict[str, dict[str, tuple[str, str]]] = {
             "Code already in use",
             "This code is already used by another record. Use another code.",
         ),
+    },
+    "storage.url_invalid": {
+        # Sengaja generik: penyebab (tanda tangan, kedaluwarsa, kunci) tak dibedakan.
+        "id": ("Tautan berkas tidak berlaku", "Minta tautan baru lalu coba lagi."),
+        "en": ("Invalid file link", "Request a new link and try again."),
+    },
+    "storage.body_too_large": {
+        "id": ("Berkas terlalu besar", "Ukuran berkas melebihi batas unggahan."),
+        "en": ("File too large", "The file exceeds the upload limit."),
     },
     "attachment.parent_forbidden": {
         "id": ("Akses ditolak", "Anda tidak berhak mengelola lampiran pada data ini."),
@@ -145,6 +166,19 @@ _MESSAGES: dict[str, dict[str, tuple[str, str]]] = {
     "notification.event_unknown": {
         "id": ("Jenis notifikasi tidak dikenal", "Jenis event notifikasi tidak terdaftar."),
         "en": ("Unknown notification type", "The notification event type is not registered."),
+    },
+    "list.field_not_allowed": {
+        # Sengaja satu pesan untuk field tak dikenal / tak terekspos / tak berhak / tak ber-flag.
+        "id": (
+            "Field tidak diizinkan",
+            "Field pada parameter ini tidak dapat dipakai untuk mengurutkan, menyaring, "
+            "mengelompokkan, atau mencari.",
+        ),
+        "en": (
+            "Field not allowed",
+            "The field in this parameter cannot be used for sorting, filtering, grouping "
+            "or searching.",
+        ),
     },
     "request.invalid": {
         "id": ("Permintaan tidak valid", "Periksa kembali isian yang dikirim."),
@@ -322,6 +356,17 @@ _MESSAGES: dict[str, dict[str, tuple[str, str]]] = {
             "This record type does not allow permanent deletion by the application.",
         ),
     },
+    "recycle.purge_attachments_unmapped": {
+        "id": (
+            "Penghapusan permanen ditolak",
+            "Data ini memiliki lampiran yang tak bisa dibersihkan otomatis; hubungi administrator.",
+        ),
+        "en": (
+            "Permanent deletion refused",
+            "This record has attachments that cannot be cleaned up automatically; "
+            "contact an administrator.",
+        ),
+    },
     "recycle.purge_blocked": {
         "id": (
             "Penghapusan permanen terblokir",
@@ -340,6 +385,23 @@ _MESSAGES: dict[str, dict[str, tuple[str, str]]] = {
         "en": (
             "Record still in use",
             "The record cannot be deleted because it still has active branches or warehouses.",
+        ),
+    },
+    "plan.limit_exceeded": {
+        "id": (
+            "Batas paket tercapai",
+            "Batas paket tercapai — upgrade paket atau kurangi pemakaian.",
+        ),
+        "en": ("Plan limit reached", "Plan limit reached — upgrade your plan or reduce usage."),
+    },
+    "plan.read_only": {
+        "id": (
+            "Akun baca-saja",
+            "Langganan tidak aktif sehingga data hanya dapat dibaca. Upgrade paket untuk menulis.",
+        ),
+        "en": (
+            "Account is read-only",
+            "Your subscription is not active, so data is read-only. Upgrade your plan to write.",
         ),
     },
     "module.unknown": {
@@ -411,11 +473,33 @@ _MESSAGES: dict[str, dict[str, tuple[str, str]]] = {
     "numbering.series_exists": {
         "id": (
             "Seri sudah ada",
-            "Seri untuk company, cabang, tipe dokumen, dan perangkat ini sudah ada.",
+            "Sudah ada seri aktif untuk company, cabang, tipe dokumen, dan perangkat ini.",
         ),
         "en": (
             "Series already exists",
-            "A series for this company, branch, document type and device already exists.",
+            "An active series for this company, branch, document type and device already exists.",
+        ),
+    },
+    "numbering.pattern_reused": {
+        "id": (
+            "Pola bisa menghasilkan nomor berulang",
+            "Pola ini dapat menghasilkan nomor yang sama dengan seri lain untuk dokumen ini. "
+            "Ganti awalan pola.",
+        ),
+        "en": (
+            "Pattern could repeat numbers",
+            "This pattern can produce the same numbers as another series for this document. "
+            "Change the pattern prefix.",
+        ),
+    },
+    "numbering.series_busy": {
+        "id": (
+            "Seri sedang dipakai",
+            "Seri sedang dipakai untuk menerbitkan nomor. Coba lagi sebentar.",
+        ),
+        "en": (
+            "Series is busy",
+            "The series is busy issuing numbers. Please try again shortly.",
         ),
     },
     "numbering.reset_period_locked": {
@@ -587,6 +671,12 @@ class ProblemError(Exception):
     status_code: int = 500
     # Detik sampai boleh mencoba lagi → header `Retry-After` (429).
     retry_after: int | None = None
+    # Parameter penyebab (mis. `("query", "sort")`) → `errors[].loc` di respons; opsional.
+    loc: tuple[str, ...] | None = None
+    # Data terstruktur untuk klien → `details` (hanya nilai milik tenant sendiri, tanpa rahasia).
+    # Set per instance (`self.details = {...}`); jangan diisi/dimutasi di level class, karena dict
+    # class dipakai bersama semua request (bisa bocor antar-tenant).
+    details: dict[str, object] | None = None
 
 
 class RecordError(ProblemError):
@@ -636,6 +726,28 @@ class InvalidInput(RecordError):
     status_code = 422
 
 
+class ListFieldNotAllowed(RecordError):
+    """Field query list (sort/filter/group_by) tak dikenal, tak terekspos, atau tak ber-flag.
+
+    Semua alasan sengaja identik (kode, status, pesan); hanya `loc` (nama param) yang berbeda.
+    """
+
+    code = "list.field_not_allowed"
+    status_code = 422
+
+    def __init__(self, *loc: str) -> None:
+        super().__init__(self.code)
+        self.loc = ("query", *loc)
+
+
+class InvalidListParam(InvalidInput):
+    """Nilai param list (sort/filter/group_by) salah bentuk/tipe (422 `request.invalid`)."""
+
+    def __init__(self, *loc: str) -> None:
+        super().__init__("invalid list parameter")
+        self.loc = ("query", *loc)
+
+
 class PreconditionRequired(RecordError):
     """Update tanpa `If-Match` (versi) yang valid; optimistic locking wajib (ADR 0004)."""
 
@@ -666,6 +778,26 @@ class ImxError(ProblemError):
         super().__init__(code)
         self.code = code
         self.status_code = status_code
+
+
+class PlanLimitExceeded(RecordError):
+    """Penambahan melampaui batas paket (ADR 0020 §6); 409 karena bergantung keadaan tenant."""
+
+    code = "plan.limit_exceeded"
+    status_code = 409
+
+    def __init__(self, key: str, *, limit: int, current: int, module: str | None = None) -> None:
+        super().__init__(self.code)
+        self.details = {"key": key, "limit": limit, "current": current}
+        if module is not None:
+            self.details["module"] = module
+
+
+class PlanReadOnly(RecordError):
+    """Hak tulis tenant dicabut (`read_only`/`archived`/fail-closed, ADR 0020 §6)."""
+
+    code = "plan.read_only"
+    status_code = 403
 
 
 class RecordPostedLocked(RecordError):
@@ -723,6 +855,13 @@ class PurgeUnsupported(RecordError):
     """Role aplikasi tak punya hak DELETE pada tabel ini."""
 
     code = "recycle.purge_unsupported"
+    status_code = 422
+
+
+class PurgeAttachmentsUnmapped(RecordError):
+    """Record punya lampiran tetapi model belum memetakan `__attachment_parent__` (fail-closed)."""
+
+    code = "recycle.purge_attachments_unmapped"
     status_code = 422
 
 
@@ -799,17 +938,19 @@ def problem_response(exc: ProblemError, request: Request) -> JSONResponse:
         headers["Retry-After"] = str(max(1, exc.retry_after))
     if exc.status_code == 401:
         headers["WWW-Authenticate"] = "Bearer"
+    content: dict[str, object] = {
+        "type": "about:blank",
+        "title": title,
+        "status": exc.status_code,
+        "detail": detail,
+        "code": exc.code,
+    }
+    if exc.details is not None:
+        content["details"] = exc.details
+    if exc.loc is not None:
+        content["errors"] = [{"type": exc.code, "loc": list(exc.loc), "msg": title}]
     return JSONResponse(
-        status_code=exc.status_code,
-        content={
-            "type": "about:blank",
-            "title": title,
-            "status": exc.status_code,
-            "detail": detail,
-            "code": exc.code,
-        },
-        media_type=PROBLEM_JSON,
-        headers=headers,
+        status_code=exc.status_code, content=content, media_type=PROBLEM_JSON, headers=headers
     )
 
 
@@ -844,6 +985,18 @@ async def _validation_error_handler(request: Request, exc: Exception) -> JSONRes
         media_type=PROBLEM_JSON,
         headers={"Content-Language": lang},
     )
+
+
+class StorageUrlInvalid(ProblemError):
+    """URL storage bertanda tangan tak sah (rute dev `/_local-storage`, #161)."""
+
+    code = "storage.url_invalid"
+    status_code = 403
+
+
+class StorageBodyTooLarge(ProblemError):
+    code = "storage.body_too_large"
+    status_code = 413
 
 
 class CryptoUnavailable(ProblemError):

@@ -215,6 +215,11 @@ class AttachmentService:
         await self.session.commit()
 
 
+async def attachment_usage_bytes(session: AsyncSession, *, pending_ttl_seconds: int) -> int:
+    """Byte lampiran terpakai tenant konteks (API publik; aturan sama dengan kuota upload)."""
+    return await AttachmentRepository(session).usage_bytes(pending_ttl_seconds=pending_ttl_seconds)
+
+
 def upload_key(attachment_id: UUID) -> str:
     return tenant_key("attachments", f"{attachment_id}.upload")
 

@@ -1,6 +1,6 @@
 /** Kontrak metadata model (CORE-UX-01..03). Nanti diisi dari endpoint backend; sekarang statis/mock. */
 
-export type FieldType = "text" | "number" | "money" | "date" | "select" | "boolean" | "reference";
+export type FieldType = "text" | "number" | "money" | "date" | "datetime" | "select" | "boolean" | "reference";
 export type Row = Record<string, unknown>;
 /** Resolver permission: `true` bila user boleh. */
 export type Can = (perm: string) => boolean;

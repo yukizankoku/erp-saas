@@ -1,13 +1,13 @@
 """Tanggal bisnis: instan UTC → tanggal kalender pada zona waktu branch/company (PRD §7.16)."""
 
-from datetime import UTC, date, datetime
+from datetime import date, datetime
 from zoneinfo import ZoneInfo
 
 
 def business_date(utc_dt: datetime, tz_name: str) -> date:
-    """Tanggal lokal dari `utc_dt` (aware; naive dianggap UTC) pada zona IANA `tz_name`."""
+    """Tanggal lokal dari `utc_dt` (wajib aware; naive ditolak) pada zona IANA `tz_name`."""
     if utc_dt.tzinfo is None:
-        utc_dt = utc_dt.replace(tzinfo=UTC)
+        raise ValueError("datetime must be timezone-aware")
     return utc_dt.astimezone(ZoneInfo(tz_name)).date()
 
 

@@ -19,6 +19,7 @@ const group = (key: string, icon: string, order: number, children: MenuNode[]): 
 
 export const STATIC_MENU: MenuNode[] = [
   leaf("home", "core", "home", 0, "/"),
+  leaf("approval.inbox", "approval", "book", 5, "/approvals"),
   group("sales", "cart", 10, [
     leaf("sales.orders", "sales", "cart", 10, "/sales/orders"),
     leaf("sales.customers", "sales", "cart", 20, "/sales/customers"),

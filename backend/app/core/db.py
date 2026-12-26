@@ -5,10 +5,11 @@ Neon: koneksi pooled melewati PgBouncer mode transaksi, jadi cache prepared stat
 dimatikan dan state sesi hanya boleh di-set per transaksi (`set_config(..., true)`).
 """
 
+import re
 from collections.abc import AsyncIterator
 from functools import lru_cache
 from typing import Any
-from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
+from urllib.parse import parse_qsl, urlencode
 
 from sqlalchemy import MetaData
 from sqlalchemy.ext.asyncio import (
@@ -32,6 +33,8 @@ NAMING_CONVENTION = {
 
 # Parameter libpq yang tidak dipahami asyncpg lewat URL SQLAlchemy.
 _UNSUPPORTED_QUERY_PARAMS = {"channel_binding"}
+# Skema + userinfo seperti dibaca SQLAlchemy (user tanpa `?`); password boleh memuat `/`, `#`, `?`.
+_URL_PREFIX = re.compile(r"[\w+]+://(?:[^:/?]*(?::[^@]*)?@)?")
 
 
 class Base(DeclarativeBase):
@@ -43,19 +46,22 @@ def to_async_url(url: str) -> str:
 
     `sslmode=require` → `ssl=require`; `channel_binding` dibuang (tidak didukung asyncpg).
     """
+    url = url.strip()  # newline di akhir nilai env akan ikut terbaca sebagai nilai parameter
     for prefix in ("postgresql://", "postgres://"):
         if url.startswith(prefix):
             url = "postgresql+asyncpg://" + url[len(prefix) :]
             break
-    parts = urlsplit(url)
-    if not parts.query:
+    prefix_match = _URL_PREFIX.match(url)
+    head, _, query = url[prefix_match.end() if prefix_match else 0 :].partition("?")
+    if not query:
         return url
+    head = url[: prefix_match.end() if prefix_match else 0] + head
     params = []
-    for key, value in parse_qsl(parts.query, keep_blank_values=True):
+    for key, value in parse_qsl(query, keep_blank_values=True):
         if key in _UNSUPPORTED_QUERY_PARAMS:
             continue
         params.append(("ssl" if key == "sslmode" else key, value))
-    return urlunsplit(parts._replace(query=urlencode(params)))
+    return f"{head}?{urlencode(params)}" if params else head
 
 
 def engine_options(pool_size: int) -> dict[str, Any]:
@@ -63,6 +69,7 @@ def engine_options(pool_size: int) -> dict[str, Any]:
     options: dict[str, Any] = {
         "connect_args": {"statement_cache_size": 0},  # aman untuk PgBouncer mode transaksi
         "pool_pre_ping": True,
+        "hide_parameters": True,  # parameter SQL (data pribadi) tak masuk pesan error/log
     }
     if pool_size <= 0:
         options["poolclass"] = NullPool
