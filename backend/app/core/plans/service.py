@@ -165,7 +165,9 @@ async def start_trial(session: AsyncSession) -> bool:
     """Paket default tenant baru (keputusan PO 26 Des 2026): trial lewat `platform_start_trial`.
 
     Untuk tenant konteks yang belum punya baris saja; paket yang sudah ada tidak pernah ditimpa
-    (fungsi SQL `ON CONFLICT DO NOTHING`). Mengembalikan True bila baris trial dibuat.
+    (fungsi SQL `ON CONFLICT DO NOTHING`). Mengembalikan True bila baris trial dibuat. Hanya untuk
+    jalur provisioning/signup: baris `tenant_plans` tidak pernah dihapus (runtime hanya SELECT),
+    sehingga trial tidak bisa diulang untuk tenant yang sudah pernah punya paket.
     """
     tenant_id = await ensure_tenant_bound(session)  # fungsi SQL mensyaratkan GUC = tenant ini
     created = await session.scalar(START_TRIAL_SQL, {"tenant_id": tenant_id})

@@ -120,6 +120,22 @@ async def test_adds_missing_admin_permissions_only(clean_db: AsyncEngine) -> Non
             "",
             None,
         )
+        events = (
+            await conn.execute(
+                text(
+                    "SELECT event_type, user_id, details FROM security_events "
+                    "WHERE details->>'source' = 'migration:0020'"
+                )
+            )
+        ).all()
+        assert len(events) == 1  # hanya role Admin tenant pertama yang berubah
+        event_type, user_id, details = events[0]
+        assert (event_type, user_id, details["role_id"]) == (
+            "iam.role.permissions_changed",
+            None,
+            str(ids["admin"]),
+        )
+        assert details["added"] == sorted(set(CODES) - {"org.company.view"})
 
     # Downgrade tidak mencabut; upgrade ulang idempoten (version tidak naik lagi).
     async with clean_db.begin() as conn:
@@ -128,6 +144,8 @@ async def test_adds_missing_admin_permissions_only(clean_db: AsyncEngine) -> Non
         await conn.run_sync(_run, command.upgrade, "0020")
     async with clean_db.connect() as conn:
         assert await _role(conn, ids["admin"]) == (perms, 2)
+        count = "SELECT count(*) FROM security_events WHERE details->>'source' = 'migration:0020'"
+        assert await conn.scalar(text(count)) == 1
 
 
 async def test_sync_respects_rls_for_non_bypass_role(clean_db: AsyncEngine) -> None:  # noqa: F811
@@ -141,9 +159,10 @@ async def test_sync_respects_rls_for_non_bypass_role(clean_db: AsyncEngine) -> N
         await conn.execute(text(f"CREATE ROLE {role} NOLOGIN NOSUPERUSER NOBYPASSRLS"))
         await conn.execute(text(f"GRANT SELECT ON tenants TO {role}"))
         await conn.execute(text(f"GRANT SELECT, UPDATE ON iam_roles TO {role}"))
+        await conn.execute(text(f"GRANT INSERT ON security_events TO {role}"))
         await conn.execute(text(f"SET LOCAL ROLE {role}"))
         assert await conn.scalar(text("SELECT count(*) FROM iam_roles")) == 0  # RLS aktif
-        await conn.execute(text(MIGRATION.sync_sql(CODES)))
+        assert await conn.run_sync(MIGRATION.sync, CODES) == 1
         await conn.execute(text("RESET ROLE"))
         perms, version = await _role(conn, ids["admin"])
         assert version == 2 and set(CODES) <= set(perms)
