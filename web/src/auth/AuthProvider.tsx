@@ -132,6 +132,7 @@ export function AuthProvider({ children, fetchFn }: { children: ReactNode; fetch
       setActive(tid);
       if (prev && prev !== tid) {
         // Tenant berubah di luar aksi user ini (refresh/tab lain): buang state lama, kembali ke beranda.
+        clearPlanSignal();
         setTenantEpoch((e) => e + 1);
         setTenantChangedNotice(true);
         navigate("/", { replace: true });
@@ -301,6 +302,7 @@ export function AuthProvider({ children, fetchFn }: { children: ReactNode; fetch
       setActive(tenantId);
       setTenantSelectionRequired(false);
       setTenantChangedNotice(false);
+      clearPlanSignal();
       setTenantEpoch((e) => e + 1);
       broadcastTenantSwitch(tenantId);
     },

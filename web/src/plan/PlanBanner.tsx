@@ -27,8 +27,9 @@ export function PlanBanner({ menu, menuReady }: { menu: MenuNode[]; menuReady: b
   const { path } = useRouter();
   const auth = useOptionalAuth();
   const client = auth?.status === "authenticated" ? auth.api : null;
+  const userId = auth?.user?.id ?? null;
   const signal = usePlanSignal(auth?.activeTenantId ?? null);
-  const [loaded, setLoaded] = useState<{ plan: TenantPlan; now: number } | null>(null);
+  const [loaded, setLoaded] = useState<{ plan: TenantPlan; now: number; userId: string | null } | null>(null);
   // Halaman paket sudah menampilkan pemberitahuannya sendiri.
   const onPlanPage = path === PLAN_ROUTE;
   const wanted = !onPlanPage && ((menuReady && hasRoute(menu, PLAN_ROUTE)) || Boolean(signal?.blocked));
@@ -39,7 +40,7 @@ export function PlanBanner({ menu, menuReady }: { menu: MenuNode[]; menuReady: b
     fetchTenantPlan(client).then(
       (plan) => {
         if (!alive) return;
-        setLoaded({ plan, now: Date.now() });
+        setLoaded({ plan, now: Date.now(), userId });
         // Paket sudah dipulihkan sejak penolakan terakhir.
         if (plan.status === "active" || plan.status === "trial") clearPlanSignal();
       },
@@ -50,11 +51,12 @@ export function PlanBanner({ menu, menuReady }: { menu: MenuNode[]; menuReady: b
     return () => {
       alive = false;
     };
-  }, [client, wanted, signal]);
+  }, [client, wanted, signal, userId]);
 
   if (!client || onPlanPage) return null;
 
-  const plan = loaded?.plan;
+  // Hasil milik user lain, atau yang izinnya sudah tidak ada, tidak ditampilkan.
+  const plan = wanted && loaded?.userId === userId ? loaded.plan : undefined;
   let text: string | null = null;
   if (plan && plan.status !== "active" && plan.status !== "trial") text = t(`plan.notice.${plan.status}`);
   else if (signal) text = t(signal.blocked ? "plan.notice.blocked" : "plan.notice.read_only");

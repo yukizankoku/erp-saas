@@ -1,11 +1,12 @@
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { fireEvent, render, renderHook, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { App } from "../App";
 import { jsonResponse, mockApi, problem, TOKEN } from "../auth/test-utils";
 import { seriousViolations } from "../axe";
 import type { TenantPlan } from "./api";
-import { clearPlanSignal, notePlanDenial } from "./planSignal";
+import { daysLeft } from "./PlanBanner";
+import { clearPlanSignal, notePlanDenial, usePlanSignal } from "./planSignal";
 
 const PLAN = "GET /api/v1/tenant/plan";
 const MENU = "GET /api/v1/modules/menu";
@@ -58,7 +59,7 @@ describe("Banner paket di shell", () => {
   });
 
   it.each([
-    ["trial masih lama", plan({ trial_ends_at: inDays(20) })],
+    ["trial 8 hari", plan({ trial_ends_at: inDays(8) })],
     ["aktif", plan({ plan_code: "business", status: "active" })],
   ])("%s: tanpa banner", async (_n, p) => {
     const f = setup({ [PLAN]: () => jsonResponse(200, p) });
@@ -76,6 +77,58 @@ describe("Banner paket di shell", () => {
     setup({ [PLAN]: () => jsonResponse(200, plan({ status })) });
     const b = await banner();
     await waitFor(() => expect(b).toHaveTextContent(text));
+  });
+
+  it("trial tepat 7 hari dan sudah lewat", async () => {
+    setup({ [PLAN]: () => jsonResponse(200, plan({ trial_ends_at: inDays(7) })) });
+    const b = await banner();
+    await waitFor(() => expect(b).toHaveTextContent("Masa trial tersisa 7 hari."));
+    expect(b).toHaveAttribute("role", "status");
+    expect(daysLeft("2026-01-01T00:00:00Z", Date.parse("2026-01-05T00:00:00Z"))).toBe(0);
+  });
+
+  it("menu bersarang dikenali", async () => {
+    const nested = [{ key: "settings", label: "menu.settings", module: "core", icon: "gear", order: 1, route: null, children: PLAN_MENU }];
+    setup({ [MENU]: () => jsonResponse(200, nested), [PLAN]: () => jsonResponse(200, plan({ status: "read_only" })) });
+    const b = await banner();
+    await waitFor(() => expect(b).toHaveTextContent("Data hanya dapat dibaca"));
+  });
+
+  it("penolakan baca tidak diturunkan oleh penolakan tulis berikutnya", async () => {
+    setup({ [MENU]: () => jsonResponse(200, []), [PLAN]: () => problem(403, "permission.denied") });
+    const b = await banner();
+    await denied("GET", T1);
+    await waitFor(() => expect(b).toHaveTextContent("Tenant tidak aktif"));
+    await denied("POST", T1);
+    expect(b).toHaveTextContent("Tenant tidak aktif");
+  });
+
+  it("ganti tenant membuang penolakan lama, juga saat kembali", async () => {
+    let next = T2;
+    setup({
+      [MENU]: () => jsonResponse(200, []),
+      "POST /api/v1/auth/switch-tenant": () => jsonResponse(200, { access_token: jwt(next), token_type: "bearer", expires_in: 900 }),
+    });
+    const text = "Data hanya dapat dibaca";
+    await denied("POST", T1);
+    await waitFor(async () => expect(await banner()).toHaveTextContent(text));
+    for (const to of [T2, T1]) {
+      next = to;
+      fireEvent.change(screen.getByLabelText("Ganti tenant"), { target: { value: to } });
+      await waitFor(() => expect(screen.getByLabelText("Ganti tenant")).toHaveValue(to));
+      expect(await banner()).toBeEmptyDOMElement();
+    }
+  });
+
+  it("logout membuang penolakan", async () => {
+    setup({ [MENU]: () => jsonResponse(200, []), "POST /api/v1/auth/logout": () => jsonResponse(204) });
+    await denied("POST", T1);
+    await waitFor(async () => expect(await banner()).toHaveTextContent("Data hanya dapat dibaca"));
+    const { result } = renderHook(() => usePlanSignal(T1));
+    expect(result.current).not.toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Menu profil" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Keluar" }));
+    await waitFor(() => expect(result.current).toBeNull());
   });
 
   it("tanpa izin paket: tidak meminta paket; penolakan tulis memunculkan banner tanpa tautan", async () => {
@@ -112,6 +165,24 @@ describe("Banner paket di shell", () => {
     expect(b).toBeEmptyDOMElement();
   });
 
+  it("penolakan tenant lain tidak menimpa sinyal tenant aktif", async () => {
+    setup({ [MENU]: () => jsonResponse(200, []) });
+    const b = await banner();
+    await denied("POST", T1);
+    await waitFor(() => expect(b).toHaveTextContent("Data hanya dapat dibaca"));
+    await denied("POST", T2);
+    expect(b).toHaveTextContent("Data hanya dapat dibaca");
+  });
+
+  it("penolakan yang selesai dibaca setelah sesi dibuang diabaikan", async () => {
+    setup({ [MENU]: () => jsonResponse(200, []) });
+    const b = await banner();
+    const late = denied("POST", T1);
+    clearPlanSignal();
+    await late;
+    expect(b).toBeEmptyDOMElement();
+  });
+
   it("paket sudah pulih: penolakan memicu muat ulang lalu banner hilang", async () => {
     let status: TenantPlan["status"] = "read_only";
     const f = setup({ [PLAN]: () => jsonResponse(200, plan({ plan_code: "business", status })) });
@@ -144,9 +215,13 @@ describe("Galat paket di form", () => {
     fireEvent.click(screen.getByRole("button", { name: "Simpan" }));
   };
 
-  it("409 plan.limit_exceeded menyebut sumber daya, pemakaian, dan batas", async () => {
-    await submit(() => jsonResponse(409, { code: "plan.limit_exceeded", details: { key: "max_companies", limit: 1, current: 1 } }, "application/problem+json"));
-    expect(await screen.findByText(/Batas paket untuk Company tercapai: 1 dari 1 terpakai/)).toBeInTheDocument();
+  it.each([
+    [{ key: "max_companies", limit: 5, current: 6 }, /Batas paket untuk Company tercapai: 6 dari 5 terpakai/],
+    [{ key: "attachment_bytes", limit: 200 * 1024 * 1024, current: 1024 * 1024 }, /Penyimpanan lampiran tercapai: 1 MB dari 200 MB/],
+    [{ key: "modules", module: "crm", limit: 1, current: 0 }, /Modul ini tidak termasuk dalam paket/],
+  ])("409 plan.limit_exceeded dirinci dari details %j", async (details, text) => {
+    await submit(() => jsonResponse(409, { code: "plan.limit_exceeded", details }, "application/problem+json"));
+    expect(await screen.findByText(text)).toBeInTheDocument();
   });
 
   it("409 tanpa details yang dikenal → pesan umum", async () => {

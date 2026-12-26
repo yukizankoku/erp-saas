@@ -1,7 +1,9 @@
+import { ApiError } from "@erp/api-client";
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { App } from "../App";
+import { createNumberingApi } from "./api";
 import { jsonResponse, mockApi, problem, TOKEN } from "../auth/test-utils";
 import { seriousViolations } from "../axe";
 
@@ -330,4 +332,11 @@ describe("Penomoran: pratinjau", () => {
     type("Pola nomor", "x");
     await waitFor(() => expect(sample()).toHaveTextContent("Pola atau tipe dokumen penomoran tidak valid."));
   });
+});
+
+it("canConfigure: plan.read_only berarti izin ada; penolakan izin tetap hanya-baca", async () => {
+  const api = (code: string) =>
+    createNumberingApi({ POST: () => Promise.reject(new ApiError({ status: 403, code })) } as unknown as Parameters<typeof createNumberingApi>[0]);
+  expect(await api("plan.read_only").canConfigure("c")).toBe(true);
+  expect(await api("permission.denied").canConfigure("c")).toBe(false);
 });

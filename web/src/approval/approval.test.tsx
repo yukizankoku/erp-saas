@@ -192,4 +192,14 @@ describe("Inbox approval", () => {
     expect(screen.queryByRole("button", { name: "Setujui" })).toBeNull();
     expect(within(document.body).getByRole("button", { name: "Kirim komentar" })).toBeInTheDocument();
   });
+
+  it("tenant baca-saja: pesan paket, bukan pesan izin, dan tombol tetap ada", async () => {
+    setup({ [act("approve")]: () => problem(403, "plan.read_only") });
+    render(<App />);
+    await screen.findByText("Oke level 1");
+    fireEvent.click(screen.getByRole("button", { name: "Setujui" }));
+    expect(await screen.findByText(/Langganan tidak aktif sehingga data hanya dapat dibaca/)).toBeInTheDocument();
+    expect(screen.queryByText(/bukan approver sah/)).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Setujui" })).toBeInTheDocument();
+  });
 });
