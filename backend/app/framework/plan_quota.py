@@ -23,6 +23,13 @@ from app.framework.errors import PlanLimitExceeded
 from app.framework.record import BaseRecord
 
 QUOTA_ATTR = "__plan_quota__"
+QUOTA_LOCK_TIMEOUT = "3s"  # sama dengan kunci IAM & penomoran; 55P03 → 409
+# Isolasi transaksi + `lock_timeout` lokal transaksi bila pemanggil belum memasangnya.
+_PRECHECK_SQL = sa.text(
+    "SELECT current_setting('transaction_isolation') "
+    "|| CASE WHEN current_setting('lock_timeout') = '0' "
+    "THEN left(set_config('lock_timeout', :t, true), 0) ELSE '' END"
+)
 
 
 def quota_key(model: type) -> str | None:
@@ -40,6 +47,11 @@ async def ensure_capacity(
 ) -> None:
     limit = await (entitlements or EntitlementService(session)).limit(key)
     tenant_id = await ensure_tenant_bound(session)
+    # COUNT sesudah kunci harus melihat commit transaksi lain: hanya benar di READ COMMITTED
+    # (snapshot per statement). Isolasi lebih tinggi → tolak (fail closed), seperti kunci IAM.
+    isolation = await session.scalar(_PRECHECK_SQL, {"t": QUOTA_LOCK_TIMEOUT})
+    if isolation != "read committed":
+        raise RuntimeError("plan quota checks require READ COMMITTED isolation")
     await session.execute(
         sa.text("SELECT pg_advisory_xact_lock(hashtextextended(:k, 0))"),
         {"k": f"plan-quota:{key}:{tenant_id}"},

@@ -21,7 +21,7 @@ from app.core.ids import uuid7
 from app.core.plans.catalog import LIMIT_KEYS
 from app.core.tenancy.context import tenant_context
 from app.core.tenancy.scope import DataScope
-from app.framework.errors import PlanLimitExceeded
+from app.framework.errors import PermissionDenied, PlanLimitExceeded
 from app.framework.plan_quota import QUOTA_ATTR
 from app.framework.record import BaseRecord
 from app.framework.recycle import RecycleBinService, record_models
@@ -222,3 +222,61 @@ async def test_member_seats_count_new_and_reactivated_members(
     async with scope(factory, tenant) as s:  # mengaktifkan ulang memakai kursi lagi
         with pytest.raises(PlanLimitExceeded):
             await iam.set_member_status(s, actor_id=None, membership_id=member, status="active")
+
+
+async def test_tenant_without_plan_cannot_add_anything(
+    factory: Factory, admin_engine: AsyncEngine
+) -> None:
+    """Fail-closed (ADR 0020 §4): tanpa baris paket semua batas 0."""
+    tenant = await new_tenant(admin_engine)
+    async with admin_engine.begin() as conn:
+        await conn.execute(text("DELETE FROM tenant_plans WHERE tenant_id = :t"), {"t": tenant})
+    with pytest.raises(PlanLimitExceeded) as exc:
+        await _create_company(factory, tenant, "A")
+    assert exc.value.details == {"key": "max_companies", "limit": 0, "current": 0}
+    with pytest.raises(PlanLimitExceeded) as exc:
+        await add_member(admin_engine, tenant)
+    assert exc.value.details["key"] == "max_users"
+
+
+async def test_counts_are_per_tenant(factory: Factory, admin_engine: AsyncEngine) -> None:
+    a, b = await new_tenant(admin_engine), await new_tenant(admin_engine)
+    for tenant in (a, b):
+        await set_plan(admin_engine, tenant, "business", max_companies=1)
+    await _create_company(factory, a, "A")
+    await _create_company(factory, b, "B")  # company tenant A tidak ikut terhitung
+    with pytest.raises(PlanLimitExceeded):
+        await _create_company(factory, a, "A2")
+
+
+async def test_unauthorised_actor_gets_permission_denied_not_the_plan_limit(
+    factory: Factory, admin_engine: AsyncEngine
+) -> None:
+    """Guard IAM berjalan sebelum kuota: aktor tanpa hak tidak melihat batas/pemakaian paket."""
+    tenant = await new_tenant(admin_engine)
+    actor, *_ = await add_member(admin_engine, tenant, permissions=["org.company.view"])
+    *_, wider_role = await add_member(admin_engine, tenant, permissions=["org.company.create"])
+    assert wider_role is not None
+    await set_plan(admin_engine, tenant, "business", max_users=2)  # penuh
+    newcomer, _ = await new_user(admin_engine)
+    async with factory() as s:
+        with (
+            tenant_context(tenant, user_id=actor, scope=DataScope(all=True)),
+            pytest.raises(PermissionDenied),
+        ):
+            await iam.create_membership(s, user_id=newcomer, role_ids=[wider_role], actor_id=actor)
+
+
+async def test_quota_check_requires_read_committed(
+    factory: Factory, admin_engine: AsyncEngine
+) -> None:
+    """Pada REPEATABLE READ COUNT sesudah kunci bisa basi → ditolak (fail closed)."""
+    tenant = await new_tenant(admin_engine)
+    await set_plan(admin_engine, tenant, "business", max_companies=5)
+    async with factory() as s:
+        await s.connection(execution_options={"isolation_level": "REPEATABLE READ"})
+        with (
+            tenant_context(tenant, user_id=uuid7(), scope=DataScope(all=True)),
+            pytest.raises(RuntimeError, match="READ COMMITTED"),
+        ):
+            await CompanyService(s).create(_company("A"))
