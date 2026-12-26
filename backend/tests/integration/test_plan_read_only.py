@@ -10,11 +10,23 @@ from sqlalchemy.ext.asyncio import AsyncEngine
 
 from tests.integration.iam_helpers import World
 from tests.integration.test_attachments import att_tables  # noqa: F401
-from tests.integration.test_auth import auth_tables  # noqa: F401
+from tests.integration.test_auth import Factory, auth_tables  # noqa: F401
 from tests.integration.test_currency import currency_tables  # noqa: F401
-from tests.integration.test_iam import app, client, factory, iam_tables, world  # noqa: F401
+from tests.integration.test_iam import app, client, iam_tables, world  # noqa: F401
 from tests.integration.test_org import org_tables  # noqa: F401
 from tests.integration.test_plans_api import VIEW, _hdr, _set_plan
+
+
+@pytest.fixture
+def factory(
+    session_factory: Factory,
+    iam_tables: None,
+    org_tables: None,
+    att_tables: None,
+    currency_tables: None,
+) -> Factory:
+    return session_factory
+
 
 ORG = "/api/v1/org"
 COMPANY = {"code": "NEW", "legal_name": "PT Baru"}
