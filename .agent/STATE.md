@@ -1,7 +1,7 @@
 # STATE — status terkini proyek
 > Diperbarui setiap checkpoint oleh PM Agent. Maks. 150 baris; ganti isi lama, jangan menumpuk riwayat.
 
-**Diperbarui:** 2026-12-26 06:05 WIB (run 2026-12-26T0511, Sabtu — normal; PR #174, #175, #177 merged)
+**Diperbarui:** 2026-12-26 11:00 WIB (run 2026-12-26T1011, Sabtu — normal; PR #181, #182 merged; #184 menunggu CI)
 **Fase aktif:** 1 — Platform Inti · **Mode:** active
 **Batas pemakaian:** berhenti bila mingguan ≥ 65% Sen–Jum; Sab–Min WIB s.d. 100% (keputusan PO 25 Nov). Terakhir: mingguan 6% (30 Nov 20:42 WIB).
 
@@ -32,17 +32,12 @@
   #137 (`9f906cf`) `submitted_by_name` di detail request + `actor_name` di aksi/`/history` + filter `document_type` inbox, web `/approvals`
   (#16; nit: test campuran jenis, empty-state filter). #138 (`8797a58`) pemilih company nyata (`GET /org/companies`, simpan per tenant,
   `X-Company-Id` global hanya origin sendiri, bukan auth/daftar company) (#3; nit: fetch ganda saat company pertama, pemilih cabang belum ada).
-- **Run 0511 (20 Des):** #140 (`730f7f7`) halaman `/org/companies` (#3; daftar NPWP disamarkan, tambah/ubah PATCH+If-Match,
-  `CompanyContext.reload()`; NPWP terisi tak bisa dikosongkan lewat UI). #141 `/org/branches` & `/org/warehouses` (#3; cabang opsional
-  di gudang, `branch_id` dikirim hanya bila berubah; merged `3430c7b`). Tanpa hapus/filter (backend belum ada).
-- #142 ADR 0019 metadata list/form generik (Diusulkan; UI-META-1..5). #144 select jenis dokumen inbox (#16 nit).
-- #143 (`bd877d2`, #3): `q` (code/nama, ILIKE+ESCAPE, maks 100) di daftar company/cabang/gudang + `branch_id` gudang; web cari+filter
-  cabang. QA PWN (nit: request ganda saat ganti company). Urutan cabang/gudang tanpa company_id kini (code, id).
+- **20 Des (run 0511+):** #140/#141/#143 halaman & pencarian company/cabang/gudang (#3; NPWP terisi tak bisa dikosongkan lewat UI;
+  urutan tanpa company_id = (code, id)). #142 ADR 0019 metadata list/form (UI-META-1..5). #144 select jenis dokumen inbox. Detail: git log.
 - **Run 0011 (21 Des):** #146 (`41052ce`, #145 ditutup) UI-META-1: `framework/ui_meta.py` (`ModelUI`/`FieldUI`, registry,
   `build_meta`, meta-test), `__ui__` org.company/branch/warehouse, kunci i18n `model.org.*`. QA PWN (nit: `_has_tenant_index`
   terima kolom di posisi mana pun → uji EXPLAIN di #147; cek `endpoints.base`). Tanpa migrasi/route.
-- **Run 1811 (21 Des):** #149 (`52b15a0`, #147) UI-META-3 `framework/list_query.py` (filter/sort/total/groups, 422
-  `list.field_not_allowed`), adopsi list org. Nit: `in` pemisah koma, `filter[cf.*]`, label grup, test read_perm tanpa izin.
+- **21 Des:** #149 (`52b15a0`, #147) UI-META-3 `framework/list_query.py` (filter/sort/total/groups), dipakai list org. Nit: `in` berkoma, `filter[cf.*]`.
 - **Run 1811 (22 Des):** #153 (`1258956`, #9 B) audit `login` per tenant di `audit_log` tenant tujuan (login ber-tenant, MFA verify,
   switch-tenant; `details.via`), transaksi sama → fail-closed; `from_tenant_id` hanya di security_events; ditolak → tanpa audit.
   `_log_switched` → `_record_tenant_entry`. ADR 0010 addendum C. Security PWN (nit diperbaiki). Lokal 1106 test hijau. Tanpa migrasi.
@@ -76,7 +71,11 @@
   #175 (`bd41b44`, #171 sisa 1 butir: guard GUC 42501 → gabung migrasi signup #26) cache entitlement dibuang saat rollback savepoint.
   #177 (`8bf4d8f`, #176 ditutup) `scripts/plan.py` show/assign/override (kredensial owner, dry-run default, audit `plan_change` satu transaksi;
   runbook tenant-plan.md; belum dijalankan ke produksi), `to_async_url`/`describe_target` parse URL seperti SQLAlchemy. Sec PWN 2 putaran.
-  Pre-existing: axe label-content-name-mismatch di `web/src/shell/TopBar.tsx:116`; tabel paket meluber 4–7px di 390px.
+- **Run 1011 (26 Des):** #181 (`1990c3b`, #179) nama aksesibel tombol pencarian TopBar + tabel paket muat di 390px.
+  #182 (`009f998`, #178) API `/api/v1/numbering/series` (GET/POST/PATCH If-Match) & `POST /numbering/preview` (tanpa tulis);
+  `NumberSeries` kini ber-`__scope_columns__` company+cabang (seri company butuh scope company penuh; `next_number` sengaja tanpa
+  scope seri); helper `app/framework/http_version.py`. Sec & QA PWN. #184 (#180, menunggu CI lalu merge) halaman `/settings/numbering`; izin tulis web
+  diuji lewat preview (403 = hanya-baca). QA PASS terhadap backend nyata. Tanpa migrasi. Tindak lanjut: #183.
 ## Dalam review / menunggu
 - **#165 ADR 0020 Diterima** (PO 25 Des): Trial 14 hr/5 user/1 co/2 cab/2 gdg/200 MB; tenant lama `business`; audit lihat 90 hr,
   simpan fisik min 1 thn; baca-saja +profil/password/MFA/paket; arsip 30 hr→purge manual; user suspend tak dihitung.
@@ -107,10 +106,11 @@
   **Disambung ulang 19 Des** (`ad5c09f`, konflik main.py/specs.py; fixture att/currency); lokal 932 test hijau, CI hijau. Sisa #9: login per tenant, retensi per paket, metrik gagal audit logout,
   saring entity_type per izin modul.
 ## Berikutnya (urutan)
+0. #183 (ready): reset periode seri terkunci tak punya jalan keluar (indeks unik ikut seri nonaktif; perlu migrasi) + lock_timeout.
 1. PO putuskan #128, #82, #94, #98. Merge → sambung ulang yang lain (migrasi #82 `0013` harus disambung ke head `0018`).
    ADR 0020 tugas lanjutan 3–8 setelah PO putuskan paket default provisioning; #171 nit.
 2. #16 sisa (tautan email, HR, admin-cancel); #65 sisa (undangan — wajib `_guard_within_actor`; aktif/nonaktif; Owner hanya oleh Owner).
-3. Adapter storage nyata (S3-kompatibel; biaya/layanan → PO); route local-storage dev selesai (#162). Frontend: halaman nyata rute menu (iam, penomoran — perlu API HTTP dulu, audit setelah #98); UI `settings` company. Pemilih cabang
+3. Adapter storage nyata (S3-kompatibel; biaya/layanan → PO); route local-storage dev selesai (#162). Frontend: halaman nyata rute menu (iam — perlu API HTTP dulu, audit setelah #98); UI `settings` company. Pemilih cabang
    butuh desain konteks cabang di backend (belum ada `X-Branch-Id`) — perlu architect dulu.
 4. #21: UI-META-2 di PR #151 (tunggu PO), lalu UI-META-4/5 (list/form generik web);
    #26 signup; #22/#23 generator (menunggu #14/PR #82).
@@ -136,6 +136,7 @@
 - Migrasi Neon produksi `0006 → head` setelah PR migrasi merged (push `ops/db-migrate`, PO approve).
 - HOLD (jangan diingatkan): Resend (domain, secret, `MAILER_BACKEND`, `OUTBOX_DISPATCH_SECRET`) & penjadwal outbox.
 ## Catatan teknis
+- Uji backend akhir di database **baru** dengan `CI=true`: grant sisa di DB lokal menutupi fixture grant yang kurang (CI #182 sempat gagal).
 - Sesi agent cloud tidak bisa TCP ke Postgres Neon (hanya HTTPS); uji Neon lewat GitHub Actions (`neon-smoke`).
   Migrasi produksi: push commit ke `ops/db-migrate` → PO approve environment `db-production` (runbook neon.md).
   Token agent tidak bisa approve deployment (403) — harus PO di UI.
