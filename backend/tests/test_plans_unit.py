@@ -274,3 +274,21 @@ async def test_overview_returns_modules_sorted(monkeypatch: pytest.MonkeyPatch) 
 def test_plan_menu_follows_view_permission(perms: set[str], expected: list[str]) -> None:
     menu = build_menu(module_registry, {"plans"}, perms)
     assert [n.route for n in menu] == expected
+
+
+async def test_seat_count_includes_invited_but_not_inactive(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # `invited` belum bisa disimpan (CHECK constraint): periksa filter statement-nya (ADR 0020 §5).
+    from unittest.mock import AsyncMock, MagicMock
+    from uuid import uuid4
+
+    from app.modules.iam import services as iam
+
+    monkeypatch.setattr(iam, "ensure_tenant_bound", AsyncMock(return_value=uuid4()))
+    session = AsyncMock()
+    session.execute.return_value = MagicMock()
+    await iam.count_active_members(session)
+    params = session.execute.await_args.args[0].compile().params
+    statuses = [v for v in params.values() if isinstance(v, (list, tuple))]
+    assert [sorted(v) for v in statuses] == [["active", "invited"]]

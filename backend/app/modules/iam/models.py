@@ -24,9 +24,10 @@ from app.core.db import Base
 from app.framework.record import BaseRecord, tenant_fk, tenant_fk_column
 
 NOT_DELETED = text("deleted_at IS NULL")
-# Bagian B menambah 'invited'. Menurut ADR 0020 §5, `invited` memakai kursi `max_users` (seperti
-# `active`; `inactive` tidak): perbarui `count_active_members` bersamaan.
+# Bagian B menambah 'invited' (kursinya sudah dihitung lewat `SEAT_STATUSES`).
 MEMBERSHIP_STATUSES = ("active", "inactive")
+# Status yang memakai kursi `max_users` (ADR 0020 §5); `inactive` tidak.
+SEAT_STATUSES = ("active", "invited")
 MAX_ROLE_PERMISSIONS = 2000
 
 
