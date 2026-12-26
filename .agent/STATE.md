@@ -1,7 +1,7 @@
 # STATE — status terkini proyek
 > Diperbarui setiap checkpoint oleh PM Agent. Maks. 150 baris; ganti isi lama, jangan menumpuk riwayat.
 
-**Diperbarui:** 2026-12-26 11:00 WIB (run 2026-12-26T1011, Sabtu — normal; PR #181, #182, #184 merged)
+**Diperbarui:** 2026-12-26 15:50 WIB (run 2026-12-26T1511, Sabtu — normal; PR #187, #188 merged; #191 lihat bawah)
 **Fase aktif:** 1 — Platform Inti · **Mode:** active
 **Batas pemakaian:** berhenti bila mingguan ≥ 65% Sen–Jum; Sab–Min WIB s.d. 100% (keputusan PO 25 Nov). Terakhir: mingguan 6% (30 Nov 20:42 WIB).
 
@@ -42,12 +42,8 @@
   switch-tenant; `details.via`), transaksi sama → fail-closed; `from_tenant_id` hanya di security_events; ditolak → tanpa audit.
   `_log_switched` → `_record_tenant_entry`. ADR 0010 addendum C. Security PWN (nit diperbaiki). Lokal 1106 test hijau. Tanpa migrasi.
   Sisa #9 (kembali `status:ready`): retensi per paket; API audit di PR #98.
-- **Run 0011 (23 Des):** #155 (`2fb7904`, #154) log JSON PRD §10.6 (`request_id`/`tenant_id`, redaksi, `X-Request-ID`, access log
-  uvicorn mati, `hide_parameters`, `event=audit.write_failed`). Follow-up: redaksi exception lain; Sentry (DSN, PO).
-- **Run 1811 (23 Des):** #158 (`6717b53`, #157 ditutup) GC logo lama: `CompanyService.update` mengganti/mengosongkan `logo_key`
-  → kunci lama dijadwalkan GC (`release_replaced_storage_key`, baris `rejected` alasan `replaced`), kunci terjadwal tak bisa
-  dipasang lagi (422), rujukan record di Recycle Bin menahan GC (juga purge). ADR 0013 addendum. Sec PWN, QA PASS. Tanpa migrasi.
-  Follow-up: verifikasi objek ada (`stat`/HEAD, #69) sebelum `logo_key` diterima.
+- **23 Des:** #155 (#154) log JSON §10.6 (`request_id`/`tenant_id`, redaksi); sisa: Sentry (DSN, PO). #158 (#157) GC logo lama saat diganti
+  (ADR 0013 addendum); `logo_key` terjadwal GC tak bisa dipasang lagi. Detail: git log/ADR.
 - **Run 0011 (24 Des):** #159 (`2682b8b`, #3) logo company: presign PUT/GET (png/jpeg/webp ≤1 MiB), PATCH verifikasi objek
   (ukuran/tipe/magic bytes) → 422 `org.logo_*`; UI logo di form company. Sec & QA PWN. Unggahan yatim belum di-GC.
 - **Run 1811 (24 Des):** #162 (`79688ec`, #161 ditutup) route dev `PUT/GET /_local-storage/{key}` (HMAC saja, tenant dari `t/<uuid>`,
@@ -76,6 +72,10 @@
   `NumberSeries` kini ber-`__scope_columns__` company+cabang (seri company butuh scope company penuh; `next_number` sengaja tanpa
   scope seri); helper `app/framework/http_version.py`. Sec & QA PWN. #184 (`8690175`, #180) halaman `/settings/numbering`; izin tulis web
   diuji lewat preview (403 = hanya-baca). QA PASS terhadap backend nyata. Tanpa migrasi. Tindak lanjut: #183.
+- **Run 1511 (26 Des):** #188 (`be2ead9`, #186) editor kondisi route approval (`web/src/approval/condition.ts`; tak terwakili = mode JSON
+  utuh; nominal "50.000" ditolak); nit → #190 (termasuk 500 pada nilai ber-NUL). #187 (`c5c1b6a`, #185) `POST /auth/sessions/revoke-others`
+  + tombol web; urutan kunci user → sesi. Sec PWN; celah bawaan tingkat sedang → #189 (p1).
+  #191 (#183) menunggu CI saat checkpoint ini ditulis.
 ## Dalam review / menunggu
 - **#165 ADR 0020 Diterima** (PO 25 Des): Trial 14 hr/5 user/1 co/2 cab/2 gdg/200 MB; tenant lama `business`; audit lihat 90 hr,
   simpan fisik min 1 thn; baca-saja +profil/password/MFA/paket; arsip 30 hr→purge manual; user suspend tak dihitung.
@@ -106,8 +106,8 @@
   **Disambung ulang 19 Des** (`ad5c09f`, konflik main.py/specs.py; fixture att/currency); lokal 932 test hijau, CI hijau. Sisa #9: login per tenant, retensi per paket, metrik gagal audit logout,
   saring entity_type per izin modul.
 ## Berikutnya (urutan)
-0. #183 (ready): reset periode seri terkunci tak punya jalan keluar (indeks unik ikut seri nonaktif; perlu migrasi) + lock_timeout.
-1. PO putuskan #128, #82, #94, #98. Merge → sambung ulang yang lain (migrasi #82 `0013` harus disambung ke head `0018`).
+0. #189 (ready, p1): cek ulang sesi pemanggil saat perubahan MFA. #190 (ready, p2): tindak lanjut editor kondisi.
+1. PO putuskan #128, #82, #94, #98. Merge → sambung ulang yang lain (migrasi #82 `0013` harus disambung ke head terbaru).
    ADR 0020 tugas lanjutan 3–8 setelah PO putuskan paket default provisioning; #171 nit.
 2. #16 sisa (tautan email, HR, admin-cancel); #65 sisa (undangan — wajib `_guard_within_actor`; aktif/nonaktif; Owner hanya oleh Owner).
 3. Adapter storage nyata (S3-kompatibel; biaya/layanan → PO); route local-storage dev selesai (#162). Frontend: halaman nyata rute menu (iam — perlu API HTTP dulu, audit setelah #98); UI `settings` company. Pemilih cabang
