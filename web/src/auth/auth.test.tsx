@@ -258,6 +258,29 @@ describe("sesi perangkat", () => {
     expect(screen.queryByText(/sesi lain dicabut/)).not.toBeInTheDocument();
   });
 
+  it("pencabutan berhasil tapi muat ulang gagal: daftar diperbarui lokal, tanpa galat (#189)", async () => {
+    go("/account/sessions");
+    let calls = 0;
+    const fetchFn = mockApi({
+      [REFRESH]: () => jsonResponse(200, TOKEN),
+      "GET /api/v1/auth/sessions": () => {
+        calls += 1;
+        return calls === 1
+          ? jsonResponse(200, [sess(A, true, "Firefox"), sess(B, false, "Chrome")])
+          : problem(500, "internal");
+      },
+      "POST /api/v1/auth/sessions/revoke-others": () => jsonResponse(200, { revoked: 1 }),
+    });
+    render(<App fetchFn={fetchFn} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Cabut semua sesi lain" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Ya, lanjutkan" }));
+    expect(await screen.findByText("1 sesi lain dicabut.")).toBeInTheDocument();
+    await waitFor(() => expect(calls).toBe(2));
+    expect(screen.queryByText("Chrome")).not.toBeInTheDocument();
+    expect(screen.getByText("Firefox")).toBeInTheDocument();
+    for (const alert of screen.queryAllByRole("alert")) expect(alert).toBeEmptyDOMElement();
+  });
+
   it("tanpa sesi lain tidak ada tombol cabut semua", async () => {
     go("/account/sessions");
     const fetchFn = mockApi({

@@ -20,12 +20,14 @@ export default function Sessions() {
   const [confirming, setConfirming] = useState<Session | "others" | null>(null);
   const busy = useRef(false); // cegah pencabutan ganda bila konfirmasi diklik dua kali
 
-  const load = useCallback(async () => {
+  // `quiet`: muat ulang setelah pencabutan berhasil. Daftar sudah diperbarui lokal, jadi kegagalan
+  // tidak ditampilkan bersama notice sukses dan daftar lama (#189).
+  const load = useCallback(async (quiet = false) => {
     try {
       const { data } = await api.GET("/api/v1/auth/sessions");
       setSessions(data ?? []);
     } catch (err) {
-      setError(errorMessage(err));
+      if (!quiet) setError(errorMessage(err));
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [api]);
@@ -44,8 +46,9 @@ export default function Sessions() {
     try {
       const { data } = await api.POST("/api/v1/auth/sessions/revoke-others");
       const count = data?.revoked ?? 0;
+      setSessions((prev) => prev?.filter((s) => s.current) ?? prev);
       setNotice(count > 0 ? t("auth.sessions.revoked_others", { count }) : t("auth.sessions.revoked_others_none"));
-      await load();
+      await load(true);
     } catch (err) {
       setError(errorMessage(err));
     } finally {
@@ -62,8 +65,9 @@ export default function Sessions() {
     try {
       if (s.current) return await logout(); // mencabut sesi sendiri = keluar
       await api.DELETE("/api/v1/auth/sessions/{session_id}", { params: { path: { session_id: s.id } } });
+      setSessions((prev) => prev?.filter((x) => x.id !== s.id) ?? prev);
       setNotice(t("auth.sessions.revoked"));
-      await load();
+      await load(true);
     } catch (err) {
       setError(errorMessage(err));
     } finally {
