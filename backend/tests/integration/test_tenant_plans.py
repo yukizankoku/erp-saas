@@ -193,7 +193,7 @@ async def test_migration_backfill_grants_trial_function_and_down_up(
         assert await conn.scalar(start, {"t": fresh}) is True
         first = await _row(conn, fresh)
         assert first is not None and first[:2] == ("trial", "trial")
-        assert first[2] == before + timedelta(days=14)  # now() = awal transaksi
+        assert first[2] == before + timedelta(days=30)  # now() = awal transaksi; PO 26 Des: 30 hari
         assert await conn.scalar(start, {"t": fresh}) is False  # kedua: tidak mengubah apa pun
         assert await _row(conn, fresh) == first
         await _bind(conn, old_tenant)
@@ -227,6 +227,34 @@ async def test_migration_backfill_grants_trial_function_and_down_up(
         await conn.run_sync(_run, command.upgrade, "head")
         assert await _exists(conn, "SELECT to_regclass('public.tenant_plans') IS NOT NULL")
         assert await conn.scalar(text("SELECT count(*) FROM tenant_plans")) == 4  # backfill ulang
+
+
+async def test_0021_trial_duration_down_up_keeps_function_privileges(
+    clean_db: AsyncEngine,  # noqa: F811
+) -> None:
+    """0021 (PO 26 Des: trial 30 hari) hanya mengganti durasi; downgrade kembali ke 14 hari dan
+    `CREATE OR REPLACE` tidak mengubah SECURITY DEFINER, search_path, maupun hak EXECUTE."""
+    fn = text(
+        "SELECT pg_get_functiondef(p.oid), p.prosecdef, p.proconfig, p.proacl::text[] "
+        "FROM pg_proc p WHERE p.oid = 'platform_start_trial(uuid)'::regprocedure"
+    )
+
+    async def state(conn: AsyncConnection) -> tuple[str, bool, list[str], list[str]]:
+        row = (await conn.execute(fn)).one()
+        return row[0], row[1], row[2], row[3]
+
+    async with clean_db.begin() as conn:
+        await conn.run_sync(_run, command.upgrade, "head")
+        body, secdef, config, acl = await state(conn)
+        assert "interval '30 days'" in body and "'14 days'" not in body
+    async with clean_db.begin() as conn:
+        await conn.run_sync(_run, command.downgrade, "0020")
+        down = await state(conn)
+        assert "interval '14 days'" in down[0] and "'30 days'" not in down[0]
+        assert down[1:] == (secdef, config, acl)
+    async with clean_db.begin() as conn:
+        await conn.run_sync(_run, command.upgrade, "head")
+        assert await state(conn) == (body, secdef, config, acl)
 
 
 # ------------------------------------------------------------------ EntitlementService
