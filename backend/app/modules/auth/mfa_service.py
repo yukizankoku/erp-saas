@@ -2,7 +2,8 @@
 
 Seperti `AuthService`, setiap metode publik meng-commit sendiri (termasuk sebelum melempar error)
 agar penghitung percobaan & log keamanan tetap tersimpan. Urutan kunci baris selalu
-tantangan → user → user_mfa (tidak ada jalur yang membalik) sehingga tidak ada deadlock.
+tantangan → user → (sesi pemanggil) → user_mfa (tidak ada jalur yang membalik) sehingga tidak ada
+deadlock; refresh/logout hanya mengunci satu sesi tanpa user.
 
 Percobaan faktor kedua yang salah dihitung per USER (bucket `mfa-fail` di `auth_throttles`, lockout
 progresif yang sama dengan login) selain per tantangan (maks. 5) — penyerang yang memegang password
@@ -440,6 +441,25 @@ class MfaService(AuthService):
             .values(revoked_at=now, revoked_reason="mfa_changed")
         )
 
+    async def _recheck_caller_session(self, principal: Principal, now: datetime) -> None:
+        """Cek ulang sesi pemanggil di bawah kunci user (urutan user → sesi, sama dengan
+        `revoke_other_sessions`). Transaksi di-commit selama Argon2, jadi sesi bisa dicabut atau
+        kedaluwarsa di tengah proses; sesi seperti itu tidak boleh menyelesaikan perubahan MFA
+        (#189). Gagal → 401 seperti token sesi yang dicabut."""
+        auth_session = await self.session.scalar(
+            select(AuthSession)
+            .where(AuthSession.id == principal.session_id, AuthSession.user_id == principal.user_id)
+            .with_for_update()
+            .execution_options(populate_existing=True)
+        )
+        if (
+            auth_session is None
+            or auth_session.revoked_at is not None
+            or auth_session.expires_at <= now
+        ):
+            await self.session.commit()
+            raise Unauthenticated()
+
     async def _reauth_password(
         self, principal: Principal, password: str, meta: RequestMeta
     ) -> User:
@@ -472,6 +492,7 @@ class MfaService(AuthService):
         except HasherBusy:
             raise TooManyAttempts(1) from None
         user = await self._lock_user(principal.user_id)
+        await self._recheck_caller_session(principal, _now())
         if not ok or user.password_hash != stored:
             self._log("mfa.reauth_failed", meta, user_id=user.id, session_id=principal.session_id)
             await self.session.commit()
@@ -520,6 +541,7 @@ class MfaService(AuthService):
             raise TooManyAttempts(1) from None
 
         user = await self._lock_user(principal.user_id)
+        await self._recheck_caller_session(principal, _now())
         mfa = await self._lock_mfa(user.id)
         method = None
         fail_bucket = _bucket("mfa-fail", str(user.id))
