@@ -1,7 +1,7 @@
 # STATE — status terkini proyek
 > Diperbarui setiap checkpoint oleh PM Agent. Maks. 150 baris; ganti isi lama, jangan menumpuk riwayat.
 
-**Diperbarui:** 2026-12-26 15:50 WIB (run 2026-12-26T1511, Sabtu — normal; PR #187, #188, #191 merged)
+**Diperbarui:** 2026-12-26 18:00 WIB (sesi manual PO, run 2026-12-26T1559; PR #151, #82, #94, #98, #128, #193, #195 merged)
 **Fase aktif:** 1 — Platform Inti · **Mode:** active
 **Batas pemakaian:** berhenti bila mingguan ≥ 65% Sen–Jum; Sab–Min WIB s.d. 100% (keputusan PO 25 Nov). Terakhir: mingguan 6% (30 Nov 20:42 WIB).
 
@@ -76,44 +76,35 @@
   utuh; nominal "50.000" ditolak); nit → #190 (termasuk 500 pada nilai ber-NUL). #187 (`c5c1b6a`, #185) `POST /auth/sessions/revoke-others`
   + tombol web; urutan kunci user → sesi. Sec PWN; celah bawaan tingkat sedang → #189 (p1).
   #191 (`db15f9b`, #183) seri unik per scope hanya bila aktif, migrasi `0019` → **head develop = `0019`**, 409 `pattern_reused`/`series_busy`.
+- **Sesi PO 26 Des (run 2026-12-26T1559, manual):** semua butir "Menunggu PO" diputuskan & dijalankan. Merged ke develop:
+  #151 (`e535fab`, #150 ditutup; fingerprint gitleaks), #82 (`06ea2da`, #14 ditutup; migrasi `0013` kini down `0019`),
+  #94 (`6c0bb8f`, #13 bagian A; sisa bagian B), #98 (`ec4944e`, #9 B1), #128 (`3993d8e`, #65 suspend/aktifkan + guard Owner),
+  #193 (`1c8ce20`, ADR 0020 Keputusan PO 8–10: trial default di `provision_tenant`, angka paket final, migrasi `0020`
+  sinkron role Admin ke template + `security_events`; offline `--sql` melewati sinkronisasi) → **head develop = `0020`**
+  (`0019 → 0013 → 0020`). #195 (#72 butir 4 ditutup): batas scope aktor saat memberi akses (assign/scope/aktifkan ulang/
+  tambah izin role/undangan). Security 2 putaran (FAIL → PWN). Issue baru: #192 (UI-META-2 sambung field kustom), #194 (p1).
 ## Dalam review / menunggu
 - **#165 ADR 0020 Diterima** (PO 25 Des): Trial 14 hr/5 user/1 co/2 cab/2 gdg/200 MB; tenant lama `business`; audit lihat 90 hr,
   simpan fisik min 1 thn; baca-saja +profil/password/MFA/paket; arsip 30 hr→purge manual; user suspend tak dihitung.
-  Tugas lanjutan: 1, 2, 7 (CLI saja; job `plans.lifecycle` belum), 10A selesai; 3–6, 8, 9, 10B, 11 belum ada issue. Sebelum penegakan (3–6): tenant dari provisioning
-  perlu baris `tenant_plans` (paket default → PO). Job partisi audit (8) tak mendesak (partisi s.d. 2028-12; butuh jalur owner).
-- **PR #151** (#150 UI-META-2, `needs-po`): `GET /api/v1/meta/models/{key}` (modul core `meta`, `require_member` + izin view
-  entitas + modul aktif; 404 `meta.model_unknown` identik), ETag lemah/304, port `CustomFieldSource` no-op, harness isolasi
-  `no_permission_status` + rute member di mode tenant. QA PWN. **CI gitleaks gagal** (generic-api-key false positive di
-  `meta/service.py` `access.company_id`); agent tidak mengubah kode/ignore untuk menghindari pemindai → opsi di komentar PR.
-- #72: sisa hanya item (4) keputusan PO (scope aktor saat beri role; rekomendasi Opsi A) → label `needs-po` (19 Des).
-- **PR #128** (#65, `needs-po` — model keamanan): `POST /iam/members/{id}/suspend|reactivate` (`iam.member.edit`), Owner
-  hanya diubah Owner, Owner aktif terakhir 409 `iam.last_owner` (juga `assign_roles`, dulu 403), non-Owner tak bisa ubah
-  status/scope member berizin lebih. Tanpa migrasi. Security PWN 2 putaran, CI hijau. Nit: test guard di set_member_scopes, ORDER BY lock.
-- **PR #94** (#13 bagian A, `needs-po`): library `backend/app/framework/imx/` — export CSV/XLSX ter-escape (formula
-  injection, `allowed` wajib/`ALL_COLUMNS`), template XLSX (dropdown, contoh, Petunjuk), reader file tak tepercaya (zip bomb,
-  defusedxml wajib, batas ukuran/baris/kolom/sel), validasi per baris (angka dibatasi anti-DoS), `run_import` dry-run/
-  all-or-nothing/skip-errors, file error. Dep `openpyxl`, `defusedxml`. ADR 0015. Tanpa migrasi/route. Security FAIL→
-  PASS-WITH-NITS (2 putaran). **Disambung ulang 19 Des** (`1a39c84`, dep + tzdata; 1079 test lokal; sebelumnya 16 Des `3412a11`, konflik errors.py: imx.* + entri develop digabung); lokal 947 test hijau; **CI hijau semua termasuk `smoke`** — blokir Neon teratasi. Bagian B (route, job,
-  lampiran, dynamic fields, IsolationSpec) tetap di #13.
-- **PR #82** (#14 dynamic fields, `needs-po`): `custom_field_definitions` (RLS FORCE, tanpa DELETE), override company,
-  nilai kanonik JSONB, 422 per field, visibilitas per role, GIN `jsonb_path_ops` (tanpa LEAKPROOF, ADR 0014 §6).
-  **Disambung ulang 19 Des** (`26b4fc9`): migrasi `0013` down `0017` → bila merged **head = `0013`**. Lokal 1056 test hijau;
-  CI hijau (termasuk `smoke`). Security PASS-WITH-NITS (2 putaran). Merge menunggu PO (label `needs-po`).
-- **PR #98** (#9 bagian B1, `needs-po`, **ditumpuk di atas #74**): API audit read-only `GET /api/v1/audit/records/{type}/{id}`
-  & `/audit/events` (filter, kursor), `core.audit.view`, batas company fail-closed di service (`visible_company_ids`),
-  validasi tanggal 1970–9000/entity_type/action → 422, 2 IsolationSpec, ADR 0010 addendum B. Tanpa migrasi. Security
-  PWN 2 putaran (semua temuan diperbaiki). `InvalidInput` ditambah di errors.py (= versi #97 → konflik kecil saat merge).
-  **Disambung ulang 19 Des** (`ad5c09f`, konflik main.py/specs.py; fixture att/currency); lokal 932 test hijau, CI hijau. Sisa #9: login per tenant, retensi per paket, metrik gagal audit logout,
-  saring entity_type per izin modul.
+  Tugas 1, 2, 7 (CLI saja; job `plans.lifecycle` belum), 10A selesai; tenant dari provisioning kini Trial (#193). 3–6, 8, 9, 10B, 11
+  belum ada issue. Job partisi audit (8) tak mendesak (partisi s.d. 2028-12; butuh jalur owner). Nit #171 masih terbuka.
+- **#194 (p1, keputusan PO 26 Des "Batasi juga"):** non-Owner hanya boleh MENGUBAH (kurangi role/scope, suspend, cabut izin
+  role) member yang seluruh scope-nya ⊆ scope aktor. Lanjutan dari #72 butir 4; jalur sensitif → review security.
 ## Berikutnya (urutan)
-0. #189 (ready, p1): cek ulang sesi pemanggil saat perubahan MFA. #190 (ready, p2): tindak lanjut editor kondisi.
-1. PO putuskan #128, #82, #94, #98. Merge → sambung ulang yang lain (migrasi #82 `0013` harus disambung ke head terbaru).
-   ADR 0020 tugas lanjutan 3–8 setelah PO putuskan paket default provisioning; #171 nit.
-2. #16 sisa (tautan email, HR, admin-cancel); #65 sisa (undangan — wajib `_guard_within_actor`; aktif/nonaktif; Owner hanya oleh Owner).
-3. Adapter storage nyata (S3-kompatibel; biaya/layanan → PO); route local-storage dev selesai (#162). Frontend: halaman nyata rute menu (iam — perlu API HTTP dulu, audit setelah #98); UI `settings` company. Pemilih cabang
+0. #194 (p1, security). #189 (ready, p1): cek ulang sesi pemanggil saat perubahan MFA. #190 (ready, p2): tindak lanjut editor kondisi.
+1. ADR 0020 tugas lanjutan 3–8 (penegakan paket; provisioning kini Trial); #171 nit. #192 (CustomFieldSource → definisi #82).
+2. #16 sisa (tautan email, HR, admin-cancel); #65 sisa (undangan — `create_membership(actor_id=...)` sudah ber-guard; foto, API role/scope).
+3. Adapter storage nyata (S3-kompatibel; biaya/layanan → PO); route local-storage dev selesai (#162). Frontend: halaman nyata rute menu (iam — perlu API HTTP dulu, audit: API #98 sudah merged); UI `settings` company. Pemilih cabang
    butuh desain konteks cabang di backend (belum ada `X-Branch-Id`) — perlu architect dulu.
-4. #21: UI-META-2 di PR #151 (tunggu PO), lalu UI-META-4/5 (list/form generik web);
-   #26 signup; #22/#23 generator (menunggu #14/PR #82).
+4. #21: UI-META-4/5 (list/form generik web);
+   #26 signup; #22/#23 generator (#14 kini merged).
+## Keputusan PO (26 Des 2026, chat)
+- Merge PR #82, #94, #98, #128 (perilaku Owner/last-owner/anti-eskalasi disetujui) & #151 (fingerprint `.gitleaksignore`).
+- #72 (4): scope target saat memberi role/scope ⊆ scope aktor (Opsi A). Perubahan member di luar scope aktor juga dibatasi → #194.
+- Tenant baru dari provisioning: Trial 14 hari; pilot buatan platform → Business lewat `scripts/plan.py`.
+- Role Admin template tenant lama disamakan ke template (tambah saja, tanpa purge; risiko izin yang sengaja dicabut kembali diterima).
+- Angka Starter (10 user/1 co/5 cab/5 gdg/2 GB/audit 180 hr/import 5.000) & Business (50/5/20/20/10 GB/365 hr/10.000) disetujui.
+- Migrasi Neon produksi ke head: disiapkan (push `ops/db-migrate`), menunggu PO approve environment `db-production`.
 ## Keputusan PO (4 Des 2026, chat)
 - #64: **larangan eskalasi — ya** (aktor non-Owner hanya memberi permission yang ia pegang).
 - Email production (Resend, #59 setup, penjadwal outbox): **HOLD** — jangan diminta/diingatkan sampai PO membuka lagi.
@@ -126,14 +117,7 @@
   baru, cek keanggotaan); **company aktif lewat header `X-Company-Id`** divalidasi ke hak akses user tiap request.
 - Penyedia email production: **Resend** → #59. `db-production` Required reviewers aktif.
 ## Menunggu PO
-- Paket default tenant hasil provisioning (A: trial via `platform_start_trial`, rekomendasi untuk self-service / B: business
-  untuk pilot buatan platform lewat CLI) + backfill `core.plan.view` ke Admin tenant lama (A: migrasi, rekomendasi / B: biarkan).
-- Angka paket Starter/Business (sementara di `app/core/plans/catalog.py`).
-- PR #151 gitleaks false positive: A tambah fingerprint `.gitleaksignore` (rekomendasi) / B refactor baris / C merge abaikan cek.
-- PR #128 (#65 suspend member + guard Owner): Opsi A merge (rekomendasi) / B ubah perilaku.
-- #72 (4): batasi pemberian role ke scope aktor (Opsi A, rekomendasi) / terima & catat di ADR 0008 (Opsi B).
-- PR #82, #98, #94: disambung ulang, CI hijau — siap diputuskan PO (merge).
-- Migrasi Neon produksi `0006 → head` setelah PR migrasi merged (push `ops/db-migrate`, PO approve).
+- Approve run `db-migrate` (environment `db-production`) — Neon produksi `0012 → 0020` (di-push 26 Des oleh sesi manual).
 - HOLD (jangan diingatkan): Resend (domain, secret, `MAILER_BACKEND`, `OUTBOX_DISPATCH_SECRET`) & penjadwal outbox.
 ## Catatan teknis
 - Uji backend akhir di database **baru** dengan `CI=true`: grant sisa di DB lokal menutupi fixture grant yang kurang (CI #182 sempat gagal).

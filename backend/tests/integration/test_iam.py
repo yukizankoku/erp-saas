@@ -968,3 +968,163 @@ async def test_deadlock_and_lock_timeout_map_to_409() -> None:
         for path in ("/deadlock", "/timeout"):
             r = await c.get(path)
             assert r.status_code == 409 and r.json()["code"] == "record.version_conflict"
+
+
+async def test_non_owner_grants_access_only_within_own_scope(
+    world: World, admin_engine: AsyncEngine
+) -> None:
+    """#72 butir 4 (keputusan PO 26 Des 2026, ADR 0008 §9): memberi role atau menambah scope ke
+    member hanya di dalam scope data aktor; Owner & aktor `scope_all` tidak dibatasi."""
+    x, y, branch_a, branch_b = world.company_x, world.company_y, world.branch_a, world.branch_b
+    tenant = world.tenant_id
+
+    async def member(**kw: Any) -> UUID:
+        return (await add_member(admin_engine, tenant, **kw))[2]
+
+    async def actor(**kw: Any) -> UUID:
+        return (await add_member(admin_engine, tenant, permissions=[VIEW], **kw))[0]
+
+    on_x = await actor(scopes=[ScopeSpec(x)])
+    on_branch_a = await actor(scopes=[ScopeSpec(x, branch_id=branch_a)])
+    on_all = await actor(scope_all=True)
+    role = (await add_member(admin_engine, tenant, permissions=[VIEW]))[3]
+    assert role is not None
+    t_all = await member(scope_all=True)
+    t_x = await member(scopes=[ScopeSpec(x)])
+    t_y = await member(scopes=[ScopeSpec(y)])
+    t_branch_a = await member(scopes=[ScopeSpec(x, branch_id=branch_a)])
+    t_branch_b = await member(scopes=[ScopeSpec(x, branch_id=branch_b)])
+
+    async with tenant_session(admin_engine, tenant) as session:
+
+        async def assign(actor_id: UUID, target: UUID) -> None:
+            await services.assign_roles(
+                session, actor_id=actor_id, membership_id=target, role_ids=[role]
+            )
+
+        for actor_id, target in (
+            (on_x, t_all),  # target scope_all, aktor tidak
+            (on_x, t_y),  # company lain
+            (on_branch_a, t_x),  # company penuh > cabang aktor
+            (on_branch_a, t_branch_b),  # cabang lain
+        ):
+            with pytest.raises(PermissionDenied):
+                await assign(actor_id, target)
+        await assign(on_x, t_x)
+        await assign(on_x, t_branch_b)  # cabang di dalam company penuh aktor
+        await assign(on_branch_a, t_branch_a)
+        await assign(on_all, t_all)
+        await assign(world.owner_id, t_y)
+
+        async def scopes(actor_id: UUID, target: UUID, rows: list[ScopeSpec], **kw: Any) -> None:
+            await services.set_scopes(
+                session, actor_id=actor_id, membership_id=target, scopes=rows, **kw
+            )
+
+        with pytest.raises(PermissionDenied):  # menambah company di luar scope aktor
+            await scopes(on_x, t_x, [ScopeSpec(x), ScopeSpec(y)])
+        with pytest.raises(PermissionDenied):  # memberi scope_all
+            await scopes(on_x, t_x, [ScopeSpec(x)], scope_all=True)
+        with pytest.raises(PermissionDenied):
+            await scopes(on_branch_a, t_branch_a, [ScopeSpec(x, branch_id=branch_a), ScopeSpec(x)])
+        await scopes(
+            on_x, t_branch_a, [ScopeSpec(x, branch_id=branch_a), ScopeSpec(x, branch_id=branch_b)]
+        )
+        await scopes(on_branch_a, t_y, [])  # mengurangi scope di luar aktor tetap boleh
+        await scopes(on_all, t_x, [ScopeSpec(x)], scope_all=True)
+        await session.rollback()
+
+
+async def test_scope_guard_covers_reactivation_role_edits_and_new_members(
+    world: World, admin_engine: AsyncEngine
+) -> None:
+    """Temuan review security #72: jalur lain yang memberi akses ikut dibatasi scope aktor."""
+    x, y, tenant = world.company_x, world.company_y, world.tenant_id
+
+    async def member(**kw: Any) -> tuple[UUID, UUID | None]:
+        _, _, membership, role = await add_member(admin_engine, tenant, **kw)
+        return membership, role
+
+    on_x = (
+        await add_member(admin_engine, tenant, permissions=[VIEW, EXPORT], scopes=[ScopeSpec(x)])
+    )[0]
+    on_wh_a = (
+        await add_member(
+            admin_engine, tenant, permissions=[VIEW], scopes=[ScopeSpec(x, warehouse_id=world.wh_a)]
+        )
+    )[0]
+    on_branch_a = (
+        await add_member(
+            admin_engine,
+            tenant,
+            permissions=[VIEW],
+            scopes=[ScopeSpec(x, branch_id=world.branch_a)],
+        )
+    )[0]
+    idle_all = (
+        await add_member(admin_engine, tenant, permissions=[], scope_all=True, status="inactive")
+    )[0]
+    empty_role = (await member(permissions=[]))[1]
+    held_in_y = (await member(permissions=[VIEW], scopes=[ScopeSpec(y)]))[1]
+    held_in_x = (await member(permissions=[VIEW], scopes=[ScopeSpec(x)]))[1]
+    assert empty_role and held_in_y and held_in_x
+    asleep_y = (await member(scopes=[ScopeSpec(y)], status="inactive"))[0]
+    asleep_x = (await member(scopes=[ScopeSpec(x)], status="inactive"))[0]
+    t_wh_a = (await member(scopes=[ScopeSpec(x, warehouse_id=world.wh_a)]))[0]
+    t_wh_b = (await member(scopes=[ScopeSpec(x, warehouse_id=world.wh_b)]))[0]
+    t_mixed = (await member(scopes=[ScopeSpec(x), ScopeSpec(y)]))[0]
+    t_all = (await member(scope_all=True))[0]
+
+    async with tenant_session(admin_engine, tenant) as session:
+
+        async def assign(actor_id: UUID, target: UUID, role: UUID) -> None:
+            await services.assign_roles(
+                session, actor_id=actor_id, membership_id=target, role_ids=[role]
+            )
+
+        # Gudang: hanya gudang yang sama; cabang aktor tidak mencakup gudang di cabang itu.
+        for actor_id, target in ((on_wh_a, t_wh_b), (on_branch_a, t_wh_a), (on_x, t_mixed)):
+            with pytest.raises(PermissionDenied):
+                await assign(actor_id, target, empty_role)
+        await assign(on_wh_a, t_wh_a, empty_role)
+        with pytest.raises(PermissionDenied):  # aktor scope_all tapi nonaktif = tanpa scope
+            await assign(idle_all, t_all, empty_role)
+
+        # Mengaktifkan ulang member = memberi akses lagi.
+        with pytest.raises(PermissionDenied):
+            await services.set_member_status(
+                session, actor_id=on_x, membership_id=asleep_y, status="active"
+            )
+        await services.set_member_status(
+            session, actor_id=on_x, membership_id=asleep_x, status="active"
+        )
+
+        # Menambah permission ke role = memberi hak ke semua pemegangnya.
+        with pytest.raises(PermissionDenied):
+            await services.set_role_permissions(
+                session, actor_id=on_x, role_id=held_in_y, permissions=[VIEW, EXPORT]
+            )
+        await services.set_role_permissions(
+            session, actor_id=on_x, role_id=held_in_x, permissions=[VIEW, EXPORT]
+        )
+        await services.set_role_permissions(  # mengurangi tetap boleh
+            session, actor_id=on_x, role_id=held_in_y, permissions=[]
+        )
+
+        # Jalur undangan (#65): membership baru oleh aktor.
+        new_user_a, _ = await new_user(admin_engine)
+        new_user_b, _ = await new_user(admin_engine)
+        with pytest.raises(PermissionDenied):
+            await services.create_membership(
+                session, user_id=new_user_a, scope_all=True, role_ids=[held_in_x], actor_id=on_x
+            )
+        with pytest.raises(PermissionDenied):  # scope_all tanpa role pun ditolak
+            await services.create_membership(
+                session, user_id=new_user_a, scope_all=True, actor_id=on_x
+            )
+        member_b = await services.create_membership(
+            session, user_id=new_user_b, role_ids=(r for r in [held_in_x]), actor_id=on_x
+        )
+        roles_b = await services.MembershipRoleRepository(session).for_membership(member_b.id)
+        assert [r.role_id for r in roles_b] == [held_in_x]  # generator tidak hilang
+        await session.rollback()

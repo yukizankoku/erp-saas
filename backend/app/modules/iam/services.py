@@ -15,6 +15,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.iam.registry import registry
 from app.core.tenancy.context import require_tenant_id
+from app.core.tenancy.scope import DataScope
 from app.core.tenancy.session import ensure_tenant_bound
 from app.framework.errors import LastOwnerRequired, PermissionDenied, RecordNotFound
 from app.framework.repository import TenantRepository
@@ -104,12 +105,27 @@ async def create_membership(
     user_id: UUID,
     scope_all: bool = False,
     role_ids: Iterable[UUID] = (),
+    actor_id: UUID | None = None,
 ) -> Membership:
-    """Keanggotaan aktif (audit oleh pemanggil: provisioning / undangan bagian B)."""
+    """Keanggotaan aktif (audit oleh pemanggil: provisioning / undangan bagian B).
+
+    `actor_id` (jalur undangan, #65) menjalankan guard §9 yang sama dengan `assign_roles`: role
+    Owner hanya oleh Owner, permission ⊆ milik aktor, dan `scope_all` hanya oleh aktor ber-scope
+    penuh. `None` = kode sistem (provisioning/seed)."""
+    role_ids = list(dict.fromkeys(role_ids))  # generator hanya bisa dibaca sekali
+    if actor_id is not None:
+        if role_ids:
+            if (
+                await _owner_role_ids(session, role_ids)
+                and not (await _actor_permissions(session, actor_id))[0]
+            ):
+                raise PermissionDenied()
+            await _guard_within_actor(session, actor_id, await _role_permissions(session, role_ids))
+        await _guard_scope_within_actor(session, actor_id, scope_all=scope_all, rows=())
     membership = await MembershipRepository(session).create(
         {"user_id": user_id, "status": "active", "scope_all": scope_all}
     )
-    for role_id in dict.fromkeys(role_ids):
+    for role_id in role_ids:
         await MembershipRoleRepository(session).create(
             {"membership_id": membership.id, "role_id": role_id}
         )
@@ -409,6 +425,124 @@ async def _guard_within_actor(
         raise PermissionDenied()
 
 
+ScopeRow = tuple[UUID, UUID | None, UUID | None]  # (company_id, branch_id, warehouse_id)
+
+
+async def _actor_scope(session: AsyncSession, actor_id: UUID) -> DataScope:
+    """Scope data membership AKTIF aktor di tenant konteks (tanpa membership aktif = kosong).
+
+    Baris membership & scope dikunci `FOR SHARE` seperti `_actor_permissions` (TOCTOU, §9)."""
+    tenant_id = await ensure_tenant_bound(session)
+    member = (
+        await session.execute(
+            sa.select(Membership.id, Membership.scope_all)
+            .where(
+                Membership.tenant_id == tenant_id,  # eksplisit, tidak hanya bergantung RLS
+                Membership.user_id == actor_id,
+                Membership.status == "active",
+                Membership.deleted_at.is_(None),
+            )
+            .with_for_update(read=True)
+        )
+    ).one_or_none()
+    if member is None:
+        return DataScope()
+    rows = (
+        await session.execute(
+            sa.select(
+                MembershipScope.company_id, MembershipScope.branch_id, MembershipScope.warehouse_id
+            )
+            .where(
+                MembershipScope.tenant_id == tenant_id,
+                MembershipScope.membership_id == member.id,
+                MembershipScope.deleted_at.is_(None),
+            )
+            .with_for_update(read=True)
+        )
+    ).all()
+    return DataScope.from_rows(
+        [(r.company_id, r.branch_id, r.warehouse_id) for r in rows], scope_all=member.scope_all
+    )
+
+
+def _row_within(actor: DataScope, row: ScopeRow) -> bool:
+    """Baris scope target tercakup aktor: company penuh aktor, atau cabang/gudang yang sama persis.
+
+    Semantik sama dengan `DataScope.from_rows`: baris ber-cabang = cabang; tanpa cabang = gudang."""
+    company_id, branch_id, warehouse_id = row
+    if actor.all or company_id in actor.full_companies:
+        return True
+    if branch_id is not None:
+        return branch_id in actor.branch_ids
+    if warehouse_id is not None:
+        return warehouse_id in actor.warehouse_ids
+    return False  # target company penuh, aktor hanya cabang/gudang di company itu
+
+
+async def _guard_scope_within_actor(
+    session: AsyncSession, actor_id: UUID | None, *, scope_all: bool, rows: Iterable[ScopeRow]
+) -> None:
+    """Aktor non-Owner hanya memberi akses di dalam scope datanya sendiri (#72 butir 4, keputusan
+    PO 26 Des 2026, ADR 0008 §9): `scope_all` target hanya oleh aktor `scope_all`, dan setiap baris
+    scope target harus tercakup scope aktor."""
+    actor = await _limiting_scope(session, actor_id)
+    if actor is not None:
+        _check_within(actor, scope_all=scope_all, rows=rows)
+
+
+async def _limiting_scope(session: AsyncSession, actor_id: UUID | None) -> DataScope | None:
+    """Scope yang membatasi aktor; `None` = tidak dibatasi (sistem, Owner, atau `scope_all`)."""
+    if actor_id is None:
+        return None
+    is_owner, _ = await _actor_permissions(session, actor_id)  # kunci FOR SHARE, urutan sama
+    if is_owner:
+        return None
+    actor = await _actor_scope(session, actor_id)
+    return None if actor.all else actor
+
+
+def _check_within(actor: DataScope, *, scope_all: bool, rows: Iterable[ScopeRow]) -> None:
+    if scope_all or not all(_row_within(actor, row) for row in rows):
+        raise PermissionDenied()
+
+
+async def _guard_role_holders_within_actor(
+    session: AsyncSession, actor_id: UUID | None, role_id: UUID
+) -> None:
+    """Menambah permission ke role = memberi hak ke semua pemegangnya (aktif maupun nonaktif):
+    setiap pemegang harus di dalam scope aktor (#72, temuan review security 26 Des 2026)."""
+    actor = await _limiting_scope(session, actor_id)
+    if actor is None:
+        return
+    tenant_id = await ensure_tenant_bound(session)
+    holders = (
+        await session.execute(
+            sa.select(Membership.id, Membership.scope_all)
+            .join(
+                MembershipRole,
+                sa.and_(
+                    MembershipRole.tenant_id == Membership.tenant_id,
+                    MembershipRole.membership_id == Membership.id,
+                ),
+            )
+            .where(
+                Membership.tenant_id == tenant_id,
+                Membership.deleted_at.is_(None),
+                MembershipRole.role_id == role_id,
+                MembershipRole.deleted_at.is_(None),
+            )
+        )
+    ).all()
+    for membership_id, holder_all in holders:
+        rows = await _member_scope_rows(session, membership_id)
+        _check_within(actor, scope_all=holder_all, rows=rows)
+
+
+async def _member_scope_rows(session: AsyncSession, membership_id: UUID) -> list[ScopeRow]:
+    rows = await MembershipScopeRepository(session).for_membership(membership_id)
+    return [(r.company_id, r.branch_id, r.warehouse_id) for r in rows]
+
+
 async def _role_permissions(session: AsyncSession, role_ids: Iterable[UUID]) -> set[str]:
     """Gabungan permission role (termasuk yang terhapus: menolak lebih aman daripada melewatkan)."""
     ids = set(role_ids)
@@ -489,6 +623,8 @@ async def set_role_permissions(
         raise ValueError("a grants_all role has no editable permission list")
     old = set(role.permissions)
     await _guard_within_actor(session, actor_id, set(new) - old)
+    if set(new) - old:
+        await _guard_role_holders_within_actor(session, actor_id, role_id)
     updated = await repo.update(role_id, {"permissions": new}, expected_version=role.version)
     added, removed = sorted(set(new) - old), sorted(old - set(new))
     audit(
@@ -523,6 +659,13 @@ async def assign_roles(
                 await _guard_not_last_owner(session, membership_id)
         added_roles = wanted - current.keys()
         await _guard_within_actor(session, actor_id, await _role_permissions(session, added_roles))
+        if added_roles:  # memberi role = memberi akses: target harus di dalam scope aktor (#72)
+            await _guard_scope_within_actor(
+                session,
+                actor_id,
+                scope_all=membership.scope_all,
+                rows=await _member_scope_rows(session, membership_id),
+            )
     for role_id in sorted(wanted - current.keys()):
         await repo.create({"membership_id": membership_id, "role_id": role_id})
     for role_id in sorted(current.keys() - wanted):
@@ -566,6 +709,11 @@ async def set_scopes(
         scope_all is not None and scope_all != membership.scope_all
     ):
         _guard_not_self(membership, actor_id)
+    # Hanya penambahan yang dibatasi scope aktor (#72); mengurangi scope tetap boleh.
+    granted_all = scope_all is True and not membership.scope_all
+    added_rows = wanted.keys() - current.keys()
+    if granted_all or added_rows:
+        await _guard_scope_within_actor(session, actor_id, scope_all=granted_all, rows=added_rows)
     for key in sorted(wanted.keys() - current.keys(), key=str):
         spec = wanted[key]
         await repo.create(
@@ -620,6 +768,13 @@ async def set_member_status(
     before = membership.status
     if before == status:
         return membership
+    if status == "active":  # mengaktifkan ulang = memberi akses lagi: dalam scope aktor (#72)
+        await _guard_scope_within_actor(
+            session,
+            actor_id,
+            scope_all=membership.scope_all,
+            rows=await _member_scope_rows(session, membership_id),
+        )
     if status != "active" and membership_id in await _active_owner_membership_ids(session):
         await _guard_not_last_owner(session, membership_id)
     updated = await repo.update(
