@@ -322,6 +322,8 @@ async def test_quota_comes_from_the_tenant_plan(
                 {"t": tenant, "c": code, "o": overrides},
             )
 
+    async with admin_engine.begin() as conn:  # fixture memberi paket tanpa batas: hapus
+        await conn.execute(text("DELETE FROM tenant_plans WHERE tenant_id = :t"), {"t": tenant})
     async with scope(factory, tenant, user) as s:
         with pytest.raises(PlanLimitExceeded) as exc:
             await real(s).request_upload(PARENT_MODEL, parent, "a.pdf", 1)
