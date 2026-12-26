@@ -92,6 +92,10 @@ class IsolationSpec:
         "not_found", "empty", "denied", "reference_invalid", "own_tenant", "self"
     ] = "not_found"
     extra_permissions: tuple[str, ...] = ()  # permission lain yang dibutuhkan handler
+    # Status member tenant A tanpa permission. Rute `require_permission`: 403. Rute `member` yang
+    # memeriksa permission entitas di service (mis. meta, ADR 0019): 404 identik (tanpa oracle);
+    # `extra_permissions` wajib berisi permission entitas itu.
+    no_permission_status: int = 403
     # Opsional: setelah serangan lintas-tenant, data A harus tetap utuh (rute mutasi).
     intact: Callable[[SeedEnv], Awaitable[bool]] | None = None
     # Mode "own_tenant": tabel tempat baris hasil POST (id di respons) wajib mendarat di tenant B.
@@ -149,7 +153,12 @@ def _spec_problems(
     label: str, kind: str | None, closed: bool, method: str, spec: IsolationSpec
 ) -> list[str]:
     if spec.mode is Mode.TENANT:
-        found = [] if kind == PERMISSION else [f"{label}: mode tenant wajib rute `permission`"]
+        member_ok = kind == MEMBER and bool(spec.extra_permissions)
+        found = (
+            []
+            if kind == PERMISSION or member_ok
+            else [f"{label}: mode tenant wajib rute `permission`"]
+        )
         if spec.seed is None:
             found.append(f"{label}: spesifikasi tenant tanpa seed")
         if method != "GET" and spec.intact is None:
@@ -280,8 +289,8 @@ async def run_isolation(
                 failures.append(f"fail-closed: {who} → {status} (wajib 403)")
         return failures
 
-    assert permission is not None
-    needed = sorted({permission, *spec.extra_permissions})
+    assert permission is not None or spec.extra_permissions  # rute `member`: izin dari spec
+    needed = sorted({*([permission] if permission else []), *spec.extra_permissions})
 
     # Serangan (tanpa token, tanpa permission, tenant B, token palsu) berjalan SEBELUM kontrol A
     # pada data segar; kontrol A memakai seed baru agar mutasi kontrol tak memengaruhi serangan.
@@ -291,8 +300,8 @@ async def run_isolation(
 
     nobody = await principal_headers(env, world_a.tenant_id, [])
     status = (await _send(env, call, nobody)).status_code
-    if status != 403:
-        failures.append(f"member A tanpa permission → {status} (wajib 403)")
+    if status != spec.no_permission_status:
+        failures.append(f"member A tanpa permission → {status} (wajib {spec.no_permission_status})")
 
     member_b = await principal_headers(env, world_b.tenant_id, needed)
     cross = await _send(env, call, member_b)
@@ -328,7 +337,7 @@ async def run_isolation(
     elif spec.cross_tenant == "self":
         if not 200 <= cross.status_code < 300:
             failures.append(f"tenant B (rute data-sendiri): {cross.status_code} (wajib 2xx)")
-        if spec.intact is None:
+        if spec.intact is None and call.method != "GET":
             failures.append("mode self wajib `intact` (rute non-GET) agar isolasi terbukti")
         leaked = [i for i in (*call.ids, *control_call.ids) if i in cross.text]
         if leaked:

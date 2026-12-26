@@ -1,0 +1,127 @@
+"""Service metadata model: otorisasi per entitas, custom field, ETag (ADR 0019 §2).
+
+Penyaringan aksi/field per permission dilakukan `build_meta` (tidak diduplikasi di sini).
+"""
+
+import hashlib
+from dataclasses import dataclass
+from typing import Any
+from uuid import UUID
+
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.core.modules.registry import ModuleRegistry
+from app.framework.ui_meta import (
+    META_VERSION,
+    build_meta,
+    filter_ops,
+    meta_fingerprint,
+    permission_code,
+    ui_models,
+)
+from app.modules.enablement.service import ModuleService
+from app.modules.iam.access import AccessContext
+from app.modules.meta.errors import MetaModelUnknown
+from app.modules.meta.ports import CustomFieldDef, CustomFieldSet, CustomFieldSource
+
+
+@dataclass(frozen=True, slots=True)
+class MetaResult:
+    etag: str
+    meta: dict[str, Any] | None  # None = klien sudah memegang versi terbaru (304)
+
+
+def _digest(*parts: str) -> str:
+    h = hashlib.sha256()
+    for p in parts:
+        h.update(p.encode())
+        h.update(b"\x00")
+    return h.hexdigest()[:32]
+
+
+def make_etag(
+    key: str, permissions: frozenset[str], company_id: UUID | None, cf_marker: str
+) -> str:
+    digest = _digest(
+        str(META_VERSION),
+        key,
+        meta_fingerprint(key),
+        ",".join(sorted(permissions)),
+        str(company_id) if company_id else "",
+        cf_marker,
+    )
+    return f'W/"{digest}"'
+
+
+def etag_matches(header: str | None, etag: str) -> bool:
+    """`If-None-Match` (perbandingan lemah): daftar tag atau `*`."""
+    if not header:
+        return False
+    weak = etag.removeprefix("W/")
+    for raw in header.split(","):
+        tag = raw.strip()
+        if tag == "*" or tag.removeprefix("W/") == weak:
+            return True
+    return False
+
+
+def _custom_meta(d: CustomFieldDef) -> dict[str, Any]:
+    out: dict[str, Any] = {
+        "key": f"cf.{d.key}",
+        "label": {"id": d.label_id, "en": d.label_en},
+        "type": d.type,
+        "required": d.required,
+        "readOnly": d.read_only,
+        "listDefault": False,
+        "searchable": False,
+        "sortable": False,
+        "filterable": d.filterable,
+        "groupable": False,
+        "custom": True,
+    }
+    if d.filterable:
+        out["filterOps"] = list(filter_ops(d.type))
+    if d.type == "select":
+        out["options"] = [{"value": v, "label": {"id": v, "en": v}} for v in d.options]
+    return out
+
+
+class MetaService:
+    def __init__(
+        self, session: AsyncSession, registry: ModuleRegistry, custom: CustomFieldSource
+    ) -> None:
+        self.session = session
+        self.registry = registry
+        self.custom = custom
+
+    async def _authorize(self, access: AccessContext, key: str) -> None:
+        """Key tak dikenal / tanpa `view` / modul nonaktif → `MetaModelUnknown` yang sama."""
+        pair = ui_models().get(key)
+        if pair is None or permission_code(pair[0], "view") not in access.permissions:
+            raise MetaModelUnknown()
+        module = key.partition(".")[0]
+        manifest = self.registry.get(module)
+        if manifest is None or manifest.core:
+            return
+        enabled = await ModuleService(self.session, self.registry).enabled_modules(
+            access.company_id, strict_unscoped=True
+        )
+        if module not in enabled:
+            raise MetaModelUnknown()
+
+    async def get(
+        self, access: AccessContext, key: str, if_none_match: str | None = None
+    ) -> MetaResult:
+        await self._authorize(access, key)
+        cf: CustomFieldSet = await self.custom.definitions(
+            key,
+            company_id=access.company_id,
+            permissions=access.permissions,
+            user_id=access.user_id,
+        )
+        etag = make_etag(key, access.permissions, access.company_id, cf.marker)
+        if etag_matches(if_none_match, etag):
+            return MetaResult(etag, None)
+        meta = build_meta(key, access.permissions)
+        meta["fields"] = [*meta["fields"], *(_custom_meta(d) for d in cf.fields)]
+        return MetaResult(etag, meta)

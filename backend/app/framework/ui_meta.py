@@ -9,6 +9,8 @@ Deny-by-default: `searchable/sortable/filterable/groupable` opt-in; kolom sistem
 Modul ini murni (tanpa I/O, tanpa rute); otorisasi endpoint meta: issue UI-META-2.
 """
 
+import hashlib
+import json
 import re
 from collections.abc import Callable, Collection, Mapping
 from dataclasses import dataclass, field
@@ -404,6 +406,13 @@ def _build(ui: ModelUI, model: type, permissions: frozenset[str]) -> dict[str, A
     if (wf := _workflow_meta(ui, model, permissions)) is not None:
         out["workflow"] = wf
     return out
+
+
+def meta_fingerprint(key: str) -> str:
+    """Hash registry untuk `key` (metadata dengan semua izin): berubah bila deklarasi berubah."""
+    ui, model = ui_models()[key]
+    blob = json.dumps(_build(ui, model, _all_perms(ui)), sort_keys=True, default=str)
+    return hashlib.sha256(blob.encode()).hexdigest()
 
 
 # ------------------------------------------------------------------ kunci i18n & validasi
