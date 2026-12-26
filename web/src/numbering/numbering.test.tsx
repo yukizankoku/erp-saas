@@ -167,8 +167,9 @@ describe("Penomoran: buat", () => {
   });
 
   it.each([
-    ["duplikat", () => problem(409, "numbering.series_exists"), "Jenis dokumen", /sudah ada \(termasuk yang nonaktif\)/],
-    ["pola", () => invalid(["body"]), "Pola nomor", /Pola atau tipe dokumen penomoran tidak valid/],
+    ["duplikat", () => problem(409, "numbering.series_exists"), "Jenis dokumen", /Sudah ada seri aktif/],
+    ["pola", () => problem(422, "numbering.invalid_pattern"), "Pola nomor", /Pola atau tipe dokumen penomoran tidak valid/],
+    ["pola berulang", () => problem(409, "numbering.pattern_reused"), "Pola nomor", /Ganti awalan pola/],
     ["referensi", () => problem(422, "record.reference_invalid"), "Cabang", /Data yang dirujuk tidak ditemukan/],
     ["field", () => invalid(["body", "pattern"]), "Pola nomor", "Nilai tidak valid."],
   ])("error server %s dipetakan ke field", async (_, respond, label, message) => {

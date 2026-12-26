@@ -20,11 +20,13 @@ from sqlalchemy.pool import NullPool
 
 from app.core.ids import uuid7
 from app.core.tenancy.context import tenant_context
-from app.framework.errors import RecordNotFound
+from app.framework.errors import RecordNotFound, RecordReferenceInvalid
 from app.modules.numbering.errors import (
     InvalidPattern,
     NumberingContextInvalid,
+    PatternReused,
     ResetPeriodLocked,
+    SeriesBusy,
     SeriesExists,
     SeriesUnavailable,
 )
@@ -238,8 +240,9 @@ async def test_series_validation_and_uniqueness(
     admin_engine: AsyncEngine, factory: Factory
 ) -> None:
     w = await make_world(admin_engine, factory)
-    with pytest.raises(ValueError):
-        SeriesCreate(company_id=w.company, doc_type="inv", pattern="{BAD}-{SEQ:3}")
+    for kw in ({"pattern": "{BAD}-{SEQ:3}"}, {"doc_type": "BAD"}, {"reset_period": "monthly"}):
+        with pytest.raises(InvalidPattern):
+            await add_series(factory, w, **kw)
     sid = await add_series(factory, w)
     with pytest.raises(SeriesExists):  # branch & device NULL dua kali = duplikat
         await add_series(factory, w)
@@ -391,3 +394,107 @@ async def test_unsafe_org_code_rejected_before_counter_moves(
     with pytest.raises(InvalidPattern):
         await issue(factory, w, branch_id=bad)
     assert await issue(factory, w, branch_id=w.branch) == "JKT-001"
+
+
+async def set_series(factory: Factory, w: World, sid: UUID, **kw: Any) -> None:
+    async with scope(factory, w.tenant) as s:
+        svc = NumberingService(s)
+        cur = await svc.get_series(sid)
+        await svc.update_series(sid, SeriesUpdate(**kw), expected_version=cur.version)
+
+
+async def test_active_scope_only_and_reactivation_conflict(
+    admin_engine: AsyncEngine, factory: Factory
+) -> None:
+    w = await make_world(admin_engine, factory)
+    old = await add_series(factory, w, pattern="A-{SEQ}")
+    await set_series(factory, w, old, active=False)
+    new = await add_series(factory, w, pattern="B-{SEQ}")  # nonaktif tak menghalangi
+    await add_series(factory, w, pattern="C-{SEQ}", active=False)
+    with pytest.raises(SeriesExists):
+        await set_series(factory, w, old, active=True)
+    await set_series(factory, w, new, active=False)
+    await set_series(factory, w, old, active=True)
+    assert await issue(factory, w) == "A-1"
+
+
+async def test_concurrent_activation_leaves_one_active(
+    admin_engine: AsyncEngine, factory: Factory
+) -> None:
+    w = await make_world(admin_engine, factory)
+    a = await add_series(factory, w, pattern="A-{SEQ}", active=False)
+    b = await add_series(factory, w, pattern="B-{SEQ}", active=False)
+    results = await asyncio.gather(
+        *(set_series(factory, w, sid, active=True) for sid in (a, b)), return_exceptions=True
+    )
+    assert sorted(type(r).__name__ for r in results) == ["NoneType", "SeriesExists"]
+
+
+async def test_pattern_reuse_rejected(admin_engine: AsyncEngine, factory: Factory) -> None:
+    w = await make_world(admin_engine, factory)
+    at = DT(2026, 12, 4, 3, tzinfo=UTC)
+    spare = await add_series(factory, w, active=False)  # belum ada counter: boleh sama
+    old = await add_series(factory, w)
+    assert await issue(factory, w, at=at) == "INV/2026/00001"
+    # aktivasi saudara berpola sama setelah yang lain menerbitkan nomor
+    await set_series(factory, w, old, active=False)
+    with pytest.raises(PatternReused):
+        await set_series(factory, w, spare, active=True)
+    with pytest.raises(PatternReused):  # buat (aktif maupun tidak)
+        await add_series(factory, w, pattern="INV/{YYYY}/{SEQ:9}")
+    with pytest.raises(PatternReused):
+        await add_series(factory, w, pattern="INV/2026/{SEQ:5}", active=False)
+    with pytest.raises(PatternReused):  # ubah pola saudara yang belum punya counter
+        await set_series(factory, w, spare, pattern="INV/{YYYY}/{SEQ:3}")
+    # alur resmi ganti reset periode: nonaktifkan, buat seri baru dengan pola berbeda
+    new = await add_series(factory, w, pattern="INV2/{YYYY}/{SEQ:5}", reset_period="yearly")
+    assert await issue(factory, w, at=at) == "INV2/2026/00001"
+    with pytest.raises(PatternReused):  # seri ini punya counter, saudaranya juga
+        await set_series(factory, w, new, pattern="INV/{YYYY}/{SEQ:5}")
+    await set_series(factory, w, new, pattern="INV3/{YYYY}/{SEQ:5}")
+    await set_series(factory, w, new, active=False)
+    with pytest.raises(PatternReused):  # `spare` berpola sama, walau belum pernah dipakai
+        await set_series(factory, w, old, active=True)
+    await set_series(factory, w, spare, pattern="SPARE/{SEQ}")
+    await set_series(factory, w, old, active=True)  # pola tak beririsan: boleh
+    assert await issue(factory, w, at=at) == "INV/2026/00002"
+    # scope lain (cabang/device) bukan saudara
+    await add_series(factory, w, branch_id=w.branch)
+    await add_series(factory, w, device_id="pos-1")
+
+
+async def test_series_of_deleted_branch(admin_engine: AsyncEngine, factory: Factory) -> None:
+    w = await make_world(admin_engine, factory)
+    sid = await add_series(factory, w, branch_id=w.branch)
+    async with admin_engine.begin() as conn:  # hapus cabang tanpa grant cascade gudang
+        await conn.execute(
+            text("UPDATE branches SET deleted_at = now() WHERE id = :b"), {"b": w.branch}
+        )
+    await set_series(factory, w, sid, active=False)
+    await set_series(factory, w, sid, pattern="Z-{SEQ}", active=False)
+    with pytest.raises(RecordReferenceInvalid):
+        await set_series(factory, w, sid, active=True)
+    async with scope(factory, w.tenant) as s:
+        assert (await NumberingService(s).get_series(sid)).pattern == "Z-{SEQ}"
+
+
+async def test_config_write_times_out_but_issuing_waits(
+    admin_engine: AsyncEngine, factory: Factory
+) -> None:
+    w = await make_world(admin_engine, factory)
+    sid = await add_series(factory, w)
+    async with scope(factory, w.tenant) as holder:  # koneksi 1: nomor belum commit
+        await NumberingService(holder).next_number("inv", w.company)
+        assert await holder.scalar(text("SHOW lock_timeout")) == "0"
+        waiter = asyncio.create_task(issue(factory, w))
+        started = asyncio.get_running_loop().time()
+        results = await asyncio.gather(  # koneksi lain: ubah dan buat
+            set_series(factory, w, sid, gapless=False),
+            add_series(factory, w, pattern="Q-{SEQ}", active=False),
+            return_exceptions=True,
+        )
+        assert [type(r) for r in results] == [SeriesBusy, SeriesBusy]
+        assert 2.5 < asyncio.get_running_loop().time() - started < 10
+        assert not waiter.done()  # penerbitan tetap menunggu melewati 3 detik
+    assert (await asyncio.wait_for(waiter, 10)).endswith("00002")
+    await set_series(factory, w, sid, gapless=False)
