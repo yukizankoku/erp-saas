@@ -1,7 +1,8 @@
 """Layanan aktivasi modul + menu dinamis (CORE-MOD-02/03, ADR 0012).
 
-Resolusi: core selalu aktif; selain itu baris level tenant harus `enabled` (default nonaktif);
-baris company hanya bisa menonaktifkan lebih lanjut. Service tidak commit (transaksi pemanggil).
+Resolusi: core selalu aktif; selain itu baris level tenant harus `enabled` (default nonaktif) dan
+modulnya ada di allowlist paket (port `Entitlements`, ADR 0020 §4); baris company hanya bisa
+menonaktifkan lebih lanjut. Service tidak commit (transaksi pemanggil).
 """
 
 from collections.abc import Collection, Iterable
@@ -13,9 +14,16 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.modules.manifest import MenuItem
 from app.core.modules.registry import ModuleRegistry
+from app.core.plans.service import EntitlementService
+from app.core.ports.entitlements import Entitlements
 from app.core.tenancy.context import get_context, require_tenant_id
 from app.core.tenancy.session import ensure_tenant_bound
-from app.framework.errors import CompanyAccessDenied, PermissionDenied, ScopeDenied
+from app.framework.errors import (
+    CompanyAccessDenied,
+    PermissionDenied,
+    PlanLimitExceeded,
+    ScopeDenied,
+)
 from app.framework.repository import TenantRepository
 from app.modules.enablement.errors import (
     ModuleCoreImmutable,
@@ -44,9 +52,13 @@ def resolve_enabled(
     rows: Iterable[TenantModule],
     company_id: UUID | None,
     *,
+    allowed: frozenset[str],
     strict_unscoped: bool = False,
 ) -> frozenset[str]:
-    """Aturan resolusi murni (tanpa I/O): core + tenant aktif - company menonaktifkan.
+    """Aturan resolusi murni (tanpa I/O): core + (tenant aktif ∩ `allowed`) - company nonaktif.
+
+    `allowed` = allowlist modul non-core paket; core selalu aktif. Baris di luar allowlist tetap
+    tersimpan, hanya tak berlaku (downgrade tak menghapus, upgrade mengembalikan).
 
     Hasil ditutup transitif atas dependensi: modul yang dependensinya tak aktif ikut nonaktif.
     `strict_unscoped` (fail-closed, dipakai penjaga rute): tanpa company terpilih, modul yang
@@ -59,7 +71,7 @@ def resolve_enabled(
         if row.module_key not in known:
             continue  # baris modul yang sudah tak terdaftar diabaikan
         if row.company_id is None:
-            if row.enabled:
+            if row.enabled and row.module_key in allowed:
                 enabled.add(row.module_key)
         elif not row.enabled and (
             row.company_id == company_id if company_id is not None else strict_unscoped
@@ -88,7 +100,13 @@ class ModuleRepository(TenantRepository[TenantModule]):
 
 
 class ModuleService:
-    def __init__(self, session: AsyncSession, registry: ModuleRegistry | None = None) -> None:
+    def __init__(
+        self,
+        session: AsyncSession,
+        registry: ModuleRegistry | None = None,
+        *,
+        entitlements: Entitlements | None = None,
+    ) -> None:
         if registry is None:
             from app.modules.registry import module_registry
 
@@ -96,12 +114,26 @@ class ModuleService:
         self.session = session
         self.registry = registry
         self.rows = ModuleRepository(session)
+        self.entitlements = entitlements or EntitlementService(session, registry=registry)
+
+    async def _allowed(self, rows: list[TenantModule]) -> frozenset[str]:
+        """Allowlist paket; tak perlu membaca paket bila tak ada modul non-core yang dinyalakan."""
+        non_core = self.registry.keys() - self.registry.core_keys()
+        if not any(r.enabled and r.company_id is None and r.module_key in non_core for r in rows):
+            return frozenset()
+        return await self.entitlements.allowed_modules()
 
     async def enabled_modules(
         self, company_id: UUID | None = None, *, strict_unscoped: bool = False
     ) -> frozenset[str]:
         rows = await self.rows.all_rows()
-        return resolve_enabled(self.registry, rows, company_id, strict_unscoped=strict_unscoped)
+        return resolve_enabled(
+            self.registry,
+            rows,
+            company_id,
+            allowed=await self._allowed(rows),
+            strict_unscoped=strict_unscoped,
+        )
 
     async def set_enabled(
         self,
@@ -152,11 +184,20 @@ class ModuleService:
             {"k": f"tenant_modules:{tenant_id}"},
         )
         rows = await self.rows.all_rows()
-        tenant_on = resolve_enabled(self.registry, rows, None)
+        allowed = await self.entitlements.allowed_modules()
+        tenant_on = resolve_enabled(self.registry, rows, None, allowed=allowed)
+        if enabled and module_key not in allowed:
+            # Penonaktifan selalu boleh; hanya penyalaan yang dibatasi paket (ADR 0020 §6).
+            raise PlanLimitExceeded(
+                "modules",
+                limit=len(allowed),
+                current=len(tenant_on - self.registry.core_keys()),
+                module=module_key,
+            )
         if company_id is not None:
             if enabled and module_key not in tenant_on:
                 raise ModuleTenantDisabled()  # company tak bisa mengaktifkan melampaui tenant
-            scope_on = resolve_enabled(self.registry, rows, company_id)
+            scope_on = resolve_enabled(self.registry, rows, company_id, allowed=allowed)
         else:
             scope_on = tenant_on
         if enabled:
@@ -181,10 +222,11 @@ class ModuleService:
     async def states(self, company_id: UUID | None = None) -> tuple[frozenset[str], frozenset[str]]:
         """(aktif di level tenant, aktif efektif di `company_id` atau level tenant bila None)."""
         rows = await self.rows.all_rows()
-        tenant_on = resolve_enabled(self.registry, rows, None)
+        allowed = await self._allowed(rows)
+        tenant_on = resolve_enabled(self.registry, rows, None, allowed=allowed)
         if company_id is None:
             return tenant_on, tenant_on
-        return tenant_on, resolve_enabled(self.registry, rows, company_id)
+        return tenant_on, resolve_enabled(self.registry, rows, company_id, allowed=allowed)
 
     async def menu_for(
         self,

@@ -227,3 +227,9 @@ Partisi bulanan dipakai bersama semua tenant (ADR 0010 §2), jadi retensi dipisa
 - Antar-CLI diserialkan dengan advisory lock `tenant-plan:<tenant>` + `FOR UPDATE`; baris yang muncul bersamaan dari
   `platform_start_trial` membuat perintah gagal (ulangi), tidak ditimpa.
 - Job `plans.lifecycle` (§7) belum termasuk; default paket tenant baru tidak diubah.
+
+## Catatan implementasi (tugas 4, #210)
+- `resolve_enabled` menerima `allowed` (wajib): core ∪ (baris aktif ∩ `allowed_modules()`), lalu penutupan dependensi.
+  Semua konsumen lewat `ModuleService` (menu, `require_module`, konfigurasi modul, meta, recycle bin).
+- Menyalakan (level tenant maupun company) di luar allowlist → `plan.limit_exceeded`; `limit` = ukuran allowlist,
+  `current` = modul non-core aktif di level tenant. Menonaktifkan selalu boleh; baris tak pernah diubah oleh downgrade.
