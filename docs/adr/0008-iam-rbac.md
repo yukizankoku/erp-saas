@@ -270,6 +270,14 @@ dengan tenant / `switch-tenant` (#3B, §4).
   tenant lain tidak menunggu. Efek samping: silang antar-aktor (A mengubah B sambil B mengubah A) tidak lagi deadlock.
   Alternatif kunci baris `FOR SHARE` pada role/pemegang ditolak: membentuk urutan kunci baru (membership → role
   vs role → membership) yang rawan deadlock.
+  - **Aturan untuk penulis IAM baru** (hapus/pulihkan role, undangan #65, batas kursi): panggil
+    `_serialize_authz_changes` sebagai kunci PERTAMA di transaksi. `create_role` dan `update_role` juga
+    memanggilnya. Test parametrik `test_every_iam_writer_waits_for_the_tenant_authz_lock` mendaftar semua penulis.
+  - Tunggu dibatasi `lock_timeout = 3s` bila pemanggil belum menetapkannya (55P03 → 409, sama dengan ADR 0011).
+  - Bergantung pada READ COMMITTED: pada isolasi lebih tinggi snapshot sudah diambil sebelum kunci, jadi helper
+    menolak (fail closed).
+  - `_lock_target` memuat ulang entitas target (`populate_existing`), sehingga guard tidak memakai salinan lama dari
+    identity map transaksi yang sama.
 - Deadlock/lock timeout (SQLSTATE 40P01/55P03) dipetakan handler global ke 409 `record.version_conflict`
   (dapat diulang klien), bukan 500.
 

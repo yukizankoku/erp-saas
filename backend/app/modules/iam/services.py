@@ -404,6 +404,9 @@ async def _actor_permissions(session: AsyncSession, actor_id: UUID) -> tuple[boo
     return False, held
 
 
+AUTHZ_LOCK_TIMEOUT = "3s"  # sama dengan kunci konfigurasi penomoran (ADR 0011)
+
+
 async def _serialize_authz_changes(session: AsyncSession) -> None:
     """Satu perubahan otorisasi IAM per tenant pada satu waktu (advisory lock transaksi, #201).
 
@@ -412,8 +415,22 @@ async def _serialize_authz_changes(session: AsyncSession) -> None:
     bersamaan masing-masing lolos guard-nya lalu sama-sama commit. Dengan kunci ini transaksi
     kedua membaca hasil transaksi pertama (READ COMMITTED, setelah kunci didapat). Diambil
     SEBELUM kunci baris mana pun (target/aktor) sehingga tidak menambah urutan kunci baru; berulang
-    dalam transaksi yang sama aman (reentrant)."""
+    dalam transaksi yang sama aman (reentrant).
+
+    Bergantung pada READ COMMITTED (snapshot per statement): pada isolasi lebih tinggi snapshot
+    sudah diambil sebelum kunci sehingga guard bisa membaca data lama — ditolak (fail closed).
+    Tanpa `lock_timeout` dari pemanggil, tunggu dibatasi `AUTHZ_LOCK_TIMEOUT` (55P03 → 409)."""
     tenant_id = await ensure_tenant_bound(session)
+    isolation = await session.scalar(
+        sa.text(
+            "SELECT current_setting('transaction_isolation') "
+            "|| CASE WHEN current_setting('lock_timeout') = '0' "
+            "THEN left(set_config('lock_timeout', :t, true), 0) ELSE '' END"
+        ),
+        {"t": AUTHZ_LOCK_TIMEOUT},
+    )
+    if isolation != "read committed":
+        raise RuntimeError("IAM authorization changes require READ COMMITTED isolation")
     await session.execute(
         sa.text("SELECT pg_advisory_xact_lock(hashtextextended(:k, 0))"),
         {"k": f"iam_authz:{tenant_id}"},
@@ -424,9 +441,16 @@ async def _lock_target(
     session: AsyncSession, model: type[Membership] | type[Role], id: UUID
 ) -> None:
     """`FOR UPDATE` baris target SEBELUM guard aktor (urutan lock: target → aktor), agar dua aktor
-    yang mengubah target sama tidak saling menunggu setelah masing-masing memegang `FOR SHARE`."""
+    yang mengubah target sama tidak saling menunggu setelah masing-masing memegang `FOR SHARE`.
+    Memuat ulang entitas di identity map (`populate_existing`): `get` sesudahnya melihat baris
+    yang terkunci, bukan salinan lama yang dimuat lebih awal di transaksi yang sama."""
     await ensure_tenant_bound(session)
-    await session.execute(sa.select(model.id).where(model.id == id).with_for_update())
+    await session.execute(
+        sa.select(model)
+        .where(model.id == id)
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    )
 
 
 async def _guard_within_actor(
@@ -600,6 +624,7 @@ async def create_role(
     unknown = [code for code in codes if not registry.is_registered(code)]
     if unknown:
         raise ValueError(f"unregistered permission codes: {unknown}")
+    await _serialize_authz_changes(session)
     await _guard_within_actor(session, actor_id, codes)
     role = await RoleRepository(session).create(
         {"name": name, "description": description, "permissions": codes}
@@ -618,6 +643,7 @@ async def update_role(
 ) -> Role:
     """Ubah nama/deskripsi role; `template_key` & `grants_all` tidak dapat diubah (403)."""
     repo = RoleRepository(session)
+    await _serialize_authz_changes(session)  # semua penulis IAM: kunci ini pertama (#201)
     role = await repo.get(role_id)
     if role is None:
         raise RecordNotFound()

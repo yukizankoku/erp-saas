@@ -40,6 +40,7 @@ from app.framework.errors import (
 from app.main import create_app
 from app.modules.iam import services
 from app.modules.iam.access import AccessContext, require_permission
+from app.modules.iam.models import Membership
 from app.modules.iam.provisioning import install_role_templates, provision_tenant
 from app.modules.iam.services import ScopeSpec
 from app.modules.iam.templates import TEMPLATES
@@ -1045,6 +1046,96 @@ async def test_authz_serialization_is_per_tenant(
                 await services._serialize_authz_changes(s)
             await s.rollback()
         await holding.rollback()
+
+
+_AUTHZ_WRITERS = (
+    "create_membership",
+    "assign_roles",
+    "set_scopes",
+    "set_member_status",
+    "set_role_permissions",
+    "create_role",
+    "update_role",
+)
+
+
+@pytest.mark.parametrize("writer", _AUTHZ_WRITERS)
+async def test_every_iam_writer_waits_for_the_tenant_authz_lock(
+    factory: Factory, world: World, admin_engine: AsyncEngine, writer: str
+) -> None:
+    """Semua penulis IAM mengambil kunci #201 lebih dulu: selama sesi lain memegangnya, penulis
+    di tenant sama berhenti di kunci itu (lock timeout), sebelum guard atau kunci baris."""
+    tenant = world.tenant_id
+    user_id, _ = await new_user(admin_engine)
+    _, _, member, role = await add_member(admin_engine, tenant, permissions=[VIEW])
+    assert role is not None
+    calls = {
+        "create_membership": lambda s: services.create_membership(s, user_id=user_id),
+        "assign_roles": lambda s: services.assign_roles(
+            s, actor_id=None, membership_id=member, role_ids=[]
+        ),
+        "set_scopes": lambda s: services.set_scopes(
+            s, actor_id=None, membership_id=member, scopes=[ScopeSpec(world.company_x)]
+        ),
+        "set_member_status": lambda s: services.set_member_status(
+            s, actor_id=None, membership_id=member, status="inactive"
+        ),
+        "set_role_permissions": lambda s: services.set_role_permissions(
+            s, actor_id=None, role_id=role, permissions=[VIEW, EXPORT]
+        ),
+        "create_role": lambda s: services.create_role(s, actor_id=None, name="R201"),
+        "update_role": lambda s: services.update_role(
+            s, actor_id=None, role_id=role, values={"name": "R201"}
+        ),
+    }
+    assert set(calls) == set(_AUTHZ_WRITERS)
+    async with app_session(factory, tenant) as holding:
+        await services._serialize_authz_changes(holding)
+        async with app_session(factory, tenant) as s:
+            await s.execute(text("SET LOCAL lock_timeout = '300ms'"))
+            with pytest.raises(DBAPIError, match="lock timeout"):
+                await calls[writer](s)
+            await s.rollback()
+        await holding.rollback()
+    async with app_session(factory, tenant) as s:  # tanpa pemegang kunci: berhasil
+        await calls[writer](s)
+        await s.rollback()
+
+
+async def test_authz_lock_bounds_wait_and_requires_read_committed(
+    factory: Factory, world: World
+) -> None:
+    async with app_session(factory, world.tenant_id) as s:
+        await services._serialize_authz_changes(s)
+        assert await s.scalar(text("SHOW lock_timeout")) == services.AUTHZ_LOCK_TIMEOUT
+        await s.rollback()
+    async with app_session(factory, world.tenant_id) as s:  # batas pemanggil dipertahankan
+        await s.execute(text("SET LOCAL lock_timeout = '250ms'"))
+        await services._serialize_authz_changes(s)
+        assert await s.scalar(text("SHOW lock_timeout")) == "250ms"
+        await s.rollback()
+    async with app_session(factory, world.tenant_id) as s:
+        await s.connection(execution_options={"isolation_level": "REPEATABLE READ"})
+        with pytest.raises(RuntimeError, match="READ COMMITTED"):
+            await services._serialize_authz_changes(s)
+        await s.rollback()
+
+
+async def test_lock_target_refreshes_entity_loaded_earlier_in_transaction(
+    factory: Factory, world: World, admin_engine: AsyncEngine
+) -> None:
+    """Review #201: `get` setelah kunci target tidak boleh memakai salinan lama identity map."""
+    member = (await add_member(admin_engine, world.tenant_id, permissions=[VIEW]))[2]
+    async with app_session(factory, world.tenant_id) as s:
+        stale = await s.get(Membership, member)
+        assert stale is not None and stale.scope_all is False
+        async with admin_engine.begin() as conn:
+            await conn.execute(
+                text("UPDATE iam_memberships SET scope_all = true WHERE id = :m"), {"m": member}
+            )
+        await services._lock_target(s, Membership, member)
+        assert stale.scope_all is True
+        await s.rollback()
 
 
 async def test_deadlock_and_lock_timeout_map_to_409() -> None:
