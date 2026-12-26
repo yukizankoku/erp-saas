@@ -35,6 +35,20 @@ class SeriesExists(RecordError):
     status_code = 409
 
 
+class PatternReused(RecordError):
+    """Pola bisa menghasilkan nomor yang sama dengan seri lain di scope ini (ADR 0011 §2)."""
+
+    code = "numbering.pattern_reused"
+    status_code = 409
+
+
+class SeriesBusy(RecordError):
+    """Lock konfigurasi seri tak didapat (penerbitan nomor sedang berjalan); boleh diulang."""
+
+    code = "numbering.series_busy"
+    status_code = 409
+
+
 class ResetPeriodLocked(RecordError):
     """`reset_period` tak boleh diubah setelah seri pernah menerbitkan nomor."""
 

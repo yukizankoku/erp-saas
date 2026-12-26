@@ -70,3 +70,18 @@ tenant-scoped, viewer global, retensi per paket, CORE-AUD-05/06.
 - Trigger DB: tak tahu aktor/IP/request; sulit redaksi → ditolak. `before_flush`: id UUIDv7 belum terisi → ditolak.
 - Tabel audit per modul/per tenant: menduplikasi pola & migrasi → ditolak. Hak partisi + policy saja: hak keliru cukup
   untuk lintas-partisi → dipilih tanpa hak + policy sebagai lapis kedua.
+
+## Addendum C — login per tenant (#9 B, 22 Des 2026)
+- Sejak tenant dikunci di token (ADR 0008 §4), masuk tenant terjadi di titik yang jelas: login dengan `tenant_id`,
+  `POST /auth/mfa/verify` dengan tenant dari challenge, dan `POST /auth/switch-tenant`. Setelah cek keanggotaan lolos,
+  ketiganya menulis `audit_log` tenant tujuan: `action=login`, `entity_type=users`, `entity_id`=user, `details={"via":
+  "login"|"switch"}`, IP & user agent dari request.
+- Ditulis di **transaksi yang sama** dengan sesi/`active_tenant_id`: gagal mencatat → login/switch gagal (5xx), tidak
+  ada token ber-`tid` tanpa jejak audit (berbeda dengan `logout`, yang sengaja best-effort setelah revoke).
+- Tenant asal (`from_tenant_id`) hanya di `security_events` global — tidak ditulis ke audit tenant tujuan.
+- `login_failed` tetap hanya di `security_events`: kegagalan kredensial terjadi sebelum keanggotaan terbukti, dan
+  mencatatnya ke tenant yang diminta akan menjadi oracle/penulisan oleh pihak tak dikenal. Penolakan keanggotaan (403)
+  juga tidak menulis audit tenant.
+- Audit `logout` yang gagal ditulis → satu record log `event=audit.write_failed`, `audit_action=logout` (metrik/alert, #154).
+- `audit_log.request_id` = `X-Request-ID` klien bila lolos format `^[A-Za-z0-9._-]{1,64}$`: hanya untuk korelasi, **tidak
+  tepercaya** (klien dapat memilih/menabrakkan nilainya); jangan dipakai untuk keputusan keamanan.

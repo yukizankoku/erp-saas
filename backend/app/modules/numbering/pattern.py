@@ -7,6 +7,8 @@ periode menghasilkan nomor dokumen yang sama).
 """
 
 import re
+import string
+from collections.abc import Iterator
 from dataclasses import dataclass
 from datetime import datetime
 
@@ -19,6 +21,9 @@ MAX_NUMBER_LENGTH = 64  # panjang nomor dokumen hasil render (kolom nomor dokume
 MIN_SEQ_DIGITS_BUDGET = 9
 _ORG_CODE = re.compile(r"[A-Za-z0-9_.\-]+")
 NEVER_KEY = "-"
+_DIGITS = frozenset(string.digits)
+_ORG_CHARS = frozenset(string.ascii_letters + string.digits + "_.-")  # setara `_ORG_CODE`
+_DATE_DIGITS = {"YYYY": 4, "YY": 2, "MM": 2, "DD": 2}
 
 _TOKEN = re.compile(r"\{([^{}]*)\}")
 _LITERAL = re.compile(r"[A-Za-z0-9 /_.\-]*")
@@ -96,6 +101,51 @@ def _worst_case_length(parsed: ParsedPattern) -> int:
     widths = {"BRANCH": 16, "COMPANY": 16, "YYYY": 4, "YY": 2, "MM": 2, "DD": 2}
     widths["SEQ"] = max(parsed.seq_width, MIN_SEQ_DIGITS_BUDGET)
     return sum(len(lit) if lit is not None else widths[str(tok)] for lit, tok in parsed.parts)
+
+
+def _positions(parsed: ParsedPattern) -> list[tuple[frozenset[str], bool]]:
+    """Pola sebagai deret (himpunan karakter, boleh berulang)."""
+    out: list[tuple[frozenset[str], bool]] = []
+    for literal, token in parsed.parts:
+        if literal is not None:
+            out += [(frozenset(c), False) for c in literal]
+        elif token == "SEQ":  # noqa: S105 - minimal `seq_width` digit, memanjang tanpa batas
+            out += [(_DIGITS, False)] * (max(parsed.seq_width, 1) - 1) + [(_DIGITS, True)]
+        elif token in _DATE_DIGITS:
+            out += [(_DIGITS, False)] * _DATE_DIGITS[token]
+        else:  # BRANCH/COMPANY: tiap kemunculan dianggap kode bebas (konservatif)
+            out.append((_ORG_CHARS, True))
+    return out
+
+
+def patterns_overlap(a: str, b: str) -> bool:
+    """Bisakah kedua pola merender string yang sama? (ADR 0011 §2)
+
+    Sound, tidak presisi: tanggal dan kode org dilonggarkan, jadi boleh `True` berlebih tetapi
+    tidak pernah `False` bila tabrakan mungkin. Penelusuran state gabungan, O(len(a) * len(b)).
+    """
+    left, right = _positions(parse_pattern(a)), _positions(parse_pattern(b))
+
+    def moves(
+        seq: list[tuple[frozenset[str], bool]], i: int
+    ) -> Iterator[tuple[frozenset[str], int]]:
+        if i < len(seq):
+            yield seq[i][0], i + 1
+        if i and seq[i - 1][1]:
+            yield seq[i - 1][0], i
+
+    seen = {(0, 0)}
+    stack = [(0, 0)]
+    while stack:
+        i, j = stack.pop()
+        if i == len(left) and j == len(right):
+            return True
+        for chars_a, next_i in moves(left, i):
+            for chars_b, next_j in moves(right, j):
+                if (next_i, next_j) not in seen and not chars_a.isdisjoint(chars_b):
+                    seen.add((next_i, next_j))
+                    stack.append((next_i, next_j))
+    return False
 
 
 def period_key(reset_period: str, local: datetime) -> str:

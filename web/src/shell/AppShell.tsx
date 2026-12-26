@@ -2,6 +2,7 @@ import { initTheme } from "@erp/ui";
 import { useEffect, useState } from "react";
 import type { ReactNode } from "react";
 
+import { CompanyProvider, useCompany } from "../company/CompanyContext";
 import { useOptionalAuth } from "../auth/AuthProvider";
 import { useI18n } from "../i18n-context";
 import { useRouter } from "../router";
@@ -19,10 +20,20 @@ try {
 }
 
 /** `menu` hanya untuk test/katalog; default = menu dari server (`useServerMenu`). */
-export function AppShell({ children, menu: menuOverride }: { children: ReactNode; menu?: MenuNode[] }) {
+export function AppShell(props: { children: ReactNode; menu?: MenuNode[] }) {
   const server = useServerMenu();
-  const menuValue = menuOverride ? { menu: menuOverride, status: "ready" as const } : server;
-  const { menu } = menuValue;
+  const menuValue = props.menu ? { menu: props.menu, status: "ready" as const } : server;
+  return (
+    <MenuProvider value={menuValue}>
+      <CompanyProvider>
+        <Shell menu={menuValue.menu}>{props.children}</Shell>
+      </CompanyProvider>
+    </MenuProvider>
+  );
+}
+
+function Shell({ children, menu }: { children: ReactNode; menu: MenuNode[] }) {
+  const { companyId } = useCompany();
   const { t } = useI18n();
   const { path } = useRouter();
   const auth = useOptionalAuth();
@@ -47,7 +58,6 @@ export function AppShell({ children, menu: menuOverride }: { children: ReactNode
   }, [t]);
 
   return (
-    <MenuProvider value={menuValue}>
     <div className="flex h-dvh overflow-hidden bg-bg text-fg">
       <a href="#main" className="sr-only focus:not-sr-only focus:absolute focus:left-2 focus:top-2 focus:z-50 focus:rounded-md focus:bg-surface focus:px-3 focus:py-2">
         {t("shell.skip")}
@@ -61,7 +71,7 @@ export function AppShell({ children, menu: menuOverride }: { children: ReactNode
       />
       <div className="flex min-w-0 flex-1 flex-col">
         <TopBar prefs={prefs} onOpenMenu={() => setMobileOpen(true)} onOpenPalette={() => setPaletteOpen(true)} />
-        <main id="main" tabIndex={-1} className="min-w-0 flex-1 overflow-y-auto p-4 md:p-6" key={path}>
+        <main id="main" tabIndex={-1} className="min-w-0 flex-1 overflow-y-auto p-4 md:p-6" key={`${path}|${companyId ?? ""}`}>
           {auth?.tenantChangedNotice ? (
             <div role="status" className="mb-3 flex items-center justify-between gap-3 rounded-md bg-surface-2 p-2">
               <span>{t("tenant.changed_notice")}</span>
@@ -74,6 +84,5 @@ export function AppShell({ children, menu: menuOverride }: { children: ReactNode
       </div>
       <CommandPalette open={paletteOpen} onOpenChange={setPaletteOpen} menu={menu} prefs={prefs} />
     </div>
-    </MenuProvider>
   );
 }

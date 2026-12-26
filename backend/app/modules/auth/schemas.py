@@ -125,6 +125,10 @@ class SessionOut(BaseModel):
     current: bool
 
 
+class RevokedSessionsResponse(BaseModel):
+    revoked: int
+
+
 class MfaChallengeResponse(BaseModel):
     """Login dengan MFA aktif: tanpa token; `mfa_token` dipakai di `POST /auth/mfa/verify`."""
 

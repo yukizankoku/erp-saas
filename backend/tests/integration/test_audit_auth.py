@@ -1,5 +1,6 @@
 """Event auth ke `audit_log` lewat HTTP penuh + middleware konteks audit (ADR 0010 §4-5)."""
 
+import json
 import random
 from collections.abc import AsyncIterator
 from typing import Any
@@ -11,6 +12,7 @@ from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 
 from app.core.db import get_session
 from app.core.ids import uuid7
+from app.core.logging import JsonFormatter
 from app.core.ports.providers import get_access_token_codec
 from app.core.security.tokens import AccessTokenCodec
 from app.main import create_app
@@ -122,8 +124,12 @@ async def test_audit_failure_never_undoes_logout_revoke(
     session_factory: Factory,
     admin_engine: AsyncEngine,
     monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
 ) -> None:
     from app.modules.auth import services
+
+    # Alembic `fileConfig` (fixture migrasi) dapat menonaktifkan logger yang sudah ada.
+    monkeypatch.setattr(services.logger, "disabled", False)
 
     async def boom(*args: Any, **kwargs: Any) -> None:
         raise RuntimeError("audit down")
@@ -142,7 +148,8 @@ async def test_audit_failure_never_undoes_logout_revoke(
                 {"e": email.lower()},
             )
         ).one()
-    token = codec.issue(user_id, session_id, tenant_id=uuid7())
+    tenant = uuid7()
+    token = codec.issue(user_id, session_id, tenant_id=tenant)
     out = await client.post("/api/v1/auth/logout", headers={"Authorization": f"Bearer {token}"})
     assert out.status_code == 204
     async with admin_engine.connect() as conn:
@@ -152,3 +159,10 @@ async def test_audit_failure_never_undoes_logout_revoke(
         )
     assert revoked is True
     assert (await client.get("/api/v1/auth/me", headers=_bearer(login))).status_code == 401
+    [record] = [r for r in caplog.records if getattr(r, "event", None) == "audit.write_failed"]
+    assert record.__dict__["audit_action"] == "logout"
+    line = JsonFormatter().format(record)
+    assert json.loads(line)["exc_type"] == "RuntimeError"
+    assert json.loads(line)["tenant_id"] == str(tenant)
+    for personal in (email.lower(), str(user_id), token, "127.0.0.1", "python-httpx"):
+        assert personal not in line

@@ -14,6 +14,7 @@ from sqlalchemy.ext.asyncio import AsyncEngine
 from app.core.ids import uuid7
 from app.modules.iam.services import ScopeSpec
 from tests.integration.iam_helpers import World, add_member, build_world, tenant_headers
+from tests.integration.test_attachments import att_tables  # noqa: F401
 from tests.integration.test_auth import Factory, auth_tables  # noqa: F401
 from tests.integration.test_iam import app, client, factory, iam_tables, world  # noqa: F401
 from tests.integration.test_org import org_tables  # noqa: F401
@@ -442,3 +443,224 @@ async def test_create_must_match_active_company(
         headers=h,
     )
     assert ok.status_code == 201
+
+
+async def _mk(client: httpx.AsyncClient, h: dict[str, str], path: str, body: dict[str, Any]) -> str:
+    r = await client.post(f"{API}/{path}", json=body, headers=h)
+    assert r.status_code == 201, r.text
+    return str(r.json()["id"])
+
+
+async def test_list_q_matches_code_and_name_case_insensitive(
+    app: Any, client: httpx.AsyncClient, admin_engine: AsyncEngine, world: World
+) -> None:
+    h = await _hdr(app, client, admin_engine, world)
+    cx = str(world.company_x)
+    co = await _mk(client, h, "companies", {"code": "ZQ1", "legal_name": "PT Sumber Makmur"})
+    br = await _mk(
+        client, h, "branches", {"company_id": cx, "code": "ZB1", "name": "Cabang Surabaya"}
+    )
+    wh = await _mk(
+        client, h, "warehouses", {"company_id": cx, "code": "ZW1", "name": "Gudang Surabaya"}
+    )
+    for path, hit, code in (
+        ("companies", co, "zq1"),
+        ("branches", br, "zb1"),
+        ("warehouses", wh, "zw1"),
+    ):
+        by_code = await client.get(f"{API}/{path}", params={"q": code}, headers=h)
+        assert _items(by_code) == {hit}, path
+        word = {"companies": "SUMBER mak", "branches": "SURABAYA", "warehouses": "surabaya"}[path]
+        by_name = await client.get(f"{API}/{path}", params={"q": f"  {word}  "}, headers=h)
+        assert _items(by_name) == {hit}, path
+        none = await client.get(f"{API}/{path}", params={"q": "tidak-ada-xyz"}, headers=h)
+        assert _items(none) == set() and none.json()["has_more"] is False
+        for blank in ("", "   "):
+            allr = await client.get(f"{API}/{path}", params={"q": blank}, headers=h)
+            unfiltered = await client.get(f"{API}/{path}", headers=h)
+            assert _items(allr) == _items(unfiltered) and len(_items(allr)) > 1
+
+
+async def test_list_q_wildcards_are_literal(
+    app: Any, client: httpx.AsyncClient, admin_engine: AsyncEngine, world: World
+) -> None:
+    h = await _hdr(app, client, admin_engine, world)
+    cx = str(world.company_x)
+    pct = await _mk(client, h, "branches", {"company_id": cx, "code": "P1", "name": "Diskon 100%"})
+    und = await _mk(client, h, "branches", {"company_id": cx, "code": "U_1", "name": "Satu_Dua"})
+    bsl = await _mk(client, h, "branches", {"company_id": cx, "code": "S1", "name": r"A\B"})
+    await _mk(client, h, "branches", {"company_id": cx, "code": "UX1", "name": "SatuXDua"})
+    for q, expected in (("%", {pct}), ("_", {und}), ("u_1", {und}), ("\\", {bsl}), ("100%", {pct})):
+        r = await client.get(f"{API}/branches", params={"q": q}, headers=h)
+        assert _items(r) == expected, q
+    wh = await _mk(client, h, "warehouses", {"company_id": cx, "code": "W%1", "name": "W"})
+    r = await client.get(f"{API}/warehouses", params={"q": "%"}, headers=h)
+    assert _items(r) == {wh}
+
+
+async def test_list_q_too_long_is_422_and_boundary_ok(
+    app: Any, client: httpx.AsyncClient, admin_engine: AsyncEngine, world: World
+) -> None:
+    h = await _hdr(app, client, admin_engine, world)
+    for path in ("companies", "branches", "warehouses"):
+        ok = await client.get(f"{API}/{path}", params={"q": "a" * 100}, headers=h)
+        assert ok.status_code == 200, path
+        padded = await client.get(f"{API}/{path}", params={"q": " " + "a" * 100 + " "}, headers=h)
+        assert padded.status_code == 200, path  # dipangkas dulu, baru dicek panjang
+        bad = await client.get(f"{API}/{path}", params={"q": "a" * 101}, headers=h)
+        assert (bad.status_code, _code(bad)) == (422, "request.invalid"), path
+
+
+async def test_list_q_does_not_leak_across_tenants(
+    app: Any, client: httpx.AsyncClient, admin_engine: AsyncEngine, world: World
+) -> None:
+    other = await build_world(admin_engine)
+    h = await _hdr(app, client, admin_engine, other)
+    # kode/nama data tenant `world` ("A", "WA", "Cabang A", "PT X") ada juga di `other`,
+    # jadi hasil harus persis milik `other`, tidak pernah id milik `world`.
+    mine = {
+        "companies": {str(other.company_x)},
+        "branches": {str(other.branch_a)},
+        "warehouses": {str(other.wh_a)},
+    }
+    theirs = {
+        "companies": {str(world.company_x)},
+        "branches": {str(world.branch_a)},
+        "warehouses": {str(world.wh_a)},
+    }
+    for path, q in (("companies", "PT X"), ("branches", "Cabang A"), ("warehouses", "WA")):
+        got = _items(await client.get(f"{API}/{path}", params={"q": q}, headers=h))
+        assert got == mine[path] and not got & theirs[path], path
+
+
+async def test_warehouse_branch_filter_and_combinations(
+    app: Any, client: httpx.AsyncClient, admin_engine: AsyncEngine, world: World
+) -> None:
+    h = await _hdr(app, client, admin_engine, world)
+    cx, ba = str(world.company_x), str(world.branch_a)
+    extra = await _mk(
+        client, h, "warehouses",
+        {"company_id": cx, "branch_id": ba, "code": "WA2", "name": "Gudang Dua"},
+    )  # fmt: skip
+    url = f"{API}/warehouses"
+    r = await client.get(url, params={"branch_id": ba}, headers=h)
+    assert _items(r) == {str(world.wh_a), extra}
+    assert [i["code"] for i in r.json()["items"]] == ["WA", "WA2"]  # urut code, id
+    r = await client.get(url, params={"branch_id": ba, "q": "wa2"}, headers=h)
+    assert _items(r) == {extra}
+    r = await client.get(url, params={"branch_id": ba, "q": "WB"}, headers=h)
+    assert _items(r) == set()
+    r = await client.get(
+        url, params={"company_id": cx, "branch_id": str(world.branch_b)}, headers=h
+    )
+    assert _items(r) == {str(world.wh_b)}
+    r = await client.get(
+        url, params={"company_id": str(world.company_y), "branch_id": ba, "q": "WA"}, headers=h
+    )
+    assert _items(r) == set()  # company tak cocok dengan cabang
+    r = await client.get(url, params={"company_id": cx, "q": "w"}, headers=h)
+    assert len(_items(r)) == 4
+    # paginasi tetap berlaku di atas filter
+    p1 = await client.get(url, params={"q": "w", "page_size": 3}, headers=h)
+    p2 = await client.get(url, params={"q": "w", "page_size": 3, "page": 2}, headers=h)
+    assert len(p1.json()["items"]) == 3 and p1.json()["has_more"] is True
+    assert len(p2.json()["items"]) == 1 and p2.json()["has_more"] is False
+    assert (await client.get(url, params={"branch_id": "bukan-uuid"}, headers=h)).status_code == 422
+
+
+async def test_company_list_keeps_id_desc_order_with_and_without_q(
+    app: Any, client: httpx.AsyncClient, admin_engine: AsyncEngine, world: World
+) -> None:
+    h = await _hdr(app, client, admin_engine, world)
+    for code in ("ORD1", "ORD2", "ORD3"):
+        await _mk(client, h, "companies", {"code": code, "legal_name": f"PT Urut {code}"})
+    for params in ({}, {"q": "urut"}):
+        r = await client.get(f"{API}/companies", params=params, headers=h)
+        ids = [i["id"] for i in r.json()["items"]]
+        assert ids == sorted(ids, reverse=True), params
+
+
+DEL = [f"org.{m}.delete" for m in ("company", "branch", "warehouse")]
+
+
+async def test_soft_delete_requires_permission_and_if_match(
+    app: Any, client: httpx.AsyncClient, admin_engine: AsyncEngine, world: World
+) -> None:
+    h = await _hdr(app, client, admin_engine, world)  # tanpa izin delete
+    wh = await _mk(
+        client, h, "warehouses", {"company_id": str(world.company_x), "code": "D1", "name": "D"}
+    )
+    denied = await client.delete(f"{API}/warehouses/{wh}", headers={**h, "If-Match": "1"})
+    assert (denied.status_code, _code(denied)) == (403, "permission.denied")
+    hd = await _hdr(app, client, admin_engine, world, [*ALL, *DEL])
+    no_match = await client.delete(f"{API}/warehouses/{wh}", headers=hd)
+    assert no_match.status_code == 428
+    stale = await client.delete(f"{API}/warehouses/{wh}", headers={**hd, "If-Match": "9"})
+    assert stale.status_code == 409
+    ok = await client.delete(f"{API}/warehouses/{wh}", headers={**hd, "If-Match": "1"})
+    assert ok.status_code == 204 and ok.content == b""
+    assert (await client.get(f"{API}/warehouses/{wh}", headers=hd)).status_code == 404
+    again = await client.delete(f"{API}/warehouses/{wh}", headers={**hd, "If-Match": "2"})
+    assert again.status_code == 404
+
+
+async def test_soft_delete_parent_in_use_then_recycle_restore(
+    app: Any,
+    client: httpx.AsyncClient,
+    admin_engine: AsyncEngine,
+    world: World,
+    att_tables: None,  # hapus company ikut menyembunyikan lampirannya
+) -> None:
+    hd = await _hdr(app, client, admin_engine, world, [*ALL, *DEL, "core.recycle.restore"])
+    co = await _mk(client, hd, "companies", {"code": uuid7().hex[-10:], "legal_name": "PT Hapus"})
+    br = await _mk(client, hd, "branches", {"company_id": co, "code": "B", "name": "B"})
+    wh = await _mk(
+        client, hd, "warehouses", {"company_id": co, "branch_id": br, "code": "W", "name": "W"}
+    )
+    in_use = await client.delete(f"{API}/companies/{co}", headers={**hd, "If-Match": "1"})
+    assert (in_use.status_code, _code(in_use)) == (409, "org.in_use")
+    # company aktif lain (X-Company-Id) tidak boleh menyembunyikan anak company yang dihapus
+    other = {**hd, "If-Match": "1", "X-Company-Id": str(world.company_x)}
+    hidden = await client.delete(f"{API}/companies/{co}", headers=other)
+    assert (hidden.status_code, _code(hidden)) == (409, "org.in_use")
+    b_use = await client.delete(f"{API}/branches/{br}", headers={**hd, "If-Match": "1"})
+    assert (b_use.status_code, _code(b_use)) == (409, "org.in_use")
+    for path, rid in (("warehouses", wh), ("branches", br), ("companies", co)):
+        r = await client.delete(f"{API}/{path}/{rid}", headers={**hd, "If-Match": "1"})
+        assert r.status_code == 204, (path, r.text)
+    assert co not in _items(await client.get(f"{API}/companies", headers=hd))
+    restored = await client.post(f"/api/v1/recycle-bin/companies/{co}/restore", headers=hd)
+    assert restored.status_code == 200, restored.text
+    assert co in _items(await client.get(f"{API}/companies", headers=hd))
+
+
+async def test_soft_delete_respects_write_scope(
+    app: Any, client: httpx.AsyncClient, admin_engine: AsyncEngine, world: World
+) -> None:
+    full = await _hdr(app, client, admin_engine, world, [*ALL, *DEL])
+    co = await _mk(client, full, "companies", {"code": uuid7().hex[-10:], "legal_name": "PT S"})
+    other = {"company_id": str(world.company_x), "branch_id": str(world.branch_b)}
+    wh_other = await _mk(
+        client, full, "warehouses", {**other, "code": uuid7().hex[-10:], "name": "W"}
+    )
+    wh_company = await _mk(
+        client,
+        full,
+        "warehouses",
+        {"company_id": str(world.company_x), "code": uuid7().hex[-10:], "name": "W"},
+    )
+    branch_only = await _hdr(
+        app, client, admin_engine, world, [*ALL, *DEL],
+        scopes=[ScopeSpec(world.company_x, branch_id=world.branch_a)],
+    )  # fmt: skip
+    v1 = {**branch_only, "If-Match": "1"}
+    # di luar scope baca → 404; terlihat tapi tak boleh ditulis → 403 scope.denied
+    assert (await client.delete(f"{API}/companies/{co}", headers=v1)).status_code == 404
+    assert (await client.delete(f"{API}/warehouses/{wh_other}", headers=v1)).status_code == 404
+    # gudang level company tak terlihat oleh scope cabang → 404
+    assert (await client.delete(f"{API}/warehouses/{wh_company}", headers=v1)).status_code == 404
+    # company terlihat (scope cabang) tetapi tak boleh ditulis → 403, sebelum cek anak (409)
+    own = await client.delete(f"{API}/companies/{world.company_x}", headers=v1)
+    assert (own.status_code, _code(own)) == (403, "scope.denied")
+    for path, rid in (("companies", co), ("warehouses", wh_other), ("warehouses", wh_company)):
+        assert (await client.get(f"{API}/{path}/{rid}", headers=full)).json()["version"] == 1

@@ -9,6 +9,7 @@ from typing import Any
 from uuid import UUID
 
 import httpx
+import pytest
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
 
@@ -102,6 +103,20 @@ async def _active_tenant(admin: AsyncEngine, email: str) -> list[UUID | None]:
         return [r[0] for r in rows]
 
 
+async def _login_audit(admin: AsyncEngine, tenant_id: UUID, user_id: UUID) -> list[dict[str, Any]]:
+    """Baris `audit_log` aksi `login` milik user di satu tenant (#9 B)."""
+    async with admin.connect() as conn:
+        rows = await conn.execute(
+            text(
+                "SELECT action, entity_type, entity_id, actor_user_id, details, ip, user_agent "
+                "FROM audit_log WHERE tenant_id = :t AND actor_user_id = :u AND action = 'login' "
+                "ORDER BY occurred_at, id"
+            ),
+            {"t": tenant_id, "u": user_id},
+        )
+        return [dict(r) for r in rows.mappings()]
+
+
 def _assert_denied(response: httpx.Response) -> None:
     assert response.status_code == 403, response.text
     assert response.json()["code"] == "tenant.access_denied"
@@ -113,7 +128,7 @@ def _assert_denied(response: httpx.Response) -> None:
 async def test_login_with_member_tenant_issues_tid_usable_for_permission_endpoint(
     app: Any, client: httpx.AsyncClient, world: World, admin_engine: AsyncEngine
 ) -> None:
-    _, email, *_ = await add_member(admin_engine, world.tenant_id, permissions=[EXPORT])
+    user_id, email, *_ = await add_member(admin_engine, world.tenant_id, permissions=[EXPORT])
     response = await _login(client, email, tenant_id=str(world.tenant_id))
     assert response.status_code == 200, response.text
     assert _tid(app, response.json()["access_token"]) == world.tenant_id
@@ -123,16 +138,24 @@ async def test_login_with_member_tenant_issues_tid_usable_for_permission_endpoin
     assert await _active_tenant(admin_engine, email) == [world.tenant_id]
     events = await _events(admin_engine, email, "tenant.switched")
     assert events == [{"tenant_id": str(world.tenant_id), "via": "login"}]
+    (row,) = await _login_audit(admin_engine, world.tenant_id, user_id)
+    assert (row["entity_type"], row["entity_id"], row["details"]) == (
+        "users",
+        user_id,
+        {"via": "login"},
+    )
+    assert row["actor_user_id"] == user_id and row["ip"] and row["user_agent"]
 
 
 async def test_login_without_tenant_keeps_token_without_tid(
     app: Any, client: httpx.AsyncClient, world: World, admin_engine: AsyncEngine
 ) -> None:
-    _, email, *_ = await add_member(admin_engine, world.tenant_id, permissions=[EXPORT])
+    user_id, email, *_ = await add_member(admin_engine, world.tenant_id, permissions=[EXPORT])
     response = await _login(client, email)
     assert response.status_code == 200
     assert _tid(app, response.json()["access_token"]) is None
     assert await _active_tenant(admin_engine, email) == [None]
+    assert await _login_audit(admin_engine, world.tenant_id, user_id) == []
 
 
 async def test_login_denied_is_identical_for_missing_foreign_inactive_and_disabled_tenant(
@@ -160,6 +183,9 @@ async def test_login_denied_is_identical_for_missing_foreign_inactive_and_disabl
     assert await _active_tenant(admin_engine, email) == []
     assert await _events(admin_engine, email, "tenant.switched") == []
     assert len(await _events(admin_engine, email, "tenant.access_denied")) == 3
+    # Penolakan tidak menulis audit tenant (termasuk member di tenant nonaktif).
+    for who_id, tenant_id in ((user_id, off_tenant), (inactive_member[0], world.tenant_id)):
+        assert await _login_audit(admin_engine, tenant_id, who_id) == []
 
 
 # ----------------------------------------------------------------------------- switch-tenant
@@ -200,6 +226,13 @@ async def test_switch_tenant_success_and_failure(
         {"tenant_id": str(world.tenant_id), "via": "switch"},
         {"tenant_id": str(second), "via": "switch", "from_tenant_id": str(world.tenant_id)},
     ]
+    # Audit tenant tujuan: aksi `login` via switch; tenant asal tidak bocor ke tenant tujuan.
+    assert [r["details"] for r in await _login_audit(admin_engine, world.tenant_id, user_id)] == [
+        {"via": "switch"}
+    ]
+    assert [r["details"] for r in await _login_audit(admin_engine, second, user_id)] == [
+        {"via": "switch"}
+    ]
 
     # Gagal: bukan member / tidak ada → 403 identik; tenant aktif sesi tidak berubah.
     for tenant_id in (foreign, uuid7()):
@@ -208,6 +241,7 @@ async def test_switch_tenant_success_and_failure(
         )
         _assert_denied(denied)
     assert await _active_tenant(admin_engine, email) == [second]
+    assert await _login_audit(admin_engine, foreign, user_id) == []  # ditolak → tanpa audit
 
 
 async def test_switch_tenant_requires_authentication_and_valid_body(
@@ -356,7 +390,7 @@ async def test_mfa_activation_without_tenant_stays_without_tid(
 async def test_mfa_login_carries_tenant_through_challenge(
     app: Any, client: httpx.AsyncClient, world: World, admin_engine: AsyncEngine
 ) -> None:
-    _, email, *_ = await add_member(admin_engine, world.tenant_id, permissions=[EXPORT])
+    user_id, email, *_ = await add_member(admin_engine, world.tenant_id, permissions=[EXPORT])
     secret, _ = await _enroll_with_token(client, email, admin_engine, None)
     login = await _login(client, email, tenant_id=str(world.tenant_id))
     assert login.status_code == 200 and login.json()["mfa_required"] is True
@@ -368,12 +402,17 @@ async def test_mfa_login_carries_tenant_through_challenge(
     assert world.tenant_id in await _active_tenant(admin_engine, email)
     events = await _events(admin_engine, email, "tenant.switched")
     assert events[-1] == {"tenant_id": str(world.tenant_id), "via": "login"}
+    assert [r["details"] for r in await _login_audit(admin_engine, world.tenant_id, user_id)] == [
+        {"via": "login"}
+    ]
 
 
 async def test_mfa_login_rechecks_membership_when_token_is_issued(
     client: httpx.AsyncClient, world: World, admin_engine: AsyncEngine
 ) -> None:
-    _, email, member_id, _ = await add_member(admin_engine, world.tenant_id, permissions=[EXPORT])
+    user_id, email, member_id, _ = await add_member(
+        admin_engine, world.tenant_id, permissions=[EXPORT]
+    )
     secret, _ = await _enroll_with_token(client, email, admin_engine, None)
     foreign = await _new_tenant(admin_engine, "Asing")
 
@@ -393,6 +432,8 @@ async def test_mfa_login_rechecks_membership_when_token_is_issued(
         )
     denied = await _verify(client, challenge.json()["mfa_token"], code=_code(secret, 1))
     _assert_denied(denied)
+    assert await _login_audit(admin_engine, world.tenant_id, user_id) == []
+    assert await _login_audit(admin_engine, foreign, user_id) == []
 
 
 # ----------------------------------------------------------------------------- GET /auth/tenants
@@ -561,3 +602,32 @@ async def test_switch_audit_uses_locked_session_row_for_previous_tenant(
     )
     events = await _events(admin_engine, email, "tenant.switched")
     assert events[-1]["from_tenant_id"] == str(world.tenant_id)
+
+
+async def test_tenant_entry_fails_closed_when_audit_cannot_be_recorded(
+    client: httpx.AsyncClient,
+    world: World,
+    admin_engine: AsyncEngine,
+    monkeypatch: Any,
+) -> None:
+    """Masuk tenant tanpa jejak audit tidak boleh terjadi (#9 B): seluruh transaksi batal."""
+    from app.modules.auth import services as auth_services
+
+    async def boom(*args: Any, **kwargs: Any) -> None:
+        raise RuntimeError("audit down")
+
+    _, email, *_ = await add_member(admin_engine, world.tenant_id, permissions=[EXPORT])
+    plain = await _login(client, email)  # tanpa tenant: tak menyentuh audit
+    assert plain.status_code == 200
+
+    monkeypatch.setattr(auth_services, "record_auth_event", boom)
+    with pytest.raises(RuntimeError, match="audit down"):
+        await _login(client, email, tenant_id=str(world.tenant_id))
+    with pytest.raises(RuntimeError, match="audit down"):
+        await client.post(
+            f"{API}/switch-tenant", headers=_auth(plain), json={"tenant_id": str(world.tenant_id)}
+        )
+    # Tidak ada sesi baru, tenant aktif sesi lama tetap kosong, tak ada jejak keberhasilan.
+    assert await _active_tenant(admin_engine, email) == [None]
+    assert await _events(admin_engine, email, "tenant.switched") == []
+    assert len(await _events(admin_engine, email, "login.succeeded")) == 1

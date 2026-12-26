@@ -86,6 +86,7 @@ def test_global_registry_has_part_a_permissions() -> None:
         "core.approval.view",
         "core.approval.approve",
         "core.approval.configure",
+        "core.plan.view",
     }
     assert registry.codes() == org | iam | extra
 

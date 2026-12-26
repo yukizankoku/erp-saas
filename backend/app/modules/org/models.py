@@ -23,7 +23,9 @@ from sqlalchemy.orm import Mapped, mapped_column
 from app.core.db import Base
 from app.core.ids import uuid7
 from app.framework.record import BaseRecord, tenant_fk, tenant_fk_column
+from app.framework.ui_meta import Endpoints, FieldUI, ModelUI
 from app.modules.currency import models as _currency_models  # noqa: F401  (FK companies -> currencies)
+from app.modules.org import schemas
 
 NOT_DELETED = text("deleted_at IS NULL")
 
@@ -55,6 +57,11 @@ class Company(BaseRecord, Base):
     __custom_fields_model__: ClassVar[str] = "org.company"
     __recyclable__ = True
     __recycle_search__ = ("code", "legal_name")
+    # Purge (#125): lampiran induk `org.company` + objek logo dibersihkan GC lampiran.
+    __attachment_parent__ = "org.company"
+    __purge_storage_keys__ = ("logo_key",)
+    # Prefiks kunci per kolom (setelah `t/<tenant>/`); `{id}` = id company.
+    __storage_key_prefixes__: ClassVar[dict[str, str]] = {"logo_key": "logos/{id}/"}
     __recycle_permissions__: ClassVar[dict[str, str]] = {
         "view": "org.company.view",
         "delete": "org.company.delete",
@@ -64,6 +71,23 @@ class Company(BaseRecord, Base):
     __active_company_filter__: ClassVar[bool] = False
     # Audit (ADR 0010 §6): kunci storage & NPWP tak ditulis nilainya ke audit_log.
     __audit_redact__: ClassVar[frozenset[str]] = frozenset({"logo_key", "npwp"})
+    # UI generik (ADR 0019).
+    __ui__: ClassVar[ModelUI] = ModelUI(
+        key="org.company",
+        read_schema=schemas.CompanyRead,
+        create_schema=schemas.CompanyCreate,
+        update_schema=schemas.CompanyUpdate,
+        endpoints=Endpoints(base="/org/companies"),
+        title_field="legal_name",
+        list_columns=("code", "legal_name", "functional_currency", "default_language"),
+        searchable=("code", "legal_name"),
+        sortable=("code", "legal_name", "created_at"),
+        filterable=("default_language", "functional_currency"),
+        groupable=("functional_currency",),
+        fields={"logo_key": FieldUI(hidden=True), "address": FieldUI(widget="textarea")},
+        small=True,
+        small_reason="Few legal entities per tenant; sorting without a dedicated index is cheap.",
+    )
     __table_args__ = (
         custom_fields_gin("companies"),
         ForeignKeyConstraint(["tenant_id"], ["tenants.id"], ondelete="RESTRICT"),
@@ -103,6 +127,19 @@ class Branch(BaseRecord, Base):
         "delete": "org.branch.delete",
     }
     __scope_columns__: ClassVar[dict[str, str]] = {"company": "company_id", "branch": "id"}
+    __ui__: ClassVar[ModelUI] = ModelUI(
+        key="org.branch",
+        read_schema=schemas.BranchRead,
+        create_schema=schemas.BranchCreate,
+        update_schema=schemas.BranchUpdate,
+        endpoints=Endpoints(base="/org/branches"),
+        title_field="name",
+        list_columns=("code", "name", "company_id"),
+        searchable=("code", "name"),
+        sortable=("code",),  # uq (tenant_id, company_id, code)
+        filterable=("company_id",),  # idem
+        fields={"company_id": FieldUI(ref="org.company"), "address": FieldUI(widget="textarea")},
+    )
     __table_args__ = (
         custom_fields_gin("branches"),
         tenant_fk("companies", "company_id", ondelete="RESTRICT"),
@@ -139,6 +176,22 @@ class Warehouse(BaseRecord, Base):
         "branch": "branch_id",
         "warehouse": "id",
     }
+    __ui__: ClassVar[ModelUI] = ModelUI(
+        key="org.warehouse",
+        read_schema=schemas.WarehouseRead,
+        create_schema=schemas.WarehouseCreate,
+        update_schema=schemas.WarehouseUpdate,
+        endpoints=Endpoints(base="/org/warehouses"),
+        title_field="name",
+        list_columns=("code", "name", "company_id", "branch_id"),
+        searchable=("code", "name"),
+        sortable=("code",),  # uq (tenant_id, company_id, code)
+        filterable=("company_id", "branch_id"),  # ix (tenant_id, company_id, branch_id)
+        fields={
+            "company_id": FieldUI(ref="org.company"),
+            "branch_id": FieldUI(ref="org.branch"),
+        },
+    )
     __table_args__ = (
         custom_fields_gin("warehouses"),
         tenant_fk("companies", "company_id", ondelete="RESTRICT"),

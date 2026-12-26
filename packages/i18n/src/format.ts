@@ -17,6 +17,19 @@ export function formatCurrency(value: number, currency: string, locale: Locale):
   }).format(value);
 }
 
+const BYTE_UNITS = ["byte", "kilobyte", "megabyte", "gigabyte", "terabyte"] as const;
+
+/** Ukuran berkas basis 1024 (selaras katalog paket MiB/GiB), maksimal satu desimal. */
+export function formatBytes(bytes: number, locale: Locale): string {
+  let value = bytes;
+  let i = 0;
+  while (Math.round(value * 10) / 10 >= 1024 && i < BYTE_UNITS.length - 1) {
+    value /= 1024;
+    i += 1;
+  }
+  return formatNumber(value, locale, { style: "unit", unit: BYTE_UNITS[i], maximumFractionDigits: 1 });
+}
+
 /** Tampilkan instan UTC pada zona waktu user (IANA). */
 export function formatDateTime(
   utc: Date | string,

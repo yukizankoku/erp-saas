@@ -184,3 +184,24 @@ class ApprovalDoc(BaseRecord, IntegrationBase):
 
 class ApprovalDocRepository(TenantRepository[ApprovalDoc]):
     model = ApprovalDoc
+
+
+class ApprovalDocB(BaseRecord, IntegrationBase):
+    """Jenis dokumen kedua ber-`__approval__` (uji filter inbox lintas jenis)."""
+
+    __tablename__ = "rls_test_approval_docs_b"
+    __scope_columns__: ClassVar[dict[str, str]] = {"company": "company_id"}
+    __approval__ = ApprovalSpec(
+        document_type="test.approval_doc_b",
+        context={"amount": "total_amount"},
+        label_column="number",
+    )
+
+    number: Mapped[str] = mapped_column(String(50))
+    company_id: Mapped[UUID | None] = mapped_column(Uuid)
+    total_amount: Mapped[Decimal | None] = mapped_column(Numeric(20, 4))
+    approval_status: Mapped[str] = approval_status_column()
+
+
+class ApprovalDocBRepository(TenantRepository[ApprovalDocB]):
+    model = ApprovalDocB

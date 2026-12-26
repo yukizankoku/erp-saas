@@ -1,0 +1,214 @@
+# 0020 — Paket & entitlement tenant (kuota, retensi, modul)
+
+**Status:** Diterima (25 Des 2026, keputusan PO di chat) · **Kebutuhan:** PRD §12 (trial, paket, siklus akhir trial), CORE-MOD-02,
+CORE-AUD-04, CORE-ATT-03, CORE-IMX-07 · **Issue:** #165 (terkait #26 signup) ·
+**Rujukan:** ADR 0004, 0008, 0009, 0010, 0012, 0013, 0017
+
+## Konteks
+Beberapa kebutuhan P1 berbunyi "sesuai paket", tetapi konsep paket belum ada di kode:
+- Kuota lampiran per tenant = konstanta `Settings.attachment_tenant_quota_bytes` (2 GiB untuk semua tenant), dicek di
+  `framework/attachments/service.py` setelah `used_bytes()` mengunci advisory `attachments-quota:<tenant>`; galat
+  `attachment.quota_exceeded` (422).
+- Modul non-core default nonaktif tanpa baris `tenant_modules` (ADR 0012 §2, fail-closed), tetapi siapa pun yang punya
+  `core.modules.configure` dapat menyalakan modul apa saja — tidak ada batas paket.
+- Retensi audit "dapat diatur per paket" (CORE-AUD-04) ditunda ADR 0010 ke bagian B; partisi bulanan dipakai bersama
+  **semua** tenant, sehingga `DROP` partisi tidak bisa berbeda per tenant.
+- Trial (PRD §12) membatasi user/company/branch/gudang dan punya siklus trial → baca-saja → arsip → purge; tabel global
+  `tenants` hanya punya `status` (`'active'`, runtime SELECT saja) tanpa tanggal trial.
+- Import (CORE-IMX-07) butuh batas jumlah baris per paket.
+
+Tanpa satu sumber kebenaran, tiap area akan menambah konstanta/flag sendiri dan tenant dapat melampaui batas lewat
+balapan request paralel atau jalur alternatif (restore Recycle Bin, provisioning, import).
+
+## Keputusan
+
+### 1. Katalog paket = kode (sumber kebenaran), bukan tabel yang bisa diedit
+- `app/core/plans/catalog.py`: dataclass beku `Plan(code, entitlements: Entitlements)`; `PLANS = {"trial", "starter",
+  "business", "enterprise"}`. Perubahan angka = PR + review + deploy (ter-versi di git, teruji, ter-audit lewat riwayat
+  commit). **Tidak ada** tabel katalog yang bisa diubah runtime, jadi `app_runtime` mustahil mengubah paket.
+- Meta-test: setiap kunci entitlement ada di semua paket, tipe benar, dan setiap `module_key` di allowlist terdaftar di
+  registry dan non-core (core selalu aktif); `plan_code` yang dipakai di DB harus ada di katalog (CHECK di migrasi).
+- Paket yang dihapus dari katalog harus lewat migrasi yang memindahkan tenant lebih dulu (CHECK menolak kode tak dikenal).
+
+### 2. Kunci entitlement (kumpulan tertutup)
+| Kunci | Tipe | Dipakai oleh |
+|---|---|---|
+| `max_users` | int | undangan/provisioning membership (iam) |
+| `max_companies`, `max_branches`, `max_warehouses` | int | create/restore di `org` |
+| `attachment_bytes` | int (byte) | kuota lampiran (menggantikan `attachment_tenant_quota_bytes`) |
+| `audit_retention_days` | int | viewer audit + job pemangkas partisi (§8) |
+| `import_max_rows` | int | parser import (imx) sebelum proses baris |
+| `modules` | frozenset[str] | allowlist modul non-core (CORE-MOD-02) |
+
+`None` = tanpa batas (hanya dipakai Enterprise). Batas per file `attachment_max_bytes` tetap konfigurasi global (batas
+teknis, bukan komersial). Kuota DB (± 20 MB, PRD §12) **tidak** ditegakkan per tenant di fase ini — dipantau saja.
+
+### 3. Penugasan paket per tenant: tabel global `tenant_plans` (tanpa RLS, runtime SELECT saja)
+```
+tenant_plans(tenant_id PK FK tenants, plan_code CHECK IN (...katalog), status CHECK IN
+  ('trial','active','read_only','archived','purge_pending'), trial_ends_at, status_changed_at, purge_after,
+  overrides JSONB NOT NULL DEFAULT '{}', version, updated_at, updated_by TEXT)
+```
+- Pola sama dengan `tenants` (ADR 0004: tabel global/platform tanpa BaseRecord/RLS): `REVOKE ALL` lalu `GRANT SELECT`
+  ke `app_runtime`. Tanpa RLS karena baris ini **bukan data tenant** melainkan kontrak platform; isolasi baca dijamin
+  karena service hanya membaca `WHERE tenant_id = require_tenant_id()`, dan isinya tidak rahasia bagi tenant itu sendiri.
+  RLS tidak dipakai karena tidak melindungi dari hal yang penting di sini (penulisan), dan menambah kerumitan job
+  platform lintas tenant. Penulisan: hanya role owner/platform (CLI `scripts/plan.py`, job siklus §7).
+- **Signup (#26)**: `app_runtime` tidak boleh INSERT. Disediakan fungsi `SECURITY DEFINER platform_start_trial(tenant_id)`
+  (milik owner, EXECUTE hanya untuk `app_runtime`, `search_path` dikunci) yang **hanya** menyisipkan baris `trial` dengan
+  `trial_ends_at = now() + durasi` untuk tenant yang belum punya baris — tidak bisa memilih paket lain atau memperpanjang.
+- `overrides`: subset kunci §2 (mis. tambahan user untuk satu pelanggan). Divalidasi saat dibaca; kunci tak dikenal
+  diabaikan + log error; nilai salah tipe → pakai nilai katalog (tidak pernah lebih longgar dari paket).
+- `tenants.status` tetap untuk suspensi platform (abuse/maintenance, di luar ADR ini); akses efektif = yang paling ketat.
+- Migrasi mem-*backfill* tenant yang sudah ada (dev/staging/pilot) dengan paket pilihan PO (§Keputusan PO).
+
+### 4. Satu API baca internal: `EntitlementService` (port `core/ports/entitlements.py`)
+```python
+class Entitlements(Protocol):
+    async def current(self) -> TenantPlan            # plan_code, status, trial_ends_at, limits efektif
+    async def limit(self, key: str) -> int | None
+    async def ensure_capacity(self, key: str, *, adding: int = 1) -> None   # kuota hitungan & byte (§5)
+    async def ensure_writable(self) -> None          # mode baca-saja (§6)
+    async def allowed_modules(self) -> frozenset[str]
+```
+- **Cache request-scoped**: hasil `current()` disimpan di `session.info` (satu SELECT PK per request); tanpa cache lintas
+  request/instance (serverless multi-instance; perubahan paket harus langsung berlaku). Tak ada TTL untuk dibatalkan.
+- **Status efektif dihitung saat baca**: `status='trial'` dan `now() >= trial_ends_at` → diperlakukan `read_only` walau
+  job §7 belum jalan (aman bila job terlambat).
+- **Fail-closed**: baris tidak ada / `plan_code` tak dikenal / tanpa konteks tenant → `TenantPlan` "kosong": semua batas
+  = 0, modul = core saja, status `read_only`; log `error` + metrik. Tidak ada default "tanpa batas".
+- Pemanggil (semuanya lewat port, bukan baca tabel langsung):
+  | Area | Titik panggil |
+  |---|---|
+  | Lampiran | `AttachmentService.request_upload`: `used_bytes()` tetap (aturan hitung & lock sama), pembanding diganti `limit("attachment_bytes")` |
+  | Modul | `resolve_enabled` = core ∪ (baris `tenant_modules` aktif ∩ `allowed_modules()`); `set_enabled(enabled=True)` di luar allowlist → `plan.limit_exceeded` (`key="modules"`). Downgrade tidak menghapus baris/data; modul otomatis nonaktif (`require_module` → 404) dan kembali saat upgrade |
+  | IAM | buat/undang/aktifkan ulang membership → `ensure_capacity("max_users")` |
+  | Org | create & restore Company/Branch/Warehouse → `ensure_capacity("max_companies"/…)` lewat deklarasi model `__plan_quota__ = "max_companies"` yang dibaca hook create di repository dan `RecycleBinService.restore` (ADR 0013) |
+  | Import | parser imx menghitung baris sebelum validasi → tolak bila > `limit("import_max_rows")` |
+  | Audit | viewer memfilter `occurred_at >= now() - audit_retention_days`; job pemangkas (§8) |
+  | Signup/onboarding | template industri & data contoh dipasang **di dalam** batas trial (mis. maksimal 1 company) |
+
+### 5. Kuota hitungan: aman balapan, aturan hitung eksplisit
+- `ensure_capacity` mengambil `pg_advisory_xact_lock(hashtextextended('plan-quota:<key>:<tenant>', 0))` (pola sama dengan
+  `attachments-quota` dan `tenant_modules`), lalu `COUNT` di bawah RLS, lalu pemanggil INSERT dalam **transaksi yang
+  sama**; lock lepas saat commit/rollback. Dua request paralel tidak bisa sama-sama lolos.
+- Aturan hitung:
+  - `max_users`: membership `status IN ('active','invited')` dan `deleted_at IS NULL`. `inactive` **tidak** dihitung
+    (tenant bisa menonaktifkan user untuk membebaskan kursi); mengaktifkan ulang = menambah 1 → dicek.
+  - `max_companies/branches/warehouses`: baris `deleted_at IS NULL`. Yang ada di Recycle Bin tidak dihitung, karena itu
+    **restore wajib dicek** (meta-test: setiap model ber-`__plan_quota__` lewat hook create & restore).
+  - `attachment_bytes`: aturan `used_bytes()` yang ada (`ready` + `pending` belum kedaluwarsa).
+- Downgrade di bawah pemakaian saat ini **tidak** menghapus/menonaktifkan apa pun; hanya penambahan baru yang ditolak.
+
+### 6. Galat seragam & mode baca-saja
+- Batas terlampaui → **409** `plan.limit_exceeded`, `details = {key, limit, current}` (+ `module` untuk `modules`); pesan
+  i18n id/en "Batas paket tercapai — upgrade paket atau kurangi pemakaian". Alasan 409: permintaannya valid, yang
+  bertentangan adalah **keadaan** tenant saat ini, dan permintaan yang sama berhasil setelah keadaan berubah (hapus
+  data/upgrade). 402 ditolak (tak terstandar, beberapa proxy/klien memperlakukannya khusus, dan bukan selalu soal bayar
+  — mis. override); 422 menyiratkan payload harus diperbaiki; 403 bercampur dengan galat permission (ADR 0008).
+  `attachment.quota_exceeded` (422) diganti `plan.limit_exceeded` (`key="attachment_bytes"`); web menangani kode lama
+  selama satu rilis.
+- **Baca-saja** (`read_only`/`archived`/fail-closed) → **403** `plan.read_only` (bukan masalah keadaan data, melainkan
+  hak tulis tenant dicabut; kode berbeda dari `iam.*` agar web menampilkan banner upgrade, bukan "akses ditolak").
+- Penegakan: di dependency yang menetapkan konteks tenant (`require_permission`, ADR 0008), untuk metode tak aman
+  (POST/PUT/PATCH/DELETE) → `ensure_writable()`. Fail-closed untuk rute baru; pengecualian eksplisit lewat penanda
+  `allow_when_read_only` + meta-test daftar putih. Yang tetap boleh: login/refresh/logout/MFA (tanpa konteks tenant),
+  semua GET, **export** (POST export ditandai), preferensi profil sendiri, halaman paket/pemakaian. `archived`: hanya
+  login, halaman paket, dan export. Job/worker yang dipicu tenant juga dicek saat enqueue (bukan job sistem).
+- Defense in depth: repository write tidak dicek ulang (biaya); konsistensi dijamin meta-test rute.
+
+### 7. Siklus hidup (PRD §12)
+`trial` → (trial_ends_at) `read_only` → (+30 hari) `archived` (tawaran ekspor) → `purge_pending` → purge (runbook,
+manual + konfirmasi platform; di luar ADR ini). Upgrade dari `trial`/`read_only`/`archived` → `active`. Job harian
+`plans.lifecycle` (role owner, `pg_try_advisory_xact_lock`, idempoten) memajukan status, mengisi `status_changed_at`/
+`purge_after`, dan mengantre pengingat H-3 & H-1 lewat notifikasi/email outbox (ADR 0017) ke admin tenant.
+
+### 8. Retensi audit per paket
+Partisi bulanan dipakai bersama semua tenant (ADR 0010 §2), jadi retensi dipisah dua lapis:
+- **Visibilitas** (per tenant): viewer/API audit memfilter ke `audit_retention_days` paket. Upgrade langsung
+  memperlihatkan riwayat yang masih tersimpan.
+- **Penyimpanan fisik**: job `audit.prune_partitions` (role owner; `app_runtime` tidak punya DELETE/DROP pada audit)
+  melakukan `DETACH` + `DROP` partisi yang seluruhnya lebih tua dari `max(audit_retention_days)` paket yang sedang dipakai
+  tenant mana pun, dan tidak pernah di bawah batas minimum hukum (PO). Penghapusan per tenant (`DELETE` per tenant pada
+  partisi) **tidak** dilakukan di fase ini; dicatat sebagai biaya penyimpanan (lihat Konsekuensi).
+- Job yang sama membuat partisi bulan berikutnya (menutup catatan ADR 0010 Konsekuensi).
+
+### 9. Keamanan
+- Tenant tidak bisa mengubah paketnya: tabel `tenant_plans` SELECT-only untuk runtime; satu-satunya jalur tulis runtime
+  adalah `platform_start_trial` yang hanya bisa membuat trial baru. Uji: `app_runtime` gagal UPDATE/INSERT/DELETE.
+- Override & perubahan paket lewat CLI owner menulis baris `audit_log` tenant (aksi `plan_change`, aktor `platform:<op>`,
+  before/after) — CHECK aksi audit diperluas di migrasi.
+- `GET /tenant/plan` (permission `core.plan.view`) hanya mengembalikan paket, status, tanggal, batas & pemakaian tenant
+  sendiri; `overrides` mentah tidak diekspos.
+- Platform Admin console (PRD §12) di luar cakupan; ADR ini hanya menyediakan data & CLI.
+
+## Alternatif yang ditolak
+- **Katalog di tabel DB yang bisa diedit** (admin UI): fleksibel tanpa deploy, tetapi butuh role tulis platform,
+  validasi runtime, dan riwayat perubahan sendiri; perubahan angka komersial jarang dan pantas di-review. Ditolak untuk P1.
+- **Katalog di tabel ber-RLS / per tenant**: katalog bukan data tenant; RLS tidak mencegah penulisan oleh runtime.
+- **Lifecycle di `tenants.status`**: mencampur suspensi platform dengan status langganan; tanggal trial tetap butuh kolom
+  baru → tabel terpisah lebih bersih.
+- **Feature-flag/konfigurasi env per tenant**: tidak ter-audit, tidak skala, rawan drift antar instance.
+- **Cek kuota tanpa lock / dengan CHECK trigger COUNT**: tanpa lock bocor saat paralel; trigger menyembunyikan logika dan
+  sulit menghasilkan galat Problem Details yang seragam.
+- **Cache lintas request (memori/Redis)**: tidak konsisten antar instance serverless; satu SELECT PK cukup murah.
+- **402 Payment Required**: lihat §6.
+- **Retensi per tenant dengan DELETE berkala**: melemahkan sifat append-only dan mahal; ditunda sampai ada kebutuhan biaya.
+
+## Konsekuensi
+- Satu titik keputusan untuk semua "sesuai paket"; area baru cukup menambah kunci di §2 + meta-test.
+- Setiap request ber-tenant menambah satu SELECT PK (`tenant_plans`); write ber-kuota menambah satu advisory lock + COUNT.
+- Fail-closed berarti tenant tanpa baris langsung baca-saja: migrasi backfill **wajib** sebelum deploy enforcement.
+- Mengubah angka paket butuh deploy; override per tenant menutup kebutuhan mendesak.
+- Data audit tenant paket pendek tersimpan fisik selama retensi terpanjang yang dipakai (biaya Neon; dipantau).
+- `attachment_tenant_quota_bytes` dihapus dari `Settings`; kode galat `attachment.quota_exceeded` dipensiunkan.
+- Kontrak web: banner trial/baca-saja, penanganan 409 `plan.limit_exceeded` & 403 `plan.read_only`, halaman pemakaian.
+
+## Tugas lanjutan
+1. [dba, M] Migrasi `tenant_plans` + grant + `platform_start_trial` + backfill + perluasan CHECK aksi audit; katalog,
+   port & `EntitlementService` + meta-test katalog & uji hak `app_runtime`.
+2. [backend, S] Galat `plan.limit_exceeded`/`plan.read_only` + i18n; `GET /tenant/plan` (batas + pemakaian).
+3. [backend, S] Lampiran: kuota dari entitlement, pensiunkan konfigurasi & kode galat lama.
+4. [backend, S] Modul: allowlist paket di `resolve_enabled`/`set_enabled` + uji downgrade/upgrade.
+5. [backend, M] Kuota hitungan: `ensure_capacity` + `__plan_quota__` di org (create & restore) dan iam (membership).
+6. [backend, M] Mode baca-saja di `require_permission` + penanda `allow_when_read_only` + meta-test rute.
+7. [backend, M] Job `plans.lifecycle` (transisi, pengingat H-3/H-1) + CLI `scripts/plan.py` (assign/override, ter-audit).
+8. [dba, M] Job `audit.prune_partitions` (+ buat partisi bulan depan) + filter retensi di viewer audit + runbook.
+9. [backend, S] imx: `import_max_rows` (saat modul import dibangun).
+10. [frontend, M] Halaman "Paket & pemakaian", banner trial/baca-saja, penanganan galat paket.
+11. [backend, S] Signup (#26) memanggil `platform_start_trial` dan memasang template dalam batas trial.
+
+## Keputusan PO (25 Des 2026, chat — semua rekomendasi diterima)
+1. **Angka paket Trial:** 14 hari, 5 user, 1 company, 2 branch, 2 gudang, 200 MB lampiran (PRD §12), import 1.000 baris,
+   modul = modul Fase 2 inti. Starter/Business/Enterprise: TBD (Enterprise `None` = tanpa batas).
+2. **Backfill tenant yang sudah ada:** paket `business`, status `active` (wajib sebelum penegakan mana pun dirilis).
+3. **Retensi audit Trial (visibilitas):** 90 hari.
+4. **Minimum penyimpanan fisik audit (semua paket):** 1 tahun — job §8 tidak pernah men-*drop* partisi < 1 tahun.
+   Ditinjau ulang sebelum modul Akuntansi rilis (kewajiban simpan dokumen pajak/keuangan ± 10 tahun).
+5. **Mode baca-saja:** login, baca (GET), export, ditambah ubah profil sendiri, ganti password/MFA, dan halaman
+   paket/upgrade (semua lewat penanda `allow_when_read_only`). Tidak ada tulis data bisnis, termasuk approval tertunda.
+6. **Arsip & purge:** arsip 30 hari setelah baca-saja, lalu purge dengan **konfirmasi manual** tim platform.
+7. **User nonaktif (suspend) tidak dihitung** dalam `max_users`; hanya member aktif.
+
+## Catatan implementasi (tugas lanjutan 1, #167)
+- `tenant_plans` berkunci `tenant_id` tanpa RLS: meta-test RLS/FK (`test_rls_meta.py`, `tests/fk_meta.py`)
+  mengecualikannya secara eksplisit dengan syarat PK persis `(tenant_id)` + FK ke `tenants`.
+- CHECK tambahan: `status <> 'trial' OR trial_ends_at IS NOT NULL`, `version >= 1`.
+- `platform_start_trial` mengembalikan `boolean` (true = baris dibuat); tenant tak ada → galat `foreign_key_violation`.
+- Override batas hanya bilangan bulat ≥ 0 (`null`/"tanpa batas" lewat override ditolak → nilai katalog);
+  `modules` = daftar string.
+- Port baru memuat `current`/`limit`/`allowed_modules`; `ensure_capacity`/`ensure_writable` ditambahkan bersama
+  penegakannya (tugas 5 & 6). Belum ada modul non-core terdaftar, jadi allowlist semua paket masih kosong
+  (meta-test memaksa Business/Enterprise = semua modul non-core saat modul Fase 2 terdaftar).
+- Hasil review #168: `platform_start_trial` hanya melayani tenant konteks (`app.tenant_id` = argumen) berstatus
+  `active` (signup #26 wajib mengikat konteks dulu); cache `current()` berumur satu transaksi (dibuang saat
+  commit/rollback); override `modules` disaring ke modul non-core terdaftar.
+
+## Catatan implementasi (CLI platform, #176)
+- `scripts/plan.py` (`show`/`assign`/`override`) dengan logika di `app/modules/plans/admin.py`; kredensial owner dari env
+  migrasi; dry-run kecuali `--apply`. Runbook: `docs/runbooks/tenant-plan.md`.
+- `audit_log.actor_user_id` bertipe UUID user, jadi aktor `platform:<operator>` (§9) disimpan di `details.actor`
+  (`actor_user_id` NULL, `source = system`) dan di `tenant_plans.updated_by`.
+- Antar-CLI diserialkan dengan advisory lock `tenant-plan:<tenant>` + `FOR UPDATE`; baris yang muncul bersamaan dari
+  `platform_start_trial` membuat perintah gagal (ulangi), tidak ditimpa.
+- Job `plans.lifecycle` (§7) belum termasuk; default paket tenant baru tidak diubah.

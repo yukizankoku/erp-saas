@@ -1,3 +1,4 @@
+import { getCurrentCompanyId, shouldSendCompanyHeader } from "../company/companyStore";
 import { createApiClient } from "@erp/api-client";
 import type { ApiClient, components } from "@erp/api-client";
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
@@ -177,6 +178,9 @@ export function AuthProvider({ children, fetchFn }: { children: ReactNode; fetch
       baseUrl: window.location.origin,
       fetch: (req) => {
         req.headers.set("Accept-Language", localeRef.current);
+        // Company aktif; pemanggil yang sudah mengirim header eksplisit tidak ditimpa.
+        const cid = getCurrentCompanyId();
+        if (cid && !req.headers.has("X-Company-Id") && shouldSendCompanyHeader(req.url)) req.headers.set("X-Company-Id", cid);
         return doFetch(req);
       },
       refresh: () => refreshSession(),
