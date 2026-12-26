@@ -51,7 +51,11 @@ async def _set_plan(
         await conn.execute(
             text(
                 "INSERT INTO tenant_plans (tenant_id, plan_code, status, trial_ends_at, overrides) "
-                "VALUES (:t, :p, :s, CAST(CAST(:e AS text) AS timestamptz), CAST(:o AS jsonb))"
+                "VALUES (:t, :p, :s, CAST(CAST(:e AS text) AS timestamptz), CAST(:o AS jsonb)) "
+                # Provisioning sudah memasang trial default: timpa baris itu.
+                "ON CONFLICT (tenant_id) DO UPDATE SET plan_code = excluded.plan_code, "
+                "status = excluded.status, trial_ends_at = excluded.trial_ends_at, "
+                "overrides = excluded.overrides"
             ),
             {"t": tenant_id, "p": plan, "s": status, "e": ends, "o": overrides},
         )
@@ -95,9 +99,28 @@ async def test_requires_token_and_permission(
     assert (denied.status_code, denied.json()["code"]) == (403, "permission.denied")
 
 
+async def test_provisioned_tenant_starts_on_trial(
+    app: Any, client: httpx.AsyncClient, admin_engine: AsyncEngine, world: World
+) -> None:
+    # Paket default tenant hasil provisioning (keputusan PO 26 Des 2026): trial 14 hari.
+    headers = await _hdr(app, client, admin_engine, world, [VIEW])
+    body = (await client.get(URL, headers=headers)).json()
+    assert (body["plan_code"], body["status"]) == ("trial", "trial")
+    async with admin_engine.connect() as conn:
+        days = await conn.scalar(
+            text("SELECT trial_ends_at - updated_at FROM tenant_plans WHERE tenant_id = :t"),
+            {"t": world.tenant_id},
+        )
+    assert days == PLANS["trial"].trial_duration
+
+
 async def test_tenant_without_plan_row_fails_closed(
     app: Any, client: httpx.AsyncClient, admin_engine: AsyncEngine, world: World
 ) -> None:
+    async with admin_engine.begin() as conn:
+        await conn.execute(
+            text("DELETE FROM tenant_plans WHERE tenant_id = :t"), {"t": world.tenant_id}
+        )
     headers = await _hdr(app, client, admin_engine, world, [VIEW])
     response = await client.get(URL, headers=headers)
     assert response.status_code == 200, response.text

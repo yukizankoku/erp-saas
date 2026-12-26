@@ -27,11 +27,13 @@ from app.core.plans.catalog import EMPTY_ENTITLEMENTS, LIMIT_KEYS, PLANS, STATUS
 from app.core.plans.models import TenantPlanAssignment
 from app.core.ports.entitlements import TenantPlan
 from app.core.tenancy.context import TenantContextMissing, require_tenant_id
+from app.core.tenancy.session import ensure_tenant_bound
 
 logger = logging.getLogger(__name__)
 
 CACHE_KEY = "plans.current"
 READ_ONLY = "read_only"
+START_TRIAL_SQL = sa.text("SELECT platform_start_trial(:tenant_id)")
 
 FAIL_CLOSED_PLAN = TenantPlan(
     plan_code=None, status=READ_ONLY, trial_ends_at=None, limits=EMPTY_ENTITLEMENTS
@@ -157,3 +159,17 @@ class EntitlementService:
 
     async def allowed_modules(self) -> frozenset[str]:
         return (await self.current()).limits.modules
+
+
+async def start_trial(session: AsyncSession) -> bool:
+    """Paket default tenant baru (keputusan PO 26 Des 2026): trial lewat `platform_start_trial`.
+
+    Untuk tenant konteks yang belum punya baris saja; paket yang sudah ada tidak pernah ditimpa
+    (fungsi SQL `ON CONFLICT DO NOTHING`). Mengembalikan True bila baris trial dibuat. Hanya untuk
+    jalur provisioning/signup: baris `tenant_plans` tidak pernah dihapus (runtime hanya SELECT),
+    sehingga trial tidak bisa diulang untuk tenant yang sudah pernah punya paket.
+    """
+    tenant_id = await ensure_tenant_bound(session)  # fungsi SQL mensyaratkan GUC = tenant ini
+    created = await session.scalar(START_TRIAL_SQL, {"tenant_id": tenant_id})
+    session.info.pop(CACHE_KEY, None)
+    return bool(created)
