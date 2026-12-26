@@ -1118,7 +1118,13 @@ async def test_scope_guard_covers_reactivation_role_edits_and_new_members(
             await services.create_membership(
                 session, user_id=new_user_a, scope_all=True, role_ids=[held_in_x], actor_id=on_x
             )
-        await services.create_membership(
-            session, user_id=new_user_b, role_ids=[held_in_x], actor_id=on_x
+        with pytest.raises(PermissionDenied):  # scope_all tanpa role pun ditolak
+            await services.create_membership(
+                session, user_id=new_user_a, scope_all=True, actor_id=on_x
+            )
+        member_b = await services.create_membership(
+            session, user_id=new_user_b, role_ids=(r for r in [held_in_x]), actor_id=on_x
         )
+        roles_b = await services.MembershipRoleRepository(session).for_membership(member_b.id)
+        assert [r.role_id for r in roles_b] == [held_in_x]  # generator tidak hilang
         await session.rollback()

@@ -112,19 +112,20 @@ async def create_membership(
     `actor_id` (jalur undangan, #65) menjalankan guard §9 yang sama dengan `assign_roles`: role
     Owner hanya oleh Owner, permission ⊆ milik aktor, dan `scope_all` hanya oleh aktor ber-scope
     penuh. `None` = kode sistem (provisioning/seed)."""
-    if actor_id is not None and role_ids:
-        ids = set(role_ids)
-        if (
-            await _owner_role_ids(session, ids)
-            and not (await _actor_permissions(session, actor_id))[0]
-        ):
-            raise PermissionDenied()
-        await _guard_within_actor(session, actor_id, await _role_permissions(session, ids))
+    role_ids = list(dict.fromkeys(role_ids))  # generator hanya bisa dibaca sekali
+    if actor_id is not None:
+        if role_ids:
+            if (
+                await _owner_role_ids(session, role_ids)
+                and not (await _actor_permissions(session, actor_id))[0]
+            ):
+                raise PermissionDenied()
+            await _guard_within_actor(session, actor_id, await _role_permissions(session, role_ids))
         await _guard_scope_within_actor(session, actor_id, scope_all=scope_all, rows=())
     membership = await MembershipRepository(session).create(
         {"user_id": user_id, "status": "active", "scope_all": scope_all}
     )
-    for role_id in dict.fromkeys(role_ids):
+    for role_id in role_ids:
         await MembershipRoleRepository(session).create(
             {"membership_id": membership.id, "role_id": role_id}
         )
