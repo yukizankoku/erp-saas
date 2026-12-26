@@ -1,5 +1,8 @@
 """Service lampiran (CORE-ATT-01..04): upload bertahap, deteksi tipe, kuota, unduh aman.
 
+Kuota tenant = `attachment_bytes` paket efektif (port `Entitlements`, ADR 0020 §2/§6); terlampaui →
+409 `plan.limit_exceeded` (`key="attachment_bytes"`). `None` = tanpa batas.
+
 Alur: `request_upload` (cek induk + batas + kuota → baris `pending` + signed PUT) → klien PUT
 langsung ke storage → `confirm_upload` (`stat` ukuran dulu, baru baca objek, deteksi magic bytes,
 sha256 → `ready`, isi disalin ke kunci final tanpa URL PUT; gagal → objek dihapus + `rejected`) →
@@ -18,6 +21,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import Settings
 from app.core.ids import uuid7
+from app.core.plans.service import EntitlementService
+from app.core.ports.entitlements import Entitlements
 from app.core.ports.storage import ObjectStorage, PresignedUrl, tenant_key
 from app.core.tenancy.context import current_user_id
 from app.framework.attachments.access import Action, Caller, ParentAccessRegistry, parent_access
@@ -26,7 +31,6 @@ from app.framework.attachments.errors import (
     FileTooLarge,
     NotPending,
     ParentForbidden,
-    QuotaExceeded,
     TypeNotAllowed,
 )
 from app.framework.attachments.filetype import (
@@ -42,7 +46,7 @@ from app.framework.attachments.models import (
     Attachment,
 )
 from app.framework.attachments.repository import AttachmentRepository
-from app.framework.errors import PermissionDenied, RecordNotFound
+from app.framework.errors import PermissionDenied, PlanLimitExceeded, RecordNotFound
 from app.framework.repository import Page
 
 # Klien selalu mengunggah sebagai biner opak; tipe sebenarnya ditentukan server saat konfirmasi.
@@ -69,6 +73,8 @@ class AttachmentService:
         settings: Settings,
         caller: Caller,
         registry: ParentAccessRegistry = parent_access,
+        *,
+        entitlements: Entitlements | None = None,
     ) -> None:
         self.session = session
         self.storage = storage
@@ -76,6 +82,7 @@ class AttachmentService:
         self.caller = caller
         self.registry = registry
         self.attachments = AttachmentRepository(session)
+        self.entitlements = entitlements or EntitlementService(session)
 
     async def request_upload(
         self, parent_model: str, parent_id: UUID, filename: str, size_bytes: int
@@ -86,11 +93,13 @@ class AttachmentService:
         await self.registry.check(self.session, parent_model, parent_id, "write", self.caller)
         if size_bytes <= 0 or size_bytes > self.settings.attachment_max_bytes:
             raise FileTooLarge()
-        used = await self.attachments.used_bytes(
-            pending_ttl_seconds=self.settings.attachment_pending_ttl_seconds
-        )
-        if used + size_bytes > self.settings.attachment_tenant_quota_bytes:
-            raise QuotaExceeded()
+        quota = await self.entitlements.limit("attachment_bytes")
+        if quota is not None:
+            used = await self.attachments.used_bytes(  # di bawah kunci kuota per tenant
+                pending_ttl_seconds=self.settings.attachment_pending_ttl_seconds
+            )
+            if used + size_bytes > quota:
+                raise PlanLimitExceeded("attachment_bytes", limit=quota, current=used)
         attachment_id = uuid7()
         # Kunci unggahan sementara; setelah lolos validasi isi disalin ke kunci final yang tak
         # pernah punya URL PUT (signed PUT masih valid s.d. TTL → bisa menimpa objek).

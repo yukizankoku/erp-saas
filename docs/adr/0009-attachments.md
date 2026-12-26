@@ -12,9 +12,10 @@ akses lintas tenant, dan penyalahgunaan penyimpanan.
    Polimorfik: `parent_model` (kunci registry) + `parent_id` (tanpa FK; integritas via checker). Kolom: `storage_key`,
    `filename` (disanitasi), `size_bytes`, `content_type` (hasil deteksi), `sha256`, `uploaded_by`, `status`
    (`pending` -> `ready` | `rejected`, text + CHECK), `reject_reason`. Kunci objek `t/<tenant>/attachments/<id>` (tanpa nama file).
-2. **Alur:** `request_upload` (cek induk `write`, batas per berkas `ATTACHMENT_MAX_BYTES`, kuota tenant
-   `ATTACHMENT_TENANT_QUOTA_BYTES` = SUM(ready aktif) + pending belum kedaluwarsa, diserialkan `pg_advisory_xact_lock`
-   per tenant; lebih -> `attachment.too_large` 413 / `attachment.quota_exceeded` 422) -> signed PUT berumur pendek
+2. **Alur:** `request_upload` (cek induk `write`, batas per berkas `ATTACHMENT_MAX_BYTES`, kuota tenant = batas paket
+   `attachment_bytes` (ADR 0020; dulu `ATTACHMENT_TENANT_QUOTA_BYTES`) atas SUM(ready aktif) + pending belum kedaluwarsa,
+   diserialkan `pg_advisory_xact_lock` per tenant; lebih -> `attachment.too_large` 413 / `plan.limit_exceeded` 409,
+   dulu `attachment.quota_exceeded` 422) -> signed PUT berumur pendek
    (ukuran dikunci, tipe `application/octet-stream`) -> `confirm_upload` -> `download_url`.
 3. **Konfirmasi tidak percaya klien:** tipe dari **magic bytes** (`filetype.py`, tanpa dependensi baru), allowlist:
    PDF, PNG, JPEG, GIF, WebP, OOXML (docx/xlsx/pptx), teks polos. HTML/SVG/XML/skrip/biner lain, serta teks yang diawali

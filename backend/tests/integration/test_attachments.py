@@ -32,7 +32,6 @@ from app.framework.attachments.errors import (
     FileTooLarge,
     NotPending,
     ParentForbidden,
-    QuotaExceeded,
     TypeNotAllowed,
 )
 from app.framework.attachments.gc import JOB_NAME as GC_JOB
@@ -48,7 +47,7 @@ from app.framework.attachments.service import (
     restore_for_parent,
     soft_delete_for_parent,
 )
-from app.framework.errors import RecordNotFound
+from app.framework.errors import PlanLimitExceeded, RecordNotFound
 from app.modules.org.attachments import PARENT_MODEL, CompanyAttachmentAccess
 from app.modules.org.schemas import CompanyCreate
 from app.modules.org.services import CompanyService, create_tenant
@@ -126,14 +125,34 @@ class FakeCaller:
     scope: DataScope = field(default_factory=lambda: DataScope(all=True))
 
 
+@dataclass(frozen=True)
+class FakeEntitlements:
+    """Kuota lampiran paket tetap (`None` = tanpa batas); jalur paket nyata diuji terpisah."""
+
+    quota: int | None = None
+
+    async def limit(self, key: str) -> int | None:
+        assert key == "attachment_bytes"
+        return self.quota
+
+
 def svc(
     session: AsyncSession,
     storage: MemoryStorage,
     registry: ParentAccessRegistry,
     caller: FakeCaller | None = None,
+    *,
+    quota: int | None = None,
     **kw: Any,
 ) -> AttachmentService:
-    return AttachmentService(session, storage, settings(**kw), caller or FakeCaller(), registry)
+    return AttachmentService(
+        session,
+        storage,
+        settings(**kw),
+        caller or FakeCaller(),
+        registry,
+        entitlements=FakeEntitlements(quota),  # type: ignore[arg-type]
+    )
 
 
 async def make_company(factory: Factory, tenant: UUID, user: UUID) -> UUID:
@@ -263,20 +282,61 @@ async def test_per_file_limit_and_quota(
     tenant, other, user = await new_tenant(admin_engine), await new_tenant(admin_engine), uuid7()
     parent = await make_company(factory, tenant, user)
     other_parent = await make_company(factory, other, user)
-    limits = {"attachment_max_bytes": 1000, "attachment_tenant_quota_bytes": 1500}
+    limits: dict[str, Any] = {"attachment_max_bytes": 1000, "quota": 1500}
     async with scope(factory, tenant, user) as s:
         service = svc(s, storage, registry, **limits)
         with pytest.raises(FileTooLarge):
             await service.request_upload(PARENT_MODEL, parent, "big.pdf", 1001)
         await service.request_upload(PARENT_MODEL, parent, "a.pdf", 1000)  # pending dihitung
-        with pytest.raises(QuotaExceeded) as exc:
+        with pytest.raises(PlanLimitExceeded) as exc:
             await service.request_upload(PARENT_MODEL, parent, "b.pdf", 501)
-        assert exc.value.code == "attachment.quota_exceeded"
+        assert exc.value.code == "plan.limit_exceeded" and exc.value.status_code == 409
+        assert exc.value.details == {"key": "attachment_bytes", "limit": 1500, "current": 1000}
         await service.request_upload(PARENT_MODEL, parent, "c.pdf", 500)  # pas di batas
     async with scope(factory, other, user) as s:  # kuota per tenant, bukan global
         await svc(s, storage, registry, **limits).request_upload(
             PARENT_MODEL, other_parent, "a.pdf", 1000
         )
+
+
+async def test_quota_comes_from_the_tenant_plan(
+    factory: Factory, admin_engine: AsyncEngine, storage: MemoryStorage, registry: Any
+) -> None:
+    """ADR 0020 tugas 3: kuota = `attachment_bytes` paket efektif (override ikut); tanpa baris
+    paket → fail-closed (batas 0); paket tanpa batas tidak menghitung pemakaian."""
+    tenant, user = await new_tenant(admin_engine), uuid7()
+    parent = await make_company(factory, tenant, user)
+
+    def real(session: AsyncSession) -> AttachmentService:
+        return AttachmentService(session, storage, settings(), FakeCaller(), registry)
+
+    async def set_plan(code: str, overrides: str) -> None:
+        async with admin_engine.begin() as conn:
+            await conn.execute(
+                text(
+                    "INSERT INTO tenant_plans (tenant_id, plan_code, status, overrides) "
+                    "VALUES (:t, :c, 'active', CAST(:o AS jsonb)) ON CONFLICT (tenant_id) "
+                    "DO UPDATE SET plan_code = excluded.plan_code, overrides = excluded.overrides"
+                ),
+                {"t": tenant, "c": code, "o": overrides},
+            )
+
+    async with scope(factory, tenant, user) as s:
+        with pytest.raises(PlanLimitExceeded) as exc:
+            await real(s).request_upload(PARENT_MODEL, parent, "a.pdf", 1)
+        assert exc.value.details == {"key": "attachment_bytes", "limit": 0, "current": 0}
+
+    await set_plan("business", '{"attachment_bytes": 100}')
+    async with scope(factory, tenant, user) as s:
+        service = real(s)
+        await service.request_upload(PARENT_MODEL, parent, "a.pdf", 100)
+        with pytest.raises(PlanLimitExceeded) as exc:
+            await service.request_upload(PARENT_MODEL, parent, "b.pdf", 1)
+        assert exc.value.details == {"key": "attachment_bytes", "limit": 100, "current": 100}
+
+    await set_plan("enterprise", "{}")  # tanpa batas
+    async with scope(factory, tenant, user) as s:
+        await real(s).request_upload(PARENT_MODEL, parent, "c.pdf", 1000)
 
 
 async def test_expired_pending_does_not_count_and_cannot_confirm(
@@ -290,9 +350,8 @@ async def test_expired_pending_does_not_count_and_cannot_confirm(
             text("UPDATE attachments SET created_at = now() - interval '2 hours' WHERE id = :i"),
             {"i": att_id},
         )
-    limits = {"attachment_tenant_quota_bytes": len(PDF)}
     async with scope(factory, tenant, user) as s:
-        service = svc(s, storage, registry, **limits)
+        service = svc(s, storage, registry, quota=len(PDF))
         await service.request_upload(PARENT_MODEL, parent, "baru.pdf", len(PDF))  # kuota bebas
         with pytest.raises(NotPending):
             await service.confirm_upload(att_id)

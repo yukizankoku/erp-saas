@@ -227,3 +227,11 @@ Partisi bulanan dipakai bersama semua tenant (ADR 0010 §2), jadi retensi dipisa
 - Antar-CLI diserialkan dengan advisory lock `tenant-plan:<tenant>` + `FOR UPDATE`; baris yang muncul bersamaan dari
   `platform_start_trial` membuat perintah gagal (ulangi), tidak ditimpa.
 - Job `plans.lifecycle` (§7) belum termasuk; default paket tenant baru tidak diubah.
+
+## Catatan implementasi (tugas 3, kuota lampiran)
+- `AttachmentService.request_upload` membaca `limit("attachment_bytes")` lewat port `Entitlements` (default
+  `EntitlementService`, bisa disuntik). `None` = tanpa batas, jadi pemakaian tidak dihitung dan kunci kuota tidak diambil.
+- Terlampaui → 409 `plan.limit_exceeded`, `details = {key: "attachment_bytes", limit, current}` dengan `current` =
+  pemakaian sebelum unggahan ini. Tenant tanpa baris paket → fail-closed (batas 0).
+- `Settings.attachment_tenant_quota_bytes` dan `attachment.quota_exceeded` dihapus dari backend. Kunci i18n web
+  `errors.attachment.quota_exceeded` dipertahankan satu rilis (§6).
