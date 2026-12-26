@@ -89,8 +89,8 @@ describe("Halaman paket & pemakaian", () => {
 
   it.each([
     ["read_only", "Data hanya dapat dibaca karena langganan tidak aktif."],
-    ["archived", "Tenant diarsipkan. Data hanya dapat dibaca."],
-    ["purge_pending", "Tenant menunggu penghapusan. Data hanya dapat dibaca."],
+    ["archived", "Tenant diarsipkan. Data tidak dapat dibuka sampai paket diaktifkan kembali."],
+    ["purge_pending", "Tenant menunggu penghapusan. Data tidak dapat dibuka."],
   ] as const)("status %s menampilkan pemberitahuan baca-saja", async (status, text) => {
     serve(plan({ status }));
     expect(await screen.findByRole("note")).toHaveTextContent(text);

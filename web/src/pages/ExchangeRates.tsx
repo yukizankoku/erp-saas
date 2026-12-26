@@ -4,11 +4,10 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { FormEvent } from "react";
 
 import { useAuth } from "../auth/AuthProvider";
-import { useErrorMessage } from "../auth/errors";
+import { isForbidden, useErrorMessage } from "../auth/errors";
 import { createCurrencyApi, isPositiveRate } from "../currency/api";
 import type { Currency, Rate, RateType } from "../currency/api";
 import { useI18n } from "../i18n-context";
-import { isForbidden } from "../recycle/api";
 
 const PAGE_SIZE = 50;
 const RATE_TYPES: RateType[] = ["transaction", "tax"];
@@ -91,7 +90,7 @@ export default function ExchangeRates() {
       setSaved(true);
       await load(1);
     } catch (err) {
-      if (err instanceof ApiError && err.status === 403) setFormError(t("rates.forbidden_write"));
+      if (isForbidden(err)) setFormError(t("rates.forbidden_write"));
       else if (err instanceof ApiError && err.status === 422) {
         const byField: Partial<Record<FieldKey, string>> = {};
         for (const fe of err.fieldErrors) {

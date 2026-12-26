@@ -1,9 +1,8 @@
 import type { ApiClient, components } from "@erp/api-client";
-import { ApiError } from "@erp/api-client";
+
+export { isForbidden } from "../auth/errors";
 
 export type ModuleInfo = components["schemas"]["ModuleRead"];
-
-export const isForbidden = (e: unknown): boolean => e instanceof ApiError && e.status === 403;
 
 /** Klien tipis `/api/v1/modules`; non-2xx dilempar sebagai `ApiError`. `companyId` dikirim sebagai `X-Company-Id`. */
 export function createModulesApi(client: ApiClient["client"]) {

@@ -16,6 +16,8 @@ export class ApiError extends Error {
   readonly title: string | null;
   readonly detail: string | null;
   readonly fieldErrors: FieldError[];
+  /** Data terstruktur per kode galat (mis. `plan.limit_exceeded`: key, limit, current). */
+  readonly details: Record<string, unknown> | null;
   /** Detik, dari header `Retry-After` (429/503). */
   readonly retryAfter: number | null;
 
@@ -25,6 +27,7 @@ export class ApiError extends Error {
     title?: string | null;
     detail?: string | null;
     fieldErrors?: FieldError[];
+    details?: Record<string, unknown> | null;
     retryAfter?: number | null;
   }) {
     super(init.detail ?? init.title ?? `HTTP ${init.status}`);
@@ -34,6 +37,7 @@ export class ApiError extends Error {
     this.title = init.title ?? null;
     this.detail = init.detail ?? null;
     this.fieldErrors = init.fieldErrors ?? [];
+    this.details = init.details ?? null;
     this.retryAfter = init.retryAfter ?? null;
   }
 
@@ -80,6 +84,7 @@ export async function parseProblem(response: Response): Promise<ApiError> {
     title: str(r.title),
     detail: str(r.detail),
     fieldErrors: parseFieldErrors(r.errors),
+    details: typeof r.details === "object" && r.details !== null && !Array.isArray(r.details) ? (r.details as Record<string, unknown>) : null,
     retryAfter,
   });
 }

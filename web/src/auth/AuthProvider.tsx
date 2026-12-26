@@ -5,6 +5,7 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useRef, use
 import type { ReactNode } from "react";
 
 import { useI18n } from "../i18n-context";
+import { clearPlanSignal, notePlanDenial } from "../plan/planSignal";
 import { useRouter } from "../router";
 import { broadcastTenantSwitch, clearLastTenant, onTenantSwitched, tenantIdFromToken, writeLastTenant } from "./tenantStore";
 
@@ -100,6 +101,7 @@ export function AuthProvider({ children, fetchFn }: { children: ReactNode; fetch
 
   const clear = useCallback(() => {
     apiRef.current?.setAccessToken(null);
+    clearPlanSignal();
     tokenRef.current = null;
     activeRef.current = null;
     setTenantLoadFailed(false);
@@ -176,12 +178,14 @@ export function AuthProvider({ children, fetchFn }: { children: ReactNode; fetch
   if (apiRef.current === null) {
     apiRef.current = createApiClient({
       baseUrl: window.location.origin,
-      fetch: (req) => {
+      fetch: async (req) => {
         req.headers.set("Accept-Language", localeRef.current);
         // Company aktif; pemanggil yang sudah mengirim header eksplisit tidak ditimpa.
         const cid = getCurrentCompanyId();
         if (cid && !req.headers.has("X-Company-Id") && shouldSendCompanyHeader(req.url)) req.headers.set("X-Company-Id", cid);
-        return doFetch(req);
+        const res = await doFetch(req);
+        void notePlanDenial(req, res);
+        return res;
       },
       refresh: () => refreshSession(),
       onAuthFailure: () => expire(),

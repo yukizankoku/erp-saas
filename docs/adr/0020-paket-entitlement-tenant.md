@@ -285,3 +285,9 @@ Partisi bulanan dipakai bersama semua tenant (ADR 0010 §2), jadi retensi dipisa
   auto-commit), belum dijaga guard flush. URL unggah presigned yang terbit sebelum transisi tetap berlaku sampai TTL,
   tetapi `confirm` diblokir dan objeknya dibersihkan GC.
 
+## Catatan implementasi (tugas 10B, #222)
+- Banner shell `web/src/plan/PlanBanner.tsx`: trial ≤ 7 hari dan baca-saja/arsip. `GET /tenant/plan` hanya diminta bila menu
+  server memuat `/settings/plan` (pemegang `core.plan.view`), atau saat permintaan baca ditolak `plan.read_only` (tenant arsip:
+  menu ikut ditolak). Pengguna lain mendapat banner tanpa angka/tautan dari penolakan itu sendiri.
+- Penolakan dicatat klien API bersama tenant pemilik token; hanya di memori, dibuang saat keluar atau paket terbaca pulih.
+- `useErrorMessage` merinci `plan.limit_exceeded` dari `details`; `isForbidden` web tidak mencakup `plan.read_only`.

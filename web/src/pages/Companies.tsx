@@ -4,14 +4,13 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { FormEvent } from "react";
 
 import { useAuth } from "../auth/AuthProvider";
-import { useErrorMessage } from "../auth/errors";
+import { isForbidden, useErrorMessage } from "../auth/errors";
 import { useCompany } from "../company/CompanyContext";
 import { useI18n } from "../i18n-context";
 import { createOrgApi, maskNpwp } from "../org/api";
 import { CompanyLogo } from "../org/CompanyLogo";
 import { useDebouncedValue } from "../org/useDebouncedValue";
 import type { CompanyPatch, CompanyRow } from "../org/api";
-import { isForbidden } from "../recycle/api";
 import { DeleteDialog } from "../org/DeleteDialog";
 
 const PAGE_SIZE = 50;
@@ -155,7 +154,7 @@ export default function Companies() {
       await load(1);
       reload();
     } catch (err) {
-      if (err instanceof ApiError && err.status === 403) setFormError(t("companies.forbidden_write"));
+      if (isForbidden(err)) setFormError(t("companies.forbidden_write"));
       else if (err instanceof ApiError && err.status === 422) {
         const byField: Partial<Record<FieldKey, string>> = {};
         for (const fe of err.fieldErrors) {
