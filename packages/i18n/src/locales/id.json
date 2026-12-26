@@ -38,6 +38,7 @@
   "errors.tenant.not_selected": "Pilih tenant terlebih dahulu sebelum mengakses data.",
   "errors.tenant.access_denied": "Anda tidak memiliki akses ke tenant ini.",
   "errors.permission.denied": "Anda tidak memiliki izin untuk tindakan ini.",
+  "errors.iam.last_owner": "Tenant harus memiliki minimal satu Owner aktif.",
   "errors.company.access_denied": "Company tidak valid atau di luar akses Anda.",
   "errors.company.required": "Header X-Company-Id wajib diisi untuk permintaan ini.",
   "errors.scope.denied": "Data berada di luar cakupan akses Anda.",
