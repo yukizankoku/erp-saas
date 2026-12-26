@@ -1,7 +1,7 @@
 # STATE — status terkini proyek
 > Diperbarui setiap checkpoint oleh PM Agent. Maks. 150 baris; ganti isi lama, jangan menumpuk riwayat.
 
-**Diperbarui:** 2026-12-26 15:50 WIB (run 2026-12-26T1511, Sabtu — normal; PR #187, #188 merged; #191 lihat bawah)
+**Diperbarui:** 2026-12-26 15:50 WIB (run 2026-12-26T1511, Sabtu — normal; PR #187, #188, #191 merged)
 **Fase aktif:** 1 — Platform Inti · **Mode:** active
 **Batas pemakaian:** berhenti bila mingguan ≥ 65% Sen–Jum; Sab–Min WIB s.d. 100% (keputusan PO 25 Nov). Terakhir: mingguan 6% (30 Nov 20:42 WIB).
 
@@ -75,7 +75,7 @@
 - **Run 1511 (26 Des):** #188 (`be2ead9`, #186) editor kondisi route approval (`web/src/approval/condition.ts`; tak terwakili = mode JSON
   utuh; nominal "50.000" ditolak); nit → #190 (termasuk 500 pada nilai ber-NUL). #187 (`c5c1b6a`, #185) `POST /auth/sessions/revoke-others`
   + tombol web; urutan kunci user → sesi. Sec PWN; celah bawaan tingkat sedang → #189 (p1).
-  #191 (#183) menunggu CI saat checkpoint ini ditulis.
+  #191 (`db15f9b`, #183) seri unik per scope hanya bila aktif, migrasi `0019` → **head develop = `0019`**, 409 `pattern_reused`/`series_busy`.
 ## Dalam review / menunggu
 - **#165 ADR 0020 Diterima** (PO 25 Des): Trial 14 hr/5 user/1 co/2 cab/2 gdg/200 MB; tenant lama `business`; audit lihat 90 hr,
   simpan fisik min 1 thn; baca-saja +profil/password/MFA/paket; arsip 30 hr→purge manual; user suspend tak dihitung.

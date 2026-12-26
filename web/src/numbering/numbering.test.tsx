@@ -167,8 +167,9 @@ describe("Penomoran: buat", () => {
   });
 
   it.each([
-    ["duplikat", () => problem(409, "numbering.series_exists"), "Jenis dokumen", /sudah ada \(termasuk yang nonaktif\)/],
-    ["pola", () => invalid(["body"]), "Pola nomor", /Pola atau tipe dokumen penomoran tidak valid/],
+    ["duplikat", () => problem(409, "numbering.series_exists"), "Jenis dokumen", /Sudah ada seri aktif/],
+    ["pola", () => problem(422, "numbering.invalid_pattern"), "Pola nomor", /Pola atau tipe dokumen penomoran tidak valid/],
+    ["pola berulang", () => problem(409, "numbering.pattern_reused"), "Pola nomor", /Ganti awalan pola/],
     ["referensi", () => problem(422, "record.reference_invalid"), "Cabang", /Data yang dirujuk tidak ditemukan/],
     ["field", () => invalid(["body", "pattern"]), "Pola nomor", "Nilai tidak valid."],
   ])("error server %s dipetakan ke field", async (_, respond, label, message) => {
@@ -205,6 +206,15 @@ describe("Penomoran: ubah dan aktif/nonaktif", () => {
     expect(f.calls.find((c) => c.key === PATCH)?.body).toEqual({ pattern: "A/{SEQ}" });
     expect(f.seen.find((s) => s.key === PATCH)).toMatchObject({ ifMatch: '"3"', company: C1 });
     expect(screen.getByRole("cell", { name: "A/{SEQ}" })).toBeInTheDocument();
+  });
+
+  it("aktivasi yang bentrok dengan seri aktif lain dijelaskan di form ubah", async () => {
+    setup({ [PATCH]: () => problem(409, "numbering.series_exists") });
+    await ready();
+    click(EDIT);
+    type("Pola nomor", "A/{SEQ}");
+    click("Simpan");
+    expect(await screen.findByText(/Sudah ada seri aktif/)).toBeInTheDocument();
   });
 
   it("konflik versi: isian dipertahankan, muat ulang menggabungkan, simpan memakai versi baru", async () => {

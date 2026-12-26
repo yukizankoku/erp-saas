@@ -124,19 +124,17 @@ export function SeriesForm({ api, companyId, companyName, branches, branchLabel,
   const showError = (err: unknown) => {
     if (!(err instanceof ApiError)) return setFormError(errorMessage(err));
     if (err.code === "record.version_conflict") return setConflict(true);
-    if (err.code === "numbering.series_exists") return setErrors({ doc_type: t("numbering.err.series_exists") });
-    if (err.code === "numbering.invalid_pattern") return setErrors({ pattern: errorMessage(err) });
+    if (err.code === "numbering.series_exists") return base ? setFormError(t("numbering.err.series_exists")) : setErrors({ doc_type: t("numbering.err.series_exists") });
+    if (err.code === "numbering.invalid_pattern" || err.code === "numbering.pattern_reused") return setErrors({ pattern: errorMessage(err) });
     if (err.code === "numbering.reset_period_locked") return setErrors({ reset_period: t("numbering.err.reset_locked") });
-    if (err.code === "record.reference_invalid" && form.branch_id) return setErrors({ branch_id: errorMessage(err) });
+    if (err.code === "record.reference_invalid" && form.branch_id && !base) return setErrors({ branch_id: errorMessage(err) });
     if (err.code === "scope.denied") return setFormError(t(form.branch_id ? "numbering.err.scope_branch" : "numbering.err.scope_company"));
     if (err.status === 403) return setFormError(t("numbering.forbidden_write"));
     if (err.status === 422) {
       const byField: Partial<Record<FieldKey, string>> = {};
       for (const fe of err.fieldErrors) {
         const k = fe.loc[fe.loc.length - 1];
-        // Validator tingkat model (loc `body`): doc_type sudah dicek di atas, sisanya soal pola.
-        if (k === "body") byField.pattern = t("errors.numbering.invalid_pattern");
-        else if (k === "doc_type" || k === "branch_id" || k === "pattern" || k === "reset_period") byField[k] = t("numbering.err.invalid_field");
+        if (k === "doc_type" || k === "branch_id" || k === "pattern" || k === "reset_period") byField[k] = t("numbering.err.invalid_field");
       }
       if (Object.keys(byField).length > 0) return setErrors(byField);
     }
