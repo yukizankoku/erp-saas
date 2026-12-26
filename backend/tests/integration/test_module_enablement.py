@@ -258,13 +258,14 @@ async def test_guarded_endpoint_returns_404_when_disabled(
         assert (await client.get("/crm/leads")).status_code == 404  # nonaktif (default)
         await set_(factory, t, "crm", True)
         assert (await client.get("/crm/leads")).status_code == 200
+        await set_plan(admin_engine, t, ())  # downgrade: baris tetap, rute 404
+        assert (await client.get("/crm/leads")).status_code == 404
+        await set_plan(admin_engine, t)  # upgrade: aktif lagi tanpa menulis ulang baris
+        assert (await client.get("/crm/leads")).status_code == 200
         await set_(factory, t, "crm", False, c1)
         state["company"] = c1
         assert (await client.get("/crm/leads")).status_code == 404  # nonaktif di company
         state["company"] = None
-        await set_plan(admin_engine, t, ())  # downgrade: baris tetap, rute 404
-        assert (await client.get("/crm/leads")).status_code == 404
-        await set_plan(admin_engine, t)
         # tanpa company + ada disable company → fail-closed
         assert (await client.get("/crm/leads")).status_code == 404
         state["tenant"] = None  # tanpa konteks tenant → fail-closed
