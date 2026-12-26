@@ -21,6 +21,7 @@ from app.core.tenancy.context import TenantContextMissing, tenant_context
 from app.framework.audit.context import audit_context
 from app.framework.audit.recorder import record_event
 from app.framework.audit.redaction import REDACTED
+from app.framework.custom_fields.validated import ValidatedCustomFields
 from app.modules.audit.services import (
     AuditFilters,
     AuditService,
@@ -144,7 +145,7 @@ async def test_sensitive_fields_never_logged_but_change_is_recorded(
         password_hash="OLD-HASH-VALUE",
         memo="OLD-MEMO",
         internal_note="OLD-NOTE",
-        custom_fields={"api_token": "TOKEN-VALUE", "color": "red"},
+        custom_fields=ValidatedCustomFields.trusted({"api_token": "TOKEN-VALUE", "color": "red"}),
     )
     await _update(
         session_factory,
@@ -156,7 +157,7 @@ async def test_sensitive_fields_never_logged_but_change_is_recorded(
         memo="NEW-MEMO",
         api_token="NEW-TOKEN",
         internal_note="NEW-NOTE",
-        custom_fields={"api_token": "TOKEN-2", "color": "blue"},
+        custom_fields=ValidatedCustomFields.trusted({"api_token": "TOKEN-2", "color": "blue"}),
     )
     rows = await _rows(admin_engine, tenant)
     blob = json.dumps([r["changes"] for r in rows], default=str)

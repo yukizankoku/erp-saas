@@ -42,8 +42,10 @@ def test_real_manifests_load_and_order_dependencies_first() -> None:
         "recycle",
         "currency",
         "notifications",
+        "fields",
         "attachments",
         "approval",
+        "meta",
         "plans",
     }
     assert order.index("auth") < order.index("iam") and order.index("org") < order.index(

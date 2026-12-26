@@ -1,0 +1,53 @@
+"""Endpoint `GET /api/v1/meta/models/{model_key}` (ADR 0019 §2). Controller tipis.
+
+Cukup keanggotaan tenant (`require_member`); izin `view` entitas + modul aktif diperiksa service
+(404 identik). Respons per-user: `Cache-Control: private, no-cache` + ETag lemah.
+"""
+
+from typing import Annotated
+
+from fastapi import APIRouter, Depends, Header, Response
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.core.db import get_session
+from app.core.modules.registry import ModuleRegistry
+from app.modules.enablement.controllers import get_module_registry
+from app.modules.iam.access import AccessContext, require_member
+from app.modules.meta.ports import CustomFieldSource, NoCustomFields
+from app.modules.meta.schemas import ModelMetaRead
+from app.modules.meta.service import MetaService
+
+router = APIRouter(prefix="/meta", tags=["meta"])
+
+_NO_CF = NoCustomFields()
+
+
+def get_custom_field_source() -> CustomFieldSource:
+    """Sumber definisi custom field; default kosong, di-override modul customization/test."""
+    return _NO_CF
+
+
+_CACHE_HEADERS = {"Cache-Control": "private, no-cache", "Vary": "Authorization, X-Company-Id"}
+
+
+@router.get(
+    "/models/{model_key}",
+    response_model=ModelMetaRead,
+    response_model_exclude_none=True,
+    responses={304: {"description": "Tidak berubah (If-None-Match cocok)"}},
+)
+async def get_model_meta(
+    model_key: str,
+    response: Response,
+    access: Annotated[AccessContext, Depends(require_member())],
+    session: Annotated[AsyncSession, Depends(get_session)],
+    registry: Annotated[ModuleRegistry, Depends(get_module_registry)],
+    custom: Annotated[CustomFieldSource, Depends(get_custom_field_source)],
+    if_none_match: Annotated[str | None, Header()] = None,
+) -> ModelMetaRead | Response:
+    result = await MetaService(session, registry, custom).get(access, model_key, if_none_match)
+    headers = {**_CACHE_HEADERS, "ETag": result.etag}
+    if result.meta is None:
+        return Response(status_code=304, headers=headers)
+    response.headers.update(headers)
+    return ModelMetaRead.model_validate(result.meta)

@@ -1138,6 +1138,15 @@ SPECS.update(
 )
 
 
+# ------------------------------------------------------------------ metadata model (UI-META-2)
+async def _meta_seed(env: SeedEnv) -> Call:
+    return Call("GET", "/api/v1/meta/models/org.company")
+
+
+async def _meta_intact(env: SeedEnv) -> bool:
+    return True  # rute GET tanpa mutasi; hanya memenuhi kontrak mode "self"
+
+
 # ------------------------------------------------------------------ paket & pemakaian (#169)
 def _plan_spec() -> IsolationSpec:
     marker = "424242"  # override unik milik tenant A; tak boleh muncul di respons B
@@ -1241,6 +1250,16 @@ async def _no_counters(env: SeedEnv) -> bool:
 
 SPECS.update(
     {
+        # Rute `member` yang sengaja TIDAK di-EXEMPT: respons memuat definisi custom field tenant.
+        # Tanpa permission `view` entitas → 404 identik (bukan 403). Metadata statis sama untuk
+        # semua tenant; isolasi definisi custom field diuji di tests/integration/test_meta_api.py.
+        ("GET", "/api/v1/meta/models/{model_key}"): IsolationSpec(
+            seed=_meta_seed,
+            cross_tenant="self",
+            extra_permissions=("org.company.view",),
+            no_permission_status=404,
+            intact=_meta_intact,
+        ),
         ("GET", f"{_NUM}/series"): IsolationSpec(seed=_series_list_seed, cross_tenant="empty"),
         ("GET", f"{_NUM}/series/{{series_id}}"): IsolationSpec(seed=_series_get_seed),
         ("PATCH", f"{_NUM}/series/{{series_id}}"): _series_patch_spec(),
