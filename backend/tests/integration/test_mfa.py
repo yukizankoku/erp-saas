@@ -426,6 +426,7 @@ async def test_forced_enrollment_blocks_every_other_endpoint(
     for method, path in (
         ("GET", "/sessions"),
         ("DELETE", f"/sessions/{uuid7()}"),
+        ("POST", "/sessions/revoke-others"),
         ("POST", "/mfa/totp/disable"),
         ("POST", "/mfa/recovery-codes/regenerate"),
     ):

@@ -62,6 +62,20 @@ def test_to_async_url() -> None:
     assert to_async_url("postgresql+asyncpg://x") == "postgresql+asyncpg://x"
 
 
+def test_to_async_url_keeps_tls_and_raw_password() -> None:
+    # Newline di akhir nilai env tidak boleh menempel ke `ssl`.
+    assert to_async_url("postgresql://u:p@h/db?sslmode=require\n") == (
+        "postgresql+asyncpg://u:p@h/db?ssl=require"
+    )
+    assert to_async_url("postgresql://u:a/b?c#d@h/db?sslmode=require") == (
+        "postgresql+asyncpg://u:a/b?c#d@h/db?ssl=require"
+    )
+    # `@` di query (tanpa userinfo) tidak boleh menghilangkan ssl.
+    assert to_async_url("postgresql://h?sslmode=require&application_name=a@b") == (
+        "postgresql+asyncpg://h?ssl=require&application_name=a%40b"
+    )
+
+
 def test_to_async_url_neon_params() -> None:
     url = "postgresql://u:p@ep-a-pooler.ap-southeast-1.aws.neon.tech/neondb?sslmode=require&channel_binding=require"
     assert to_async_url(url) == (

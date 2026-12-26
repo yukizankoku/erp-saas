@@ -1,5 +1,6 @@
+import axe from "axe-core";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { seriousViolations } from "../axe";
 import { App } from "../App";
@@ -148,6 +149,35 @@ describe("sidebar", () => {
   it("tanpa pelanggaran axe critical/serious", async () => {
     await setup();
     expect(await seriousViolations(document.body)).toEqual([]);
+  });
+});
+
+describe("tombol pencarian global", () => {
+  // jsdom tak punya canvas; tanpanya aturan di bawah tak pernah mengevaluasi (deteksi ikon-ligatur).
+  beforeEach(() => {
+    const ctx = {
+      canvas: document.createElement("canvas"),
+      measureText: () => ({ width: 30 }),
+      fillText: () => {},
+      clearRect: () => {},
+      getImageData: () => ({ data: new Uint8ClampedArray(4).fill(255) }),
+    };
+    vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue(ctx as unknown as CanvasRenderingContext2D);
+  });
+  afterEach(() => vi.restoreAllMocks());
+
+  // Aturan axe ini eksperimental (mati secara default), jadi dijalankan eksplisit (issue #179).
+  it.each(["id", "en"])("nama aksesibel memuat teks yang terlihat (%s)", async (locale) => {
+    localStorage.setItem("erp.locale", locale);
+    render(<App />);
+    const button = (await screen.findByText(locale === "id" ? "Cari atau jalankan perintah…" : "Search or run a command…")).closest("button")!;
+    const res = await axe.run(button, { runOnly: { type: "rule", values: ["label-content-name-mismatch"] } });
+    expect(res.violations).toEqual([]);
+    expect(res.incomplete).toEqual([]);
+    // Tanpa aria-label aturan tak berlaku, jadi cek juga nama vs teks terlihat secara langsung.
+    // jsdom tak menerapkan CSS: span khusus mobile ("Pencarian global") ikut terbaca.
+    const [hint, global] = locale === "id" ? ["Cari atau jalankan perintah…", "Pencarian global"] : ["Search or run a command…", "Global search"];
+    expect(button).toHaveAccessibleName(new RegExp(`^${global}\\s*${hint}\\s*Ctrl K$`));
   });
 });
 

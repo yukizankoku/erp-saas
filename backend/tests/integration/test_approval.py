@@ -53,10 +53,11 @@ async def world(admin_engine: AsyncEngine, factory: Factory) -> World:
 
 @asynccontextmanager
 async def act(
-    factory: Factory, tenant_id: UUID, user_id: UUID | None
+    factory: Factory, tenant_id: UUID, user_id: UUID | None, scope: DataScope | None = None
 ) -> AsyncIterator[AsyncSession]:
+    # Konfigurasi alur fail-closed tanpa scope (ADR 0018 B1): default uji = scope penuh tenant.
     async with factory() as session:
-        with tenant_context(tenant_id, user_id=user_id):
+        with tenant_context(tenant_id, user_id=user_id, scope=scope or DataScope(all=True)):
             yield session
 
 

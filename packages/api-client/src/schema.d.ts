@@ -4,6 +4,270 @@
  */
 
 export interface paths {
+    "/api/v1/approval/flows": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Flows */
+        get: operations["list_flows_api_v1_approval_flows_get"];
+        put?: never;
+        /** Create Flow */
+        post: operations["create_flow_api_v1_approval_flows_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/approval/flows/{flow_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Flow
+         * @description Flow dalam scope user; id approver hanya terlihat bila punya `configure`.
+         */
+        get: operations["get_flow_api_v1_approval_flows__flow_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/approval/flows/{flow_id}/versions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Create Draft Version
+         * @description Draf baru (disalin dari versi terbit); bila draf sudah ada, draf itu dikembalikan.
+         */
+        post: operations["create_draft_version_api_v1_approval_flows__flow_id__versions_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/approval/history": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * History
+         * @description Riwayat aksi per dokumen.
+         *
+         *     Pilihan akses (fail-closed): tidak ada mekanisme "izin lihat dokumen induk" generik lintas
+         *     modul, jadi syaratnya permission `core.approval.view` DAN dokumen induk ter-resolve lewat
+         *     repository ber-scope (tenant, company aktif `X-Company-Id`, DataScope user). Dokumen di luar
+         *     itu = 404 seragam (sama dengan tidak ada/tenant lain). Jenis dokumen tak terdaftar = 422.
+         */
+        get: operations["history_api_v1_approval_history_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/approval/inbox": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Inbox
+         * @description Request menunggu aksi user ini pada jenjang berjalan (aturan sama dengan approve).
+         *
+         *     `document_type` (opsional) menyaring jenis dokumen di SQL sebelum paging.
+         */
+        get: operations["inbox_api_v1_approval_inbox_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/approval/requests/{request_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Request
+         * @description Detail + log aksi. Syarat: permission view dan dokumen induk terlihat (tenant/scope).
+         */
+        get: operations["get_request_api_v1_approval_requests__request_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/approval/requests/{request_id}/approve": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Approve */
+        post: operations["approve_api_v1_approval_requests__request_id__approve_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/approval/requests/{request_id}/cancel": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Cancel
+         * @description Hanya pengaju (dicek service); dokumen kembali `draft`.
+         */
+        post: operations["cancel_api_v1_approval_requests__request_id__cancel_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/approval/requests/{request_id}/comment": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Comment */
+        post: operations["comment_api_v1_approval_requests__request_id__comment_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/approval/requests/{request_id}/reject": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Reject */
+        post: operations["reject_api_v1_approval_requests__request_id__reject_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/approval/requests/{request_id}/return": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Return For Revision */
+        post: operations["return_for_revision_api_v1_approval_requests__request_id__return_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/approval/routes/{route_id}/levels": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Add Level */
+        post: operations["add_level_api_v1_approval_routes__route_id__levels_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/approval/versions/{version_id}/publish": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Publish Version */
+        post: operations["publish_version_api_v1_approval_versions__version_id__publish_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/approval/versions/{version_id}/routes": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Add Route */
+        post: operations["add_route_api_v1_approval_versions__version_id__routes_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/attachments": {
         parameters: {
             query?: never;
@@ -295,6 +559,26 @@ export interface paths {
         get: operations["list_sessions_api_v1_auth_sessions_get"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/auth/sessions/revoke-others": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Revoke Other Sessions
+         * @description Cabut semua sesi sendiri selain sesi yang sedang dipakai.
+         */
+        post: operations["revoke_other_sessions_api_v1_auth_sessions_revoke_others_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -639,6 +923,62 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/numbering/preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Preview Number
+         * @description Contoh nomor untuk sebuah pola; tidak menulis apa pun.
+         */
+        post: operations["preview_number_api_v1_numbering_preview_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/numbering/series": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Series */
+        get: operations["list_series_api_v1_numbering_series_get"];
+        put?: never;
+        /** Create Series */
+        post: operations["create_series_api_v1_numbering_series_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/numbering/series/{series_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Series */
+        get: operations["get_series_api_v1_numbering_series__series_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /** Update Series */
+        patch: operations["update_series_api_v1_numbering_series__series_id__patch"];
+        trace?: never;
+    };
     "/api/v1/org/branches": {
         parameters: {
             query?: never;
@@ -668,7 +1008,8 @@ export interface paths {
         get: operations["get_branch_api_v1_org_branches__branch_id__get"];
         put?: never;
         post?: never;
-        delete?: never;
+        /** Delete Branch */
+        delete: operations["delete_branch_api_v1_org_branches__branch_id__delete"];
         options?: never;
         head?: never;
         /** Update Branch */
@@ -704,11 +1045,46 @@ export interface paths {
         get: operations["get_company_api_v1_org_companies__company_id__get"];
         put?: never;
         post?: never;
-        delete?: never;
+        /** Delete Company */
+        delete: operations["delete_company_api_v1_org_companies__company_id__delete"];
         options?: never;
         head?: never;
         /** Update Company */
         patch: operations["update_company_api_v1_org_companies__company_id__patch"];
+        trace?: never;
+    };
+    "/api/v1/org/companies/{company_id}/logo/download-url": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Logo Download Url */
+        get: operations["logo_download_url_api_v1_org_companies__company_id__logo_download_url_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/org/companies/{company_id}/logo/upload-url": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Request Logo Upload */
+        post: operations["request_logo_upload_api_v1_org_companies__company_id__logo_upload_url_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
         trace?: never;
     };
     "/api/v1/org/companies/{company_id}/settings": {
@@ -757,7 +1133,8 @@ export interface paths {
         get: operations["get_warehouse_api_v1_org_warehouses__warehouse_id__get"];
         put?: never;
         post?: never;
-        delete?: never;
+        /** Delete Warehouse */
+        delete: operations["delete_warehouse_api_v1_org_warehouses__warehouse_id__delete"];
         options?: never;
         head?: never;
         /** Update Warehouse */
@@ -818,6 +1195,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/tenant/plan": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Tenant Plan */
+        get: operations["get_tenant_plan_api_v1_tenant_plan_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -837,6 +1231,60 @@ export interface components {
              * @constant
              */
             token_type: "bearer";
+        };
+        /** ActionRead */
+        ActionRead: {
+            /** Action */
+            action: string;
+            /** Actor Name */
+            actor_name?: string | null;
+            /**
+             * Actor User Id
+             * Format: uuid
+             */
+            actor_user_id: string;
+            /** Comment */
+            comment: string | null;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Level No */
+            level_no: number | null;
+            /**
+             * Request Id
+             * Format: uuid
+             */
+            request_id: string;
+        };
+        /**
+         * ActionResult
+         * @description Hasil aksi; `request_status`/`document_status` pasca-aksi, `replayed` bila kunci diulang.
+         */
+        ActionResult: {
+            /** Current Level */
+            current_level: number | null;
+            /** Document Status */
+            document_status: string;
+            /** Replayed */
+            replayed: boolean;
+            /** Request Id */
+            request_id: string | null;
+            /** Request Status */
+            request_status: string | null;
+        };
+        /** ApproveBody */
+        ApproveBody: {
+            /** Comment */
+            comment?: string | null;
+            /** Expected Level */
+            expected_level: number;
         };
         /** AttachmentOut */
         AttachmentOut: {
@@ -894,6 +1342,13 @@ export interface components {
         };
         /** BranchPage */
         BranchPage: {
+            /** Groups */
+            groups?: components["schemas"]["ListGroup"][] | null;
+            /**
+             * Groups Truncated
+             * @default false
+             */
+            groups_truncated: boolean;
             /** Has More */
             has_more: boolean;
             /** Items */
@@ -902,6 +1357,10 @@ export interface components {
             page: number;
             /** Page Size */
             page_size: number;
+            /** Total */
+            total: number;
+            /** Total Exact */
+            total_exact: boolean;
         };
         /** BranchRead */
         BranchRead: {
@@ -947,6 +1406,11 @@ export interface components {
             /** Timezone */
             timezone?: string | null;
         };
+        /** CommentBody */
+        CommentBody: {
+            /** Text */
+            text: string;
+        };
         /** CompanyCreate */
         CompanyCreate: {
             /**
@@ -986,6 +1450,13 @@ export interface components {
         };
         /** CompanyPage */
         CompanyPage: {
+            /** Groups */
+            groups?: components["schemas"]["ListGroup"][] | null;
+            /**
+             * Groups Truncated
+             * @default false
+             */
+            groups_truncated: boolean;
             /** Has More */
             has_more: boolean;
             /** Items */
@@ -994,6 +1465,10 @@ export interface components {
             page: number;
             /** Page Size */
             page_size: number;
+            /** Total */
+            total: number;
+            /** Total Exact */
+            total_exact: boolean;
         };
         /** CompanyRead */
         CompanyRead: {
@@ -1091,6 +1566,16 @@ export interface components {
             /** Status */
             status: string;
         };
+        /**
+         * DecisionBody
+         * @description Reject/return: alasan wajib (min. 3 karakter bersih; divalidasi service -> 422).
+         */
+        DecisionBody: {
+            /** Expected Level */
+            expected_level: number;
+            /** Reason */
+            reason: string;
+        };
         /** DeletedItem */
         DeletedItem: {
             /** Company Id */
@@ -1137,6 +1622,70 @@ export interface components {
             /** Url */
             url: string;
         };
+        /** FlowCreate */
+        FlowCreate: {
+            /** Company Id */
+            company_id?: string | null;
+            /** Document Type */
+            document_type: string;
+            /** Name */
+            name: string;
+        };
+        /** FlowDetail */
+        FlowDetail: {
+            /** Company Id */
+            company_id: string | null;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /** Document Type */
+            document_type: string;
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Is Active */
+            is_active: boolean;
+            /** Name */
+            name: string;
+            /** Versions */
+            versions: components["schemas"]["VersionRead"][];
+        };
+        /** FlowPage */
+        FlowPage: {
+            /** Has More */
+            has_more: boolean;
+            /** Items */
+            items: components["schemas"]["FlowRead"][];
+            /** Page */
+            page: number;
+            /** Page Size */
+            page_size: number;
+        };
+        /** FlowRead */
+        FlowRead: {
+            /** Company Id */
+            company_id: string | null;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /** Document Type */
+            document_type: string;
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Is Active */
+            is_active: boolean;
+            /** Name */
+            name: string;
+        };
         /** HTTPValidationError */
         HTTPValidationError: {
             /** Detail */
@@ -1152,6 +1701,132 @@ export interface components {
             status: string;
             /** Version */
             version: string;
+        };
+        /** HistoryRead */
+        HistoryRead: {
+            /** Actions */
+            actions: components["schemas"]["ActionRead"][];
+            /**
+             * Document Id
+             * Format: uuid
+             */
+            document_id: string;
+            /** Document Type */
+            document_type: string;
+        };
+        /** InboxItem */
+        InboxItem: {
+            /** Company Id */
+            company_id: string | null;
+            /** Context Snapshot */
+            context_snapshot: {
+                [key: string]: unknown;
+            };
+            /** Current Level */
+            current_level: number;
+            /** Decided At */
+            decided_at: string | null;
+            /**
+             * Document Id
+             * Format: uuid
+             */
+            document_id: string;
+            /** Document Label */
+            document_label: string | null;
+            /** Document Type */
+            document_type: string;
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Level Count */
+            level_count: number;
+            /** Levels */
+            levels: components["schemas"]["LevelView"][];
+            /** Link */
+            link: string | null;
+            /** Status */
+            status: string;
+            /**
+             * Submitted At
+             * Format: date-time
+             */
+            submitted_at: string;
+            /**
+             * Submitted By
+             * Format: uuid
+             */
+            submitted_by: string;
+            /** Submitted By Name */
+            submitted_by_name?: string | null;
+        };
+        /** InboxPage */
+        InboxPage: {
+            /** Has More */
+            has_more: boolean;
+            /** Items */
+            items: components["schemas"]["InboxItem"][];
+            /** Page */
+            page: number;
+            /** Page Size */
+            page_size: number;
+        };
+        /** LevelCreate */
+        LevelCreate: {
+            /**
+             * Approver Type
+             * @enum {string}
+             */
+            approver_type: "user" | "role" | "position" | "supervisor";
+            /** Level No */
+            level_no: number;
+            /** Membership Id */
+            membership_id?: string | null;
+            /** Name */
+            name: string;
+            /** Ref */
+            ref?: string | null;
+            /** Role Id */
+            role_id?: string | null;
+        };
+        /** LevelRead */
+        LevelRead: {
+            /** Approver Membership Id */
+            approver_membership_id: string | null;
+            /** Approver Ref */
+            approver_ref: string | null;
+            /** Approver Role Id */
+            approver_role_id: string | null;
+            /** Approver Type */
+            approver_type: string;
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Level No */
+            level_no: number;
+            /** Name */
+            name: string;
+        };
+        /** LevelView */
+        LevelView: {
+            /** Approver Type */
+            approver_type: string;
+            /** Level No */
+            level_no: number;
+            /** Name */
+            name: string;
+        };
+        /** ListGroup */
+        ListGroup: {
+            /** Count */
+            count: number;
+            /** Key */
+            key: string | null;
+            /** Label */
+            label: string;
         };
         /** LoginRequest */
         LoginRequest: {
@@ -1170,6 +1845,32 @@ export interface components {
             password: string;
             /** Tenant Id */
             tenant_id?: string | null;
+        };
+        /** LogoDownloadResponse */
+        LogoDownloadResponse: {
+            /**
+             * Expires At
+             * Format: date-time
+             */
+            expires_at: string;
+            /** Url */
+            url: string;
+        };
+        /** LogoUploadRequest */
+        LogoUploadRequest: {
+            /**
+             * Content Type
+             * @enum {string}
+             */
+            content_type: "image/png" | "image/jpeg" | "image/webp";
+            /** Size */
+            size: number;
+        };
+        /** LogoUploadResponse */
+        LogoUploadResponse: {
+            /** Logo Key */
+            logo_key: string;
+            upload: components["schemas"]["UploadTarget"];
         };
         /** MarkAllReadOut */
         MarkAllReadOut: {
@@ -1392,6 +2093,41 @@ export interface components {
             /** Email */
             email: string;
         };
+        /**
+         * PlanLimits
+         * @description Batas efektif; `None` = tanpa batas. Field wajib (tanpa default) agar selalu dikirim.
+         */
+        PlanLimits: {
+            /** Attachment Bytes */
+            attachment_bytes: number | null;
+            /** Audit Retention Days */
+            audit_retention_days: number | null;
+            /** Import Max Rows */
+            import_max_rows: number | null;
+            /** Max Branches */
+            max_branches: number | null;
+            /** Max Companies */
+            max_companies: number | null;
+            /** Max Users */
+            max_users: number | null;
+            /** Max Warehouses */
+            max_warehouses: number | null;
+            /** Modules */
+            modules: string[];
+        };
+        /** PlanUsage */
+        PlanUsage: {
+            /** Attachment Bytes */
+            attachment_bytes: number;
+            /** Branches */
+            branches: number;
+            /** Companies */
+            companies: number;
+            /** Users */
+            users: number;
+            /** Warehouses */
+            warehouses: number;
+        };
         /** PreferenceIn */
         PreferenceIn: {
             /** Email */
@@ -1421,6 +2157,29 @@ export interface components {
         PreferencesOut: {
             /** Items */
             items: components["schemas"]["PreferenceOut"][];
+        };
+        /** PreviewRead */
+        PreviewRead: {
+            /** Sample */
+            sample: string;
+        };
+        /** PreviewRequest */
+        PreviewRequest: {
+            /** Branch Id */
+            branch_id?: string | null;
+            /**
+             * Company Id
+             * Format: uuid
+             */
+            company_id: string;
+            /** Pattern */
+            pattern: string;
+            /**
+             * Reset Period
+             * @default never
+             * @enum {string}
+             */
+            reset_period: "never" | "yearly" | "monthly";
         };
         /**
          * QuietHoursModel
@@ -1546,6 +2305,51 @@ export interface components {
             /** Refresh Token */
             refresh_token?: string | null;
         };
+        /** RequestDetail */
+        RequestDetail: {
+            /** Actions */
+            actions: components["schemas"]["ActionRead"][];
+            /** Company Id */
+            company_id: string | null;
+            /** Context Snapshot */
+            context_snapshot: {
+                [key: string]: unknown;
+            };
+            /** Current Level */
+            current_level: number;
+            /** Decided At */
+            decided_at: string | null;
+            /**
+             * Document Id
+             * Format: uuid
+             */
+            document_id: string;
+            /** Document Type */
+            document_type: string;
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Level Count */
+            level_count: number;
+            /** Levels */
+            levels: components["schemas"]["LevelView"][];
+            /** Status */
+            status: string;
+            /**
+             * Submitted At
+             * Format: date-time
+             */
+            submitted_at: string;
+            /**
+             * Submitted By
+             * Format: uuid
+             */
+            submitted_by: string;
+            /** Submitted By Name */
+            submitted_by_name?: string | null;
+        };
         /** RestoreResult */
         RestoreResult: {
             /**
@@ -1567,6 +2371,129 @@ export interface components {
             id: string;
             /** Model */
             model: string;
+        };
+        /** RevokedSessionsResponse */
+        RevokedSessionsResponse: {
+            /** Revoked */
+            revoked: number;
+        };
+        /** RouteCreate */
+        RouteCreate: {
+            /** Condition */
+            condition?: {
+                [key: string]: unknown;
+            } | null;
+            /** Name */
+            name: string;
+            /** Priority */
+            priority: number;
+        };
+        /** RouteRead */
+        RouteRead: {
+            /** Condition */
+            condition: {
+                [key: string]: unknown;
+            } | null;
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Levels */
+            levels: components["schemas"]["LevelRead"][];
+            /** Name */
+            name: string;
+            /** Priority */
+            priority: number;
+        };
+        /** SeriesCreate */
+        SeriesCreate: {
+            /**
+             * Active
+             * @default true
+             */
+            active: boolean;
+            /** Branch Id */
+            branch_id?: string | null;
+            /**
+             * Company Id
+             * Format: uuid
+             */
+            company_id: string;
+            /** Device Id */
+            device_id?: string | null;
+            /** Doc Type */
+            doc_type: string;
+            /**
+             * Gapless
+             * @default true
+             */
+            gapless: boolean;
+            /** Pattern */
+            pattern: string;
+            /**
+             * Reset Period
+             * @default never
+             * @enum {string}
+             */
+            reset_period: "never" | "yearly" | "monthly";
+        };
+        /** SeriesPage */
+        SeriesPage: {
+            /** Has More */
+            has_more: boolean;
+            /** Items */
+            items: components["schemas"]["SeriesRead"][];
+            /** Page */
+            page: number;
+            /** Page Size */
+            page_size: number;
+        };
+        /** SeriesRead */
+        SeriesRead: {
+            /** Active */
+            active: boolean;
+            /** Branch Id */
+            branch_id: string | null;
+            /**
+             * Company Id
+             * Format: uuid
+             */
+            company_id: string;
+            /** Device Id */
+            device_id: string | null;
+            /** Doc Type */
+            doc_type: string;
+            /** Gapless */
+            gapless: boolean;
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Pattern */
+            pattern: string;
+            /**
+             * Reset Period
+             * @enum {string}
+             */
+            reset_period: "never" | "yearly" | "monthly";
+            /** Version */
+            version: number;
+        };
+        /**
+         * SeriesUpdate
+         * @description Field yang tak dikirim tidak diubah. company/cabang/doc_type/device tak bisa diubah.
+         */
+        SeriesUpdate: {
+            /** Active */
+            active?: boolean | null;
+            /** Gapless */
+            gapless?: boolean | null;
+            /** Pattern */
+            pattern?: string | null;
+            /** Reset Period */
+            reset_period?: ("never" | "yearly" | "monthly") | null;
         };
         /** SessionOut */
         SessionOut: {
@@ -1614,6 +2541,20 @@ export interface components {
              * Format: uuid
              */
             tenant_id: string;
+        };
+        /** TenantPlanRead */
+        TenantPlanRead: {
+            limits: components["schemas"]["PlanLimits"];
+            /** Plan Code */
+            plan_code: string | null;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "trial" | "active" | "read_only" | "archived" | "purge_pending";
+            /** Trial Ends At */
+            trial_ends_at: string | null;
+            usage: components["schemas"]["PlanUsage"];
         };
         /** TokenResponse */
         TokenResponse: {
@@ -1712,6 +2653,27 @@ export interface components {
             /** Error Type */
             type: string;
         };
+        /** VersionRead */
+        VersionRead: {
+            /**
+             * Flow Id
+             * Format: uuid
+             */
+            flow_id: string;
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Published At */
+            published_at: string | null;
+            /** Routes */
+            routes: components["schemas"]["RouteRead"][];
+            /** Status */
+            status: string;
+            /** Version No */
+            version_no: number;
+        };
         /** WarehouseCreate */
         WarehouseCreate: {
             /** Branch Id */
@@ -1728,6 +2690,13 @@ export interface components {
         };
         /** WarehousePage */
         WarehousePage: {
+            /** Groups */
+            groups?: components["schemas"]["ListGroup"][] | null;
+            /**
+             * Groups Truncated
+             * @default false
+             */
+            groups_truncated: boolean;
             /** Has More */
             has_more: boolean;
             /** Items */
@@ -1736,6 +2705,10 @@ export interface components {
             page: number;
             /** Page Size */
             page_size: number;
+            /** Total */
+            total: number;
+            /** Total Exact */
+            total_exact: boolean;
         };
         /** WarehouseRead */
         WarehouseRead: {
@@ -1786,6 +2759,534 @@ export interface components {
 }
 export type $defs = Record<string, never>;
 export interface operations {
+    list_flows_api_v1_approval_flows_get: {
+        parameters: {
+            query?: {
+                page?: number;
+                page_size?: number;
+            };
+            header?: {
+                "X-Company-Id"?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FlowPage"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    create_flow_api_v1_approval_flows_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                "X-Company-Id"?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["FlowCreate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FlowRead"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_flow_api_v1_approval_flows__flow_id__get: {
+        parameters: {
+            query?: never;
+            header?: {
+                "X-Company-Id"?: string | null;
+            };
+            path: {
+                flow_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FlowDetail"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    create_draft_version_api_v1_approval_flows__flow_id__versions_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                "X-Company-Id"?: string | null;
+            };
+            path: {
+                flow_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["VersionRead"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    history_api_v1_approval_history_get: {
+        parameters: {
+            query: {
+                document_type: string;
+                document_id: string;
+            };
+            header?: {
+                "X-Company-Id"?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HistoryRead"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    inbox_api_v1_approval_inbox_get: {
+        parameters: {
+            query?: {
+                page?: number;
+                page_size?: number;
+                document_type?: string | null;
+            };
+            header?: {
+                "X-Company-Id"?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InboxPage"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_request_api_v1_approval_requests__request_id__get: {
+        parameters: {
+            query?: never;
+            header?: {
+                "X-Company-Id"?: string | null;
+            };
+            path: {
+                request_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RequestDetail"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    approve_api_v1_approval_requests__request_id__approve_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                "Idempotency-Key"?: string | null;
+                "X-Company-Id"?: string | null;
+            };
+            path: {
+                request_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ApproveBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ActionResult"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    cancel_api_v1_approval_requests__request_id__cancel_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                "X-Company-Id"?: string | null;
+            };
+            path: {
+                request_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ActionResult"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    comment_api_v1_approval_requests__request_id__comment_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                "X-Company-Id"?: string | null;
+            };
+            path: {
+                request_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CommentBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ActionResult"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    reject_api_v1_approval_requests__request_id__reject_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                "Idempotency-Key"?: string | null;
+                "X-Company-Id"?: string | null;
+            };
+            path: {
+                request_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DecisionBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ActionResult"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    return_for_revision_api_v1_approval_requests__request_id__return_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                "Idempotency-Key"?: string | null;
+                "X-Company-Id"?: string | null;
+            };
+            path: {
+                request_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DecisionBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ActionResult"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    add_level_api_v1_approval_routes__route_id__levels_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                "X-Company-Id"?: string | null;
+            };
+            path: {
+                route_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["LevelCreate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LevelRead"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    publish_version_api_v1_approval_versions__version_id__publish_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                "X-Company-Id"?: string | null;
+            };
+            path: {
+                version_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["VersionRead"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    add_route_api_v1_approval_versions__version_id__routes_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                "X-Company-Id"?: string | null;
+            };
+            path: {
+                version_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RouteCreate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RouteRead"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     list_attachments_api_v1_attachments_get: {
         parameters: {
             query: {
@@ -2323,6 +3824,26 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["SessionOut"][];
+                };
+            };
+        };
+    };
+    revoke_other_sessions_api_v1_auth_sessions_revoke_others_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RevokedSessionsResponse"];
                 };
             };
         };
@@ -3037,12 +4558,196 @@ export interface operations {
             };
         };
     };
+    preview_number_api_v1_numbering_preview_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                "X-Company-Id"?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PreviewRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PreviewRead"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_series_api_v1_numbering_series_get: {
+        parameters: {
+            query?: {
+                page?: number;
+                page_size?: number;
+                company_id?: string | null;
+                branch_id?: string | null;
+                doc_type?: string | null;
+                active?: boolean | null;
+            };
+            header?: {
+                "X-Company-Id"?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SeriesPage"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    create_series_api_v1_numbering_series_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                "X-Company-Id"?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SeriesCreate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SeriesRead"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_series_api_v1_numbering_series__series_id__get: {
+        parameters: {
+            query?: never;
+            header?: {
+                "X-Company-Id"?: string | null;
+            };
+            path: {
+                series_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SeriesRead"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    update_series_api_v1_numbering_series__series_id__patch: {
+        parameters: {
+            query?: never;
+            header?: {
+                "X-Company-Id"?: string | null;
+                "If-Match"?: string | null;
+            };
+            path: {
+                series_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SeriesUpdate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SeriesRead"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     list_branches_api_v1_org_branches_get: {
         parameters: {
             query?: {
                 company_id?: string | null;
+                /** @description Cari (ILIKE) pada kolom searchable; 2..100 karakter. */
+                q?: string | null;
                 page?: number;
                 page_size?: number;
+                /** @description Mis. `-created_at,code` (maks. 3 kunci). */
+                sort?: string | null;
+                group_by?: string | null;
             };
             header?: {
                 "X-Company-Id"?: string | null;
@@ -3140,6 +4845,38 @@ export interface operations {
             };
         };
     };
+    delete_branch_api_v1_org_branches__branch_id__delete: {
+        parameters: {
+            query?: never;
+            header?: {
+                "X-Company-Id"?: string | null;
+                "If-Match"?: string | null;
+            };
+            path: {
+                branch_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     update_branch_api_v1_org_branches__branch_id__patch: {
         parameters: {
             query?: never;
@@ -3181,8 +4918,13 @@ export interface operations {
     list_companies_api_v1_org_companies_get: {
         parameters: {
             query?: {
+                /** @description Cari (ILIKE) pada kolom searchable; 2..100 karakter. */
+                q?: string | null;
                 page?: number;
                 page_size?: number;
+                /** @description Mis. `-created_at,code` (maks. 3 kunci). */
+                sort?: string | null;
+                group_by?: string | null;
             };
             header?: {
                 "X-Company-Id"?: string | null;
@@ -3280,6 +5022,38 @@ export interface operations {
             };
         };
     };
+    delete_company_api_v1_org_companies__company_id__delete: {
+        parameters: {
+            query?: never;
+            header?: {
+                "X-Company-Id"?: string | null;
+                "If-Match"?: string | null;
+            };
+            path: {
+                company_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     update_company_api_v1_org_companies__company_id__patch: {
         parameters: {
             query?: never;
@@ -3305,6 +5079,76 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["CompanyRead"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    logo_download_url_api_v1_org_companies__company_id__logo_download_url_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                "X-Company-Id"?: string | null;
+            };
+            path: {
+                company_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LogoDownloadResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    request_logo_upload_api_v1_org_companies__company_id__logo_upload_url_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                "X-Company-Id"?: string | null;
+            };
+            path: {
+                company_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["LogoUploadRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LogoUploadResponse"];
                 };
             };
             /** @description Validation Error */
@@ -3360,8 +5204,14 @@ export interface operations {
         parameters: {
             query?: {
                 company_id?: string | null;
+                branch_id?: string | null;
+                /** @description Cari (ILIKE) pada kolom searchable; 2..100 karakter. */
+                q?: string | null;
                 page?: number;
                 page_size?: number;
+                /** @description Mis. `-created_at,code` (maks. 3 kunci). */
+                sort?: string | null;
+                group_by?: string | null;
             };
             header?: {
                 "X-Company-Id"?: string | null;
@@ -3447,6 +5297,38 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["WarehouseRead"];
                 };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    delete_warehouse_api_v1_org_warehouses__warehouse_id__delete: {
+        parameters: {
+            query?: never;
+            header?: {
+                "X-Company-Id"?: string | null;
+                "If-Match"?: string | null;
+            };
+            path: {
+                warehouse_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             /** @description Validation Error */
             422: {
@@ -3585,6 +5467,37 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["RestoreResult"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_tenant_plan_api_v1_tenant_plan_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                "X-Company-Id"?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TenantPlanRead"];
                 };
             };
             /** @description Validation Error */

@@ -80,7 +80,26 @@ def test_select_migration_target_requires_explicit_url() -> None:
             "postgresql:///erp?host=/run/postgresql&password=q-secret&user=erp",
             "host=/run/postgresql port=5432 database=erp user=erp",
         ),
-        ("postgresql+asyncpg://h:notaport/db", "host=h port=? database=db user=?"),
+        # Password mentah berkarakter khusus: diparse seperti engine, tak ada potongan yang bocor.
+        (
+            "postgresql://erp:head/TAILsecret@localhost:5571/erp",
+            "host=localhost port=5571 database=erp user=erp",
+        ),
+        (
+            "postgresql://erp:12?x#secret@localhost:5571/erp?sslmode=require",
+            "host=localhost port=5571 database=erp user=erp",
+        ),
+        # `?host=`/`?port=` mengalahkan netloc, sama seperti koneksi sebenarnya.
+        (
+            "postgresql://erp@h:1/erp?host=other&port=9",
+            "host=other port=9 database=erp user=erp",
+        ),
+        ("postgresql://erp@/erp?host=a:1&host=b:2", "host=a,b port=1,2 database=erp user=erp"),
+        # Tak terbaca / ambigu → generik, tanpa potongan URL.
+        ("postgresql+asyncpg://h:notaport/db", "tujuan tidak dapat dibaca"),
+        ("postgresql://erp:p@secret@h/erp", "tujuan tidak dapat dibaca"),
+        ("postgresql://e/rp:secret@h/erp", "tujuan tidak dapat dibaca"),
+        ("secret-not-a-url", "tujuan tidak dapat dibaca"),
     ],
 )
 def test_describe_target_never_includes_password(url: str, expected: str) -> None:

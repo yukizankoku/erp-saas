@@ -21,8 +21,8 @@ class Attachment(BaseRecord, Base):
     """
 
     __tablename__ = "attachments"
-    # Audit (ADR 0010 §6): kunci objek storage tak ditulis nilainya ke audit_log.
-    __audit_redact__: ClassVar[frozenset[str]] = frozenset({"storage_key"})
+    # Audit (ADR 0010 §6): kunci storage, nama file & hash tak ditulis nilainya ke audit_log.
+    __audit_redact__: ClassVar[frozenset[str]] = frozenset({"storage_key", "filename", "sha256"})
     __table_args__ = (
         ForeignKeyConstraint(["tenant_id"], ["tenants.id"], ondelete="RESTRICT"),
         CheckConstraint("size_bytes > 0", name="size_positive"),
