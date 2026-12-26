@@ -65,6 +65,8 @@ export function withKind(row: Row, kind: ValueKind): Row {
 }
 
 const DECIMAL = /^-?\d+(\.\d+)?$/;
+/** "50.000" hampir pasti lima puluh ribu, bukan 50: tiga angka di belakang titik ditolak di editor. */
+const LOOKS_GROUPED = /\.\d{3}$/;
 const INTEGER = /^-?(0|[1-9]\d*)$/;
 const UUID = /^[0-9a-f]{8}-?[0-9a-f]{4}-?[0-9a-f]{4}-?[0-9a-f]{4}-?[0-9a-f]{12}$/i;
 const CUSTOM_KEY = /^(?=.*[\p{L}\p{N}])[\p{L}\p{N}_]{1,64}$/u;
@@ -77,7 +79,7 @@ export type RowErrors = Record<string, RowError>;
 function valueError(row: Row, v: string): RowError | null {
   if (row.kind === "boolean") return v === "true" || v === "false" ? null : "required";
   if (v === "") return "required";
-  if (row.field === "amount") return DECIMAL.test(v) ? null : "decimal";
+  if (row.field === "amount") return DECIMAL.test(v) && !LOOKS_GROUPED.test(v) ? null : "decimal";
   if (row.field !== "custom") return UUID.test(v) ? null : "uuid";
   if (row.kind === "integer") return isSafeIntegerText(v) ? null : "integer";
   return ORDER_OPS.includes(row.op) && !DECIMAL.test(v) ? "decimal" : null;

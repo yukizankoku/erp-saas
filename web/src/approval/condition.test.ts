@@ -58,6 +58,13 @@ suite("round-trip kondisi", () => {
     expect(validate({ match: "all", wrapped: false, rows: [row] })).toEqual({ [`${row.id}.0`]: "decimal" });
   });
 
+  it.each(["50.000", "1.500"])("nominal %s ditolak karena mirip pemisah ribuan", (v) => {
+    const row = { ...newRow(), values: [v] };
+    expect(validate({ match: "all", wrapped: false, rows: [row] })).toEqual({ [`${row.id}.0`]: "decimal" });
+    // Kondisi tersimpan dengan nilai seperti ini tetap utuh lewat mode JSON.
+    expect(parseCondition({ field: "amount", op: "gt", value: v })).toBeNull();
+  });
+
   it("pindah mode: isian belum lengkap dipulihkan; JSON yang diubah dan tak terwakili ditolak", () => {
     const draft = { ...emptyDraft(), model: { match: "all" as const, wrapped: false, rows: [newRow()] } };
     const json = toJsonMode(draft);
