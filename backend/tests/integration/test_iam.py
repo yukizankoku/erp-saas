@@ -1030,8 +1030,83 @@ async def test_non_owner_grants_access_only_within_own_scope(
         await scopes(
             on_x, t_branch_a, [ScopeSpec(x, branch_id=branch_a), ScopeSpec(x, branch_id=branch_b)]
         )
-        await scopes(on_branch_a, t_y, [])  # mengurangi scope di luar aktor tetap boleh
+        with pytest.raises(PermissionDenied):  # mengurangi scope di luar aktor juga ditolak (#194)
+            await scopes(on_branch_a, t_y, [])
         await scopes(on_all, t_x, [ScopeSpec(x)], scope_all=True)
+        await session.rollback()
+
+
+async def test_non_owner_changes_only_members_within_own_scope(
+    world: World, admin_engine: AsyncEngine
+) -> None:
+    """#194 (keputusan PO 26 Des 2026): mengurangi role/scope, mencabut izin role, dan
+    menonaktifkan member juga dibatasi scope aktor; Owner & aktor `scope_all` tidak dibatasi."""
+    x, y, tenant = world.company_x, world.company_y, world.tenant_id
+
+    async def member(**kw: Any) -> tuple[UUID, UUID]:
+        _, _, membership, role = await add_member(admin_engine, tenant, permissions=[VIEW], **kw)
+        assert role is not None
+        return membership, role
+
+    on_x = (await add_member(admin_engine, tenant, permissions=[VIEW], scopes=[ScopeSpec(x)]))[0]
+    on_branch_a = (
+        await add_member(
+            admin_engine,
+            tenant,
+            permissions=[VIEW],
+            scopes=[ScopeSpec(x, branch_id=world.branch_a)],
+        )
+    )[0]
+    on_all = (await add_member(admin_engine, tenant, permissions=[VIEW], scope_all=True))[0]
+    t_x, r_x = await member(scopes=[ScopeSpec(x)])
+    t_y, r_y = await member(scopes=[ScopeSpec(y)])
+    t_mixed, _ = await member(scopes=[ScopeSpec(x), ScopeSpec(y)])
+    t_all, _ = await member(scope_all=True)
+
+    async with tenant_session(admin_engine, tenant) as session:
+
+        async def roles(actor_id: UUID, target: UUID, role_ids: list[UUID]) -> None:
+            await services.assign_roles(
+                session, actor_id=actor_id, membership_id=target, role_ids=role_ids
+            )
+
+        async def scopes(actor_id: UUID, target: UUID, rows: list[ScopeSpec], **kw: Any) -> None:
+            await services.set_scopes(
+                session, actor_id=actor_id, membership_id=target, scopes=rows, **kw
+            )
+
+        async def status(actor_id: UUID, target: UUID, value: str) -> None:
+            await services.set_member_status(
+                session, actor_id=actor_id, membership_id=target, status=value
+            )
+
+        denied = [
+            roles(on_x, t_y, []),  # melepas role member company lain
+            roles(on_x, t_all, []),  # member scope_all
+            scopes(on_x, t_y, []),  # mengurangi scope di luar aktor
+            scopes(on_x, t_mixed, [ScopeSpec(x)]),  # sebagian scope target di luar aktor
+            scopes(on_x, t_all, [ScopeSpec(x)], scope_all=False),  # mencabut scope_all
+            status(on_x, t_y, "inactive"),  # menonaktifkan member company lain
+            status(on_branch_a, t_x, "inactive"),  # company penuh > cabang aktor
+            services.set_role_permissions(  # mencabut izin role yang dipegang member company lain
+                session, actor_id=on_x, role_id=r_y, permissions=[]
+            ),
+        ]
+        for attempt in denied:
+            with pytest.raises(PermissionDenied):
+                await attempt
+
+        await scopes(on_x, t_y, [ScopeSpec(y)])  # tanpa perubahan: tidak ada yang dijaga
+        await status(on_x, t_y, "active")  # status sama: no-op
+        # Kontrol positif: member di dalam scope aktor boleh dikurangi & dinonaktifkan.
+        await roles(on_x, t_x, [])
+        await scopes(on_x, t_x, [])
+        await status(on_x, t_x, "inactive")
+        await services.set_role_permissions(session, actor_id=on_x, role_id=r_x, permissions=[])
+        # Aktor scope_all & Owner tidak dibatasi scope.
+        await status(on_all, t_y, "inactive")
+        await scopes(on_all, t_all, [ScopeSpec(x)], scope_all=False)
+        await roles(world.owner_id, t_mixed, [])
         await session.rollback()
 
 
@@ -1107,8 +1182,12 @@ async def test_scope_guard_covers_reactivation_role_edits_and_new_members(
         await services.set_role_permissions(
             session, actor_id=on_x, role_id=held_in_x, permissions=[VIEW, EXPORT]
         )
-        await services.set_role_permissions(  # mengurangi tetap boleh
-            session, actor_id=on_x, role_id=held_in_y, permissions=[]
+        with pytest.raises(PermissionDenied):  # mencabut juga ditolak bila pemegang di luar (#194)
+            await services.set_role_permissions(
+                session, actor_id=on_x, role_id=held_in_y, permissions=[]
+            )
+        await services.set_role_permissions(
+            session, actor_id=on_x, role_id=held_in_x, permissions=[VIEW]
         )
 
         # Jalur undangan (#65): membership baru oleh aktor.
