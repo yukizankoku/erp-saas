@@ -260,8 +260,24 @@ dengan tenant / `switch-tenant` (#3B, §4).
   Ini mempersempit jendela TOCTOU (pencabutan bersamaan menunggu), bukan menjaminnya mutlak: perubahan di luar
   jalur service, atau setelah transaksi guard commit, tidak tercakup.
 - Urutan lock: target dulu (`FOR UPDATE` baris role di `set_role_permissions`, membership di `assign_roles`),
-  baru baris aktor `FOR SHARE`. Dua aktor yang mengedit role yang sama tidak lagi deadlock; silang antar-aktor
-  (A mengubah B sambil B mengubah A) masih dapat deadlock.
+  baru baris aktor `FOR SHARE`. Dua aktor yang mengedit role yang sama tidak lagi deadlock.
+- **Serialisasi per tenant (#201):** `create_membership`, `assign_roles`, `set_scopes`, `set_member_status`, dan
+  `set_role_permissions` lebih dulu mengambil `pg_advisory_xact_lock(hashtextextended('iam_authz:<tenant>', 0))`,
+  sebelum kunci baris mana pun. Guard §9 juga membaca izin role yang diberikan dan pemegang role (beserta scope-nya)
+  tanpa kunci baris; tanpa serialisasi, "beri role R ke member di luar scope" dan "tambah izin ke R" yang berjalan
+  bersamaan masing-masing lolos guard lalu sama-sama commit. Dengan kunci ini transaksi kedua membaca hasil yang
+  pertama (READ COMMITTED) dan ditolak bila perlu. Perubahan IAM satu tenant berjalan satu per satu (jarang, murah);
+  tenant lain tidak menunggu. Efek samping: silang antar-aktor (A mengubah B sambil B mengubah A) tidak lagi deadlock.
+  Alternatif kunci baris `FOR SHARE` pada role/pemegang ditolak: membentuk urutan kunci baru (membership → role
+  vs role → membership) yang rawan deadlock.
+  - **Aturan untuk penulis IAM baru** (hapus/pulihkan role, undangan #65, batas kursi): panggil
+    `_serialize_authz_changes` sebagai kunci PERTAMA di transaksi. `create_role` dan `update_role` juga
+    memanggilnya. Test parametrik `test_every_iam_writer_waits_for_the_tenant_authz_lock` mendaftar semua penulis.
+  - Tunggu dibatasi `lock_timeout = 3s` bila pemanggil belum menetapkannya (55P03 → 409, sama dengan ADR 0011).
+  - Bergantung pada READ COMMITTED: pada isolasi lebih tinggi snapshot sudah diambil sebelum kunci, jadi helper
+    menolak (fail closed).
+  - `_lock_target` memuat ulang entitas target (`populate_existing`), sehingga guard tidak memakai salinan lama dari
+    identity map transaksi yang sama.
 - Deadlock/lock timeout (SQLSTATE 40P01/55P03) dipetakan handler global ke 409 `record.version_conflict`
   (dapat diulang klien), bukan 500.
 
