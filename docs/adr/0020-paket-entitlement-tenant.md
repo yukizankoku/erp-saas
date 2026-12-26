@@ -290,3 +290,9 @@ Partisi bulanan dipakai bersama semua tenant (ADR 0010 §2), jadi retensi dipisa
 - Batasan yang diterima: handler GET dianggap tanpa efek tulis (tidak ada yang `commit`; `get_session` tidak
   auto-commit), belum dijaga guard flush. URL unggah presigned yang terbit sebelum transisi tetap berlaku sampai TTL,
   tetapi `confirm` diblokir dan objeknya dibersihkan GC.
+
+## Catatan implementasi (tugas 8A, #207)
+- Viewer audit (`/audit/events`, `/audit/records/...`): `retention_cutoff` membaca `limit("audit_retention_days")`
+  lewat port `Entitlements`; `AuditService.search/history` mewajibkan `visible_since` (batas bawah `occurred_at`).
+- `date_from` yang lebih tua dipotong diam-diam (bukan 422); kursor hanya batas atas. Retensi 0 → tak ada yang terlihat.
+- Jam aplikasi (`datetime.now(UTC)`), tanpa cache lintas transaksi. Job pemangkas partisi (§8) belum termasuk.
