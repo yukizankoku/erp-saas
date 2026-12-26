@@ -38,6 +38,7 @@
   "errors.tenant.not_selected": "Select a tenant before accessing this data.",
   "errors.tenant.access_denied": "You do not have access to this tenant.",
   "errors.permission.denied": "You do not have permission to perform this action.",
+  "errors.iam.last_owner": "The tenant must keep at least one active Owner.",
   "errors.company.access_denied": "The company is invalid or outside your access.",
   "errors.company.required": "The X-Company-Id header is required for this request.",
   "errors.scope.denied": "The data is outside your access scope.",
