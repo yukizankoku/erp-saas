@@ -27,7 +27,7 @@ from app.modules.iam.services import ScopeSpec
 from tests.integration.iam_helpers import World, add_member, tenant_headers
 from tests.integration.test_auth import Factory, _client, auth_tables  # noqa: F401
 from tests.integration.test_iam import client, iam_tables, world  # noqa: F401
-from tests.integration.test_module_enablement import mod_tables  # noqa: F401
+from tests.integration.test_module_enablement import mod_tables, set_plan  # noqa: F401
 from tests.integration.test_org import org_tables  # noqa: F401
 
 API = "/api/v1/modules"
@@ -59,6 +59,11 @@ ALL_VIEWS = [VIEW, SALES_V, POS_V, CRM_V]
 @pytest.fixture
 def factory(session_factory: Factory, iam_tables: None, mod_tables: None) -> Factory:
     return session_factory
+
+
+@pytest.fixture(autouse=True)
+async def planned(admin_engine: AsyncEngine, world: World) -> None:
+    await set_plan(admin_engine, world.tenant_id)
 
 
 @pytest.fixture
@@ -314,3 +319,23 @@ async def test_put_missing_or_deleted_company_is_same_403_and_must_match_header(
         headers=on_x,
     )
     assert same.status_code == 200
+
+
+async def test_modules_outside_plan_are_409_hidden_and_return_after_upgrade(
+    app: Any, client: httpx.AsyncClient, admin_engine: AsyncEngine, world: World
+) -> None:
+    admin = await _hdr(app, client, admin_engine, world)
+    assert (await _put(client, admin, "crm", True)).status_code == 200
+
+    await set_plan(admin_engine, world.tenant_id, ("sales",))
+    rows = {r["key"]: r for r in (await client.get(API, headers=admin)).json()}
+    assert rows["crm"]["enabled"] is False
+    assert await _menu(client, admin) == ["base.m"]
+    blocked = await _put(client, admin, "crm", True)
+    assert (blocked.status_code, _code(blocked)) == (409, "plan.limit_exceeded")
+    assert blocked.json()["details"] == {
+        "key": "modules", "module": "crm", "limit": 1, "current": 0,
+    }  # fmt: skip
+
+    await set_plan(admin_engine, world.tenant_id)
+    assert await _menu(client, admin) == ["base.m", "crm.m"]

@@ -243,6 +243,12 @@ Partisi bulanan dipakai bersama semua tenant (ADR 0010 §2), jadi retensi dipisa
 - `Settings.attachment_tenant_quota_bytes` dan `attachment.quota_exceeded` dihapus dari backend. Kunci i18n web
   `errors.attachment.quota_exceeded` dipertahankan satu rilis (§6).
 
+## Catatan implementasi (tugas 4, #210)
+- `resolve_enabled` menerima `allowed` (wajib): core ∪ (baris aktif ∩ `allowed_modules()`), lalu penutupan dependensi.
+  Semua konsumen lewat `ModuleService` (menu, `require_module`, konfigurasi modul, meta, recycle bin).
+- Menyalakan (level tenant maupun company) di luar allowlist → `plan.limit_exceeded`; `limit` = ukuran allowlist,
+  `current` = modul non-core aktif di level tenant. Menonaktifkan selalu boleh; baris tak pernah diubah oleh downgrade.
+
 ## Catatan implementasi (tugas 5, kuota hitungan)
 - `app/framework/plan_quota.py`: `ensure_capacity(key, count=...)` membaca batas lewat port `Entitlements`, selalu
   mengambil kunci `plan-quota:<key>:<tenant>` (juga untuk batas `None`), lalu bila ada batas menghitung dan menolak

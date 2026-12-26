@@ -1,6 +1,7 @@
 """Aktivasi modul & menu dinamis pada PostgreSQL + RLS (CORE-MOD-02/03, ADR 0012)."""
 
 import asyncio
+import json
 from collections.abc import AsyncIterator, Iterator
 from contextlib import asynccontextmanager
 from uuid import UUID
@@ -23,7 +24,7 @@ from app.core.ids import uuid7
 from app.core.modules.manifest import MenuItem, ModuleManifest
 from app.core.modules.registry import ModuleRegistry
 from app.core.tenancy.context import tenant_context
-from app.framework.errors import register_record_error_handlers
+from app.framework.errors import PlanLimitExceeded, register_record_error_handlers
 from app.modules.enablement.errors import (
     ModuleCoreImmutable,
     ModuleDependencyMissing,
@@ -109,11 +110,32 @@ async def scope(
                 await session.rollback()
 
 
-async def make_tenant(admin: AsyncEngine, factory: Factory) -> tuple[UUID, UUID, UUID]:
+NON_CORE = ("sales", "pos", "crm")
+
+
+async def set_plan(admin: AsyncEngine, tenant: UUID, modules: tuple[str, ...] = NON_CORE) -> None:
+    """Paket tenant (lewat role admin) dengan allowlist modul dari `overrides`."""
+    async with admin.begin() as conn:
+        await conn.execute(
+            text(
+                "INSERT INTO tenant_plans (tenant_id, plan_code, status, overrides) "
+                "VALUES (:t, 'enterprise', 'active', CAST(:o AS jsonb)) "
+                "ON CONFLICT (tenant_id) DO UPDATE SET overrides = excluded.overrides"
+            ),
+            {"t": tenant, "o": json.dumps({"modules": list(modules)})},
+        )
+
+
+async def make_tenant(
+    admin: AsyncEngine, factory: Factory, modules: tuple[str, ...] | None = NON_CORE
+) -> tuple[UUID, UUID, UUID]:
+    """`modules=None` = tanpa baris `tenant_plans` (fail-closed)."""
     async with AsyncSession(admin) as session:
         tenant = (await create_tenant(session, name="T", slug=f"t-{uuid7().hex}")).id
         await unlimited_plan(session, tenant)
         await session.commit()
+    if modules is not None:
+        await set_plan(admin, tenant, modules)
     async with scope(factory, tenant) as s:
         c1 = (await CompanyService(s).create(CompanyCreate(code="A", legal_name="PT A"))).id
         c2 = (await CompanyService(s).create(CompanyCreate(code="B", legal_name="PT B"))).id
@@ -237,10 +259,15 @@ async def test_guarded_endpoint_returns_404_when_disabled(
         assert (await client.get("/crm/leads")).status_code == 404  # nonaktif (default)
         await set_(factory, t, "crm", True)
         assert (await client.get("/crm/leads")).status_code == 200
+        await set_plan(admin_engine, t, ())  # downgrade: baris tetap, rute 404
+        assert (await client.get("/crm/leads")).status_code == 404
+        await set_plan(admin_engine, t)  # upgrade: aktif lagi tanpa menulis ulang baris
+        assert (await client.get("/crm/leads")).status_code == 200
         await set_(factory, t, "crm", False, c1)
         state["company"] = c1
         assert (await client.get("/crm/leads")).status_code == 404  # nonaktif di company
-        state["company"] = None  # tanpa company + ada disable company → fail-closed
+        state["company"] = None
+        # tanpa company + ada disable company → fail-closed
         assert (await client.get("/crm/leads")).status_code == 404
         state["tenant"] = None  # tanpa konteks tenant → fail-closed
         assert (await client.get("/crm/leads")).status_code == 404
@@ -330,3 +357,87 @@ async def test_guard_without_company_denies_when_any_company_disabled(
         svc = ModuleService(s, REG)
         assert "crm" not in await svc.enabled_modules(None, strict_unscoped=True)
         assert "crm" in await svc.enabled_modules(None)  # pembacaan non-guard tak berubah
+
+
+async def _module_rows(admin: AsyncEngine, tenant: UUID) -> list[tuple[str, bool, int]]:
+    async with admin.connect() as conn:
+        result = await conn.execute(
+            text(
+                "SELECT module_key, enabled, version FROM tenant_modules "
+                "WHERE tenant_id = :t ORDER BY module_key"
+            ),
+            {"t": tenant},
+        )
+        return [(r[0], r[1], r[2]) for r in result]
+
+
+async def test_enable_outside_plan_allowlist_is_rejected(
+    admin_engine: AsyncEngine, factory: Factory
+) -> None:
+    t, c1, _ = await make_tenant(admin_engine, factory, ("sales",))
+    await set_(factory, t, "sales", True)
+    for company in (None, c1):  # paket diperiksa lebih dulu daripada aturan tenant/company
+        with pytest.raises(PlanLimitExceeded) as exc:
+            await set_(factory, t, "crm", True, company)
+        assert exc.value.details == {"key": "modules", "module": "crm", "limit": 1, "current": 1}
+    await set_(factory, t, "crm", False)  # menonaktifkan selalu boleh
+    assert await enabled(factory, t) == {"base", "sales"}
+    assert await _module_rows(admin_engine, t) == [("crm", False, 1), ("sales", True, 1)]
+
+
+async def test_downgrade_deactivates_without_touching_rows_and_upgrade_restores(
+    admin_engine: AsyncEngine, factory: Factory
+) -> None:
+    t, c1, _ = await make_tenant(admin_engine, factory)
+    for key in NON_CORE:
+        await set_(factory, t, key, True)
+    before = await _module_rows(admin_engine, t)
+
+    # sales keluar dari paket: pos (dependennya) ikut mati walau masih diizinkan
+    await set_plan(admin_engine, t, ("pos", "crm"))
+    assert await enabled(factory, t) == {"base", "crm"}
+    assert await enabled(factory, t, c1) == {"base", "crm"}
+    async with scope(factory, t, commit=False) as s:
+        svc = ModuleService(s, REG)
+        assert [n.key for n in await svc.menu_for(PERMS)] == ["base.m", "crm.m"]
+        assert await svc.states(c1) == (frozenset({"base", "crm"}),) * 2
+    with pytest.raises(ModuleDependencyMissing):
+        await set_(factory, t, "pos", True)  # diizinkan paket, tetapi sales tak aktif
+    with pytest.raises(PlanLimitExceeded):
+        await set_(factory, t, "sales", True)  # baris masih `enabled`, paket tetap menolak
+    assert await _module_rows(admin_engine, t) == before
+
+    await set_plan(admin_engine, t)
+    assert await enabled(factory, t) == {"base", *NON_CORE}
+    assert await _module_rows(admin_engine, t) == before
+
+
+async def test_disable_outside_allowlist_is_allowed(
+    admin_engine: AsyncEngine, factory: Factory
+) -> None:
+    t, c1, _ = await make_tenant(admin_engine, factory)
+    await set_(factory, t, "sales", True)
+    await set_(factory, t, "crm", True)
+    await set_plan(admin_engine, t, ())
+    await set_(factory, t, "crm", False, c1)
+    await set_(factory, t, "sales", False)
+    assert sorted(await _module_rows(admin_engine, t)) == [
+        ("crm", False, 1),  # company c1
+        ("crm", True, 1),  # level tenant
+        ("sales", False, 2),
+    ]
+
+
+async def test_fail_closed_plan_allows_core_only(
+    admin_engine: AsyncEngine, factory: Factory
+) -> None:
+    t, *_ = await make_tenant(admin_engine, factory, None)
+    with pytest.raises(PlanLimitExceeded):
+        await set_(factory, t, "crm", True)
+    async with scope(factory, t) as s:  # baris lama (mis. sebelum paket hilang)
+        await ModuleService(s, REG).rows.create(
+            {"module_key": "crm", "company_id": None, "enabled": True}
+        )
+    assert await enabled(factory, t) == {"base"}
+    async with scope(factory, t, commit=False) as s:
+        assert [n.key for n in await ModuleService(s, REG).menu_for(PERMS)] == ["base.m"]
