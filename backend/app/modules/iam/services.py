@@ -113,6 +113,7 @@ async def create_membership(
     Owner hanya oleh Owner, permission ⊆ milik aktor, dan `scope_all` hanya oleh aktor ber-scope
     penuh. `None` = kode sistem (provisioning/seed)."""
     role_ids = list(dict.fromkeys(role_ids))  # generator hanya bisa dibaca sekali
+    await _serialize_authz_changes(session)
     if actor_id is not None:
         if role_ids:
             if (
@@ -403,6 +404,22 @@ async def _actor_permissions(session: AsyncSession, actor_id: UUID) -> tuple[boo
     return False, held
 
 
+async def _serialize_authz_changes(session: AsyncSession) -> None:
+    """Satu perubahan otorisasi IAM per tenant pada satu waktu (advisory lock transaksi, #201).
+
+    Guard §9 membaca izin role yang diberikan dan pemegang role tanpa kunci baris; tanpa
+    serialisasi, "beri role R ke member di luar scope" dan "tambah izin ke R" yang berjalan
+    bersamaan masing-masing lolos guard-nya lalu sama-sama commit. Dengan kunci ini transaksi
+    kedua membaca hasil transaksi pertama (READ COMMITTED, setelah kunci didapat). Diambil
+    SEBELUM kunci baris mana pun (target/aktor) sehingga tidak menambah urutan kunci baru; berulang
+    dalam transaksi yang sama aman (reentrant)."""
+    tenant_id = await ensure_tenant_bound(session)
+    await session.execute(
+        sa.text("SELECT pg_advisory_xact_lock(hashtextextended(:k, 0))"),
+        {"k": f"iam_authz:{tenant_id}"},
+    )
+
+
 async def _lock_target(
     session: AsyncSession, model: type[Membership] | type[Role], id: UUID
 ) -> None:
@@ -628,6 +645,7 @@ async def set_role_permissions(
     if unknown:
         raise ValueError(f"unregistered permission codes: {unknown}")
     repo = RoleRepository(session)
+    await _serialize_authz_changes(session)
     await _lock_target(session, Role, role_id)
     role = await repo.get(role_id)
     if role is None:
@@ -655,6 +673,7 @@ async def assign_roles(
     """Ganti seluruh role member dengan `role_ids` (diff ditambah/dilepas). Role yang ditambahkan
     oleh aktor non-Owner harus berisi permission yang dipegang aktor itu sendiri, dan perubahan apa
     pun butuh scope target ⊆ scope aktor (#72, #194)."""
+    await _serialize_authz_changes(session)
     await _lock_target(session, Membership, membership_id)
     membership = await MembershipRepository(session).get(membership_id)
     if membership is None:
@@ -704,6 +723,7 @@ async def set_scopes(
 ) -> None:
     """Ganti baris scope member (dan opsional `scope_all`); audit memuat sebelum/sesudah."""
     members = MembershipRepository(session)
+    await _serialize_authz_changes(session)
     await _lock_target(session, Membership, membership_id)
     membership = await members.get(membership_id)
     if membership is None:
@@ -770,6 +790,7 @@ async def set_member_status(
     if status not in MEMBERSHIP_STATUSES:
         raise ValueError(f"invalid membership status: {status!r}")
     repo = MembershipRepository(session)
+    await _serialize_authz_changes(session)
     await _lock_target(session, Membership, membership_id)  # urutan lock: target → aktor
     membership = await repo.get(membership_id)
     if membership is None:

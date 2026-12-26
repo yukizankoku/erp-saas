@@ -942,6 +942,111 @@ async def test_two_actors_editing_same_role_do_not_deadlock(
     await asyncio.gather(edit(a, [VIEW, EXPORT]), edit(b, [VIEW, branch_view]))
 
 
+@pytest.mark.parametrize("first", ["permissions", "assign"])
+async def test_role_grant_and_role_permission_change_are_serialized(
+    first: str,
+    factory: Factory,
+    world: World,
+    admin_engine: AsyncEngine,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """#201: A (scope company X) menambah izin ke role R, B (scope_all, tanpa izin itu) memberi R ke
+    member company Y. Masing-masing lolos guard bila sendirian; berjalan bersamaan dulu sama-sama
+    commit (member Y mendapat izin yang tak dipegang B, lewat perubahan oleh A di luar scope-nya).
+    Kini transaksi kedua menunggu yang pertama lalu ditolak, apa pun urutannya."""
+    x, tenant = world.company_x, world.tenant_id
+    on_x = [ScopeSpec(x)]
+    a = (await add_member(admin_engine, tenant, permissions=[VIEW, EXPORT], scopes=on_x))[0]
+    b = (await add_member(admin_engine, tenant, permissions=[VIEW], scope_all=True))[0]
+    role = (await add_member(admin_engine, tenant, permissions=[VIEW], scopes=on_x))[3]
+    target = (await add_member(admin_engine, tenant, scopes=[ScopeSpec(world.company_y)]))[2]
+    assert role is not None
+
+    # Tahan transaksi pertama tepat setelah guard-nya lolos, sebelum menulis.
+    hook = "_guard_role_holders_within_actor" if first == "permissions" else "_guard_within_actor"
+    real = getattr(services, hook)
+    paused, resume = asyncio.Event(), asyncio.Event()
+    calls = 0
+
+    async def pausing(*args: Any, **kwargs: Any) -> None:
+        nonlocal calls
+        await real(*args, **kwargs)
+        calls += 1
+        if calls == 1:
+            paused.set()
+            await resume.wait()
+
+    monkeypatch.setattr(services, hook, pausing)
+
+    async def change_permissions() -> None:
+        async with app_session(factory, tenant) as s:
+            await services.set_role_permissions(
+                s, actor_id=a, role_id=role, permissions=[VIEW, EXPORT]
+            )
+            await s.commit()
+
+    async def grant_role() -> None:
+        async with app_session(factory, tenant) as s:
+            await services.assign_roles(s, actor_id=b, membership_id=target, role_ids=[role])
+            await s.commit()
+
+    one, two = (
+        (change_permissions, grant_role)
+        if first == "permissions"
+        else (grant_role, change_permissions)
+    )
+    first_task = asyncio.create_task(one())
+    try:
+        await asyncio.wait_for(paused.wait(), 10)
+        second_task = asyncio.create_task(two())
+        done, _ = await asyncio.wait({second_task}, timeout=0.5)
+        # Menunggu kunci per tenant, tidak membaca keadaan sebelum yang pertama commit.
+        assert not done
+    finally:
+        resume.set()
+    await first_task
+    with pytest.raises(PermissionDenied):
+        await second_task
+
+    async with admin_engine.connect() as conn:
+        perms = await conn.scalar(
+            text("SELECT permissions FROM iam_roles WHERE id = :r"), {"r": role}
+        )
+        held = await conn.scalar(
+            text(
+                "SELECT count(*) FROM iam_membership_roles "
+                "WHERE membership_id = :m AND role_id = :r AND deleted_at IS NULL"
+            ),
+            {"m": target, "r": role},
+        )
+    if first == "permissions":
+        assert (sorted(perms), held) == (sorted([VIEW, EXPORT]), 0)
+    else:
+        assert (perms, held) == ([VIEW], 1)
+
+
+async def test_authz_serialization_is_per_tenant(
+    factory: Factory, world: World, admin_engine: AsyncEngine
+) -> None:
+    """Kunci #201 per tenant: perubahan IAM tenant lain tidak menunggu."""
+    other_tenant = (await build_world(admin_engine)).tenant_id
+    member = (await add_member(admin_engine, other_tenant, permissions=[VIEW]))[2]
+    async with app_session(factory, world.tenant_id) as holding:
+        await services._serialize_authz_changes(holding)
+        async with app_session(factory, other_tenant) as s:
+            await s.execute(text("SET LOCAL lock_timeout = '300ms'"))
+            await services.set_member_status(
+                s, actor_id=None, membership_id=member, status="inactive"
+            )
+            await s.rollback()
+        async with app_session(factory, world.tenant_id) as s:  # tenant sama: menunggu
+            await s.execute(text("SET LOCAL lock_timeout = '300ms'"))
+            with pytest.raises(DBAPIError, match="lock timeout"):
+                await services._serialize_authz_changes(s)
+            await s.rollback()
+        await holding.rollback()
+
+
 async def test_deadlock_and_lock_timeout_map_to_409() -> None:
     from fastapi import FastAPI
     from sqlalchemy.exc import OperationalError
