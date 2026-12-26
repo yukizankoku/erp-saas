@@ -459,3 +459,35 @@ async def test_inbox_document_type_filter_mixed_types(cast: Cast) -> None:
     assert await ids() == {str(a_id), str(b_id)}
     assert await ids(document_type=DOC) == {str(a_id)}
     assert await ids(document_type=DOC_B) == {str(b_id)}
+
+
+async def test_route_condition_with_nul_or_reversed_between_is_422(cast: Cast) -> None:
+    """#190: nilai kondisi ber-NUL dulu 500 (JSONB menolak \\u0000); batas `between` terbalik tak
+    pernah terpenuhi. Keduanya 422 `approval.condition_invalid`, tanpa route tersimpan."""
+    h = cast.admin_h
+    flow = (await cast.post(h, "/flows", {"document_type": DOC, "name": "PO"})).json()
+    version = (await cast.post(h, f"/flows/{flow['id']}/versions")).json()
+    path = f"/versions/{version['id']}/routes"
+    for cond in (
+        {"field": "custom.note", "op": "eq", "value": "a\x00b"},
+        {"field": "custom.note", "op": "in", "value": ["ok", "\x00"]},
+        {"field": "amount", "op": "between", "value": ["100", "1"]},
+    ):
+        r = await cast.post(h, path, {"name": "R", "priority": 10, "condition": cond})
+        assert (r.status_code, r.json()["code"]) == (422, "approval.condition_invalid"), r.text
+    ok = await cast.post(
+        h,
+        path,
+        {
+            "name": "R",
+            "priority": 10,
+            "condition": {"field": "amount", "op": "between", "value": ["1", "1"]},
+        },
+    )
+    assert ok.status_code == 201, ok.text
+    # Teks bebas lain ber-NUL juga 422 (validasi schema), bukan 500 dari PostgreSQL.
+    assert (await cast.post(h, path, {"name": "a\x00b", "priority": 20})).status_code == 422
+    inbox = await cast.client.get(
+        f"{API}/inbox", params={"document_type": "a\x00"}, headers=cast.admin_h
+    )
+    assert inbox.status_code == 422, inbox.text

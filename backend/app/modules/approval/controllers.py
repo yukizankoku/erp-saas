@@ -22,6 +22,7 @@ from app.core.ports.realtime import Realtime
 from app.modules.approval.models import ApprovalAction, ApprovalFlowLevel, ApprovalRequest
 from app.modules.approval.permissions import APPROVAL_APPROVE, APPROVAL_CONFIGURE, APPROVAL_VIEW
 from app.modules.approval.schemas import (
+    NO_NUL,
     ActionRead,
     ActionResult,
     ApproveBody,
@@ -247,7 +248,9 @@ async def inbox(
     service: Service,
     page: PageNo = 1,
     page_size: Annotated[int, Query(ge=1, le=100)] = 25,
-    document_type: Annotated[str | None, Query(min_length=1, max_length=100)] = None,
+    document_type: Annotated[
+        str | None, Query(min_length=1, max_length=100, pattern=NO_NUL)
+    ] = None,
 ) -> InboxPage:
     """Request menunggu aksi user ini pada jenjang berjalan (aturan sama dengan approve).
 

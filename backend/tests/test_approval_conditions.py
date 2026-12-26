@@ -31,6 +31,7 @@ def test_amount_operators_use_decimal_strings() -> None:
     assert ev(pred("amount", "ne", "1"), ctx)
     assert ev(pred("amount", "between", ["1", "50000000"]), ctx)
     assert not ev(pred("amount", "between", ["50000001", "60000000"]), ctx)
+    assert ev(pred("amount", "between", ["50000000", "50000000"]), ctx)  # batas sama boleh
     assert ev(pred("amount", "in", ["1", "50000000"]), ctx)
     assert ev(pred("amount", "not_in", ["1", "2"]), ctx)
     assert evaluate(validate_condition(pred("amount", "gt", "0.1")), {"amount": Decimal("0.3")})
@@ -102,6 +103,10 @@ def test_nested_all_any_not() -> None:
         pred("amount", "gt", "abc"),
         pred("amount", "gt", ["1"]),
         pred("amount", "between", ["1"]),
+        pred("amount", "between", ["100", "1"]),  # batas terbalik (#190)
+        pred("custom.size", "between", ["5", "4.99"]),
+        pred("custom.note", "eq", "a\x00b"),  # NUL tak bisa disimpan di JSONB (#190)
+        pred("custom.note", "in", ["ok", "a\x00"]),
         pred("branch_id", "eq", "bukan-uuid"),
         pred("amount", "is_empty", "1"),
         pred("amount", "in", []),
