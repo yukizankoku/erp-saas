@@ -1,8 +1,9 @@
 """Provisioning tenant (ADR 0008 §8): satu-satunya jalur pembuatan tenant untuk kode aplikasi.
 
-`provision_tenant` membuat tenant, memasang 10 role template, dan (bila ada) membership Owner
-dengan `scope_all` — satu transaksi, tanpa commit (milik pemanggil). Hanya kode platform (signup,
-seed, test): role runtime tidak boleh menulis `tenants`.
+`provision_tenant` membuat tenant, memasang 10 role template, (bila ada) membership Owner dengan
+`scope_all`, dan paket default **trial** (ADR 0020, keputusan PO 26 Des 2026) — satu transaksi,
+tanpa commit (milik pemanggil). Hanya kode platform (signup, seed, test): role runtime tidak boleh
+menulis `tenants`. Tenant pilot buatan platform dipindah ke paket lain lewat `scripts/plan.py`.
 """
 
 from uuid import UUID
@@ -10,6 +11,7 @@ from uuid import UUID
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.iam.registry import registry
+from app.core.plans.service import start_trial
 from app.core.tenancy.context import tenant_context
 from app.core.tenancy.session import ensure_tenant_bound
 from app.modules.iam import services
@@ -49,6 +51,7 @@ async def provision_tenant(
             await services.create_membership(
                 session, user_id=owner_user_id, scope_all=True, role_ids=[roles["owner"].id]
             )
+        await start_trial(session)
         services.audit(
             session,
             "iam.tenant_provisioned",

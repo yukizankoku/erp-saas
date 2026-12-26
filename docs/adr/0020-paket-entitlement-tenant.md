@@ -190,6 +190,18 @@ Partisi bulanan dipakai bersama semua tenant (ADR 0010 §2), jadi retensi dipisa
 6. **Arsip & purge:** arsip 30 hari setelah baca-saja, lalu purge dengan **konfirmasi manual** tim platform.
 7. **User nonaktif (suspend) tidak dihitung** dalam `max_users`; hanya member aktif.
 
+## Keputusan PO (26 Des 2026, chat — semua rekomendasi diterima)
+8. **Angka Starter & Business disetujui** sesuai `app/core/plans/catalog.py`: Starter 10 user, 1 company, 5 cabang,
+   5 gudang, 2 GiB lampiran, audit 180 hari, import 5.000 baris; Business 50 user, 5 company, 20 cabang, 20 gudang,
+   10 GiB, 365 hari, 10.000 baris. Perubahan berikutnya tetap lewat PR.
+9. **Paket default tenant hasil provisioning = trial.** `provision_tenant` memanggil `platform_start_trial` di transaksi
+   yang sama (setelah template role & Owner), jadi setiap tenant baru langsung punya baris `tenant_plans` dan tidak
+   jatuh ke fail-closed saat penegakan aktif. Tenant pilot buatan platform dipindah ke paket lain lewat `scripts/plan.py`.
+10. **Role Admin template tenant lama disamakan dengan template saat ini** (migrasi `0020`): izin template Admin
+    (`*.*.*` tanpa `*.*.purge`) yang belum dimiliki ditambahkan, termasuk `core.plan.view`. Konsekuensi yang diterima:
+    izin yang sengaja dicabut tenant dari role Admin ikut kembali (tenant produksi saat ini masih dev/pilot).
+    Daftar izin dibekukan di migrasi; izin yang ditambahkan kemudian butuh migrasi sinkronisasi baru.
+
 ## Catatan implementasi (tugas lanjutan 1, #167)
 - `tenant_plans` berkunci `tenant_id` tanpa RLS: meta-test RLS/FK (`test_rls_meta.py`, `tests/fk_meta.py`)
   mengecualikannya secara eksplisit dengan syarat PK persis `(tenant_id)` + FK ke `tenants`.

@@ -70,7 +70,7 @@ TRIAL = Plan(
     trial_days=14,
 )
 
-# TBD PO (ADR 0020 Keputusan PO 1) — belum ditegakkan. Angka sementara.
+# Angka disetujui PO 26 Des 2026 (ADR 0020 Keputusan PO 8). Penegakan: tugas lanjutan 3-6.
 STARTER = Plan(
     code="starter",
     entitlements=Entitlements(
@@ -85,8 +85,8 @@ STARTER = Plan(
     ),
 )
 
-# TBD PO (ADR 0020 Keputusan PO 1) — belum ditegakkan. Angka sementara, sengaja longgar: paket
-# backfill tenant lama (Keputusan PO 2) tidak boleh membuat tenant yang ada tiba-tiba terbatas.
+# Angka disetujui PO 26 Des 2026 (ADR 0020 Keputusan PO 8); sengaja longgar: paket backfill tenant
+# lama (Keputusan PO 2) tidak boleh membuat tenant yang ada tiba-tiba terbatas.
 BUSINESS = Plan(
     code="business",
     entitlements=Entitlements(
