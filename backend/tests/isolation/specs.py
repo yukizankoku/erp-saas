@@ -76,6 +76,10 @@ EXEMPT: dict[RouteKey, str] = {
     ),
     ("GET", f"{A}/sessions"): _AUTH_USER_SCOPED,
     ("DELETE", f"{A}/sessions/{{session_id}}"): _AUTH_USER_SCOPED,
+    ("POST", f"{A}/sessions/revoke-others"): (
+        "terautentikasi tanpa tenant; hanya sesi `principal.user_id` (tanpa parameter); "
+        "isolasi antar-user: test_auth.test_revoke_other_sessions_keeps_current_and_other_users"
+    ),
     ("GET", f"{A}/mfa/status"): _AUTH_USER_SCOPED,
     ("POST", f"{A}/mfa/totp/setup"): _AUTH_USER_SCOPED,
     ("POST", f"{A}/mfa/totp/activate"): _AUTH_USER_SCOPED,
