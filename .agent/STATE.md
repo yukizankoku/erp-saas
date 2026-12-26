@@ -1,7 +1,7 @@
 # STATE — status terkini proyek
 > Diperbarui setiap checkpoint oleh PM Agent. Maks. 150 baris; ganti isi lama, jangan menumpuk riwayat.
 
-**Diperbarui:** 2026-12-26 18:00 WIB (sesi manual PO, run 2026-12-26T1559; PR #151, #82, #94, #98, #128, #193, #195 merged)
+**Diperbarui:** 2026-12-26 18:00 WIB (sesi manual PO, run 2026-12-26T1559 & T1732; PR #151, #82, #94, #98, #128, #193, #195, #196 merged)
 **Fase aktif:** 1 — Platform Inti · **Mode:** active
 **Batas pemakaian:** berhenti bila mingguan ≥ 65% Sen–Jum; Sab–Min WIB s.d. 100% (keputusan PO 25 Nov). Terakhir: mingguan 6% (30 Nov 20:42 WIB).
 
@@ -14,7 +14,7 @@
   #17 B web notifikasi (PR #108); #18 B2 bahasa web (PR #103). Sisa #69: `stat`/HEAD storage. Status "Vercel" `pending` — abaikan.
 - **Merged PO 14 Des** (Neon dibebaskan, PR #113 prune preview usang sebelum smoke/db-migrate): PR #74 (tenant di token,
   migrasi `0008`), #80 (Recycle Bin, migrasi `0012`), #97 (API org + `X-Company-Id`), #100 (API menu/konfigurasi modul),
-  #96 (pemilih tenant web). Head migrasi develop = `0012`. **Neon produksi belum dimigrasi ke head** (push `ops/db-migrate` → PO approve).
+  #96 (pemilih tenant web). Head migrasi develop = `0012`. Neon produksi kini `0021` = head (26 Des).
 - #18 kurs & mata uang (PR #101/#118/#119, ADR 0016, migrasi `0014`), #17 A notifikasi (PR #104, ADR 0017, migrasi `0015`),
   #8 B menu web (PR #121). Detail: git log/ADR.
 - #65 profil + #18 bahasa server (PR #122, merged 19 Des `5670b18`): `PATCH /api/v1/auth/me` (full_name NFC tanpa Cc/Cf/Zl/Zp,
@@ -83,8 +83,9 @@
   sinkron role Admin ke template + `security_events`; offline `--sql` melewati sinkronisasi) → **head develop = `0020`**
   (`0019 → 0013 → 0020`). #195 (#72 butir 4 ditutup): batas scope aktor saat memberi akses (assign/scope/aktifkan ulang/
   tambah izin role/undangan). Security 2 putaran (FAIL → PWN). Issue baru: #192 (UI-META-2 sambung field kustom), #194 (p1).
+  Neon produksi `0012 → 0020` sukses (run 51932135871). PR #196 (`7f0c5f5`): trial 30 hari (migrasi `0021`) → **head develop = produksi = `0021`**.
 ## Dalam review / menunggu
-- **#165 ADR 0020 Diterima** (PO 25 Des): Trial 14 hr/5 user/1 co/2 cab/2 gdg/200 MB; tenant lama `business`; audit lihat 90 hr,
+- **#165 ADR 0020 Diterima** (PO 25 Des): Trial 30 hr (PO 26 Des, migrasi `0021`; awalnya 14)/5 user/1 co/2 cab/2 gdg/200 MB; tenant lama `business`; audit lihat 90 hr,
   simpan fisik min 1 thn; baca-saja +profil/password/MFA/paket; arsip 30 hr→purge manual; user suspend tak dihitung.
   Tugas 1, 2, 7 (CLI saja; job `plans.lifecycle` belum), 10A selesai; tenant dari provisioning kini Trial (#193). 3–6, 8, 9, 10B, 11
   belum ada issue. Job partisi audit (8) tak mendesak (partisi s.d. 2028-12; butuh jalur owner). Nit #171 masih terbuka.
@@ -104,7 +105,8 @@
 - Tenant baru dari provisioning: Trial 14 hari; pilot buatan platform → Business lewat `scripts/plan.py`.
 - Role Admin template tenant lama disamakan ke template (tambah saja, tanpa purge; risiko izin yang sengaja dicabut kembali diterima).
 - Angka Starter (10 user/1 co/5 cab/5 gdg/2 GB/audit 180 hr/import 5.000) & Business (50/5/20/20/10 GB/365 hr/10.000) disetujui.
-- Migrasi Neon produksi ke head: disiapkan (push `ops/db-migrate`), menunggu PO approve environment `db-production`.
+- Trial 30 hari (bukan 14): katalog + migrasi `0021` (`platform_start_trial` diganti, baris trial lama tidak diperpanjang).
+- Migrasi Neon produksi ke head: disetujui PO; `0012 → 0020` (run 51932135871) & `0020 → 0021` (run 51937002970) sukses 26 Des.
 ## Keputusan PO (4 Des 2026, chat)
 - #64: **larangan eskalasi — ya** (aktor non-Owner hanya memberi permission yang ia pegang).
 - Email production (Resend, #59 setup, penjadwal outbox): **HOLD** — jangan diminta/diingatkan sampai PO membuka lagi.
@@ -117,7 +119,6 @@
   baru, cek keanggotaan); **company aktif lewat header `X-Company-Id`** divalidasi ke hak akses user tiap request.
 - Penyedia email production: **Resend** → #59. `db-production` Required reviewers aktif.
 ## Menunggu PO
-- Approve run `db-migrate` (environment `db-production`) — Neon produksi `0012 → 0020` (di-push 26 Des oleh sesi manual).
 - HOLD (jangan diingatkan): Resend (domain, secret, `MAILER_BACKEND`, `OUTBOX_DISPATCH_SECRET`) & penjadwal outbox.
 ## Catatan teknis
 - Uji backend akhir di database **baru** dengan `CI=true`: grant sisa di DB lokal menutupi fixture grant yang kurang (CI #182 sempat gagal).

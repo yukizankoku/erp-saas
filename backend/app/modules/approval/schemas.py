@@ -8,14 +8,17 @@ from uuid import UUID
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 
 ApproverType = Literal["user", "role", "position", "supervisor"]
-Name = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=100)]
-Text = Annotated[str, StringConstraints(max_length=2000)]
+NO_NUL = r"^[^\x00]*$"  # PostgreSQL menolak NUL di teks/JSONB (kalau lolos → 500, #190)
+Name = Annotated[
+    str, StringConstraints(strip_whitespace=True, min_length=1, max_length=100, pattern=NO_NUL)
+]
+Text = Annotated[str, StringConstraints(max_length=2000, pattern=NO_NUL)]
 
 
 class FlowCreate(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    document_type: Annotated[str, StringConstraints(min_length=1, max_length=64)]
+    document_type: Annotated[str, StringConstraints(min_length=1, max_length=64, pattern=NO_NUL)]
     name: Name
     company_id: UUID | None = None  # None = berlaku seluruh tenant
 
@@ -36,7 +39,9 @@ class LevelCreate(BaseModel):
     approver_type: ApproverType
     membership_id: UUID | None = None
     role_id: UUID | None = None
-    ref: Annotated[str, StringConstraints(min_length=1, max_length=64)] | None = None
+    ref: Annotated[str, StringConstraints(min_length=1, max_length=64, pattern=NO_NUL)] | None = (
+        None
+    )
 
 
 class LevelRead(BaseModel):

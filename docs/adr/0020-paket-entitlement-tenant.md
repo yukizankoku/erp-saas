@@ -179,7 +179,7 @@ Partisi bulanan dipakai bersama semua tenant (ADR 0010 §2), jadi retensi dipisa
 11. [backend, S] Signup (#26) memanggil `platform_start_trial` dan memasang template dalam batas trial.
 
 ## Keputusan PO (25 Des 2026, chat — semua rekomendasi diterima)
-1. **Angka paket Trial:** 14 hari, 5 user, 1 company, 2 branch, 2 gudang, 200 MB lampiran (PRD §12), import 1.000 baris,
+1. **Angka paket Trial:** 14 hari (diubah jadi **30 hari**, Keputusan 11), 5 user, 1 company, 2 branch, 2 gudang, 200 MB lampiran (PRD §12), import 1.000 baris,
    modul = modul Fase 2 inti. Starter/Business/Enterprise: TBD (Enterprise `None` = tanpa batas).
 2. **Backfill tenant yang sudah ada:** paket `business`, status `active` (wajib sebelum penegakan mana pun dirilis).
 3. **Retensi audit Trial (visibilitas):** 90 hari.
@@ -201,6 +201,9 @@ Partisi bulanan dipakai bersama semua tenant (ADR 0010 §2), jadi retensi dipisa
     (`*.*.*` tanpa `*.*.purge`) yang belum dimiliki ditambahkan, termasuk `core.plan.view`. Konsekuensi yang diterima:
     izin yang sengaja dicabut tenant dari role Admin ikut kembali (tenant produksi saat ini masih dev/pilot).
     Daftar izin dibekukan di migrasi; izin yang ditambahkan kemudian butuh migrasi sinkronisasi baru.
+11. **Durasi trial 30 hari** (menggantikan 14 hari di Keputusan 1). Katalog `trial_days = 30` dan migrasi `0021`
+    mengganti `platform_start_trial` (`CREATE OR REPLACE`, hak & `SECURITY DEFINER` tetap; downgrade kembali ke 14 hari).
+    Baris trial yang sudah ada tidak diperpanjang (produksi belum punya baris trial).
 
 ## Catatan implementasi (tugas lanjutan 1, #167)
 - `tenant_plans` berkunci `tenant_id` tanpa RLS: meta-test RLS/FK (`test_rls_meta.py`, `tests/fk_meta.py`)

@@ -131,12 +131,19 @@ def _check_predicate(p: Predicate) -> None:
             raise ConditionInvalid(f"{p.op} needs a single value")
         values = [p.value]
     for v in values:
+        # NUL tidak bisa disimpan di JSONB PostgreSQL (dulu 500, #190).
+        if isinstance(v, str) and "\x00" in v:
+            raise ConditionInvalid("text values must not contain NUL characters")
         if ftype == "decimal":
             _decimal(v)
         elif ftype in ("uuid", "uuid_list"):
             _uuid(v)
         elif p.op in ("gt", "gte", "lt", "lte", "between"):
             _decimal(v)  # custom: urutan hanya untuk angka
+    if p.op == "between":
+        low, high = (_decimal(v) for v in values)
+        if low > high:  # syarat yang tak pernah terpenuhi (#190)
+            raise ConditionInvalid("between lower bound exceeds upper bound")
 
 
 def _walk(node: object, depth: int, counter: list[int]) -> None:

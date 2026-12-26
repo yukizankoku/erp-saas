@@ -101,6 +101,14 @@ menjawab `{"revoked": n}` (hanya sesi yang belum kedaluwarsa); satu event `sessi
 (n = 0 → tanpa event). Urutan kunci user (`FOR NO KEY UPDATE`) → sesi (urut id); sesi pemanggil dicek ulang di bawah
 kunci, sehingga dua panggilan bersamaan dari dua perangkat tidak saling mengeluarkan keduanya.
 
+Batasan yang diterima (#189): tantangan MFA login (`mfa_challenges`, TTL 5 menit) yang sudah terbit **tidak** dibatalkan
+oleh pencabutan sesi; tantangan itu tetap bisa diselesaikan, tetapi tetap butuh faktor kedua yang valid (pemegang
+password + faktor kedua toh bisa login ulang). Membatalkannya lewat UPDATE di sini akan mengunci tantangan setelah user,
+berlawanan dengan urutan kunci login MFA (tantangan → user). Setelah **ganti/reset password**, tantangan lama ditolak
+saat verify (`created_at < users.password_changed_at`, dicek di bawah kunci user; ADR 0007). Sebaliknya, perubahan MFA (`setup`, `activate`, `disable`, `regenerate`) memverifikasi password di luar
+transaksi lalu mengecek ulang sesi pemanggil di bawah kunci user (urutan user → sesi): sesi yang dicabut atau kedaluwarsa
+selama verifikasi Argon2 dijawab 401 dan tidak mengubah MFA.
+
 ## Konsekuensi
 - Endpoint bisnis berikutnya cukup memakai `CurrentPrincipal`; konteks tenant diset setelah keanggotaan tersedia.
 - Butuh PO: `AUTH_TOKEN_SECRET` di Vercel (preview & production) dan `CLIENT_IP_HEADER=x-real-ip`; migrasi `0003` di Neon

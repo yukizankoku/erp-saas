@@ -1253,7 +1253,7 @@ Setiap tenant dapat mengekspor seluruh datanya.
 
 - **Alur signup:** daftar → verifikasi email → buat tenant & company pertama → pilih template industri (Dagang/Distribusi, Retail/F&B,
   Jasa, Manufaktur) → COA, pajak, satuan, dan role default terpasang otomatis → opsi data contoh.
-- **Free trial:** durasi ditentukan PO (usulan 14 hari). Batas usulan: 5 user, 1 company, 2 branch, 2 gudang, kuota data kecil
+- **Free trial:** 30 hari (keputusan PO 26 Des 2026; ADR 0020). Batas usulan: 5 user, 1 company, 2 branch, 2 gudang, kuota data kecil
   (± 20 MB DB, ± 200 MB lampiran) — disesuaikan dengan kapasitas free tier.
 - **Siklus akhir trial:** pengingat H-3 & H-1 → mode baca-saja → +30 hari: arsip & tawaran ekspor data → purge.
 - **Paket (draft, harga TBD):** Trial, Starter, Business, Enterprise — dibedakan oleh modul, jumlah user/company, kuota, dan fitur
@@ -1341,7 +1341,7 @@ perubahan hanya melalui PR ke dokumen ini dengan persetujuan PO.
 | 6 | Wewenang agent merge ke `develop` | Diizinkan, dengan syarat §5.8 | Fase 0 |
 | 7 | Visibilitas repository | Private | Sekarang |
 | 8 | Segmen pasar pertama | Distribusi/Retail — POS & gudang diprioritaskan; urutan Fase 3–7 tetap seperti §13 kecuali PO mengubahnya | Fase 2 |
-| 9 | Free trial | 14 hari, batas sesuai §12 | Rilis trial publik |
+| 9 | Free trial | 30 hari (PO 26 Des 2026), batas sesuai §12 | Rilis trial publik |
 | 10 | Hari libur nasional | Agent boleh bekerja seharian; daftar libur diisi di `.agent/control.yaml` (`work_on_public_holidays: true`) | Fase 0 |
 | 11 | Lisensi | Produk proprietary; dependensi GPL/AGPL dilarang tanpa persetujuan PO | Sekarang |
 | 12 | Penyedia realtime/email/storage fase awal | Dipilih DevOps Agent berdasarkan free tier terbaru; tiap penyedia yang menerima data pelanggan tetap butuh persetujuan PO (§5.8 #5) | Fase 1 |

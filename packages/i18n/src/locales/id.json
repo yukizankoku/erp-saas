@@ -547,6 +547,8 @@
   "approval_flows.cond.err.uuid": "Harus UUID yang valid.",
   "approval_flows.cond.err.integer": "Harus bilangan bulat; untuk desimal pilih tipe teks atau desimal.",
   "approval_flows.cond.err.key": "1-64 huruf, angka, atau garis bawah.",
+  "approval_flows.cond.err.range": "Batas bawah melebihi batas atas; syarat ini tidak akan pernah terpenuhi.",
+  "approval_flows.cond.json_grouped_warning": "Nilai seperti \"1.500\" dibaca sebagai 1,5 (titik = desimal). Tulis nominal tanpa pemisah ribuan, mis. \"1500\".",
   "approval_flows.type.user": "Pengguna",
   "approval_flows.type.role": "Peran",
   "approval_flows.type.position": "Jabatan",

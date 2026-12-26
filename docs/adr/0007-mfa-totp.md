@@ -63,7 +63,9 @@ kode salah → 401 `auth.mfa_invalid_code`. Tidak ada oracle keberadaan akun: ta
 - `GET /status` → `enabled`, `required`, `setup_pending`, `enabled_at`, `recovery_codes_remaining`.
 - Event `security_events`: `login.mfa_challenge`, `mfa.failed`, `mfa.blocked`, `mfa.setup_started`, `mfa.enabled`,
   `mfa.activation_failed`, `mfa.disabled`, `mfa.recovery_codes_regenerated`, `mfa.recovery_code_used`,
-  `mfa.reauth_failed`. Tanpa secret/kode di `details`.
+  `mfa.reauth_failed`, `mfa.reauth_aborted` (sesi pemanggil dicabut/kedaluwarsa selama re-auth, #189). Tanpa
+  secret/kode di `details`. Tantangan yang terbit sebelum `users.password_changed_at` ditolak saat verify
+  (`auth.mfa_invalid_challenge`), sehingga tantangan dari password lama tidak bisa dipakai setelah reset (#189).
 
 Namespace throttle: `mfa-fail` hanya untuk tebakan TOTP/pemulihan; `mfa-pw` untuk semua langkah password re-auth
 (setup, activate, disable, regenerate), jadi satu bucket bersama.

@@ -2,7 +2,7 @@ import { describe as suite, expect, it } from "vitest";
 
 import { t } from "@erp/i18n";
 
-import { describe, emptyDraft, formatDecimal, newRow, parseCondition, parseText, serialize, toEditorMode, toJsonMode, validate } from "./condition";
+import { compareDecimal, describe, emptyDraft, formatDecimal, hasGroupedAmount, newRow, parseCondition, parseText, serialize, toEditorMode, toJsonMode, validate } from "./condition";
 
 const U = "0192a000-0000-7000-8000-000000000001";
 const p = (field: string, op: string, value?: unknown) => (value === undefined ? { field, op } : { field, op, value });
@@ -77,5 +77,30 @@ suite("round-trip kondisi", () => {
     const model = parseCondition({ any: [p("amount", "gt", "12345678901234567.50"), p("custom.cc", "eq", "OPS")] })!;
     expect(describe(model, (k, params) => t(k, params, "id"), "id")).toBe('Nominal lebih dari 12.345.678.901.234.567,50 atau Kolom khusus cc sama dengan "OPS"');
     expect(formatDecimal("-0.5", "en")).toBe("-0.5");
+  });
+});
+
+suite("#190: batas terbalik & nominal berkelompok", () => {
+  it("membandingkan desimal tanpa float", () => {
+    expect(compareDecimal("100", "1")).toBe(1);
+    expect(compareDecimal("1.50", "1.5")).toBe(0);
+    expect(compareDecimal("-2", "-1.999")).toBe(-1);
+    expect(compareDecimal("12345678901234567.0001", "12345678901234567")).toBe(1);
+  });
+
+  it("antara dengan batas terbalik ditandai, batas sama boleh", () => {
+    const reversed = parseCondition(p("amount", "between", ["1", "100"]))!;
+    const row = reversed.rows[0]!;
+    expect(validate({ ...reversed, rows: [{ ...row, values: ["100", "1"] }] })).toStrictEqual({ [`${row.id}.1`]: "range" });
+    expect(validate({ ...reversed, rows: [{ ...row, values: ["5", "5"] }] })).toStrictEqual({});
+  });
+
+  it("mode JSON: nominal seperti 1.500 diberi peringatan", () => {
+    expect(hasGroupedAmount(p("amount", "gt", "1.500"))).toBe(true);
+    expect(hasGroupedAmount({ all: [p("amount", "between", ["1", "2.000"])] })).toBe(true);
+    expect(hasGroupedAmount(p("custom.qty", "gt", "1.000"))).toBe(true);
+    expect(hasGroupedAmount(p("amount", "gt", "1500"))).toBe(false);
+    expect(hasGroupedAmount(p("amount", "gt", "1.5"))).toBe(false);
+    expect(hasGroupedAmount(p("branch_id", "eq", U))).toBe(false);
   });
 });

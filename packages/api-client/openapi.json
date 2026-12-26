@@ -161,6 +161,7 @@
             "anyOf": [
               {
                 "maxLength": 2000,
+                "pattern": "^[^\\x00]*$",
                 "type": "string"
               },
               {
@@ -632,6 +633,7 @@
         "properties": {
           "text": {
             "maxLength": 2000,
+            "pattern": "^[^\\x00]*$",
             "title": "Text",
             "type": "string"
           }
@@ -1082,6 +1084,7 @@
           },
           "reason": {
             "maxLength": 2000,
+            "pattern": "^[^\\x00]*$",
             "title": "Reason",
             "type": "string"
           }
@@ -1242,12 +1245,14 @@
           "document_type": {
             "maxLength": 64,
             "minLength": 1,
+            "pattern": "^[^\\x00]*$",
             "title": "Document Type",
             "type": "string"
           },
           "name": {
             "maxLength": 100,
             "minLength": 1,
+            "pattern": "^[^\\x00]*$",
             "title": "Name",
             "type": "string"
           }
@@ -1654,6 +1659,7 @@
           "name": {
             "maxLength": 100,
             "minLength": 1,
+            "pattern": "^[^\\x00]*$",
             "title": "Name",
             "type": "string"
           },
@@ -1662,6 +1668,7 @@
               {
                 "maxLength": 64,
                 "minLength": 1,
+                "pattern": "^[^\\x00]*$",
                 "type": "string"
               },
               {
@@ -3338,6 +3345,7 @@
           "name": {
             "maxLength": 100,
             "minLength": 1,
+            "pattern": "^[^\\x00]*$",
             "title": "Name",
             "type": "string"
           },
@@ -4708,6 +4716,7 @@
                 {
                   "maxLength": 100,
                   "minLength": 1,
+                  "pattern": "^[^\\x00]*$",
                   "type": "string"
                 },
                 {
