@@ -39,6 +39,7 @@ from tests.integration.test_auth import _client, auth_tables  # noqa: F401
 from tests.integration.test_currency import currency_tables  # noqa: F401
 from tests.integration.test_iam import iam_tables  # noqa: F401
 from tests.integration.test_module_enablement import mod_tables  # noqa: F401
+from tests.integration.test_numbering import seq_tables  # noqa: F401
 from tests.integration.test_org import org_tables  # noqa: F401
 from tests.isolation.harness import (
     Call,
@@ -64,6 +65,7 @@ def factory(
     mod_tables: None,  # noqa: F811
     att_tables: None,  # noqa: F811
     currency_tables: None,  # noqa: F811
+    seq_tables: None,  # noqa: F811
 ) -> Factory:
     return session_factory
 

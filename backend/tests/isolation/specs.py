@@ -36,6 +36,8 @@ from app.modules.notifications.models import (
     NotificationPreference,
     NotificationSettings,
 )
+from app.modules.numbering.schemas import SeriesCreate
+from app.modules.numbering.service import NumberingService
 from app.modules.org.schemas import (
     BranchCreate,
     CompanyCreate,
@@ -1126,3 +1128,77 @@ def _plan_spec() -> IsolationSpec:
 
 
 SPECS[("GET", "/api/v1/tenant/plan")] = _plan_spec()
+
+
+# ------------------------------------------------------------------ penomoran (CORE-SEQ-01)
+_NUM = "/api/v1/numbering"
+
+
+def _series_body(env: SeedEnv, **extra: object) -> dict[str, object]:
+    return {"company_id": str(env.world.company_x), "doc_type": f"iso.d{_code()}",
+            "pattern": "N/{SEQ:4}", **extra}  # fmt: skip
+
+
+async def _fresh_series(env: SeedEnv) -> UUID:
+    async def make(s: AsyncSession) -> UUID:
+        data = SeriesCreate.model_validate(_series_body(env))
+        return (await NumberingService(s).create_series(data)).id
+
+    return await _fresh(env, make)
+
+
+async def _series_list_seed(env: SeedEnv) -> Call:
+    return Call("GET", f"{_NUM}/series", ids=(str(await _fresh_series(env)),))
+
+
+async def _series_get_seed(env: SeedEnv) -> Call:
+    return Call("GET", f"{_NUM}/series/{await _fresh_series(env)}")
+
+
+def _series_patch_spec() -> IsolationSpec:
+    ids: list[UUID] = []
+
+    async def seed(env: SeedEnv) -> Call:
+        ids.append(await _fresh_series(env))
+        return Call("PATCH", f"{_NUM}/series/{ids[-1]}", json={"active": False}, headers=_V1)
+
+    async def intact(env: SeedEnv) -> bool:
+        return await _version(env, "number_series", "id", ids[-1]) == 1
+
+    return IsolationSpec(seed=seed, intact=intact)
+
+
+def _series_post_spec() -> IsolationSpec:
+    doc_types: list[object] = []
+
+    async def seed(env: SeedEnv) -> Call:
+        body = _series_body(env)
+        doc_types.append(body["doc_type"])
+        return Call("POST", f"{_NUM}/series", json=body)
+
+    async def intact(env: SeedEnv) -> bool:
+        return await _version(env, "number_series", "doc_type", doc_types[-1]) is None
+
+    return IsolationSpec(seed=seed, intact=intact, cross_tenant="reference_invalid")
+
+
+async def _preview_seed(env: SeedEnv) -> Call:
+    body = {"company_id": str(env.world.company_x), "pattern": "{COMPANY}/{SEQ:4}"}
+    return Call("POST", f"{_NUM}/preview", json=body)
+
+
+async def _no_counters(env: SeedEnv) -> bool:
+    sql = "SELECT count(*) FROM number_series_counters WHERE tenant_id = :t"
+    async with env.admin.connect() as conn:
+        return await conn.scalar(text(sql), {"t": env.tenant_id}) == 0
+
+
+SPECS.update(
+    {
+        ("GET", f"{_NUM}/series"): IsolationSpec(seed=_series_list_seed, cross_tenant="empty"),
+        ("GET", f"{_NUM}/series/{{series_id}}"): IsolationSpec(seed=_series_get_seed),
+        ("PATCH", f"{_NUM}/series/{{series_id}}"): _series_patch_spec(),
+        ("POST", f"{_NUM}/series"): _series_post_spec(),
+        ("POST", f"{_NUM}/preview"): IsolationSpec(seed=_preview_seed, intact=_no_counters),
+    }
+)

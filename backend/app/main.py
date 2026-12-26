@@ -30,6 +30,7 @@ from app.modules.currency.controllers import router as currency_router
 from app.modules.enablement.controllers import router as modules_router
 from app.modules.iam.tenant_access import IamTenantAccess
 from app.modules.notifications.controllers import router as notifications_router
+from app.modules.numbering.controllers import router as numbering_router
 from app.modules.org.attachments import register_attachment_access
 from app.modules.org.controllers import router as org_router
 from app.modules.plans.controllers import router as plans_router
@@ -80,6 +81,7 @@ def create_app() -> FastAPI:
     app.include_router(attachments_router, prefix=settings.api_prefix)
     app.include_router(org_router, prefix=settings.api_prefix)
     app.include_router(currency_router, prefix=settings.api_prefix)
+    app.include_router(numbering_router, prefix=settings.api_prefix)
     app.include_router(modules_router, prefix=settings.api_prefix)
     app.include_router(plans_router, prefix=settings.api_prefix)
     app.include_router(notifications_router, prefix=settings.api_prefix)

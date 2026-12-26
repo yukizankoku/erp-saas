@@ -1,7 +1,7 @@
 # 0011 — Penomoran dokumen (CORE-SEQ-01/02)
 
 **Status:** Diusulkan (5 Des 2026) · **Rujukan:** issue #15, PRD §7.20 CORE-SEQ-01/02, ADR 0004, ADR 0010
-(migrasi `0010`; HTTP API menunggu PR #74 — saat ini hanya service)
+(migrasi `0010`; HTTP API `/api/v1/numbering` tersedia sejak #178)
 
 ## Konteks
 Dokumen (faktur, PO, jurnal, ...) butuh nomor berurutan per company/cabang/tipe, berformat konfigurasi, reset per
@@ -36,7 +36,9 @@ dibatalkan tidak boleh menghabiskan nomor.
 6. **Audit:** perubahan seri diaudit otomatis (ADR 0010). Counter `__audit_disabled__` (satu UPDATE per nomor = noise;
    jejaknya sudah ada pada dokumen bernomor).
 7. **Permission:** `core.numbering.view` dan `core.numbering.configure` (aksi `manage` tidak ada di katalog; `configure`
-   padanannya). Belum ada route; controller/endpoint ikut PR #74.
+   padanannya). HTTP API: `/api/v1/numbering/series` (list/get/buat/ubah, If-Match) dan `/preview` (SEQ contoh 1, tanpa
+   tulis/lock). Scope data company+cabang berlaku: seri company (cabang NULL) hanya untuk scope company penuh;
+   `next_number` tidak dibatasi scope seri, sehingga pemanggil ber-scope cabang tetap memakai seri company.
 
 8. **Penguncian seri (TOCTOU):** `next_number` mengambil baris seri `FOR SHARE` sebelum counter; `update_series`
    mengambilnya `FOR UPDATE` sebelum cek `reset_period`/counter. Penerbitan nomor pertama yang belum commit

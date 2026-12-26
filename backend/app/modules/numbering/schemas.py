@@ -9,6 +9,7 @@ from app.modules.numbering.errors import InvalidPattern
 from app.modules.numbering.pattern import parse_pattern, validate_doc_type
 
 ResetPeriod = Literal["never", "yearly", "monthly"]
+NO_NUL = r"^[^\x00]*$"  # PostgreSQL menolak NUL di teks (kalau lolos → 500)
 
 
 class SeriesCreate(BaseModel):
@@ -20,7 +21,7 @@ class SeriesCreate(BaseModel):
     pattern: str = Field(min_length=1, max_length=100)
     reset_period: ResetPeriod = "never"
     gapless: bool = True
-    device_id: str | None = Field(default=None, min_length=1, max_length=64)
+    device_id: str | None = Field(default=None, min_length=1, max_length=64, pattern=NO_NUL)
     active: bool = True
 
     @model_validator(mode="after")
@@ -47,3 +48,36 @@ class SeriesUpdate(BaseModel):
             if getattr(self, name) is None:
                 raise ValueError(f"{name} cannot be null")
         return self
+
+
+class SeriesRead(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: UUID
+    company_id: UUID
+    branch_id: UUID | None
+    doc_type: str
+    pattern: str
+    reset_period: ResetPeriod
+    gapless: bool
+    device_id: str | None
+    active: bool
+    version: int
+
+
+class SeriesPage(BaseModel):
+    items: list[SeriesRead]
+    page: int
+    page_size: int
+    has_more: bool
+
+
+class PreviewRequest(BaseModel):
+    company_id: UUID
+    branch_id: UUID | None = None
+    pattern: str = Field(min_length=1, max_length=100)
+    reset_period: ResetPeriod = "never"
+
+
+class PreviewRead(BaseModel):
+    sample: str

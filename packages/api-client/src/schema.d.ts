@@ -869,6 +869,62 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/numbering/preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Preview Number
+         * @description Contoh nomor untuk sebuah pola; tidak menulis apa pun.
+         */
+        post: operations["preview_number_api_v1_numbering_preview_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/numbering/series": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Series */
+        get: operations["list_series_api_v1_numbering_series_get"];
+        put?: never;
+        /** Create Series */
+        post: operations["create_series_api_v1_numbering_series_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/numbering/series/{series_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Series */
+        get: operations["get_series_api_v1_numbering_series__series_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /** Update Series */
+        patch: operations["update_series_api_v1_numbering_series__series_id__patch"];
+        trace?: never;
+    };
     "/api/v1/org/branches": {
         parameters: {
             query?: never;
@@ -2031,6 +2087,29 @@ export interface components {
             /** Items */
             items: components["schemas"]["PreferenceOut"][];
         };
+        /** PreviewRead */
+        PreviewRead: {
+            /** Sample */
+            sample: string;
+        };
+        /** PreviewRequest */
+        PreviewRequest: {
+            /** Branch Id */
+            branch_id?: string | null;
+            /**
+             * Company Id
+             * Format: uuid
+             */
+            company_id: string;
+            /** Pattern */
+            pattern: string;
+            /**
+             * Reset Period
+             * @default never
+             * @enum {string}
+             */
+            reset_period: "never" | "yearly" | "monthly";
+        };
         /**
          * QuietHoursModel
          * @description Jam tenang waktu lokal `timezone` (IANA). `start`/`end` null bersama = tanpa jam tenang.
@@ -2250,6 +2329,95 @@ export interface components {
             name: string;
             /** Priority */
             priority: number;
+        };
+        /** SeriesCreate */
+        SeriesCreate: {
+            /**
+             * Active
+             * @default true
+             */
+            active: boolean;
+            /** Branch Id */
+            branch_id?: string | null;
+            /**
+             * Company Id
+             * Format: uuid
+             */
+            company_id: string;
+            /** Device Id */
+            device_id?: string | null;
+            /** Doc Type */
+            doc_type: string;
+            /**
+             * Gapless
+             * @default true
+             */
+            gapless: boolean;
+            /** Pattern */
+            pattern: string;
+            /**
+             * Reset Period
+             * @default never
+             * @enum {string}
+             */
+            reset_period: "never" | "yearly" | "monthly";
+        };
+        /** SeriesPage */
+        SeriesPage: {
+            /** Has More */
+            has_more: boolean;
+            /** Items */
+            items: components["schemas"]["SeriesRead"][];
+            /** Page */
+            page: number;
+            /** Page Size */
+            page_size: number;
+        };
+        /** SeriesRead */
+        SeriesRead: {
+            /** Active */
+            active: boolean;
+            /** Branch Id */
+            branch_id: string | null;
+            /**
+             * Company Id
+             * Format: uuid
+             */
+            company_id: string;
+            /** Device Id */
+            device_id: string | null;
+            /** Doc Type */
+            doc_type: string;
+            /** Gapless */
+            gapless: boolean;
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Pattern */
+            pattern: string;
+            /**
+             * Reset Period
+             * @enum {string}
+             */
+            reset_period: "never" | "yearly" | "monthly";
+            /** Version */
+            version: number;
+        };
+        /**
+         * SeriesUpdate
+         * @description Field yang tak dikirim tidak diubah. company/cabang/doc_type/device tak bisa diubah.
+         */
+        SeriesUpdate: {
+            /** Active */
+            active?: boolean | null;
+            /** Gapless */
+            gapless?: boolean | null;
+            /** Pattern */
+            pattern?: string | null;
+            /** Reset Period */
+            reset_period?: ("never" | "yearly" | "monthly") | null;
         };
         /** SessionOut */
         SessionOut: {
@@ -4215,6 +4383,185 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["NotificationOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    preview_number_api_v1_numbering_preview_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                "X-Company-Id"?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PreviewRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PreviewRead"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_series_api_v1_numbering_series_get: {
+        parameters: {
+            query?: {
+                page?: number;
+                page_size?: number;
+                company_id?: string | null;
+                branch_id?: string | null;
+                doc_type?: string | null;
+                active?: boolean | null;
+            };
+            header?: {
+                "X-Company-Id"?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SeriesPage"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    create_series_api_v1_numbering_series_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                "X-Company-Id"?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SeriesCreate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SeriesRead"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_series_api_v1_numbering_series__series_id__get: {
+        parameters: {
+            query?: never;
+            header?: {
+                "X-Company-Id"?: string | null;
+            };
+            path: {
+                series_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SeriesRead"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    update_series_api_v1_numbering_series__series_id__patch: {
+        parameters: {
+            query?: never;
+            header?: {
+                "X-Company-Id"?: string | null;
+                "If-Match"?: string | null;
+            };
+            path: {
+                series_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SeriesUpdate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SeriesRead"];
                 };
             };
             /** @description Validation Error */
