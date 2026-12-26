@@ -22,6 +22,7 @@ from app.framework.repository import TenantRepository
 from app.modules.auth.models import SecurityEvent, User
 from app.modules.iam.models import (
     MEMBERSHIP_STATUSES,
+    SEAT_STATUSES,
     Membership,
     MembershipRole,
     MembershipScope,
@@ -134,14 +135,17 @@ async def create_membership(
 
 
 async def count_active_members(session: AsyncSession) -> int:
-    """Kursi terpakai tenant konteks (membership `active` belum dihapus, ADR 0020 §5). Publik."""
-    # ADR 0020 §5: `max_users` juga mencakup `invited`. Status itu belum ada (lihat
-    # MEMBERSHIP_STATUSES); saat ditambahkan, filter di bawah wajib ikut menghitungnya.
+    """Kursi terpakai tenant konteks (ADR 0020 §5). Publik.
+
+    Dihitung: membership belum dihapus berstatus `active` atau `invited` (`SEAT_STATUSES`).
+    `invited` belum bisa tersimpan (CHECK constraint) sampai alur undangan ada. `inactive`
+    (suspend) tidak dihitung (Keputusan PO 7).
+    """
     tenant_id = await ensure_tenant_bound(session)
     stmt = sa.select(sa.func.count(Membership.id)).where(
         Membership.tenant_id == tenant_id,
         Membership.deleted_at.is_(None),
-        Membership.status == "active",
+        Membership.status.in_(SEAT_STATUSES),
     )
     return int((await session.execute(stmt)).scalar_one())
 
