@@ -121,11 +121,12 @@ class EntitlementService:
             logger.error("plans: no tenant context, entitlements fail closed")
             return FAIL_CLOSED_PLAN
         cached = self._session.info.get(CACHE_KEY)
-        if cached is not None and cached[0] == tenant_id:
+        # `limits.modules` disaring registry pemanggil → registry lain (test) tak berbagi cache.
+        if cached is not None and cached[0] == tenant_id and cached[2] == self._non_core_modules:
             plan: TenantPlan = cached[1]
             return plan
         plan = await self._load(tenant_id)
-        self._session.info[CACHE_KEY] = (tenant_id, plan)
+        self._session.info[CACHE_KEY] = (tenant_id, plan, self._non_core_modules)
         return plan
 
     async def _load(self, tenant_id: Any) -> TenantPlan:
