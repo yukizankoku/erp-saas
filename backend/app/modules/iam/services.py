@@ -18,6 +18,7 @@ from app.core.tenancy.context import require_tenant_id
 from app.core.tenancy.scope import DataScope
 from app.core.tenancy.session import ensure_tenant_bound
 from app.framework.errors import LastOwnerRequired, PermissionDenied, RecordNotFound
+from app.framework.plan_quota import ensure_capacity
 from app.framework.repository import TenantRepository
 from app.modules.auth.models import SecurityEvent, User
 from app.modules.iam.models import (
@@ -123,6 +124,7 @@ async def create_membership(
                 raise PermissionDenied()
             await _guard_within_actor(session, actor_id, await _role_permissions(session, role_ids))
         await _guard_scope_within_actor(session, actor_id, scope_all=scope_all, rows=())
+    await _ensure_seat(session)
     membership = await MembershipRepository(session).create(
         {"user_id": user_id, "status": "active", "scope_all": scope_all}
     )
@@ -131,6 +133,13 @@ async def create_membership(
             {"membership_id": membership.id, "role_id": role_id}
         )
     return membership
+
+
+async def _ensure_seat(session: AsyncSession) -> None:
+    """Kursi `max_users` paket (ADR 0020 §5): member baru atau diaktifkan ulang = +1 kursi.
+    Dipanggil setelah guard (penolak tanpa hak tidak melihat batas paket) dan setelah kunci
+    `_serialize_authz_changes` (urutan kunci: authz → plan-quota)."""
+    await ensure_capacity(session, "max_users", count=lambda: count_active_members(session))
 
 
 async def count_active_members(session: AsyncSession) -> int:
@@ -831,6 +840,8 @@ async def set_member_status(
         return membership
     if status != "active" and membership_id in await _active_owner_membership_ids(session):
         await _guard_not_last_owner(session, membership_id)
+    if status == "active":
+        await _ensure_seat(session)  # mengaktifkan ulang memakai kursi lagi
     updated = await repo.update(
         membership_id, {"status": status}, expected_version=membership.version
     )

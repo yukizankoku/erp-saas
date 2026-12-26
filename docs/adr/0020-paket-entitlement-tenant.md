@@ -195,7 +195,8 @@ Partisi bulanan dipakai bersama semua tenant (ADR 0010 §2), jadi retensi dipisa
    5 gudang, 2 GiB lampiran, audit 180 hari, import 5.000 baris; Business 50 user, 5 company, 20 cabang, 20 gudang,
    10 GiB, 365 hari, 10.000 baris. Perubahan berikutnya tetap lewat PR.
 9. **Paket default tenant hasil provisioning = trial.** `provision_tenant` memanggil `platform_start_trial` di transaksi
-   yang sama (setelah template role & Owner), jadi setiap tenant baru langsung punya baris `tenant_plans` dan tidak
+   yang sama (sejak tugas 5: sebelum membership Owner, agar kursi Owner dihitung), jadi setiap tenant baru langsung
+   punya baris `tenant_plans` dan tidak
    jatuh ke fail-closed saat penegakan aktif. Tenant pilot buatan platform dipindah ke paket lain lewat `scripts/plan.py`.
 10. **Role Admin template tenant lama disamakan dengan template saat ini** (migrasi `0020`): izin template Admin
     (`*.*.*` tanpa `*.*.purge`) yang belum dimiliki ditambahkan, termasuk `core.plan.view`. Konsekuensi yang diterima:
@@ -241,3 +242,24 @@ Partisi bulanan dipakai bersama semua tenant (ADR 0010 §2), jadi retensi dipisa
   pemakaian sebelum unggahan ini. Tenant tanpa baris paket → fail-closed (batas 0).
 - `Settings.attachment_tenant_quota_bytes` dan `attachment.quota_exceeded` dihapus dari backend. Kunci i18n web
   `errors.attachment.quota_exceeded` dipertahankan satu rilis (§6).
+
+## Catatan implementasi (tugas 5, kuota hitungan)
+- `app/framework/plan_quota.py`: `ensure_capacity(key, count=...)` membaca batas lewat port `Entitlements`, selalu
+  mengambil kunci `plan-quota:<key>:<tenant>` (juga untuk batas `None`), lalu bila ada batas menghitung dan menolak
+  `current + 1 > limit` → 409 `plan.limit_exceeded`.
+- Model ber-`__plan_quota__` (`companies` → `max_companies`, `branches` → `max_branches`, `warehouses` →
+  `max_warehouses`) dicek otomatis di `TenantRepository.create` (setelah validasi & scope tulis) dan di restore Recycle
+  Bin (`_restore_tree`, termasuk anak sebatch). Hitungan = baris tenant `deleted_at IS NULL`, tanpa filter scope atau
+  company pengguna. Meta-test `test_quota_models_declare_known_limit_keys`.
+- Kursi `max_users`: `create_membership` dan `set_member_status(... "active")` dari status lain memanggil
+  `ensure_capacity("max_users")` setelah guard IAM dan kunci `iam_authz` (urutan kunci: authz → plan-quota).
+  Hitungan = `count_active_members`.
+- `provision_tenant` kini memasang trial SEBELUM membership Owner, jadi kursi Owner masuk batas trial.
+- Hanya benar di READ COMMITTED (COUNT sesudah kunci melihat commit lain); isolasi lain → `RuntimeError` (fail closed).
+  Tanpa `lock_timeout` dari pemanggil, tunggu kunci dibatasi 3 detik (55P03 → 409).
+- Bila kelak satu transaksi mengambil beberapa kunci kuota (restore campuran, template onboarding), ambil dengan
+  urutan tetap companies → branches → warehouses → users agar tidak deadlock.
+- Penegakan masih konvensi (hook create/restore + panggilan eksplisit di IAM); guard `before_flush` sebagai lapis
+  kedua: #217.
+- Fixture test memakai paket tanpa batas (`tests/integration/conftest.py::unlimited_plan`); kuota diuji di
+  `tests/integration/test_plan_quota.py`.

@@ -47,11 +47,12 @@ async def provision_tenant(
     tenant = await create_tenant(session, name=name, slug=slug)
     with tenant_context(tenant.id, user_id=owner_user_id):
         roles = await install_role_templates(session)
+        # Paket dulu: kursi Owner dicek terhadap batas trial (tanpa paket = fail-closed, ADR 0020).
+        await start_trial(session)
         if owner_user_id is not None:
             await services.create_membership(
                 session, user_id=owner_user_id, scope_all=True, role_ids=[roles["owner"].id]
             )
-        await start_trial(session)
         services.audit(
             session,
             "iam.tenant_provisioned",

@@ -16,6 +16,7 @@ from collections.abc import AsyncIterator, Iterator
 from importlib.util import module_from_spec, spec_from_file_location
 from pathlib import Path
 from typing import Any
+from uuid import UUID
 
 import pytest
 from alembic import command
@@ -93,6 +94,20 @@ def approval_grants_sql(role: str) -> str:
     module = module_from_spec(spec)
     spec.loader.exec_module(module)
     return str(module.GRANTS_SQL).replace("app_runtime", role)
+
+
+UNLIMITED_PLAN_SQL = text(
+    "INSERT INTO tenant_plans (tenant_id, plan_code, status) VALUES (:t, 'enterprise', 'active') "
+    "ON CONFLICT (tenant_id) DO UPDATE SET plan_code = 'enterprise', status = 'active', "
+    "trial_ends_at = NULL, overrides = '{}'::jsonb"
+)
+
+
+async def unlimited_plan(session: AsyncSession, tenant_id: UUID) -> None:
+    """Paket tanpa batas untuk fixture (sesi owner): kuota paket ADR 0020 diuji di test khusus,
+    tidak membatasi test lain yang membuat banyak company/member."""
+    await session.execute(UNLIMITED_PLAN_SQL, {"t": tenant_id})
+    session.info.pop("plans.current", None)  # cache paket transaksi ini
 
 
 def tenant_plans_grants_sql(role: str) -> str:
