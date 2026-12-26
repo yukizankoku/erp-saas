@@ -14,7 +14,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.tenancy.context import require_tenant_id
 from app.core.tenancy.session import ensure_tenant_bound
-from app.framework.errors import RecordNotFound
+from app.framework.errors import RecordNotFound, RecordReferenceInvalid
 from app.framework.repository import UNIQUE_VIOLATION, Page, TenantRepository
 from app.modules.numbering.errors import (
     InvalidPattern,
@@ -24,8 +24,15 @@ from app.modules.numbering.errors import (
     SeriesUnavailable,
 )
 from app.modules.numbering.models import NumberSeries, NumberSeriesCounter
-from app.modules.numbering.pattern import parse_pattern, period_key, render, validate_codes
+from app.modules.numbering.pattern import (
+    ParsedPattern,
+    parse_pattern,
+    period_key,
+    render,
+    validate_codes,
+)
 from app.modules.numbering.schemas import SeriesCreate, SeriesUpdate
+from app.modules.org.models import Branch, Company
 from app.modules.org.services import BranchService, CompanyService
 
 
@@ -63,9 +70,13 @@ class SeriesRepository(TenantRepository[NumberSeries]):
         device_match: sa.ColumnElement[bool] = m.device_id.is_(None)
         if device_id is not None:
             device_match = sa.or_(device_match, m.device_id == device_id)
+        # Sengaja tanpa scope data (bukan `self.select()`): pemanggil ber-scope cabang tetap harus
+        # bisa menerbitkan nomor dari seri company. Company/cabang sudah dicek oleh `next_number`.
         stmt = (
-            self.select()
+            sa.select(m)
             .where(
+                m.tenant_id == require_tenant_id(),
+                m.deleted_at.is_(None),
                 m.company_id == company_id,
                 m.doc_type == doc_type,
                 m.active.is_(True),
@@ -80,6 +91,20 @@ class SeriesRepository(TenantRepository[NumberSeries]):
             .execution_options(populate_existing=True)
         )
         return (await self.session.scalars(stmt)).first()
+
+    async def search(
+        self, filters: dict[str, object], *, page: int, page_size: int
+    ) -> Page[NumberSeries]:
+        await ensure_tenant_bound(self.session)
+        stmt = (
+            self.select()
+            .where(*(getattr(self.model, name) == value for name, value in filters.items()))
+            .order_by(self.model.id.desc())
+            .offset((page - 1) * page_size)
+            .limit(page_size + 1)
+        )
+        rows = (await self.session.scalars(stmt)).all()
+        return Page(rows[:page_size], page, page_size, has_more=len(rows) > page_size)
 
     async def get_for_update(self, series_id: UUID) -> NumberSeries | None:
         await ensure_tenant_bound(self.session)
@@ -121,10 +146,35 @@ class NumberingService:
             raise RecordNotFound()
         return series
 
-    async def list_series(self, *, page: int = 1, page_size: int = 50) -> Page[NumberSeries]:
-        return await self.series.list(page=page, page_size=page_size)
+    async def list_series(
+        self,
+        *,
+        page: int = 1,
+        page_size: int = 50,
+        company_id: UUID | None = None,
+        branch_id: UUID | None = None,
+        doc_type: str | None = None,
+        active: bool | None = None,
+    ) -> Page[NumberSeries]:
+        filters = {
+            "company_id": company_id,
+            "branch_id": branch_id,
+            "doc_type": doc_type,
+            "active": active,
+        }
+        return await self.series.search(
+            {k: v for k, v in filters.items() if v is not None}, page=page, page_size=page_size
+        )
 
     async def create_series(self, data: SeriesCreate) -> NumberSeries:
+        self.series.check_create_scope(data.model_dump())  # scope.denied sebelum cek referensi
+        # FK tak menangkap company/cabang yang sudah di-soft-delete → cek lewat service org.
+        try:
+            _, branch = await self._org(data.company_id, data.branch_id)
+        except RecordNotFound as exc:
+            raise RecordReferenceInvalid() from exc
+        if branch is not None and branch.company_id != data.company_id:
+            raise RecordReferenceInvalid()
         try:
             return await self.series.create(data.model_dump())
         except IntegrityError as exc:
@@ -152,6 +202,41 @@ class NumberingService:
             series_id, {"active": False}, expected_version=expected_version
         )
 
+    # --- Konteks org & pola (dipakai penerbitan dan pratinjau) ---
+
+    async def _org(self, company_id: UUID, branch_id: UUID | None) -> tuple[Company, Branch | None]:
+        company = await CompanyService(self.session).get(company_id)
+        branch = None
+        if branch_id is not None:
+            branch = await BranchService(self.session).get(branch_id)
+        return company, branch
+
+    @staticmethod
+    def _render_context(
+        parsed: ParsedPattern, company: Company, branch: Branch | None, at: datetime
+    ) -> tuple[datetime, str, str]:
+        """(waktu lokal, kode cabang, kode company); ditolak sebelum counter naik."""
+        if "BRANCH" in parsed.tokens and branch is None:
+            raise NumberingContextInvalid()
+        branch_code, company_code = (branch.code if branch else ""), company.code
+        validate_codes(parsed, branch=branch_code, company=company_code)
+        # Periode & tanggal dalam zona cabang (bila diisi) lalu company (PRD §6.7: simpan UTC).
+        local = at.astimezone(ZoneInfo((branch.timezone if branch else None) or company.timezone))
+        return local, branch_code, company_code
+
+    async def preview(
+        self, pattern: str, reset_period: str, company_id: UUID, branch_id: UUID | None = None
+    ) -> str:
+        """Contoh nomor (SEQ = 1) tanpa menulis apa pun dan tanpa lock."""
+        parsed = parse_pattern(pattern, reset_period)
+        company, branch = await self._org(company_id, branch_id)
+        if branch is not None and branch.company_id != company_id:
+            raise NumberingContextInvalid()
+        local, branch_code, company_code = self._render_context(
+            parsed, company, branch, datetime.now(UTC)
+        )
+        return render(parsed, seq=1, local=local, branch=branch_code, company=company_code)
+
     # --- Penerbitan nomor ---
 
     async def next_number(
@@ -172,12 +257,9 @@ class NumberingService:
         if at.tzinfo is None:
             raise ValueError("`at` must be timezone-aware")
         await ensure_tenant_bound(self.session)
-        company = await CompanyService(self.session).get(company_id)
-        branch = None
-        if branch_id is not None:
-            branch = await BranchService(self.session).get(branch_id)
-            if branch.company_id != company_id:
-                raise NumberingContextInvalid()
+        company, branch = await self._org(company_id, branch_id)
+        if branch is not None and branch.company_id != company_id:
+            raise NumberingContextInvalid()
         series = await self.series.resolve(company_id, doc_type, branch_id, device_id)
         if series is None:
             raise SeriesUnavailable()
@@ -185,12 +267,7 @@ class NumberingService:
             parsed = parse_pattern(series.pattern, series.reset_period)
         except InvalidPattern as exc:  # data rusak/di-edit manual
             raise NumberingContextInvalid() from exc
-        if "BRANCH" in parsed.tokens and branch is None:
-            raise NumberingContextInvalid()
-        branch_code, company_code = (branch.code if branch else ""), company.code
-        validate_codes(parsed, branch=branch_code, company=company_code)  # sebelum counter naik
-        # Periode & tanggal dalam zona cabang (bila diisi) lalu company (PRD §6.7: simpan UTC).
-        local = at.astimezone(ZoneInfo((branch.timezone if branch else None) or company.timezone))
+        local, branch_code, company_code = self._render_context(parsed, company, branch, at)
         seq = await self._take(series.id, period_key(series.reset_period, local))
         return render(
             parsed,

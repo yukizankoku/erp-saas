@@ -7,12 +7,11 @@ company aktif membatasi list cabang/gudang, bukan list company). Update memakai 
 punya anak aktif → 409 `org.in_use`.
 """
 
-import re
 from collections.abc import Callable
 from typing import Annotated, Any
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, Header, Response, status
+from fastapi import APIRouter, Depends, Response, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import Settings, get_settings
@@ -20,7 +19,7 @@ from app.core.db import get_session
 from app.core.ports.providers import get_storage_provider
 from app.core.ports.storage import ObjectStorage
 from app.framework.attachments.schemas import UploadTarget
-from app.framework.errors import PreconditionRequired
+from app.framework.http_version import IfMatch, set_etag
 from app.framework.list_query import ListParams, ListResult, list_params_dependency
 from app.modules.iam.access import AccessContext, match_active_company, require_permission
 from app.modules.org.schemas import (
@@ -51,18 +50,6 @@ AppSettings = Annotated[Settings, Depends(get_settings)]
 # `q` org sudah dipakai sejak sebelum grammar baku (1..100 karakter) → min 1 demi kompatibilitas.
 Params = Annotated[ListParams, Depends(list_params_dependency(q_min_length=1))]
 
-_IF_MATCH = re.compile(r'(?:W/)?"?(\d{1,9})"?')
-
-
-def _expected_version(if_match: Annotated[str | None, Header(alias="If-Match")] = None) -> int:
-    match = _IF_MATCH.fullmatch((if_match or "").strip())
-    if match is None:
-        raise PreconditionRequired()
-    return int(match.group(1))
-
-
-IfMatch = Annotated[int, Depends(_expected_version)]
-
 
 def _perm(code: str) -> object:
     return Depends(require_permission(code))
@@ -79,10 +66,6 @@ def _page(result: ListResult[Any]) -> dict[str, Any]:
         "groups": result.groups,
         "groups_truncated": result.groups_truncated,
     }
-
-
-def _etag(response: Response, version: int) -> None:
-    response.headers["ETag"] = f'"{version}"'
 
 
 # ------------------------------------------------------------------ company
@@ -107,7 +90,7 @@ async def create_company(
     company = await CompanyService(session, storage).create(body)
     out = CompanyRead.model_validate(company)
     await session.commit()
-    _etag(response, out.version)
+    set_etag(response, out.version)
     return out
 
 
@@ -119,7 +102,7 @@ async def get_company(
     response: Response,
 ) -> CompanyRead:
     out = CompanyRead.model_validate(await CompanyService(session).get(company_id))
-    _etag(response, out.version)
+    set_etag(response, out.version)
     return out
 
 
@@ -137,7 +120,7 @@ async def update_company(
     company = await service.update(company_id, body, expected_version=version)
     out = CompanyRead.model_validate(company)
     await session.commit()
-    _etag(response, out.version)
+    set_etag(response, out.version)
     return out
 
 
@@ -154,7 +137,7 @@ async def update_company_settings(
     await service.update_settings(company_id, body.settings, expected_version=version)
     out = CompanyRead.model_validate(await service.get(company_id))
     await session.commit()
-    _etag(response, out.version)
+    set_etag(response, out.version)
     return out
 
 
@@ -225,7 +208,7 @@ async def create_branch(
     match_active_company(access, body.company_id)
     out = BranchRead.model_validate(await BranchService(session).create(body))
     await session.commit()
-    _etag(response, out.version)
+    set_etag(response, out.version)
     return out
 
 
@@ -237,7 +220,7 @@ async def get_branch(
     response: Response,
 ) -> BranchRead:
     out = BranchRead.model_validate(await BranchService(session).get(branch_id))
-    _etag(response, out.version)
+    set_etag(response, out.version)
     return out
 
 
@@ -253,7 +236,7 @@ async def update_branch(
     branch = await BranchService(session).update(branch_id, body, expected_version=version)
     out = BranchRead.model_validate(branch)
     await session.commit()
-    _etag(response, out.version)
+    set_etag(response, out.version)
     return out
 
 
@@ -296,7 +279,7 @@ async def create_warehouse(
     match_active_company(access, body.company_id)
     out = WarehouseRead.model_validate(await WarehouseService(session).create(body))
     await session.commit()
-    _etag(response, out.version)
+    set_etag(response, out.version)
     return out
 
 
@@ -308,7 +291,7 @@ async def get_warehouse(
     response: Response,
 ) -> WarehouseRead:
     out = WarehouseRead.model_validate(await WarehouseService(session).get(warehouse_id))
-    _etag(response, out.version)
+    set_etag(response, out.version)
     return out
 
 
@@ -324,7 +307,7 @@ async def update_warehouse(
     warehouse = await WarehouseService(session).update(warehouse_id, body, expected_version=version)
     out = WarehouseRead.model_validate(warehouse)
     await session.commit()
-    _etag(response, out.version)
+    set_etag(response, out.version)
     return out
 
 

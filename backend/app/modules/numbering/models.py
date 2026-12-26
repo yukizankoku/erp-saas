@@ -24,6 +24,8 @@ class NumberSeries(BaseRecord, Base):
     """Konfigurasi seri. Cabang NULL = seri company; device NULL = bukan seri perangkat (POS)."""
 
     __tablename__ = "number_series"
+    # Scope data (ADR 0008 §6): baris cabang NULL (seri company) butuh scope company penuh.
+    __scope_columns__: ClassVar[dict[str, str]] = {"company": "company_id", "branch": "branch_id"}
     __table_args__ = (
         tenant_fk("companies", "company_id", ondelete="RESTRICT"),
         # Cabang wajib satu company; branch_id NULL melewati FK (MATCH SIMPLE).
