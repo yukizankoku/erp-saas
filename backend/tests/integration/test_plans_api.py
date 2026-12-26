@@ -7,12 +7,19 @@ from uuid import UUID
 import httpx
 import pytest
 from sqlalchemy import text
-from sqlalchemy.ext.asyncio import AsyncEngine
+from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
 
 from app.core.ids import uuid7
 from app.core.plans.catalog import ENTITLEMENT_KEYS, PLANS
+from app.modules.iam.provisioning import provision_tenant
 from app.modules.iam.services import ScopeSpec
-from tests.integration.iam_helpers import World, add_member, build_world, tenant_headers
+from tests.integration.iam_helpers import (
+    World,
+    add_member,
+    build_world,
+    new_user,
+    tenant_headers,
+)
 from tests.integration.test_attachments import att_tables  # noqa: F401
 from tests.integration.test_auth import Factory, auth_tables  # noqa: F401
 from tests.integration.test_currency import currency_tables  # noqa: F401
@@ -102,14 +109,22 @@ async def test_requires_token_and_permission(
 async def test_provisioned_tenant_starts_on_trial(
     app: Any, client: httpx.AsyncClient, admin_engine: AsyncEngine, world: World
 ) -> None:
-    # Paket default tenant hasil provisioning (keputusan PO 26 Des 2026): trial 14 hari.
-    headers = await _hdr(app, client, admin_engine, world, [VIEW])
+    # Paket default tenant hasil provisioning (keputusan PO 26 Des 2026): trial. Tenant `world`
+    # memakai paket tanpa batas (fixture), jadi tenant baru di-provision di sini.
+    owner_id, email = await new_user(admin_engine)
+    async with AsyncSession(admin_engine) as session:
+        tenant = await provision_tenant(
+            session, name="T", slug=f"t-{uuid7().hex}", owner_user_id=owner_id
+        )
+        tenant_id = tenant.id
+        await session.commit()
+    headers = await tenant_headers(app, client, owner_id, email, tenant_id)
     body = (await client.get(URL, headers=headers)).json()
     assert (body["plan_code"], body["status"]) == ("trial", "trial")
     async with admin_engine.connect() as conn:
         days = await conn.scalar(
             text("SELECT trial_ends_at - updated_at FROM tenant_plans WHERE tenant_id = :t"),
-            {"t": world.tenant_id},
+            {"t": tenant_id},
         )
     assert days == PLANS["trial"].trial_duration
 
@@ -117,11 +132,11 @@ async def test_provisioned_tenant_starts_on_trial(
 async def test_tenant_without_plan_row_fails_closed(
     app: Any, client: httpx.AsyncClient, admin_engine: AsyncEngine, world: World
 ) -> None:
+    headers = await _hdr(app, client, admin_engine, world, [VIEW])  # sebelum paket dihapus
     async with admin_engine.begin() as conn:
         await conn.execute(
             text("DELETE FROM tenant_plans WHERE tenant_id = :t"), {"t": world.tenant_id}
         )
-    headers = await _hdr(app, client, admin_engine, world, [VIEW])
     response = await client.get(URL, headers=headers)
     assert response.status_code == 200, response.text
     body = response.json()
