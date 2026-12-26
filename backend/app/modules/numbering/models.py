@@ -44,7 +44,7 @@ class NumberSeries(BaseRecord, Base):
             "doc_type",
             "device_id",
             unique=True,
-            postgresql_where=NOT_DELETED,
+            postgresql_where=text("deleted_at IS NULL AND active"),
             postgresql_nulls_not_distinct=True,
         ),
         CheckConstraint("reset_period IN ('never', 'yearly', 'monthly')", name="reset_period"),

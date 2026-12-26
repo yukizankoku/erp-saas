@@ -2547,6 +2547,7 @@
         "type": "object"
       },
       "PreviewRequest": {
+        "additionalProperties": false,
         "properties": {
           "branch_id": {
             "anyOf": [
@@ -3141,6 +3142,7 @@
         "type": "object"
       },
       "SeriesCreate": {
+        "additionalProperties": false,
         "properties": {
           "active": {
             "default": true,
@@ -3326,6 +3328,7 @@
         "type": "object"
       },
       "SeriesUpdate": {
+        "additionalProperties": false,
         "description": "Field yang tak dikirim tidak diubah. company/cabang/doc_type/device tak bisa diubah.",
         "properties": {
           "active": {

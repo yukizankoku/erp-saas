@@ -4,12 +4,14 @@ Service tidak commit: nomor ikut transaksi pemanggil (rollback mengembalikan nom
 error dari service, sesi wajib di-rollback oleh pemanggil.
 """
 
+from collections.abc import AsyncIterator, Sequence
+from contextlib import asynccontextmanager
 from datetime import UTC, datetime
 from uuid import UUID
 from zoneinfo import ZoneInfo
 
 import sqlalchemy as sa
-from sqlalchemy.exc import IntegrityError
+from sqlalchemy.exc import DBAPIError, IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.tenancy.context import require_tenant_id
@@ -19,7 +21,9 @@ from app.framework.repository import UNIQUE_VIOLATION, Page, TenantRepository
 from app.modules.numbering.errors import (
     InvalidPattern,
     NumberingContextInvalid,
+    PatternReused,
     ResetPeriodLocked,
+    SeriesBusy,
     SeriesExists,
     SeriesUnavailable,
 )
@@ -27,9 +31,11 @@ from app.modules.numbering.models import NumberSeries, NumberSeriesCounter
 from app.modules.numbering.pattern import (
     ParsedPattern,
     parse_pattern,
+    patterns_overlap,
     period_key,
     render,
     validate_codes,
+    validate_doc_type,
 )
 from app.modules.numbering.schemas import SeriesCreate, SeriesUpdate
 from app.modules.org.models import Branch, Company
@@ -41,10 +47,13 @@ def _is_unique_violation(exc: IntegrityError) -> bool:
 
 
 COUNTER_PERIOD_INDEX = "uq_number_series_counters_tenant_id_series_id_period_key"
+SCOPE_INDEX = "uq_number_series_scope"
+LOCK_NOT_AVAILABLE = "55P03"
+CONFIG_LOCK_TIMEOUT_MS = 3000  # hanya tulis konfigurasi seri; `next_number` tetap menunggu
 
 
-def _is_counter_period_violation(exc: IntegrityError) -> bool:
-    """23505 pada unique index periode counter saja (balapan periode baru); lainnya re-raise."""
+def _violates(exc: IntegrityError, index: str) -> bool:
+    """23505 pada unique index `index` saja; pelanggaran lain harus di-raise ulang."""
     if not _is_unique_violation(exc):
         return False
     orig = exc.orig
@@ -52,7 +61,7 @@ def _is_counter_period_violation(exc: IntegrityError) -> bool:
     name = getattr(driver, "constraint_name", None) or getattr(
         getattr(orig, "diag", None), "constraint_name", None
     )
-    return bool(name == COUNTER_PERIOD_INDEX)
+    return bool(name == index)
 
 
 class SeriesRepository(TenantRepository[NumberSeries]):
@@ -106,17 +115,34 @@ class SeriesRepository(TenantRepository[NumberSeries]):
         rows = (await self.session.scalars(stmt)).all()
         return Page(rows[:page_size], page, page_size, has_more=len(rows) > page_size)
 
-    async def get_for_update(self, series_id: UUID) -> NumberSeries | None:
-        await ensure_tenant_bound(self.session)
+    async def lock_scope(
+        self, company_id: UUID, branch_id: UUID | None, doc_type: str, device_id: str | None
+    ) -> Sequence[NumberSeries]:
+        """Kunci FOR UPDATE semua seri (aktif/nonaktif) satu scope, urut id agar tak deadlock.
+
+        Advisory lock lebih dulu: scope yang masih kosong tak punya baris untuk dikunci.
+        """
+        tenant_id = await ensure_tenant_bound(self.session)
+        key = f"number-series:{tenant_id}:{company_id}:{branch_id}:{doc_type}:{device_id}"
+        await self.session.execute(
+            sa.text("SELECT pg_advisory_xact_lock(hashtextextended(:k, 0))"), {"k": key}
+        )
+        m = self.model
         stmt = (
             self.select()
-            .where(self.model.id == series_id)
+            .where(
+                m.company_id == company_id,
+                m.branch_id.is_not_distinct_from(branch_id),
+                m.doc_type == doc_type,
+                m.device_id.is_not_distinct_from(device_id),
+            )
+            .order_by(m.id)
             .with_for_update()
             .execution_options(populate_existing=True)
         )
-        return (await self.session.scalars(stmt)).first()
+        return (await self.session.scalars(stmt)).all()
 
-    async def has_counters(self, series_id: UUID) -> bool:
+    async def has_counters(self, *series_ids: UUID) -> bool:
         # Counter bukan lewat `self.select()` (model lain): kriteria tenant eksplisit di bawah +
         # filter ORM + RLS; tak punya scope company/cabang (ADR 0004 §7).
         await ensure_tenant_bound(self.session)
@@ -125,7 +151,7 @@ class SeriesRepository(TenantRepository[NumberSeries]):
             sa.select(c.id)
             .where(
                 c.tenant_id == require_tenant_id(),
-                c.series_id == series_id,
+                c.series_id.in_(series_ids),
                 c.deleted_at.is_(None),
             )
             .limit(1)
@@ -167,40 +193,97 @@ class NumberingService:
         )
 
     async def create_series(self, data: SeriesCreate) -> NumberSeries:
-        self.series.check_create_scope(data.model_dump())  # scope.denied sebelum cek referensi
-        # FK tak menangkap company/cabang yang sudah di-soft-delete → cek lewat service org.
-        try:
-            _, branch = await self._org(data.company_id, data.branch_id)
-        except RecordNotFound as exc:
-            raise RecordReferenceInvalid() from exc
-        if branch is not None and branch.company_id != data.company_id:
-            raise RecordReferenceInvalid()
-        try:
-            return await self.series.create(data.model_dump())
-        except IntegrityError as exc:
-            if _is_unique_violation(exc):
-                raise SeriesExists() from exc
-            raise
+        self.series.check_create_scope(data.model_dump())  # scope.denied sebelum cek lain
+        validate_doc_type(data.doc_type)
+        parse_pattern(data.pattern, data.reset_period)
+        async with self._config_write():
+            await self._require_live_org(data.company_id, data.branch_id)
+            siblings = await self.series.lock_scope(
+                data.company_id, data.branch_id, data.doc_type, data.device_id
+            )
+            await self._check_reuse(data.pattern, data.active, siblings)
+            try:
+                return await self.series.create(data.model_dump())
+            except IntegrityError as exc:
+                if _is_unique_violation(exc):
+                    raise SeriesExists() from exc
+                raise
 
     async def update_series(
         self, series_id: UUID, data: SeriesUpdate, *, expected_version: int
     ) -> NumberSeries:
-        # Kunci baris seri dulu: penerbit nomor memegang FOR SHARE, jadi pengecekan counter di
-        # bawah tak bisa mendahului penerbitan nomor pertama yang belum commit.
-        current = await self.series.get_for_update(series_id)
-        if current is None:
-            raise RecordNotFound()
-        values = data.model_dump(exclude_unset=True)
-        reset = values.get("reset_period", current.reset_period)
-        parse_pattern(values.get("pattern", current.pattern), reset)  # pola ⇄ reset konsisten
-        if reset != current.reset_period and await self.series.has_counters(series_id):
-            raise ResetPeriodLocked()
-        return await self.series.update(series_id, values, expected_version=expected_version)
+        async with self._config_write():
+            found = await self.get_series(series_id)  # kolom scope-nya tak bisa berubah
+            # Kunci dulu: penerbit nomor memegang FOR SHARE, jadi pengecekan counter di bawah
+            # tak bisa mendahului penerbitan nomor pertama yang belum commit.
+            rows = await self.series.lock_scope(
+                found.company_id, found.branch_id, found.doc_type, found.device_id
+            )
+            current = next((r for r in rows if r.id == series_id), None)
+            if current is None:
+                raise RecordNotFound()
+            values = data.model_dump(exclude_unset=True)
+            reset = values.get("reset_period", current.reset_period)
+            pattern = values.get("pattern", current.pattern)
+            parse_pattern(pattern, reset)  # pola dan reset konsisten
+            if reset != current.reset_period and await self.series.has_counters(series_id):
+                raise ResetPeriodLocked()
+            activating = values.get("active", False) and not current.active
+            if activating:
+                await self._require_live_org(current.company_id, current.branch_id)
+            if activating or pattern != current.pattern:
+                await self._check_reuse(
+                    pattern,
+                    values.get("active", current.active),
+                    [r for r in rows if r.id != series_id],
+                )
+            try:
+                return await self.series.update(
+                    series_id, values, expected_version=expected_version
+                )
+            except IntegrityError as exc:
+                if _violates(exc, SCOPE_INDEX):
+                    raise SeriesExists() from exc
+                raise
 
     async def deactivate_series(self, series_id: UUID, *, expected_version: int) -> NumberSeries:
-        return await self.series.update(
-            series_id, {"active": False}, expected_version=expected_version
+        return await self.update_series(
+            series_id, SeriesUpdate(active=False), expected_version=expected_version
         )
+
+    @asynccontextmanager
+    async def _config_write(self) -> AsyncIterator[None]:
+        """Batasi tunggu lock (s.d. akhir transaksi) agar request konfigurasi tak menggantung."""
+        await self.session.execute(sa.text(f"SET LOCAL lock_timeout = {CONFIG_LOCK_TIMEOUT_MS}"))
+        try:
+            yield
+        except DBAPIError as exc:
+            if getattr(exc.orig, "sqlstate", None) == LOCK_NOT_AVAILABLE:
+                raise SeriesBusy() from exc
+            raise
+
+    async def _require_live_org(self, company_id: UUID, branch_id: UUID | None) -> None:
+        """FK tak menangkap company/cabang yang sudah di-soft-delete → cek lewat service org."""
+        try:
+            _, branch = await self._org(company_id, branch_id)
+        except RecordNotFound as exc:
+            raise RecordReferenceInvalid() from exc
+        if branch is not None and branch.company_id != company_id:
+            raise RecordReferenceInvalid()
+
+    async def _check_reuse(
+        self, pattern: str, active: bool, siblings: Sequence[NumberSeries]
+    ) -> None:
+        """Tolak pola yang bisa mengulang nomor yang sudah diterbitkan seri saudara.
+
+        Saudara tanpa counter boleh berpola sama: ia nonaktif, dan saat diaktifkan cek ini berjalan
+        dari sisinya terhadap seri yang sudah menerbitkan.
+        """
+        if active and any(s.active for s in siblings):
+            raise SeriesExists()
+        ids = [s.id for s in siblings if patterns_overlap(pattern, s.pattern)]
+        if ids and await self.series.has_counters(*ids):
+            raise PatternReused()
 
     # --- Konteks org & pola (dipakai penerbitan dan pratinjau) ---
 
@@ -252,6 +335,9 @@ class NumberingService:
         Mengambil lock baris (seri, lalu counter) yang ditahan sampai commit/rollback. Pemanggil
         yang mengambil beberapa seri dalam satu transaksi WAJIB mengambilnya dalam urutan tetap
         (mis. urut `doc_type`) agar tidak deadlock.
+
+        Scope data seri TIDAK diperiksa di sini: modul dokumen WAJIB memeriksa bahwa pemanggil
+        berhak atas company/cabang dokumennya sebelum memanggil.
         """
         at = at or datetime.now(UTC)
         if at.tzinfo is None:
@@ -312,7 +398,7 @@ class NumberingService:
                     await self.session.flush()
                 return 1
             except IntegrityError as exc:
-                if not _is_counter_period_violation(exc):
+                if not _violates(exc, COUNTER_PERIOD_INDEX):
                     raise
                 counter = await self._lock_counter(series_id, key)
                 if counter is None:  # tak mungkin: counter tak pernah dihapus

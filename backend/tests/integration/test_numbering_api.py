@@ -152,7 +152,9 @@ async def test_create_errors(
         await branches.soft_delete(gone_id, expected_version=gone.version)
         await session.commit()
     assert await post(_body(world.company_x, branch_id=str(gone_id))) == invalid
-    for kw in ({"pattern": "no-seq"}, {"doc_type": "BAD"}, {"device_id": "a\x00b"}):
+    for kw in ({"pattern": "no-seq"}, {"doc_type": "BAD"}, {"reset_period": "yearly"}):
+        assert await post(_body(world.company_x, **kw)) == (422, "numbering.invalid_pattern")
+    for kw in ({"device_id": "a\x00b"}, {"next_value": 1}):
         assert await post(_body(world.company_x, **kw)) == (422, "request.invalid")
     res = await client.post(f"{API}/series", json=duplicate, headers={**h, "Accept-Language": "en"})
     assert res.json()["title"] == "Series already exists"
@@ -324,3 +326,39 @@ async def test_preview_creates_no_series_or_audit_row(
     body = {"company_id": str(world.company_x), "pattern": "{COMPANY}/{SEQ}"}
     assert (await client.post(f"{API}/preview", json=body, headers=h)).status_code == 200
     assert await rows() == before
+
+
+async def test_new_conflicts_and_unknown_fields(
+    app: Any, client: httpx.AsyncClient, admin_engine: AsyncEngine, world: World, factory: Factory
+) -> None:
+    h = await _hdr(app, client, admin_engine, world)
+    row = await _create(client, h, world.company_x)
+    url = f"{API}/series/{row['id']}"
+    for method, path, body in (
+        ("PATCH", url, {"doc_type": "x"}),
+        (
+            "POST",
+            f"{API}/preview",
+            {"company_id": str(world.company_x), "pattern": "{SEQ}", "x": 1},
+        ),
+    ):
+        res = await client.request(method, path, json=body, headers={**h, "If-Match": "1"})
+        assert _err(res) == (422, "request.invalid")
+    async with scope(factory, world.tenant_id) as s:
+        await NumberingService(s).next_number(row["doc_type"], world.company_x)
+    same = _body(world.company_x, doc_type=row["doc_type"], active=False)
+    en = {**h, "Accept-Language": "en"}
+    res = await client.post(f"{API}/series", json=same, headers=en)
+    assert _err(res) == (409, "numbering.pattern_reused")
+    assert "prefix" in res.json()["detail"]
+    other = await _create(
+        client, h, world.company_x, doc_type=row["doc_type"], pattern="B/{SEQ}", active=False
+    )
+    res = await client.patch(
+        f"{API}/series/{other['id']}", json={"active": True}, headers={**h, "If-Match": "1"}
+    )
+    assert _err(res) == (409, "numbering.series_exists")
+    async with scope(factory, world.tenant_id) as s:
+        await NumberingService(s).next_number(row["doc_type"], world.company_x)
+        res = await client.patch(url, json={"active": False}, headers={**h, "If-Match": "1"})
+        assert _err(res) == (409, "numbering.series_busy")

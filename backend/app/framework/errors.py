@@ -440,11 +440,33 @@ _MESSAGES: dict[str, dict[str, tuple[str, str]]] = {
     "numbering.series_exists": {
         "id": (
             "Seri sudah ada",
-            "Seri untuk company, cabang, tipe dokumen, dan perangkat ini sudah ada.",
+            "Sudah ada seri aktif untuk company, cabang, tipe dokumen, dan perangkat ini.",
         ),
         "en": (
             "Series already exists",
-            "A series for this company, branch, document type and device already exists.",
+            "An active series for this company, branch, document type and device already exists.",
+        ),
+    },
+    "numbering.pattern_reused": {
+        "id": (
+            "Pola bisa menghasilkan nomor berulang",
+            "Pola ini dapat menghasilkan nomor yang sama dengan seri lain untuk dokumen ini. "
+            "Ganti awalan pola.",
+        ),
+        "en": (
+            "Pattern could repeat numbers",
+            "This pattern can produce the same numbers as another series for this document. "
+            "Change the pattern prefix.",
+        ),
+    },
+    "numbering.series_busy": {
+        "id": (
+            "Seri sedang dipakai",
+            "Seri sedang dipakai untuk menerbitkan nomor. Coba lagi sebentar.",
+        ),
+        "en": (
+            "Series is busy",
+            "The series is busy issuing numbers. Please try again shortly.",
         ),
     },
     "numbering.reset_period_locked": {
