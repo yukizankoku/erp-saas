@@ -2093,6 +2093,89 @@
         "title": "MfaVerifyRequest",
         "type": "object"
       },
+      "ModelMetaRead": {
+        "properties": {
+          "actions": {
+            "additionalProperties": {
+              "type": "boolean"
+            },
+            "title": "Actions",
+            "type": "object"
+          },
+          "endpoints": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "title": "Endpoints",
+            "type": "object"
+          },
+          "fields": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Fields",
+            "type": "array"
+          },
+          "idKey": {
+            "title": "Idkey",
+            "type": "string"
+          },
+          "key": {
+            "title": "Key",
+            "type": "string"
+          },
+          "labelKey": {
+            "title": "Labelkey",
+            "type": "string"
+          },
+          "meta_version": {
+            "title": "Meta Version",
+            "type": "integer"
+          },
+          "panels": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Panels",
+            "type": "array"
+          },
+          "pluralLabelKey": {
+            "title": "Plurallabelkey",
+            "type": "string"
+          },
+          "titleField": {
+            "title": "Titlefield",
+            "type": "string"
+          },
+          "workflow": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Workflow"
+          }
+        },
+        "required": [
+          "meta_version",
+          "key",
+          "labelKey",
+          "pluralLabelKey",
+          "idKey",
+          "titleField",
+          "fields",
+          "actions",
+          "endpoints"
+        ],
+        "title": "ModelMetaRead",
+        "type": "object"
+      },
       "ModuleEnabledUpdate": {
         "additionalProperties": false,
         "properties": {
@@ -6705,6 +6788,88 @@
         "summary": "Health Db",
         "tags": [
           "system"
+        ]
+      }
+    },
+    "/api/v1/meta/models/{model_key}": {
+      "get": {
+        "operationId": "get_model_meta_api_v1_meta_models__model_key__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "model_key",
+            "required": true,
+            "schema": {
+              "title": "Model Key",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "if-none-match",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "If-None-Match"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Company-Id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Company-Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ModelMetaRead"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "304": {
+            "description": "Tidak berubah (If-None-Match cocok)"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Get Model Meta",
+        "tags": [
+          "meta"
         ]
       }
     },

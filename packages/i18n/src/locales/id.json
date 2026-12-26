@@ -50,6 +50,7 @@
   "errors.module.in_use": "Modul aktif lain bergantung padanya. Nonaktifkan lebih dulu.",
   "errors.module.tenant_required": "Aktifkan modul di level tenant terlebih dahulu.",
   "errors.module.disabled": "Fitur ini tidak tersedia.",
+  "errors.meta.model_unknown": "Model yang diminta tidak tersedia.",
   "errors.numbering.invalid_pattern": "Pola atau tipe dokumen penomoran tidak valid.",
   "errors.numbering.series_unavailable": "Tidak ada seri penomoran aktif untuk dokumen ini.",
   "errors.numbering.context_invalid": "Cabang tidak sesuai atau wajib diisi untuk pola ini.",

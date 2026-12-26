@@ -400,6 +400,11 @@ _MESSAGES: dict[str, dict[str, tuple[str, str]]] = {
         "id": ("Tidak ditemukan", "Fitur ini tidak tersedia."),
         "en": ("Not found", "This feature is not available."),
     },
+    "meta.model_unknown": {
+        # Sengaja satu pesan untuk key tak dikenal / modul nonaktif / tanpa izin view (anti-oracle).
+        "id": ("Tidak ditemukan", "Model yang diminta tidak tersedia."),
+        "en": ("Not found", "The requested model is not available."),
+    },
     "currency.rate_not_found": {
         "id": (
             "Kurs tidak ditemukan",
