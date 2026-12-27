@@ -38,6 +38,7 @@ from app.modules.approval.service import ApprovalService
 from app.modules.currency.permissions import CURRENCY_CONFIGURE, CURRENCY_VIEW
 from app.modules.currency.service import CurrencyService
 from app.modules.iam import services as iam_services
+from app.modules.iam.services import ScopeSpec
 from app.modules.notifications.models import (
     Notification,
     NotificationPreference,
@@ -1389,5 +1390,56 @@ SPECS.update(
         ("GET", f"{_IAM}/roles/{{role_id}}"): IsolationSpec(seed=_role_get_seed),
         ("POST", f"{_IAM}/roles"): _role_post_spec(),
         ("PATCH", f"{_IAM}/roles/{{role_id}}"): _role_patch_spec(),
+    }
+)
+
+
+async def _member_list_seed(env: SeedEnv) -> Call:
+    _, _, member_id, _ = await add_member(env.admin, env.tenant_id)
+    return Call("GET", f"{_IAM}/members", params={"page_size": 200}, ids=(str(member_id),))
+
+
+async def _member_get_seed(env: SeedEnv) -> Call:
+    _, _, member_id, _ = await add_member(env.admin, env.tenant_id)
+    return Call("GET", f"{_IAM}/members/{member_id}")
+
+
+def _member_access_spec(part: str) -> IsolationSpec:
+    """Ganti role/scope member BARU tenant A; `intact` = role, scope, dan versinya tetap."""
+    ids: list[UUID] = []
+
+    async def seed(env: SeedEnv) -> Call:
+        scopes = [ScopeSpec(env.world.company_x)]
+        _, _, member_id, _ = await add_member(
+            env.admin, env.tenant_id, permissions=[], scopes=scopes
+        )
+        if env.user_id is None:
+            ids.append(member_id)
+        async with env.admin.connect() as conn:
+            sql = text("SELECT version FROM iam_memberships WHERE id = :i")
+            version = (await conn.execute(sql, {"i": member_id})).scalar_one()
+        body = {"role_ids": []} if part == "roles" else {"scope_all": False, "scopes": []}
+        url = f"{_IAM}/members/{member_id}/{part}"
+        return Call("PUT", url, json=body, headers={"If-Match": str(version)})
+
+    async def intact(env: SeedEnv) -> bool:
+        sql = """
+            SELECT (SELECT count(*) FROM iam_membership_roles
+                    WHERE membership_id = :i AND deleted_at IS NULL)
+                 + (SELECT count(*) FROM iam_membership_scopes
+                    WHERE membership_id = :i AND deleted_at IS NULL)
+        """
+        async with env.admin.connect() as conn:
+            return bool((await conn.execute(text(sql), {"i": ids[-1]})).scalar_one() == 2)
+
+    return IsolationSpec(seed=seed, intact=intact)
+
+
+SPECS.update(
+    {
+        ("GET", f"{_IAM}/members"): IsolationSpec(seed=_member_list_seed, cross_tenant="empty"),
+        ("GET", f"{_IAM}/members/{{membership_id}}"): IsolationSpec(seed=_member_get_seed),
+        ("PUT", f"{_IAM}/members/{{membership_id}}/roles"): _member_access_spec("roles"),
+        ("PUT", f"{_IAM}/members/{{membership_id}}/scopes"): _member_access_spec("scopes"),
     }
 )

@@ -11,7 +11,6 @@ from pydantic import (
     ConfigDict,
     Field,
     StringConstraints,
-    field_validator,
     model_validator,
 )
 
@@ -61,6 +60,12 @@ def _registered(value: str) -> str:
     return value
 
 
+def _drop_stale(value: list[str]) -> list[str]:
+    """Kode usang tidak memberi hak dan akan ditolak bila dikirim balik lewat PATCH."""
+    return [code for code in value if registry.is_registered(code)]
+
+
+RegisteredCodes = Annotated[list[str], AfterValidator(_drop_stale)]
 RoleName = Annotated[
     str,
     StringConstraints(strip_whitespace=True, min_length=1, max_length=MAX_NAME),
@@ -110,15 +115,9 @@ class RoleRead(BaseModel):
     template_key: str | None
     # Owner: semua permission, termasuk modul baru; `permissions` kosong dan tak dapat diubah.
     grants_all: bool
-    permissions: list[str]
+    permissions: RegisteredCodes
     updated_at: datetime
     version: int
-
-    @field_validator("permissions")
-    @classmethod
-    def _drop_stale(cls, value: list[str]) -> list[str]:
-        """Kode usang tidak memberi hak dan akan ditolak bila dikirim balik lewat PATCH."""
-        return [code for code in value if registry.is_registered(code)]
 
 
 class RolePage(BaseModel):
@@ -133,3 +132,95 @@ class PermissionMenu(BaseModel):
     menu: str
     label_key: str
     actions: list[str]
+
+
+MAX_MEMBER_ROLES = 50
+MAX_MEMBER_SCOPES = 500
+
+
+class MemberRoleRef(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: UUID
+    name: str
+    template_key: str | None
+    grants_all: bool
+
+
+class MemberRoleRead(MemberRoleRef):
+    """Detail member memuat isi role, agar admin melihat izin yang sebenarnya diberikan."""
+
+    permissions: RegisteredCodes
+
+
+class MemberScope(BaseModel):
+    """Seluruh company (hanya `company_id`), satu cabang, atau satu gudang."""
+
+    model_config = ConfigDict(from_attributes=True, extra="forbid")
+
+    company_id: UUID
+    branch_id: UUID | None = None
+    warehouse_id: UUID | None = None
+
+    @model_validator(mode="after")
+    def _one_unit(self) -> Self:
+        if self.branch_id is not None and self.warehouse_id is not None:
+            raise ValueError("choose either branch_id or warehouse_id")
+        return self
+
+
+class MemberListItem(BaseModel):
+    id: UUID
+    user_id: UUID
+    full_name: str
+    email: str
+    status: str
+    # True = semua data tenant, tanpa baris scope.
+    scope_all: bool
+    roles: list[MemberRoleRef]
+    version: int
+
+
+class MemberRead(BaseModel):
+    id: UUID
+    user_id: UUID
+    full_name: str
+    email: str
+    status: str
+    scope_all: bool
+    scopes: list[MemberScope]
+    roles: list[MemberRoleRead]
+    created_at: datetime
+    updated_at: datetime
+    # Naik juga saat role atau scope member berubah (`If-Match`).
+    version: int
+
+
+class MemberPage(BaseModel):
+    items: list[MemberListItem]
+    page: int
+    page_size: int
+    has_more: bool
+
+
+class MemberRolesUpdate(BaseModel):
+    """Mengganti seluruh role member."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    role_ids: list[UUID] = Field(max_length=MAX_MEMBER_ROLES)
+
+
+class MemberScopesUpdate(BaseModel):
+    """Mengganti seluruh scope member; kosong tanpa `scope_all` = tidak melihat data apa pun."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    scope_all: bool
+    scopes: list[MemberScope] = Field(max_length=MAX_MEMBER_SCOPES)
+
+    @model_validator(mode="after")
+    def _all_without_rows(self) -> Self:
+        if self.scope_all and self.scopes:
+            raise ValueError("scopes must be empty when scope_all is true")
+        return self
