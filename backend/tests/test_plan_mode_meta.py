@@ -28,6 +28,10 @@ READ_ONLY_EXCEPTIONS: dict[tuple[str, str], str] = {
     ): "status baca notifikasi milik sendiri",
     ("PUT", "/api/v1/notifications/preferences"): "preferensi pribadi pengguna",
     ("PUT", "/api/v1/notifications/quiet-hours"): "preferensi pribadi pengguna",
+    (
+        "POST",
+        "/api/v1/iam/members/{membership_id}/suspend",
+    ): "hanya mencabut akses (keputusan PO 27 Des 2026, #259)",
 }
 ARCHIVED_EXCEPTIONS: dict[tuple[str, str], str] = {
     ("GET", "/api/v1/tenant/plan"): "halaman paket & tawaran upgrade",

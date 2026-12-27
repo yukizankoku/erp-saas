@@ -187,6 +187,7 @@ Partisi bulanan dipakai bersama semua tenant (ADR 0010 §2), jadi retensi dipisa
    Ditinjau ulang sebelum modul Akuntansi rilis (kewajiban simpan dokumen pajak/keuangan ± 10 tahun).
 5. **Mode baca-saja:** login, baca (GET), export, ditambah ubah profil sendiri, ganti password/MFA, dan halaman
    paket/upgrade (semua lewat penanda `allow_when_read_only`). Tidak ada tulis data bisnis, termasuk approval tertunda.
+   Tambahan PO 27 Des 2026 (#259): menonaktifkan member juga boleh.
 6. **Arsip & purge:** arsip 30 hari setelah baca-saja, lalu purge dengan **konfirmasi manual** tim platform.
 7. **User nonaktif (suspend) tidak dihitung** dalam `max_users`; hanya member aktif.
 
@@ -279,7 +280,9 @@ Partisi bulanan dipakai bersama semua tenant (ADR 0010 §2), jadi retensi dipisa
   `allow_when_archived`, semua metode lain (termasuk GET) → 403 `plan.read_only`.
 - Penanda dibaca dari endpoint rute yang cocok (`request.scope["route"]`), jadi rute baru tanpa penanda fail-closed.
   Daftar putih bernalasan dijaga `backend/tests/test_plan_mode_meta.py`:
-  - `allow_when_read_only`: status baca notifikasi (`read-all`, `{id}/read`), preferensi dan jam tenang notifikasi.
+  - `allow_when_read_only`: status baca notifikasi (`read-all`, `{id}/read`), preferensi dan jam tenang notifikasi, serta
+    menonaktifkan member (`POST /iam/members/{id}/suspend`, #259). Yang terakhir hanya mencabut akses: tanpa ini akses baca
+    mantan karyawan tidak bisa dihentikan sampai tenant membayar. Mengaktifkan ulang dan mengubah role/scope tetap ditolak.
   - `allow_when_archived`: `GET /tenant/plan`.
 - Rute tanpa tenant (login, refresh, logout, MFA, `/auth/me`, sesi, `switch-tenant`) tidak terpengaruh. Rute export
   belum ada; saat dibuat, tandai `allow_when_archived` dan tambahkan ke daftar putih.
