@@ -573,13 +573,24 @@ async def test_parent_restore_does_not_revive_pending_uploads(
     async with scope(factory, tenant, user) as s:
         batch = await soft_delete_for_parent(s, PARENT_MODEL, parent)
     async with scope(factory, tenant, user) as s:
+        # `pending` terhapus tetap dihitung sampai TTL: hapus induk tak membebaskan kuota.
+        repo = AttachmentRepository(s)
+        assert await repo.pending_of(user, pending_ttl_seconds=3600) == (1, len(PDF))
+        assert await repo.usage_bytes(pending_ttl_seconds=3600) == len(PDF)
+    async with scope(factory, tenant, user) as s:
         await restore_for_parent(s, PARENT_MODEL, parent, batch)
     async with scope(factory, tenant, user) as s:
         restored = await s.get(Attachment, ready)
         assert restored is not None and restored.deleted_at is None
         kept = await s.get(Attachment, pending)
         assert kept is not None and kept.status == "pending" and kept.deleted_at is not None
-        assert await AttachmentRepository(s).pending_of(user, pending_ttl_seconds=3600) == (0, 0)
+        assert await AttachmentRepository(s).usage_bytes(pending_ttl_seconds=3600) == 2 * len(PDF)
+    # GC tetap mengakhiri `pending` yang terhapus: `rejected` + objek unggahan dihapus.
+    with tenant_context(tenant):
+        result = await gc_pending_attachments(factory, storage, settings(), clock=_later(2))
+        assert result.expired == 1 and result.failures == 0
+        assert not await storage.exists(f"t/{tenant}/attachments/{pending}.upload")
+    assert await _status(factory, tenant, pending) == ("rejected", "expired")
 
 
 async def test_quota_lock_requires_read_committed_and_bounds_the_wait(

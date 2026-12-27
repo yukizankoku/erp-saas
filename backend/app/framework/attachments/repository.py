@@ -1,6 +1,7 @@
 """Repository lampiran + operasi massal untuk soft delete induk (P1-10 memanggilnya)."""
 
 from datetime import UTC, datetime, timedelta
+from typing import Any
 from uuid import UUID
 
 import sqlalchemy as sa
@@ -81,38 +82,38 @@ class AttachmentRepository(TenantRepository[Attachment]):
         await self.lock_quota()
         return await self.usage_bytes(pending_ttl_seconds=pending_ttl_seconds)
 
+    @staticmethod
+    def _quota_select(*columns: sa.ColumnElement[Any]) -> sa.Select[Any]:
+        """Baris tenant untuk hitungan kuota, TERMASUK yang terhapus: `pending` yang ikut terhapus
+        bersama induknya tetap memesan kuota sampai TTL/GC (#229) — tanpa ini, hapus induk lalu
+        minta unggah lagi memberi URL unggah baru di luar batas paket/per pengguna."""
+        return sa.select(*columns).where(Attachment.tenant_id == require_tenant_id())
+
     async def usage_bytes(self, *, pending_ttl_seconds: int) -> int:
-        """Pemakaian: `ready` aktif + `pending` yang belum kedaluwarsa (tanpa kunci; baca saja)."""
+        """Pemakaian: `ready` aktif + `pending` belum kedaluwarsa, terhapus atau tidak (tanpa
+        kunci; baca saja)."""
         await ensure_tenant_bound(self.session)
         cutoff = datetime.now(UTC) - timedelta(seconds=pending_ttl_seconds)
-        stmt = (
-            self.select()
-            .with_only_columns(sa.func.coalesce(sa.func.sum(Attachment.size_bytes), 0))
-            .where(
-                sa.or_(
-                    Attachment.status == STATUS_READY,
-                    sa.and_(Attachment.status == STATUS_PENDING, Attachment.created_at > cutoff),
-                )
+        stmt = self._quota_select(sa.func.coalesce(sa.func.sum(Attachment.size_bytes), 0)).where(
+            sa.or_(
+                sa.and_(Attachment.status == STATUS_READY, Attachment.deleted_at.is_(None)),
+                sa.and_(Attachment.status == STATUS_PENDING, Attachment.created_at > cutoff),
             )
         )
         return int((await self.session.execute(stmt)).scalar_one())
 
     async def pending_of(self, user_id: UUID, *, pending_ttl_seconds: int) -> tuple[int, int]:
-        """(jumlah, byte) `pending` belum kedaluwarsa milik satu pengunggah.
+        """(jumlah, byte) `pending` belum kedaluwarsa milik satu pengunggah, terhapus atau tidak.
 
         Panggil di bawah `lock_quota`."""
         await ensure_tenant_bound(self.session)
         cutoff = datetime.now(UTC) - timedelta(seconds=pending_ttl_seconds)
-        stmt = (
-            self.select()
-            .with_only_columns(
-                sa.func.count(), sa.func.coalesce(sa.func.sum(Attachment.size_bytes), 0)
-            )
-            .where(
-                Attachment.uploaded_by == user_id,
-                Attachment.status == STATUS_PENDING,
-                Attachment.created_at > cutoff,
-            )
+        stmt = self._quota_select(
+            sa.func.count(), sa.func.coalesce(sa.func.sum(Attachment.size_bytes), 0)
+        ).where(
+            Attachment.uploaded_by == user_id,
+            Attachment.status == STATUS_PENDING,
+            Attachment.created_at > cutoff,
         )
         count, total = (await self.session.execute(stmt)).one()
         return int(count), int(total)

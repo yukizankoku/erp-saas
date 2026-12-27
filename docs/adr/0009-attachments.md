@@ -75,3 +75,10 @@ kunci kuota tenant, berlaku juga untuk paket tanpa batas. Berkas kecil dibatasi 
 (`ATTACHMENT_PENDING_MAX_COUNT_PER_USER`, default 100).
 Sisa risiko: bila sisa kuota <= batas ini (atau beberapa pengguna bekerja sama), kuota masih bisa dipesan habis; tiket yang
 ditinggalkan baru bebas setelah TTL (belum ada endpoint pembatalan); rate limit per rute belum ada.
+
+## Addendum (#229): pesanan `pending` dan hapus/restore induk
+- `pending` yang ikut terhapus bersama induknya tetap dihitung (kuota tenant dan batas per pengguna) sampai TTL. Sebelumnya
+  hapus induk lalu minta unggah lagi memberi URL unggah baru di luar batas. `ready` yang terhapus tetap tidak dihitung.
+- Restore induk tidak memulihkan `pending`: barisnya tetap terhapus dan GC mengubahnya ke `rejected` setelah TTL.
+- Kunci kuota (`lock_quota`) memakai precheck yang sama dengan kuota paket: READ COMMITTED wajib, `lock_timeout` 3 detik
+  (55P03 → 409).
