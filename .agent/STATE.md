@@ -1,7 +1,7 @@
 # STATE — status terkini proyek
 > Diperbarui setiap checkpoint oleh PM Agent. Maks. 150 baris; ganti isi lama, jangan menumpuk riwayat.
 
-**Diperbarui:** 2026-12-27 WIB (run 2026-12-27T1011 terjadwal; s.d. PR #230)
+**Diperbarui:** 2026-12-27 WIB (run 2026-12-27T1258 manual; s.d. PR #235)
 **Fase aktif:** 1 — Platform Inti · **Mode:** active
 **Batas pemakaian:** berhenti bila mingguan ≥ 65% Sen–Jum; Sab–Min WIB s.d. 100% (keputusan PO 25 Nov). Terakhir: mingguan 6% (30 Nov 20:42 WIB).
 
@@ -82,16 +82,22 @@
   di `@erp/i18n` (QA PWN, diperbaiki). #230 (`75753b8`, #225 ditutup) UI-META-4A: `ListView` dari API meta untuk Cabang & Gudang
   (`records/{api,parseMeta,metaCache,useListPages}.ts`, `org/useOrgList.ts`; QA browser + backend nyata 10 ribu cabang PWN). `cf.*` ditandai
   filterable di metadata tetapi `list_query.py` 422 → web tidak menawarkan (#231). Tanpa migrasi.
+- **Run 2026-12-27T1258 (manual, PO "lanjut kerjakan"):** #233 (`2ff1b9a`, #232 ditutup) katalog `en` dimuat lazy
+  (`loadLocale`, chunk ter-precache PWA), cek anggaran kini JS awal (entry + modulepreload) ≤ 200 KB + chunk lazy ≤ 100 KB
+  (JS awal 135,2 → 123,6 KB). #234 (`a500cec`, #224 ditutup) role uji menyalin grant `app_runtime` hasil migrasi dari katalog;
+  sesi test membuat `app_runtime` (NOLOGIN) bila cluster kosong → setiap file integrasi lulus sendiri. #235 (`cfff116`, #217 ditutup)
+  lapis kedua kuota: jatah per transaksi dari `ensure_capacity`, `before_flush` + `do_orm_execute` menolak penambahan tanpa cek
+  (`PlanQuotaNotChecked`), `bulk_*` legacy dilarang di seluruh `app/`. Sec 3 putaran → PWN. Tanpa migrasi.
 ## Dalam review / menunggu
 - Tidak ada PR terbuka.
 - **#165 ADR 0020 Diterima** (PO 25 Des): Trial 30 hr (PO 26 Des, migrasi `0021`; awalnya 14)/5 user/1 co/2 cab/2 gdg/200 MB; tenant lama `business`; audit lihat 90 hr,
   simpan fisik min 1 thn; baca-saja +profil/password/MFA/paket; arsip 30 hr→purge manual; user suspend tak dihitung.
   Tugas 1–6, 7 (CLI saja; job `plans.lifecycle` belum), 8A, 10A, 10B selesai. 8B, 9, 11 belum ada issue. Job partisi audit (8) tak mendesak (partisi s.d. 2028-12; butuh jalur owner). Nit #171 masih terbuka.
 ## Berikutnya (urutan)
-0. **#232 pangkas bundle web (195,5/200 KB gzip) sebelum halaman web baru** — CI gagal di atas 200 KB. Lalu #231 (UI-META-4B form/lookup).
-1. ADR 0020: 9 imx `import_max_rows`;
-   7 job `plans.lifecycle`; 8B job `audit.prune_partitions` (jalur owner); #217, #229; #224 (fixture grant test bergantung urutan). Penulis IAM baru WAJIB `_serialize_authz_changes`
-   pertama (ADR 0008); penambahan record ber-kuota hanya lewat repository/`ensure_capacity` (ADR 0020 §5).
+0. #231 (UI-META-4B form/lookup, ukuran M). Anggaran web kini per JS awal (123,6/200 KB) — total semua chunk hanya dilaporkan.
+1. ADR 0020: 9 imx `import_max_rows` (impor massal WAJIB `ensure_capacity(adding=n)`; `bulk_*` dilarang); 7 job `plans.lifecycle`;
+   8B job `audit.prune_partitions` (jalur owner); #229. Penulis IAM baru WAJIB `_serialize_authz_changes` pertama (ADR 0008);
+   penambahan record ber-kuota hanya lewat repository/`ensure_capacity` (guard flush menolak selain itu, ADR 0020 §5 + catatan #217).
 2. #16 sisa (tautan email, HR, admin-cancel); #65 sisa (undangan — `create_membership(actor_id=...)` sudah ber-guard; foto, API role/scope).
 3. Adapter storage nyata (S3-kompatibel; biaya/layanan → PO); route local-storage dev selesai (#162). Frontend: halaman nyata rute menu (iam — perlu API HTTP dulu); UI `settings` company. Pemilih cabang
    butuh desain konteks cabang di backend (belum ada `X-Branch-Id`) — perlu architect dulu.
