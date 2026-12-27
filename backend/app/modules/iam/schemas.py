@@ -135,7 +135,8 @@ class PermissionMenu(BaseModel):
 
 
 MAX_MEMBER_ROLES = 50
-MAX_MEMBER_SCOPES = 500
+# Baris ditulis satu per satu di bawah kunci tenant; lebih dari ini pakai company penuh.
+MAX_MEMBER_SCOPES = 100
 
 
 class MemberRoleRef(BaseModel):

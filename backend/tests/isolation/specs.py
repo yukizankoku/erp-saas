@@ -1406,33 +1406,37 @@ async def _member_get_seed(env: SeedEnv) -> Call:
 
 def _member_access_spec(part: str) -> IsolationSpec:
     """Ganti role/scope member BARU tenant A; `intact` = role, scope, dan versinya tetap."""
-    ids: list[UUID] = []
+    ids: list[tuple[UUID, int]] = []
 
     async def seed(env: SeedEnv) -> Call:
         scopes = [ScopeSpec(env.world.company_x)]
         _, _, member_id, _ = await add_member(
             env.admin, env.tenant_id, permissions=[], scopes=scopes
         )
-        if env.user_id is None:
-            ids.append(member_id)
         async with env.admin.connect() as conn:
             sql = text("SELECT version FROM iam_memberships WHERE id = :i")
             version = (await conn.execute(sql, {"i": member_id})).scalar_one()
+        if env.user_id is None:
+            ids.append((member_id, version))
         body = {"role_ids": []} if part == "roles" else {"scope_all": False, "scopes": []}
         url = f"{_IAM}/members/{member_id}/{part}"
         return Call("PUT", url, json=body, headers={"If-Match": str(version)})
 
     async def intact(env: SeedEnv) -> bool:
         sql = """
-            SELECT (SELECT count(*) FROM iam_membership_roles
-                    WHERE membership_id = :i AND deleted_at IS NULL)
-                 + (SELECT count(*) FROM iam_membership_scopes
-                    WHERE membership_id = :i AND deleted_at IS NULL)
+            SELECT m.version,
+                   (SELECT count(*) FROM iam_membership_roles r
+                    WHERE r.membership_id = m.id AND r.deleted_at IS NULL) AS roles,
+                   (SELECT count(*) FROM iam_membership_scopes s
+                    WHERE s.membership_id = m.id AND s.deleted_at IS NULL) AS scopes
+            FROM iam_memberships m WHERE m.id = :i
         """
+        member_id, version = ids[-1]
         async with env.admin.connect() as conn:
-            return bool((await conn.execute(text(sql), {"i": ids[-1]})).scalar_one() == 2)
+            row = (await conn.execute(text(sql), {"i": member_id})).one()
+        return tuple(row) == (version, 1, 1)
 
-    return IsolationSpec(seed=seed, intact=intact)
+    return IsolationSpec(seed=seed, intact=intact, extra_permissions=("iam.member.view",))
 
 
 SPECS.update(

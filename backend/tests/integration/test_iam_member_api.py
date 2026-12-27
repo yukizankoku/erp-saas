@@ -337,7 +337,7 @@ async def test_scope_of_a_deleted_unit_can_be_kept_or_removed(
                 ],
             },
         ),
-        ("scopes", {"scope_all": False, "scopes": [{"company_id": str(UUID(int=1))}] * 501}),
+        ("scopes", {"scope_all": False, "scopes": [{"company_id": str(UUID(int=1))}] * 101}),
     ],
 )
 async def test_invalid_bodies(
@@ -357,10 +357,13 @@ async def test_permission_per_endpoint(
 ) -> None:
     tid = world.tenant_id
     viewer, *_ = await _actor(app, client, admin_engine, tid, permissions=[VIEW])
+    editor, *_ = await _actor(app, client, admin_engine, tid, permissions=[EDIT])
     nobody, *_ = await _actor(app, client, admin_engine, tid, permissions=["iam.role.view"])
     _, _, target, _ = await add_member(admin_engine, tid)
     assert (await client.get(API, headers=viewer)).status_code == 200
-    assert (await _put(client, viewer, target, "roles", {"role_ids": []})).status_code == 403
+    # Tanpa izin lihat, `PUT` tanpa perubahan pun tidak boleh mengembalikan detail member.
+    for actor in (viewer, editor):
+        assert (await _put(client, actor, target, "roles", {"role_ids": []})).status_code == 403
     for url in (API, f"{API}/{target}"):
         assert (await client.get(url, headers=nobody)).status_code == 403
 

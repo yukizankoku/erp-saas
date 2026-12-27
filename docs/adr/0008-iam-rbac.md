@@ -325,7 +325,8 @@ dengan tenant / `switch-tenant` (#3B, §4).
 ## Addendum (#65): API member
 - `GET /iam/members` (cari nama/email, filter status) dan `GET /iam/members/{id}` butuh `iam.member.view`;
   `PUT /iam/members/{id}/roles` dan `PUT /iam/members/{id}/scopes` (`If-Match` wajib, mengganti seluruh daftar) butuh
-  `iam.member.edit`.
+  `iam.member.edit` **dan** `iam.member.view`, karena responsnya memuat detail member. Maksimal 50 role dan 100 baris scope:
+  baris ditulis satu per satu di bawah kunci tenant.
 - **Jangkauan baca = jangkauan ubah.** Aktor non-Owner tanpa `scope_all` hanya melihat member yang seluruh scope-nya di
   dalam scope-nya sendiri (termasuk member tanpa scope), ditambah dirinya sendiri. Di luar itu 404, sama dengan tidak ada,
   untuk detail maupun `PUT`. `suspend`/`reactivate` tetap 403 (addendum #128, risiko diterima). Syarat SQL di

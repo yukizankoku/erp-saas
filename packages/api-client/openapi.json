@@ -2302,7 +2302,7 @@
             "items": {
               "$ref": "#/components/schemas/MemberScope"
             },
-            "maxItems": 500,
+            "maxItems": 100,
             "title": "Scopes",
             "type": "array"
           }

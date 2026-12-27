@@ -10,6 +10,7 @@ from uuid import UUID
 
 import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import load_only
 
 from app.core.tenancy.scope import DataScope
 from app.core.tenancy.session import ensure_tenant_bound
@@ -80,8 +81,9 @@ async def _members(
 
 
 async def _roles_of(
-    session: AsyncSession, membership_ids: Iterable[UUID]
+    session: AsyncSession, membership_ids: Iterable[UUID], *, contents: bool
 ) -> dict[UUID, list[Role]]:
+    """Role per member; `contents=False` tanpa `permissions` (daftar: array-nya bisa panjang)."""
     tenant_id = await ensure_tenant_bound(session)
     stmt = (
         sa.select(MembershipRole.membership_id, Role)
@@ -94,6 +96,9 @@ async def _roles_of(
         )
         .order_by(sa.func.lower(Role.name), Role.id)
     )
+    if not contents:
+        columns = (Role.id, Role.name, Role.template_key, Role.grants_all)
+        stmt = stmt.options(load_only(*columns, raiseload=True))
     out: dict[UUID, list[Role]] = {}
     for membership_id, role in await session.execute(stmt):
         out.setdefault(membership_id, []).append(role)
@@ -128,7 +133,7 @@ async def list_members(
     )
     found = (await session.execute(stmt)).all()
     rows = found[:page_size]
-    roles = await _roles_of(session, [m.id for m, _, _ in rows])
+    roles = await _roles_of(session, [m.id for m, _, _ in rows], contents=False)
     items = [Member(m, name, email, roles.get(m.id, [])) for m, name, email in rows]
     return Page(items, page, page_size, has_more=len(found) > page_size)
 
@@ -142,6 +147,6 @@ async def get_member(
     if row is None:
         raise RecordNotFound()
     membership, name, email = row
-    roles = await _roles_of(session, [membership_id])
+    roles = await _roles_of(session, [membership_id], contents=True)
     scopes = await MembershipScopeRepository(session).for_membership(membership_id)
     return Member(membership, name, email, roles.get(membership_id, [])), scopes

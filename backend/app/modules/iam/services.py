@@ -43,7 +43,7 @@ from app.modules.org.services import org_units_exist
 MAX_LIST = 200
 _TENANTS = sa.table("tenants", sa.column("id"), sa.column("status"))
 ROLE_CREATE, ROLE_EDIT = "iam.role.create", "iam.role.edit"
-MEMBER_EDIT = "iam.member.edit"
+MEMBER_VIEW, MEMBER_EDIT = "iam.member.view", "iam.member.edit"
 RESERVED_TEMPLATE_KEYS = frozenset(t.key for t in TEMPLATES)
 
 
@@ -905,12 +905,12 @@ async def _editable_member(
     Di luar scope aktor = 404 (sama dengan tidak ada, konsisten dengan daftar member). Diri sendiri,
     Owner oleh non-Owner, dan member berizin lebih luas dari aktor = 403, dengan atau tanpa
     perubahan. Versi dicek terakhir. `iam.member.edit` dicek ulang: bisa dicabut selama request
-    menunggu kunci tenant.
+    menunggu kunci tenant. `iam.member.view` ikut wajib karena respons memuat detail member.
     """
     await _serialize_authz_changes(session)
     await _lock_target(session, Membership, membership_id)
     membership = await MembershipRepository(session).get(membership_id)
-    await _guard_within_actor(session, actor_id, {MEMBER_EDIT})
+    await _guard_within_actor(session, actor_id, {MEMBER_VIEW, MEMBER_EDIT})
     if membership is None:
         raise RecordNotFound()
     _guard_not_self(membership, actor_id)
