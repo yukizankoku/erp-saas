@@ -25,6 +25,8 @@ from app.framework.recycle import (
     PURGE_JOB_NAME,
     RecycleBinService,
     enqueue_purge_job,
+    record_models,
+    recycle_children,
     run_purge_job,
 )
 from tests.integration.models import (
@@ -412,33 +414,52 @@ async def test_purge_job_keeps_children_of_a_blocked_parent_restorable(
     assert await _scalar(admin_engine, lines, t=tenant) == 2
 
 
-async def test_purge_job_stops_after_too_many_locked_records(
-    session_factory: Factory,
-    admin_engine: AsyncEngine,
-    monkeypatch: pytest.MonkeyPatch,
-    caplog: pytest.LogCaptureFixture,
+async def test_purge_job_reaches_records_behind_blocked_ones(
+    session_factory: Factory, admin_engine: AsyncEngine
 ) -> None:
-    """Tunggu kunci berlaku per record: run berhenti lebih awal, bukan melampaui lease job."""
-    monkeypatch.setattr("app.framework.recycle.MAX_LOCK_SKIPS", 2)
+    """#248: record tertua yang tertahan permanen tidak menyumbat antrean model itu."""
     tenant = uuid7()
-    docs = [await _doc(session_factory, tenant, f"D{i}", lines=0) for i in range(4)]
-    for doc in docs:
+    blocked = [await _doc(session_factory, tenant, f"B{i}", lines=0) for i in range(3)]
+    free = [await _doc(session_factory, tenant, f"F{i}", lines=0) for i in range(2)]
+    for doc in (*blocked, *free):
         await _delete(session_factory, tenant, doc)
-    async with admin_engine.connect() as holder:
-        await holder.execute(
-            text("SELECT 1 FROM rls_test_recycle_docs WHERE id = ANY(:i) FOR UPDATE"),
-            {"i": docs[:3]},
+    async with admin_engine.begin() as conn:
+        await conn.execute(  # `deleted_at` sama: halaman berikutnya ditentukan id
+            text(
+                "UPDATE rls_test_recycle_docs SET deleted_at = now(), "
+                "status = CASE WHEN id = ANY(:b) THEN 'posted' ELSE status END WHERE tenant_id = :t"
+            ),
+            {"b": blocked, "t": tenant},
         )
+    later = datetime.now(UTC) + timedelta(days=31)
+    for expected in free:  # batas = jumlah yang berhasil di-purge per run
         with tenant_context(tenant, user_id=None):
             async with session_factory() as session:
-                await session.execute(text("SET LOCAL lock_timeout = '100ms'"))
-                with caplog.at_level("WARNING", logger="app.framework.recycle"):
-                    summary = await RecycleBinService.system(session).purge_expired(
-                        now=datetime.now(UTC) + timedelta(days=31)
-                    )
-        await holder.rollback()
-    assert summary.skipped == 2 and summary.purged == 0
-    assert "stopped early: 2 locked records" in caplog.text
+                summary = await RecycleBinService.system(session).purge_expired(
+                    now=later, limit_per_model=1
+                )
+                await session.commit()
+        assert [i for _, i in summary.purged_ids] == [expected] and summary.skipped == 3
+
+
+async def test_purge_job_stops_at_its_time_budget(
+    session_factory: Factory, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Run berhenti lebih awal dan menyimpan hasilnya, bukan melampaui lease job."""
+    tenant = uuid7()
+    for i in range(3):
+        await _delete(session_factory, tenant, await _doc(session_factory, tenant, f"D{i}", 0))
+    later = datetime.now(UTC) + timedelta(days=31)
+    clock = iter([0.0, 0.0, 299.0, 300.0])  # mulai, lalu sekali per record
+    with monkeypatch.context() as patch, tenant_context(tenant, user_id=None):
+        patch.setattr("app.framework.recycle.monotonic", lambda: next(clock))
+        async with session_factory() as session:
+            with caplog.at_level("WARNING", logger="app.framework.recycle"):
+                summary = await RecycleBinService.system(session).purge_expired(now=later)
+            await session.commit()
+    assert summary.purged == 2 and "stopped early" in caplog.text
+    with tenant_context(tenant, user_id=None):
+        assert (await run_purge_job(session_factory, {}, now=later)).purged == 1
 
 
 async def test_purge_job_bounds_lock_wait_unless_caller_did(session_factory: Factory) -> None:
@@ -609,3 +630,38 @@ def test_parent_mapping_uses_only_id_columns() -> None:
     pairs = {(p.__tablename__, attr) for p, attr in _parents(Warehouse)}
     assert ("branches", "branch_id") in pairs and ("companies", "company_id") in pairs
     assert ("branches", "company_id") not in pairs
+
+
+async def _recycle_config_errors(session: AsyncSession) -> list[str]:
+    """Induk ber-`__recycle_children__` harus bisa di-purge: anak sebatch hanya ikut induknya."""
+    errors: list[str] = []
+    service = RecycleBinService.system(session)
+    for name, model in record_models().items():
+        children = [child for child, _ in recycle_children(model)]  # nama/FK salah → ValueError
+        if not children:
+            continue
+        if not getattr(model, "__recyclable__", False):
+            errors.append(f"{name}: parent is not recyclable")
+        if getattr(model, "__purge_exempt__", False):
+            continue  # retensi legal: induk dan anaknya sengaja disimpan
+        for m in (model, *children):
+            if not await service._has_delete_privilege(m):
+                errors.append(f"{m.__tablename__}: runtime role cannot DELETE")  # type: ignore[attr-defined]
+        if model in children:  # baris yang menunjuk dirinya sendiri tak pernah selesai di-purge
+            errors.append(f"{name}: self-referencing children need a row <> parent CHECK")
+    return errors
+
+
+async def test_recycle_children_configuration_is_purgeable(
+    session_factory: Factory, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """#248: salah konfigurasi membuat anak tersimpan melewati retensi tanpa jejak."""
+    import app.modules.registry  # noqa: F401
+
+    async with session_factory() as session:
+        with tenant_context(uuid7(), user_id=None):
+            assert await _recycle_config_errors(session) == []
+            monkeypatch.setattr(RecycleDoc, "__recyclable__", False)
+            assert await _recycle_config_errors(session) == [
+                "rls_test_recycle_docs: parent is not recyclable"
+            ]
