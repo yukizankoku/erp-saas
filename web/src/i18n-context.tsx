@@ -1,4 +1,4 @@
-import { resolveLocale, t as translate } from "@erp/i18n";
+import { isLocaleLoaded, loadLocale, resolveLocale, t as translate } from "@erp/i18n";
 import type { Locale, Params } from "@erp/i18n";
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import type { ReactNode } from "react";
@@ -59,12 +59,30 @@ const I18nContext = createContext<I18nValue>({
   registerPrefsSync: () => {},
 });
 
+/** Bahasa awal: pilihan tersimpan, lalu bahasa browser bila id/en, selain itu id. Dipakai juga
+ * `main.tsx` untuk memuat katalognya sebelum render pertama (tanpa kilasan teks `id`). */
+export function initialLocale(): Locale {
+  const stored = readStored(LOCALE_KEY);
+  return resolveLocale(stored ?? navigator.language.slice(0, 2));
+}
+
 export function I18nProvider({ children }: { children: ReactNode }) {
-  // Urutan: pilihan tersimpan, lalu bahasa browser bila id/en, selain itu id.
-  const [locale, setLocaleState] = useState<Locale>(() => {
-    const stored = readStored(LOCALE_KEY);
-    return resolveLocale(stored ?? navigator.language.slice(0, 2));
-  });
+  const [locale, setLocaleState] = useState<Locale>(initialLocale);
+  // Katalog non-default dimuat lazy (#232); versi naik saat selesai agar `t` dirender ulang.
+  const [catalogVersion, setCatalogVersion] = useState(0);
+  useEffect(() => {
+    if (isLocaleLoaded(locale)) return;
+    let alive = true;
+    loadLocale(locale).then(
+      () => {
+        if (alive) setCatalogVersion((v) => v + 1);
+      },
+      (err: unknown) => console.warn("Gagal memuat katalog bahasa", err),
+    );
+    return () => {
+      alive = false;
+    };
+  }, [locale]);
   const [timeZone, setTimeZoneState] = useState<string>(() => {
     const stored = readStored(TZ_KEY);
     return isValidTimeZone(stored) ? stored : browserTimeZone();
@@ -135,7 +153,9 @@ export function I18nProvider({ children }: { children: ReactNode }) {
       applyServerPrefs,
       registerPrefsSync,
     }),
-    [locale, timeZone, pushToServer, applyServerPrefs, registerPrefsSync],
+    // `catalogVersion`: katalog lazy selesai dimuat → `t` baru agar konsumen render ulang.
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- penanda cache, bukan dibaca
+    [locale, timeZone, pushToServer, applyServerPrefs, registerPrefsSync, catalogVersion],
   );
   return <I18nContext.Provider value={value}>{children}</I18nContext.Provider>;
 }

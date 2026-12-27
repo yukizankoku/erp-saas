@@ -1,8 +1,10 @@
+import { loadLocale } from "@erp/i18n";
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 
 import { App } from "./App";
 import { captureResetToken } from "./auth/resetToken";
+import { initialLocale } from "./i18n-context";
 import "./index.css";
 
 captureResetToken();
@@ -10,8 +12,13 @@ captureResetToken();
 const root = document.getElementById("root");
 if (!root) throw new Error("Elemen #root tidak ditemukan");
 
-createRoot(root).render(
-  <StrictMode>
-    <App />
-  </StrictMode>,
-);
+// Katalog bahasa non-default dimuat dulu (chunk ter-precache PWA); gagal → tetap render dengan `id`.
+void loadLocale(initialLocale())
+  .catch((err: unknown) => console.warn("Gagal memuat katalog bahasa", err))
+  .finally(() => {
+    createRoot(root).render(
+      <StrictMode>
+        <App />
+      </StrictMode>,
+    );
+  });
