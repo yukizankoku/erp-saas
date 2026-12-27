@@ -1,8 +1,22 @@
-import { describe, expect, it } from "vitest";
+import { beforeAll, describe, expect, it } from "vitest";
 
-import { businessDate, catalogs, formatBytes, formatCurrency, formatDateTime, formatNumber, resolveLocale, roundMoney, t } from "./index";
+import en from "./locales/en.json";
+import { businessDate, catalogs, formatBytes, formatCurrency, formatDateTime, formatNumber, isLocaleLoaded, loadLocale, resolveLocale, roundMoney, t } from "./index";
+
+describe("katalog lazy", () => {
+  it("en tidak dimuat sebelum diminta; sebelum itu t memakai fallback id", async () => {
+    expect(isLocaleLoaded("id")).toBe(true);
+    expect(isLocaleLoaded("en")).toBe(false);
+    expect(t("app.welcome", { name: "X" }, "en")).toBe("Selamat datang di X");
+    await loadLocale("en");
+    await loadLocale("en"); // idempoten
+    expect(isLocaleLoaded("en")).toBe(true);
+    expect(t("app.welcome", { name: "X" }, "en")).toBe("Welcome to X");
+  });
+});
 
 describe("t & locale", () => {
+  beforeAll(() => loadLocale("en"));
   it("menerjemahkan dengan parameter", () => {
     expect(t("app.welcome", { name: "X" })).toBe("Selamat datang di X");
     expect(t("app.welcome", { name: "X" }, "en")).toBe("Welcome to X");
@@ -16,7 +30,7 @@ describe("t & locale", () => {
     expect(resolveLocale("xx", undefined)).toBe("id");
   });
   it("kunci id dan en identik", () => {
-    expect(Object.keys(catalogs.en).sort()).toEqual(Object.keys(catalogs.id).sort());
+    expect(Object.keys(en).sort()).toEqual(Object.keys(catalogs.id).sort());
   });
 });
 

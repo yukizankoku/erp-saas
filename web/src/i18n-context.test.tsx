@@ -13,10 +13,11 @@ const SESSION = {
 };
 
 function Probe() {
-  const { locale, timeZone, setLocale, setTimeZone } = useI18n();
+  const { locale, timeZone, setLocale, setTimeZone, t } = useI18n();
   return (
     <div>
       <span data-testid="state">{`${locale}|${timeZone}`}</span>
+      <span data-testid="welcome">{t("app.welcome", { name: "X" })}</span>
       <button onClick={() => setLocale("en")}>en</button>
       <button onClick={() => setTimeZone("UTC")}>utc</button>
     </div>
@@ -30,6 +31,13 @@ beforeEach(() => {
 });
 
 describe("preferensi bahasa & zona waktu", () => {
+  it("katalog en dimuat lazy saat bahasa diganti (#232)", async () => {
+    render(<I18nProvider><Probe /></I18nProvider>);
+    expect(screen.getByTestId("welcome").textContent).toBe("Selamat datang di X");
+    fireEvent.click(screen.getByText("en"));
+    await waitFor(() => expect(screen.getByTestId("welcome").textContent).toBe("Welcome to X"));
+  });
+
   it("bahasa tersimpan lintas remount dan mengatur <html lang>", () => {
     const first = render(<I18nProvider><Probe /></I18nProvider>);
     fireEvent.click(screen.getByText("en"));
