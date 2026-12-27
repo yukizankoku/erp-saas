@@ -1,14 +1,25 @@
-/** Kontrak metadata model (CORE-UX-01..03). Nanti diisi dari endpoint backend; sekarang statis/mock. */
+/**
+ * Kontrak metadata model (CORE-UX-01..03, ADR 0019). Diisi dari `GET /meta/models/{key}` (lihat
+ * `parseMeta.ts`) atau statis (demo/test).
+ */
 
 export type FieldType = "text" | "number" | "money" | "date" | "datetime" | "select" | "boolean" | "reference";
 export type Row = Record<string, unknown>;
 /** Resolver permission: `true` bila user boleh. */
 export type Can = (perm: string) => boolean;
 
+/** Teks bebas dari admin tenant (field kustom): hanya boleh dirender sebagai teks biasa. */
+export interface LocalizedText {
+  id: string;
+  en: string;
+}
+
 export interface SelectOption {
   value: string;
   /** Kunci i18n. */
   labelKey: string;
+  /** Label field kustom; mengalahkan `labelKey`. */
+  label?: LocalizedText;
 }
 
 export interface FieldMeta {
@@ -29,8 +40,22 @@ export interface FieldMeta {
   options?: SelectOption[];
   /** Rujukan (type reference): nilai disimpan sebagai id; label diambil dari `row[ref.labelField]`. */
   ref?: { model: string; labelField: string };
-  /** Izinkan group by untuk tipe text (select/boolean/reference otomatis boleh). */
+  /** Izinkan group by untuk tipe text (select/boolean/reference otomatis boleh); `false` = dilarang. */
   groupable?: boolean;
+  /** Label field kustom; mengalahkan `labelKey`. */
+  label?: LocalizedText;
+  /** `false` = header tak bisa diurutkan; tak diisi (demo) = bisa. */
+  sortable?: boolean;
+  searchable?: boolean;
+  readOnly?: boolean;
+  /** Hanya bisa diisi saat buat. */
+  immutable?: boolean;
+  /** Operator filter yang diterima server. */
+  filterOps?: string[];
+  custom?: boolean;
+  multiple?: boolean;
+  maxLength?: number;
+  widget?: string;
 }
 
 export interface LookupItem {
@@ -79,15 +104,30 @@ export interface ModelMeta {
   idKey?: string;
   fields: FieldMeta[];
   workflow?: WorkflowMeta;
+  titleField?: string;
+  /** Hak CRUD user (create/edit/delete/...); hanya petunjuk UI, server tetap otoritatif. */
+  actions?: Record<string, boolean>;
+  endpoints?: Record<string, string>;
+}
+
+/** Label terjemahan: label kustom sesuai locale, selain itu `t(labelKey)`. */
+export function labelText(item: { labelKey: string; label?: LocalizedText }, t: (k: string) => string, locale: string): string {
+  if (item.label) {
+    const own = locale === "en" ? item.label.en : item.label.id;
+    const text = own || item.label.id || item.label.en;
+    if (text) return text;
+  }
+  return t(item.labelKey);
 }
 
 export const canRead = (f: FieldMeta, can: Can) => !f.readPerm || can(f.readPerm);
-export const canWrite = (f: FieldMeta, can: Can) => !f.writePerm || can(f.writePerm);
+export const canWrite = (f: FieldMeta, can: Can) => !f.readOnly && (!f.writePerm || can(f.writePerm));
+export const isSortable = (f: FieldMeta) => f.sortable !== false;
 export const readableFields = (m: ModelMeta, can: Can) => m.fields.filter((f) => canRead(f, can));
 
 /** Field yang boleh dipakai group by / saved view: boleh dibaca dan bertipe bisa dikelompokkan. */
 export const groupableFields = (m: ModelMeta, can: Can) =>
-  readableFields(m, can).filter((f) => f.type === "select" || f.type === "boolean" || f.type === "reference" || (f.type === "text" && f.groupable));
+  readableFields(m, can).filter((f) => f.groupable !== false && (f.type === "select" || f.type === "boolean" || f.type === "reference" || (f.type === "text" && f.groupable)));
 
 export function allowedActions(m: ModelMeta, state: string | undefined, can: Can): ActionMeta[] {
   return (m.workflow?.actions ?? []).filter((a) => !!state && a.from.includes(state) && can(a.perm));

@@ -4,6 +4,7 @@ import type { components } from "@erp/api-client";
 import { ApiError } from "@erp/api-client";
 
 import { useOptionalAuth } from "../auth/AuthProvider";
+import { clearMetaCache } from "../records/metaCache";
 import { useMenu } from "../shell/MenuContext";
 import { readActiveCompany, setCurrentCompanyId, writeActiveCompany } from "./companyStore";
 
@@ -46,6 +47,8 @@ export function CompanyProvider({ children }: { children: ReactNode }) {
   });
 
   const key = client ? `${tenantId}` : null;
+  // Metadata model hanya berlaku untuk satu sesi/tenant: buang saat ganti tenant atau logout.
+  useEffect(() => clearMetaCache, [client, tenantId]);
   useEffect(() => {
     if (!client) return;
     let alive = true;
@@ -74,6 +77,9 @@ export function CompanyProvider({ children }: { children: ReactNode }) {
   // Selama memuat, pilihan tersimpan dipakai apa adanya; setelah daftar ada, pilihan basi → company pertama.
   const companyId =
     status === "ready" ? (companies.find((c) => c.id === chosen)?.id ?? companies[0]?.id) : status === "loading" ? (chosen ?? undefined) : undefined;
+
+  // ... dan saat ganti company.
+  useEffect(() => clearMetaCache, [companyId]);
 
   useLayoutEffect(() => {
     setCurrentCompanyId(companyId ?? null);

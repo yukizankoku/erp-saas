@@ -1,0 +1,102 @@
+/**
+ * Batas kepercayaan respons `GET /meta/models/{key}`: kunci tak dikenal diabaikan, tipe field tak
+ * dikenal menjadi teks read-only, isi yang salah bentuk dibuang. Label kustom = teks biasa.
+ */
+import type { ActionMeta, BadgeToneName, FieldMeta, FieldType, LocalizedText, ModelMeta, SelectOption, StateMeta, WorkflowMeta } from "./meta";
+
+type Obj = Record<string, unknown>;
+const isObj = (v: unknown): v is Obj => typeof v === "object" && v !== null && !Array.isArray(v);
+const str = (v: unknown): string | undefined => (typeof v === "string" && v !== "" ? v : undefined);
+const list = (v: unknown): unknown[] => (Array.isArray(v) ? v : []);
+const strings = (v: unknown): string[] => list(v).filter((x): x is string => typeof x === "string");
+
+const TYPES: readonly string[] = ["text", "number", "money", "date", "datetime", "select", "boolean", "reference"] satisfies FieldType[];
+const TONES: readonly string[] = ["neutral", "info", "success", "warning", "danger"] satisfies BadgeToneName[];
+/** Path relatif API yang aman dipakai untuk request (tanpa `..`, `//`, query, atau origin lain). */
+const SAFE_PATH = /^(\/[A-Za-z0-9_-]+)+$/;
+
+function localized(v: unknown): LocalizedText | undefined {
+  if (!isObj(v)) return undefined;
+  const id = str(v.id);
+  const en = str(v.en);
+  return id || en ? { id: id ?? en!, en: en ?? id! } : undefined;
+}
+
+function option(v: unknown): SelectOption[] {
+  if (!isObj(v) || typeof v.value !== "string") return [];
+  const label = localized(v.label);
+  return [{ value: v.value, labelKey: str(v.labelKey) ?? v.value, ...(label ? { label } : {}) }];
+}
+
+function field(v: unknown): FieldMeta[] {
+  if (!isObj(v)) return [];
+  const key = str(v.key);
+  if (!key) return [];
+  const known = typeof v.type === "string" && TYPES.includes(v.type);
+  const type = known ? (v.type as FieldType) : "text";
+  const custom = v.custom === true;
+  // Endpoint list modul belum menerima field kustom di query (422): jangan tawarkan sort/filter/group.
+  const queryable = known && !custom;
+  const out: FieldMeta = {
+    key,
+    labelKey: str(v.labelKey) ?? key,
+    type,
+    required: v.required === true,
+    readOnly: !known || v.readOnly === true,
+    immutable: v.immutable === true,
+    listDefault: v.listDefault === true,
+    sortable: queryable && v.sortable === true,
+    searchable: queryable && v.searchable === true,
+    filterable: queryable && v.filterable === true,
+    groupable: queryable && v.groupable === true,
+    filterOps: queryable ? strings(v.filterOps) : [],
+    custom,
+    multiple: v.multiple === true,
+  };
+  const label = localized(v.label);
+  if (label) out.label = label;
+  if (type === "select") out.options = list(v.options).flatMap(option);
+  if (isObj(v.ref) && str(v.ref.model) && str(v.ref.labelField)) out.ref = { model: str(v.ref.model)!, labelField: str(v.ref.labelField)! };
+  if (str(v.tab)) out.tab = str(v.tab);
+  if (str(v.widget)) out.widget = str(v.widget);
+  if (typeof v.maxLength === "number" && v.maxLength > 0) out.maxLength = v.maxLength;
+  // `readPerm`/`writePerm` sengaja tak diambil: server sudah menyaring per user (`readOnly`).
+  return [out];
+}
+
+function workflow(v: unknown): WorkflowMeta | undefined {
+  if (!isObj(v) || !str(v.field)) return undefined;
+  const states = list(v.states).flatMap((s): StateMeta[] =>
+    isObj(s) && str(s.value)
+      ? [{ value: str(s.value)!, labelKey: str(s.labelKey) ?? str(s.value)!, tone: TONES.includes(s.tone as string) ? (s.tone as BadgeToneName) : "neutral" }]
+      : [],
+  );
+  const actions = list(v.actions).flatMap((a): ActionMeta[] =>
+    isObj(a) && str(a.key) && str(a.perm) && str(a.to)
+      ? [{ key: str(a.key)!, labelKey: str(a.labelKey) ?? str(a.key)!, perm: str(a.perm)!, from: strings(a.from), to: str(a.to)!, risky: a.risky === true }]
+      : [],
+  );
+  return { field: str(v.field)!, states, actions };
+}
+
+/** Melempar bila respons bukan metadata model sama sekali. */
+export function parseModelMeta(raw: unknown): ModelMeta {
+  if (!isObj(raw) || !str(raw.key) || !Array.isArray(raw.fields)) throw new Error("invalid model metadata");
+  const key = str(raw.key)!;
+  const actions = isObj(raw.actions) ? raw.actions : {};
+  const endpoints = isObj(raw.endpoints) ? raw.endpoints : {};
+  const wf = workflow(raw.workflow);
+  return {
+    key,
+    labelKey: str(raw.labelKey) ?? key,
+    pluralLabelKey: str(raw.pluralLabelKey) ?? str(raw.labelKey) ?? key,
+    idKey: str(raw.idKey) ?? "id",
+    titleField: str(raw.titleField),
+    fields: raw.fields.flatMap(field),
+    actions: Object.fromEntries(Object.entries(actions).map(([k, v]) => [k, v === true])),
+    endpoints: Object.fromEntries(
+      Object.entries(endpoints).filter((e): e is [string, string] => typeof e[1] === "string" && SAFE_PATH.test(e[1])),
+    ),
+    ...(wf ? { workflow: wf } : {}),
+  };
+}

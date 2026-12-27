@@ -2,17 +2,19 @@ import { Badge, Button, Input, Select } from "@erp/ui";
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { ReactNode } from "react";
 
+import { isForbidden } from "../auth/errors";
 import { useI18n } from "../i18n-context";
-import type { GroupInfo, ListDataSource, ListQuery } from "./datasource";
+import type { ListDataSource, ListQuery } from "./datasource";
 import { formatCell, isNumeric } from "./format";
-import { groupableFields, readableFields, safeGet, safeSet } from "./meta";
+import { groupableFields, isSortable, labelText, readableFields, safeGet, safeSet } from "./meta";
 import { VIEW_NAME_MAX, createLocalSavedViewStore, validateViewName } from "./savedViews";
 import type { SavedView, SavedViewStore } from "./savedViews";
+import { useListPages } from "./useListPages";
+import type { ListFilter, PagesState } from "./useListPages";
 import type { Can, FieldMeta, ModelMeta, Row } from "./meta";
 
 const ROW_H = 40;
 const OVERSCAN = 5;
-const PAGE_SIZES = [50, 100, 500];
 
 function useDebounced<T>(value: T, ms: number): T {
   const [v, setV] = useState(value);
@@ -48,14 +50,34 @@ export interface ListViewProps {
   debounceMs?: number;
   /** Penyimpanan saved view; default localStorage per model. */
   viewStore?: SavedViewStore;
+  /** Kolom aksi di ujung baris. */
+  rowActions?: (row: Row) => ReactNode;
+  /** `false` = tanpa checkbox pilih baris. */
+  selectable?: boolean;
+  /** Opsi untuk field reference (label sel/grup + filter dropdown). */
+  fieldOptions?: Record<string, FieldOptions>;
+  /** Teks khusus halaman. */
+  messages?: Partial<Record<"search" | "empty" | "emptyFiltered" | "error" | "forbidden", string>>;
+  /** Naikkan untuk memuat ulang (setelah simpan/hapus) tanpa kehilangan posisi. */
+  reloadKey?: number;
+  /** Baris yang sedang ada di memori. */
+  onRows?: (rows: Row[]) => void;
+}
+
+export interface FieldOptions {
+  options: { value: string; label: string }[];
+  filterLabel?: string;
+  allLabel?: string;
 }
 
 type Item =
   | { kind: "group"; key: string; label: string; count: number; collapsed: boolean }
-  | { kind: "row"; row: Row };
+  | { kind: "row"; row: Row }
+  | { kind: "pending"; failed: boolean };
 
 export function ListView({
   model, dataSource, can, onOpen, onCreate, bulkActions, height = 400, pageSize: initialSize = 100, debounceMs = 300, viewStore,
+  rowActions, selectable = true, fieldOptions, messages, reloadKey = 0, onRows,
 }: ListViewProps) {
   const { t, locale } = useI18n();
   const idKey = model.idKey ?? "id";
@@ -64,11 +86,11 @@ export function ListView({
   const store = useMemo(() => viewStore ?? createLocalSavedViewStore(model.key), [viewStore, model.key]);
   const groupable = useMemo(() => groupableFields(model, can), [model, can]);
   const readableKeys = useMemo(() => new Set(readable.map((f) => f.key)), [readable]);
-  /** Buang referensi ke field yang tak boleh dibaca (izin berubah sejak view disimpan). */
+  /** Buang referensi ke field yang tak boleh dibaca/diurutkan/difilter (berubah sejak view disimpan). */
   const sanitize = (v: SavedView) => ({
     search: v.search,
-    filters: Object.fromEntries(Object.entries(v.filters).filter(([k]) => readableKeys.has(k))),
-    sort: v.sort && readableKeys.has(v.sort.key) ? v.sort : null,
+    filters: Object.fromEntries(Object.entries(v.filters).filter(([k]) => readableKeys.has(k) && readable.some((f) => f.key === k && f.filterable))),
+    sort: v.sort && readable.some((f) => f.key === v.sort!.key && isSortable(f)) ? v.sort : null,
     columns: readable.map((f) => f.key).filter((k) => v.columns.includes(k)),
     groupBy: v.groupBy && groupable.some((f) => f.key === v.groupBy) ? v.groupBy : null,
   });
@@ -83,37 +105,69 @@ export function ListView({
     return loadCols(colsKey, keys) ?? readable.filter((f) => f.listDefault !== false).map((f) => f.key);
   });
   const columns = readable.filter((f) => visible.includes(f.key));
-  const filterable = readable.filter((f) => f.filterable);
+  // Reference dari server tanpa daftar opsi tak bisa diisi manusia (nilai = id): tanpa kontrol filter.
+  const filterable = readable.filter((f) => f.filterable && !(f.type === "reference" && f.filterOps && !fieldOptions?.[f.key]));
 
   const [search, setSearch] = useState(initView?.search ?? "");
-  const dSearch = useDebounced(search, debounceMs);
+  const dSearch = useDebounced(search, debounceMs).trim();
   const [filters, setFilters] = useState<Record<string, string>>(initView?.filters ?? {});
   const dFilters = useDebounced(filters, debounceMs);
   const [sort, setSort] = useState<ListQuery["sort"]>(initView?.sort ?? null);
   const [groupBy, setGroupBy] = useState<string | null>(initView?.groupBy ?? null);
   const [collapsed, setCollapsed] = useState<Set<string>>(new Set());
   const [page, setPage] = useState(1);
-  const [pageSize, setPageSize] = useState(initialSize);
-  const query = useMemo<ListQuery>(
-    () => ({ page, pageSize, search: dSearch, filters: dFilters, sort, groupBy }),
-    [page, pageSize, dSearch, dFilters, sort, groupBy],
+  const maxSize = dataSource.maxPageSize ?? Infinity;
+  const [chosenSize, setPageSize] = useState(initialSize);
+  const pageSize = Math.min(chosenSize, maxSize);
+  const pageSizes = (maxSize < 500 ? [50, 100, 200] : [50, 100, 500]).filter((n) => n <= maxSize);
+  // Nilai filter reference yang tak ada di opsi (mis. view dari company lain) diabaikan.
+  const effectiveFilters = Object.entries(dFilters).filter(([k, v]) => {
+    const known = fieldOptions?.[k]?.options;
+    return v && (!known?.length || known.some((o) => o.value === v));
+  });
+  const filtersKey = JSON.stringify(effectiveFilters);
+  const filter = useMemo<ListFilter>(
+    () => ({ search: dSearch, filters: Object.fromEntries(JSON.parse(filtersKey) as [string, string][]), sort, groupBy }),
+    [dSearch, filtersKey, sort, groupBy],
   );
-  // Hasil terakhir + query pemiliknya; "loading" diturunkan (tanpa setState sinkron di effect).
-  const [result, setResult] = useState<{ q: ListQuery; rows: Row[]; total: number; groups?: GroupInfo[]; error: boolean } | null>(null);
-  const data = result ?? { rows: [], total: 0 };
-  const state = !result || result.q !== query ? "loading" : result.error ? "error" : "ready";
+  // Tanpa group by: scroll virtual kontinu atas `total`. Dengan group by: pager.
+  const paged = !!groupBy;
+  const generation = useMemo(() => ({ dataSource, filter, pageSize, reloadKey }), [dataSource, filter, pageSize, reloadKey]);
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [scrollTop, setScrollTop] = useState(0);
   const scroller = useRef<HTMLDivElement>(null);
 
+  const visibleFirst = Math.max(0, Math.floor(scrollTop / ROW_H) - OVERSCAN);
+  const visibleLast = Math.ceil((scrollTop + height) / ROW_H) + OVERSCAN;
+  const wanted = (s: PagesState, fresh: boolean): number[] => {
+    if (paged) return [page];
+    const lastPage = Math.max(1, Math.ceil(s.total / pageSize));
+    const clamp = (n: number) => Math.min(lastPage, Math.max(1, n));
+    const from = clamp(Math.floor(visibleFirst / pageSize) + 1);
+    const to = clamp(Math.floor((visibleLast - 1) / pageSize) + 1);
+    const center = clamp(Math.floor(scrollTop / ROW_H / pageSize) + 1);
+    const out = [center];
+    for (let p = from; p <= to; p++) if (p !== center) out.push(p);
+    // Halaman tetangga di-prefetch setelah total generasi ini diketahui.
+    if (fresh) for (const p of [to + 1, from - 1]) if (p >= 1 && p <= lastPage) out.push(p);
+    return out;
+  };
+  const { view, fresh, retry } = useListPages(dataSource, filter, pageSize, generation, wanted);
+
+  const current = paged ? view.pages.get(page) : undefined;
+  const loadedRows = useMemo(
+    () => (paged ? (current?.rows ?? []) : [...view.pages.entries()].sort((a, b) => a[0] - b[0]).flatMap(([, p]) => p.rows)),
+    [paged, current, view.pages],
+  );
   useEffect(() => {
-    let live = true;
-    dataSource
-      .fetchPage(query)
-      .then((p) => { if (live) setResult({ q: query, ...p, error: false }); })
-      .catch(() => { if (live) setResult({ q: query, rows: [], total: 0, error: true }); });
-    return () => { live = false; };
-  }, [dataSource, query]);
+    if (fresh) onRows?.(loadedRows);
+  }, [fresh, loadedRows, onRows]);
+  // Halaman pertama generasi ini gagal: tak ada yang bisa ditampilkan.
+  const fatal = fresh && view.failed.size > 0 && view.pages.size === 0;
+  const forbidden = [...view.failed.values()].some(isForbidden);
+  const total = fatal ? 0 : view.total;
+  const loading = !fresh || (paged ? !current && !view.failed.has(page) : view.pages.size === 0 && !fatal);
+  const busy = loading || (!paged && wanted(view, fresh).some((p) => !view.pages.has(p) && !view.failed.has(p)));
 
   const resetScroll = () => {
     setScrollTop(0);
@@ -153,65 +207,87 @@ export function ListView({
     toFirst();
   };
 
-  const rows = data.rows;
   // Header hanya untuk hasil yang memang diminta dengan groupBy ini (hindari header di data basi saat loading).
-  const groupField = groupBy && result?.q.groupBy === groupBy ? readable.find((f) => f.key === groupBy) : undefined;
-  // Item virtual: baris data + header grup (bila groupBy); baris grup yang di-collapse dilewati.
-  const items = useMemo<Item[]>(() => {
-    if (!groupField) return rows.map((row) => ({ kind: "row", row }));
-    const info = new Map((result?.groups ?? []).map((g) => [g.key, g]));
-    const out: Item[] = [];
+  const groupField = groupBy && view.groupBy === groupBy ? readable.find((f) => f.key === groupBy) : undefined;
+  const cellText = (f: FieldMeta, r: Row): string => {
+    const known = fieldOptions?.[f.key];
+    if (!known) return formatCell(f, r, t, locale);
+    const v = r[f.key] === null || r[f.key] === undefined ? "" : String(r[f.key]);
+    return known.options.find((o) => o.value === v)?.label ?? v.slice(0, 8);
+  };
+  // Mode pager: item virtual = baris + header grup; baris grup yang di-collapse dilewati.
+  const items: Item[] = [];
+  if (paged && !fatal) {
+    const info = new Map((current?.groups ?? []).map((g) => [g.key, g]));
     let cur: string | undefined;
-    for (const row of rows) {
-      const key = String(row[groupField.key] ?? "");
-      if (key !== cur) {
-        cur = key;
-        const text = key === "" ? t("records.group.none") : formatCell(groupField, row, t, locale);
-        out.push({ kind: "group", key, label: text, count: info.get(key)?.count ?? 0, collapsed: collapsed.has(key) });
+    for (const row of loadedRows) {
+      if (groupField) {
+        const key = String(row[groupField.key] ?? "");
+        if (key !== cur) {
+          cur = key;
+          const text = key === "" ? t("records.group.none") : cellText(groupField, row);
+          items.push({ kind: "group", key, label: text, count: info.get(key)?.count ?? 0, collapsed: collapsed.has(key) });
+        }
+        if (collapsed.has(key)) continue;
       }
-      if (!collapsed.has(key)) out.push({ kind: "row", row });
+      items.push({ kind: "row", row });
     }
-    return out;
-  }, [rows, groupField, result, collapsed, t, locale]);
-  const first = Math.max(0, Math.floor(scrollTop / ROW_H) - OVERSCAN);
-  const last = Math.min(items.length, Math.ceil((scrollTop + height) / ROW_H) + OVERSCAN);
-  const slice = items.slice(first, last);
-  const ids = rows.map((r) => String(r[idKey]));
-  const allOnPage = ids.length > 0 && ids.every((i) => selected.has(i));
+  }
+  const count = paged ? items.length : total;
+  const first = Math.min(visibleFirst, Math.max(0, count - 1));
+  const last = Math.min(count, visibleLast);
+  const slice: Item[] = [];
+  for (let i = first; i < last; i++) {
+    if (paged) {
+      slice.push(items[i]!);
+      continue;
+    }
+    const n = Math.floor(i / view.pageSize) + 1;
+    const row = view.pages.get(n)?.rows[i % view.pageSize];
+    slice.push(row ? { kind: "row", row } : { kind: "pending", failed: view.failed.has(n) });
+  }
+  const ids = loadedRows.map((r) => String(r[idKey]));
+  const allLoaded = ids.length > 0 && ids.every((i) => selected.has(i));
   const toggleRow = (id: string, on: boolean) =>
     setSelected((s) => { const n = new Set(s); if (on) n.add(id); else n.delete(id); return n; });
-  const togglePage = (on: boolean) =>
+  const toggleLoaded = (on: boolean) =>
     setSelected((s) => { const n = new Set(s); ids.forEach((i) => (on ? n.add(i) : n.delete(i))); return n; });
 
-  const pages = Math.max(1, Math.ceil(data.total / pageSize));
-  const label = (f: FieldMeta) => t(f.labelKey);
-  const colSpan = columns.length + 1;
+  const pages = Math.max(1, Math.ceil(total / pageSize));
+  const label = (f: FieldMeta) => labelText(f, t, locale);
+  const colSpan = columns.length + (selectable ? 1 : 0) + (rowActions ? 1 : 0);
+  const filtering = filter.search !== "" || Object.keys(filter.filters).length > 0;
 
   return (
     <div className="space-y-3">
       <div className="flex flex-wrap items-end gap-2">
         <div className="min-w-48 flex-1">
-          <label htmlFor={`${model.key}-q`} className="mb-1 block">{t("common.search")}</label>
-          <Input id={`${model.key}-q`} type="search" value={search} placeholder={t("common.search")}
+          <label htmlFor={`${model.key}-q`} className="mb-1 block">{messages?.search ?? t("common.search")}</label>
+          <Input id={`${model.key}-q`} type="search" maxLength={100} autoComplete="off" value={search} placeholder={t("common.search")}
             onChange={(e) => { setSearch(e.target.value); toFirst(); }} />
         </div>
-        {filterable.map((f) => (
-          <div key={f.key}>
-            <label htmlFor={`${model.key}-f-${f.key}`} className="mb-1 block">{label(f)}</label>
-            {f.type === "select" || f.type === "boolean" ? (
-              <Select id={`${model.key}-f-${f.key}`} value={filters[f.key] ?? ""}
-                onChange={(e) => { setFilters({ ...filters, [f.key]: e.target.value }); toFirst(); }}>
-                <option value="">{t("records.filter.all")}</option>
-                {f.type === "boolean"
-                  ? [["true", "common.yes"], ["false", "common.no"]].map(([v, k]) => <option key={v} value={v}>{t(k!)}</option>)
-                  : f.options?.map((o) => <option key={o.value} value={o.value}>{t(o.labelKey)}</option>)}
-              </Select>
-            ) : (
-              <Input id={`${model.key}-f-${f.key}`} value={filters[f.key] ?? ""}
-                onChange={(e) => { setFilters({ ...filters, [f.key]: e.target.value }); toFirst(); }} />
-            )}
-          </div>
-        ))}
+        {filterable.map((f) => {
+          const known = fieldOptions?.[f.key];
+          const fid = `${model.key}-f-${f.key}`;
+          const change = (e: { target: { value: string } }) => { setFilters({ ...filters, [f.key]: e.target.value }); toFirst(); };
+          return (
+            <div key={f.key}>
+              <label htmlFor={fid} className="mb-1 block">{known?.filterLabel ?? label(f)}</label>
+              {known || f.type === "select" || f.type === "boolean" ? (
+                <Select id={fid} value={filters[f.key] ?? ""} onChange={change}>
+                  <option value="">{known?.allLabel ?? t("records.filter.all")}</option>
+                  {known
+                    ? known.options.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)
+                    : f.type === "boolean"
+                      ? [["true", "common.yes"], ["false", "common.no"]].map(([v, k]) => <option key={v} value={v}>{t(k!)}</option>)
+                      : f.options?.map((o) => <option key={o.value} value={o.value}>{labelText(o, t, locale)}</option>)}
+                </Select>
+              ) : (
+                <Input id={fid} value={filters[f.key] ?? ""} onChange={change} />
+              )}
+            </div>
+          );
+        })}
         <div>
           <label htmlFor={`${model.key}-g`} className="mb-1 block">{t("records.groupBy")}</label>
           <Select id={`${model.key}-g`} value={groupBy ?? ""} onChange={(e) => changeGroup(e.target.value || null)}>
@@ -289,26 +365,41 @@ export function ListView({
       <div ref={scroller} className="overflow-auto rounded-lg border border-border" style={{ height }}
         tabIndex={0} role="region" aria-label={t(model.pluralLabelKey)}
         onScroll={(e) => setScrollTop(e.currentTarget.scrollTop)}>
-        <table className="w-full border-collapse text-left" aria-rowcount={items.length + 1} aria-busy={state === "loading"}>
+        <table className="w-full border-collapse text-left" aria-busy={busy}
+          aria-rowcount={view.totalExact || paged ? count + 1 : -1}>
           <thead className="sticky top-0 z-10 bg-surface-2">
             <tr>
-              <th scope="col" className="w-10 border-b border-border px-cell-x">
-                <input type="checkbox" aria-label={t("records.selectPage")} checked={allOnPage}
-                  onChange={(e) => togglePage(e.target.checked)} />
-              </th>
+              {selectable && (
+                <th scope="col" className="w-10 border-b border-border px-cell-x">
+                  <input type="checkbox" aria-label={t(paged ? "records.selectPage" : "records.selectLoaded")} checked={allLoaded}
+                    onChange={(e) => toggleLoaded(e.target.checked)} />
+                </th>
+              )}
               {columns.map((f) => (
                 <th key={f.key} scope="col" className={`whitespace-nowrap border-b border-border px-cell-x py-cell-y font-semibold ${isNumeric(f) ? "text-right" : ""}`}
                   aria-sort={sort?.key === f.key ? (sort.dir === "asc" ? "ascending" : "descending") : undefined}>
-                  <button type="button" className="font-semibold" onClick={() => toggleSort(f.key)}>
-                    {label(f)}{sort?.key === f.key ? (sort.dir === "asc" ? " ▲" : " ▼") : ""}
-                  </button>
+                  {isSortable(f) ? (
+                    <button type="button" className="font-semibold" onClick={() => toggleSort(f.key)}>
+                      {label(f)}{sort?.key === f.key ? (sort.dir === "asc" ? " ▲" : " ▼") : ""}
+                    </button>
+                  ) : label(f)}
                 </th>
               ))}
+              {rowActions && <th scope="col" className="border-b border-border px-cell-x py-cell-y font-semibold">{t("org.col.actions")}</th>}
             </tr>
           </thead>
           <tbody>
             {first > 0 && <tr aria-hidden="true" style={{ height: first * ROW_H }}><td colSpan={colSpan} /></tr>}
             {slice.map((it, i) => {
+              if (it.kind === "pending") {
+                return (
+                  <tr key={`p:${first + i}`} aria-rowindex={first + i + 2} style={{ height: ROW_H }} data-testid="pending-row">
+                    <td colSpan={colSpan} className="border-b border-border px-cell-x text-muted">
+                      {t(it.failed ? "records.rowFailed" : "page.loading")}
+                    </td>
+                  </tr>
+                );
+              }
               if (it.kind === "group") {
                 return (
                   <tr key={`g:${it.key}`} aria-rowindex={first + i + 2} style={{ height: ROW_H }} data-testid="group" className="bg-surface-2">
@@ -327,12 +418,14 @@ export function ListView({
               return (
                 <tr key={id} aria-rowindex={first + i + 2} style={{ height: ROW_H }} data-testid="row"
                   className={selected.has(id) ? "bg-surface-2" : "hover:bg-surface-2"}>
-                  <td className="border-b border-border px-cell-x">
-                    <input type="checkbox" aria-label={t("records.selectRow", { id })} checked={selected.has(id)}
-                      onChange={(e) => toggleRow(id, e.target.checked)} />
-                  </td>
+                  {selectable && (
+                    <td className="border-b border-border px-cell-x">
+                      <input type="checkbox" aria-label={t("records.selectRow", { id })} checked={selected.has(id)}
+                        onChange={(e) => toggleRow(id, e.target.checked)} />
+                    </td>
+                  )}
                   {columns.map((f, ci) => {
-                    const text = formatCell(f, r, t, locale);
+                    const text = cellText(f, r) || "—";
                     const isStatus = model.workflow?.field === f.key;
                     const st = isStatus ? model.workflow?.states.find((s) => s.value === r[f.key]) : undefined;
                     return (
@@ -343,28 +436,49 @@ export function ListView({
                       </td>
                     );
                   })}
+                  {rowActions && <td className="whitespace-nowrap border-b border-border px-cell-x">{rowActions(r)}</td>}
                 </tr>
               );
             })}
-            {last < items.length && <tr aria-hidden="true" style={{ height: (items.length - last) * ROW_H }}><td colSpan={colSpan} /></tr>}
+            {last < count && <tr aria-hidden="true" style={{ height: (count - last) * ROW_H }}><td colSpan={colSpan} /></tr>}
           </tbody>
         </table>
-        {state === "ready" && rows.length === 0 && <p className="p-6 text-center text-muted">{t("records.empty")}</p>}
-        {state === "error" && <p role="alert" className="p-6 text-center text-danger">{t("errors.generic")}</p>}
+        {loading && total === 0 && !fatal && <p role="status" className="p-6 text-center text-muted">{t("page.loading")}</p>}
+        {!loading && !fatal && total === 0 && (
+          <p role="status" className="p-6 text-center text-muted">
+            {(filtering ? messages?.emptyFiltered : messages?.empty) ?? t("records.empty")}
+          </p>
+        )}
+        {fatal && forbidden && <p role="alert" className="p-6 text-center text-danger">{messages?.forbidden ?? t("records.forbidden")}</p>}
+        {fatal && !forbidden && (
+          <div role="alert" className="flex items-center justify-center gap-2 p-6 text-danger">
+            {messages?.error ?? t("errors.generic")}
+            <Button variant="secondary" onClick={retry}>{t("org.retry")}</Button>
+          </div>
+        )}
       </div>
 
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <span aria-live="polite">{t("records.total", { count: data.total })}</span>
-        <div className="flex items-center gap-2">
-          <label htmlFor={`${model.key}-ps`} className="sr-only">{t("records.pageSize")}</label>
-          <Select id={`${model.key}-ps`} className="w-24" value={pageSize}
-            onChange={(e) => { setPageSize(Number(e.target.value)); toFirst(); }}>
-            {PAGE_SIZES.map((n) => <option key={n} value={n}>{n}</option>)}
-          </Select>
-          <Button disabled={page <= 1} onClick={() => { setPage(page - 1); resetScroll(); }}>{t("records.prev")}</Button>
-          <span>{t("records.page", { page, pages })}</span>
-          <Button disabled={page >= pages} onClick={() => { setPage(page + 1); resetScroll(); }}>{t("records.next")}</Button>
+      {fresh && !fatal && view.failed.size > 0 && (
+        <div role="alert" className="flex items-center gap-2 text-danger">
+          {t("records.loadFailed")}
+          <Button variant="secondary" onClick={retry}>{t("org.retry")}</Button>
         </div>
+      )}
+
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <span aria-live="polite">{t(view.totalExact ? "records.total" : "records.totalMore", { count: total })}</span>
+        {paged && (
+          <div className="flex items-center gap-2">
+            <label htmlFor={`${model.key}-ps`} className="sr-only">{t("records.pageSize")}</label>
+            <Select id={`${model.key}-ps`} className="w-24" value={pageSize}
+              onChange={(e) => { setPageSize(Number(e.target.value)); toFirst(); }}>
+              {pageSizes.map((n) => <option key={n} value={n}>{n}</option>)}
+            </Select>
+            <Button disabled={page <= 1} onClick={() => { setPage(page - 1); resetScroll(); }}>{t("records.prev")}</Button>
+            <span>{t("records.page", { page, pages })}</span>
+            <Button disabled={page >= pages} onClick={() => { setPage(page + 1); resetScroll(); }}>{t("records.next")}</Button>
+          </div>
+        )}
       </div>
     </div>
   );

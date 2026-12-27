@@ -1,8 +1,10 @@
+import { labelText } from "./meta";
 import type { FieldMeta, Row } from "./meta";
 
 /** Format nilai sel sesuai tipe field (uang/angka tidak diubah ke float untuk disimpan; hanya tampilan). */
 export function formatValue(f: FieldMeta, v: unknown, t: (k: string) => string, locale: string): string {
   if (v === null || v === undefined || v === "") return "";
+  if (Array.isArray(v)) return v.map((x) => formatValue(f, x, t, locale)).join(", ");
   switch (f.type) {
     case "money":
       return new Intl.NumberFormat(locale === "id" ? "id-ID" : "en-US", { maximumFractionDigits: 2 }).format(Number(v));
@@ -10,7 +12,7 @@ export function formatValue(f: FieldMeta, v: unknown, t: (k: string) => string, 
       return v === true || v === "true" ? t("common.yes") : t("common.no");
     case "select": {
       const o = f.options?.find((x) => x.value === v);
-      return o ? t(o.labelKey) : String(v);
+      return o ? labelText(o, t, locale) : String(v);
     }
     default:
       return String(v);

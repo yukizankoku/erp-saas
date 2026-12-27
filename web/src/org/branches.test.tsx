@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { App } from "../App";
 import { jsonResponse, mockApi, problem, TOKEN } from "../auth/test-utils";
+import { BRANCH_META_PATH, WAREHOUSE_META_PATH, branchMeta, warehouseMeta } from "./metaFixtures";
 
 const C1 = "0192a000-0000-7000-8000-000000000001";
 const B1 = "0192a000-0000-7000-8000-0000000000b1";
@@ -18,6 +19,8 @@ function setup(path: string, handlers: Record<string, (r: Request) => Response> 
   const f = mockApi({
     "POST /api/v1/auth/refresh": () => jsonResponse(200, TOKEN),
     "GET /api/v1/org/companies": () => page(companies),
+    [BRANCH_META_PATH]: () => jsonResponse(200, branchMeta()),
+    [WAREHOUSE_META_PATH]: () => jsonResponse(200, warehouseMeta()),
     [`GET ${BR}`]: () => page([BRANCH]),
     [`GET ${WHP}`]: () => page([WH]),
     ...handlers,
@@ -98,6 +101,8 @@ describe("Cabang", () => {
     fireEvent.click(within(dialog).getByRole("button", { name: "Hapus" }));
     expect(await within(dialog).findByRole("alert")).toBeInTheDocument();
     await waitFor(() => expect(f.seen.filter((s) => s.key === `GET ${BR}`).length).toBe(2));
+    // Daftar dimuat ulang lewat ListView: tunggu sampai hasilnya diterapkan.
+    await waitFor(() => expect(document.querySelector("table")).toHaveAttribute("aria-busy", "false"));
     fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Hapus" }));
     await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
     expect(f.seen.filter((s) => s.key === `DELETE ${BR}/${B1}`).map((s) => s.ifMatch)).toEqual(['"3"', '"4"']);
