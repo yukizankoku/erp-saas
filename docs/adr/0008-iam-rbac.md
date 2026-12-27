@@ -296,3 +296,17 @@ dengan tenant / `switch-tenant` (#3B, §4).
   tangguhkan); role aktor selalu dikunci `FOR SHARE` di `set_member_status` dan `assign_roles` (menggantikan cek Owner
   tanpa kunci). Respons 403 (bukan 404) untuk target Owner mengungkap bahwa member itu Owner kepada pemegang
   `iam.member.edit` di tenant yang sama; diterima (data itu sudah terlihat di dalam tenant yang sama, lintas tenant tetap 404).
+
+## Addendum (#65): API role
+- `GET /iam/permissions` (katalog per menu) dan `GET /iam/roles[/{id}]` butuh `iam.role.view`; `POST /iam/roles` butuh
+  `iam.role.create`; `PATCH /iam/roles/{id}` (`If-Match` wajib) butuh `iam.role.edit` dan mengubah nama, deskripsi,
+  dan/atau seluruh daftar permission dalam satu transaksi lewat `services.edit_role`.
+- `edit_role` memakai guard §9 yang ada dan lebih ketat dari `set_role_permissions`: aktor non-Owner harus memegang
+  **semua** permission role itu saat ini, dan semua pemegangnya harus di dalam scope aktor. Berlaku juga untuk
+  nama/deskripsi, karena role yang namanya ditukar dapat menipu orang yang menugaskannya. Guard berjalan sebelum cek
+  versi, jadi 409 tidak membocorkan perubahan pada role di luar jangkauan aktor.
+- Role Owner: label hanya oleh Owner, daftar permission tidak pernah dapat diubah (403). `template_key`/`grants_all` tidak
+  diterima di body (422). Kode permission tak terdaftar → 422; nama kembar (tanpa beda huruf besar/kecil) → 409
+  `iam.role_name_conflict`.
+- Pemegang `iam.role.view` melihat isi semua role tenant (konfigurasi tenant, bukan data ber-scope).
+- Belum ada: hapus role (butuh aturan untuk alur approval yang merujuknya) dan API member (daftar, role, scope).

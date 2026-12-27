@@ -308,6 +308,13 @@ _MESSAGES: dict[str, dict[str, tuple[str, str]]] = {
         "id": ("Owner terakhir", "Tenant harus memiliki minimal satu Owner aktif."),
         "en": ("Last Owner", "The tenant must keep at least one active Owner."),
     },
+    "iam.role_name_conflict": {
+        "id": (
+            "Nama role sudah dipakai",
+            "Role lain sudah memakai nama ini. Gunakan nama berbeda.",
+        ),
+        "en": ("Role name in use", "Another role already uses this name. Use a different name."),
+    },
     "company.access_denied": {
         "id": ("Akses company ditolak", "Company tidak valid atau di luar akses Anda."),
         "en": ("Company access denied", "The company is invalid or outside your access."),
@@ -1038,6 +1045,13 @@ class LastOwnerRequired(ProblemError):
     """Perubahan akan membuat tenant tanpa Owner aktif (ADR 0008 §9)."""
 
     code = "iam.last_owner"
+    status_code = 409
+
+
+class RoleNameConflict(ProblemError):
+    """Nama role (tanpa beda huruf besar/kecil) sudah dipakai role aktif lain di tenant ini."""
+
+    code = "iam.role_name_conflict"
     status_code = 409
 
 

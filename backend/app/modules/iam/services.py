@@ -11,15 +11,22 @@ from typing import Any
 from uuid import UUID
 
 import sqlalchemy as sa
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.iam.registry import registry
 from app.core.tenancy.context import require_tenant_id
 from app.core.tenancy.scope import DataScope
 from app.core.tenancy.session import ensure_tenant_bound
-from app.framework.errors import LastOwnerRequired, PermissionDenied, RecordNotFound
+from app.framework.errors import (
+    LastOwnerRequired,
+    PermissionDenied,
+    RecordNotFound,
+    RoleNameConflict,
+    VersionConflict,
+)
 from app.framework.plan_quota import ensure_capacity
-from app.framework.repository import TenantRepository
+from app.framework.repository import Page, TenantRepository
 from app.modules.auth.models import SecurityEvent, User
 from app.modules.iam.models import (
     MEMBERSHIP_STATUSES,
@@ -50,6 +57,17 @@ class RoleRepository(TenantRepository[Role]):
         return {
             r.template_key: r for r in (await self.session.scalars(stmt)).all() if r.template_key
         }
+
+    async def list_by_name(self, *, page: int, page_size: int) -> Page[Role]:
+        await ensure_tenant_bound(self.session)
+        stmt = (
+            self.select()
+            .order_by(sa.func.lower(Role.name), Role.id)
+            .offset((page - 1) * page_size)
+            .limit(page_size + 1)
+        )
+        rows = (await self.session.scalars(stmt)).all()
+        return Page(rows[:page_size], page, page_size, has_more=len(rows) > page_size)
 
 
 class MembershipRoleRepository(TenantRepository[MembershipRole]):
@@ -639,6 +657,61 @@ async def _role_permissions(session: AsyncSession, role_ids: Iterable[UUID]) -> 
     return {code for permissions in rows for code in permissions}
 
 
+async def list_roles(session: AsyncSession, *, page: int, page_size: int) -> Page[Role]:
+    return await RoleRepository(session).list_by_name(page=page, page_size=page_size)
+
+
+async def get_role(session: AsyncSession, role_id: UUID) -> Role:
+    role = await RoleRepository(session).get(role_id)
+    if role is None:
+        raise RecordNotFound()
+    return role
+
+
+async def edit_role(
+    session: AsyncSession,
+    *,
+    actor_id: UUID,
+    role_id: UUID,
+    values: Mapping[str, Any],
+    expected_version: int,
+) -> Role:
+    """Ubah role lewat API (#65): nama/deskripsi dan/atau permission dalam satu transaksi.
+
+    Role adalah hak bersama semua pemegangnya, jadi aktor non-Owner hanya boleh menyentuh role yang
+    seluruh permission-nya ia pegang dan yang semua pemegangnya di dalam scope-nya. Berlaku juga
+    untuk nama/deskripsi: role yang namanya ditukar dapat menipu orang yang menugaskannya. Role
+    Owner hanya oleh Owner, dan daftar permission-nya tidak dapat diubah (403).
+    """
+    await _serialize_authz_changes(session)
+    await _lock_target(session, Role, role_id)
+    role = await get_role(session, role_id)
+    is_owner, _ = await _actor_permissions(session, actor_id)
+    if role.grants_all and (not is_owner or "permissions" in values):
+        raise PermissionDenied()
+    # Sebelum cek versi dan no-op, agar respons tidak bergantung pada isi role di luar jangkauan.
+    await _guard_within_actor(session, actor_id, role.permissions)
+    await _guard_role_holders_within_actor(session, actor_id, role_id)
+    if role.version != expected_version:
+        raise VersionConflict()
+    labels = {k: values[k] for k in ("name", "description") if k in values}
+    if any(getattr(role, key) != value for key, value in labels.items()):
+        try:
+            role = await update_role(session, actor_id=actor_id, role_id=role_id, values=labels)
+        except IntegrityError as exc:
+            raise _role_conflict(exc) from exc
+    if "permissions" in values and set(values["permissions"]) != set(role.permissions):
+        role = await set_role_permissions(
+            session, actor_id=actor_id, role_id=role_id, permissions=values["permissions"]
+        )
+    return role
+
+
+def _role_conflict(exc: IntegrityError) -> Exception:
+    unique = getattr(exc.orig, "sqlstate", None) == "23505"
+    return RoleNameConflict() if unique else exc
+
+
 async def create_role(
     session: AsyncSession,
     *,
@@ -658,9 +731,12 @@ async def create_role(
         raise ValueError(f"unregistered permission codes: {unknown}")
     await _serialize_authz_changes(session)
     await _guard_within_actor(session, actor_id, codes)
-    role = await RoleRepository(session).create(
-        {"name": name, "description": description, "permissions": codes}
-    )
+    try:
+        role = await RoleRepository(session).create(
+            {"name": name, "description": description, "permissions": codes}
+        )
+    except IntegrityError as exc:
+        raise _role_conflict(exc) from exc
     audit(
         session,
         "iam.role.created",
