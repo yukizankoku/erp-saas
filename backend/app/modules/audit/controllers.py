@@ -30,6 +30,7 @@ from app.modules.audit.services import (
     retention_cutoff,
 )
 from app.modules.iam.access import AccessContext, require_permission
+from app.modules.iam.services import member_display_names
 
 router = APIRouter(prefix="/audit", tags=["audit"])
 
@@ -42,11 +43,15 @@ EntityTypeQuery = Annotated[str | None, Query(min_length=1, max_length=64, patte
 Limit = Annotated[int, Query(ge=1, le=MAX_LIMIT)]
 
 
-def _page(page: AuditPage) -> AuditPageRead:
-    return AuditPageRead(
-        items=[AuditEventRead.model_validate(row) for row in page.items],
-        next_cursor=page.next_cursor,
+async def _page(session: AsyncSession, page: AuditPage) -> AuditPageRead:
+    items = [AuditEventRead.model_validate(row) for row in page.items]
+    names = await member_display_names(
+        session, [i.actor_user_id for i in items if i.actor_user_id is not None]
     )
+    for item in items:
+        if item.actor_user_id is not None:
+            item.actor_name = names.get(item.actor_user_id) or None
+    return AuditPageRead(items=items, next_cursor=page.next_cursor)
 
 
 @router.get("/records/{entity_type}/{entity_id}", response_model=AuditPageRead)
@@ -70,7 +75,7 @@ async def record_history(
         )
     except InvalidCursor:
         raise InvalidInput() from None
-    return _page(page)
+    return await _page(session, page)
 
 
 @router.get("/events", response_model=AuditPageRead)
@@ -118,4 +123,4 @@ async def list_events(
         )
     except InvalidCursor:
         raise InvalidInput() from None
-    return _page(page)
+    return await _page(session, page)

@@ -96,10 +96,37 @@ async def test_history_and_redacted_item_shape(env: IsoEnv, worlds: tuple[World,
     item = r.json()["items"][0]
     assert set(item) == {
         "id", "occurred_at", "action", "entity_type", "entity_id", "company_id",
-        "actor_user_id", "source", "ip", "user_agent", "changes",
+        "actor_user_id", "actor_name", "source", "ip", "user_agent", "changes",
     }  # fmt: skip
     assert item["changes"]["password"] == "[redacted]"
     assert "s3cret" not in r.text and "tenant_id" not in r.text
+
+
+async def test_actor_name_only_for_members_of_the_tenant(
+    env: IsoEnv, worlds: tuple[World, World]
+) -> None:
+    a, b = worlds
+    own, foreign, system = uuid7(), uuid7(), uuid7()
+    await _event(env, a, entity_id=own)
+    foreign_row = await _event(env, a, entity_id=foreign)
+    system_row = await _event(env, a, entity_id=system)
+    async with env.admin.begin() as conn:
+        expected = await conn.scalar(
+            text("SELECT full_name FROM users WHERE id = :u"), {"u": a.owner_id}
+        )
+        for actor, row in ((b.owner_id, foreign_row), (None, system_row)):
+            await conn.execute(
+                text("UPDATE audit_log SET actor_user_id = :u WHERE id = :i"),
+                {"u": actor, "i": row},
+            )
+    headers = await _viewer(env, a)
+    names = {}
+    for ent in (own, foreign, system):
+        for url in (f"/api/v1/audit/records/probe/{ent}", f"{EVENTS}?entity_id={ent}"):
+            item = (await env.client.get(url, headers=headers)).json()["items"][0]
+            names.setdefault(ent, set()).add(item["actor_name"])
+    assert expected
+    assert names == {own: {expected}, foreign: {None}, system: {None}}
 
 
 async def test_filters_action_entity_actor_date(env: IsoEnv, worlds: tuple[World, World]) -> None:
