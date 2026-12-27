@@ -81,8 +81,10 @@ def _print_change(change: admin.Change) -> None:
 
 
 def _print_lifecycle(result: lifecycle.LifecycleResult, applied: bool) -> None:
+    # Ids only (no slug/name): this output may end up in the log of a scheduled run.
     for change in result.changes:
-        _print_change(change)
+        before = change.before.status if change.before else None
+        print(f"tenant {change.tenant.id}: {before} -> {change.after.status}")
     for tenant_id, days in result.reminders:
         print(f"reminder H-{days}: tenant {tenant_id}")
     verb = "done" if applied else "dry run, nothing written (use --apply)"

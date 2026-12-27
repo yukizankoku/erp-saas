@@ -3,6 +3,7 @@
 import asyncio
 from collections.abc import AsyncIterator
 from datetime import UTC, datetime, timedelta
+from functools import partial
 from typing import Any
 from uuid import UUID
 
@@ -13,6 +14,7 @@ from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 from app.core.adapters.pg_jobs import PostgresJobQueue
 from app.core.adapters.realtime import MemoryRealtime
 from app.core.tenancy.context import tenant_context
+from app.modules.notifications.service import EMAIL_JOB
 from app.modules.plans import admin, jobs, lifecycle
 from app.modules.plans.permissions import PLAN_VIEW
 from tests.integration.iam_helpers import World, add_member, build_world
@@ -165,12 +167,44 @@ async def test_upgrade_between_selection_and_write_wins(
         trial_ends_at=None,
         apply=True,
     )
-    change = await admin.advance(
-        owner, tid, operator="lifecycle", status="read_only", expected_version=stale, apply=True
-    )
-    assert not change.changed
     plan = await _plan(admin_engine, tid)
+    for version in (stale, plan["version"]):  # versi usang, dan SQL manual tanpa menaikkan versi
+        change = await admin.advance(
+            owner,
+            tid,
+            operator="lifecycle",
+            next_status=partial(lifecycle._next_status, now=NOW),
+            expected_version=version,
+            apply=True,
+        )
+        assert not change.changed
     assert (plan["plan_code"], plan["status"]) == ("business", "active")
+
+
+async def test_moving_a_long_read_only_tenant_to_trial_restarts_the_archive_clock(
+    owner: Factory, world: World, admin_engine: AsyncEngine
+) -> None:
+    tid = world.tenant_id
+    old = NOW - 60 * DAY
+    await _set(admin_engine, tid, plan="business", status="read_only", ends=old, changed=old)
+    await admin.assign(
+        owner, str(tid), operator="ani", plan_code="trial", status="read_only", apply=True
+    )
+    assert (await _run(owner)).changes == []
+
+
+async def test_a_slug_that_looks_like_another_tenant_id_does_not_block_the_run(
+    owner: Factory, world: World, admin_engine: AsyncEngine
+) -> None:
+    other = await build_world(admin_engine)
+    async with admin_engine.begin() as conn:
+        await conn.execute(
+            text("UPDATE tenants SET slug = :s WHERE id = :t"),
+            {"s": str(world.tenant_id), "t": other.tenant_id},
+        )
+    await _set(admin_engine, world.tenant_id, ends=NOW - DAY)
+    result = await _run(owner)
+    assert [c.tenant.id for c in result.changes] == [world.tenant_id] and not result.failed
 
 
 async def test_one_failing_tenant_does_not_stop_the_others(
@@ -213,11 +247,42 @@ async def test_reminders_are_queued_once_per_threshold_and_deadline(
     assert len(await _reminders(admin_engine, tid)) == 3
 
 
-async def test_reminder_reaches_only_members_who_can_open_the_plan_page(
+class Reminder:
+    """Menjalankan handler pengingat dengan role aplikasi (RLS aktif)."""
+
+    def __init__(self, engine: AsyncEngine, tenant_id: UUID) -> None:
+        self.engine, self.tenant_id = engine, tenant_id
+
+    async def send(self, ends: datetime, day: int = 3) -> list[Any]:
+        with tenant_context(self.tenant_id):
+            await jobs.send_trial_reminder({"trial_ends_at": ends.isoformat(), "day": day})
+        return await self.sent()
+
+    async def sent(self) -> list[Any]:
+        sql = "SELECT * FROM notifications WHERE tenant_id = :t"
+        rows = await _rows(self.engine, sql, self.tenant_id)
+        return [r for r in rows if r["event_type"] == jobs.TRIAL_ENDING]
+
+    async def emails(self) -> list[str]:
+        rows = await _rows(self.engine, "SELECT * FROM jobs WHERE tenant_id = :t", self.tenant_id)
+        return sorted(r["payload"]["user_id"] for r in rows if r["name"] == EMAIL_JOB)
+
+
+@pytest.fixture
+def reminder(
     world: World,
     admin_engine: AsyncEngine,
     session_factory: Factory,
     monkeypatch: pytest.MonkeyPatch,
+) -> Reminder:
+    monkeypatch.setattr(jobs, "get_plan_sessions", lambda: session_factory)
+    monkeypatch.setattr(jobs, "get_job_queue", lambda: PostgresJobQueue(session_factory))
+    monkeypatch.setattr(jobs, "get_realtime", MemoryRealtime)
+    return Reminder(admin_engine, world.tenant_id)
+
+
+async def test_reminder_reaches_only_members_who_can_open_the_plan_page(
+    world: World, admin_engine: AsyncEngine, reminder: Reminder
 ) -> None:
     tid = world.tenant_id
     viewer, *_ = await add_member(admin_engine, tid, permissions=[PLAN_VIEW], scope_all=True)
@@ -225,21 +290,62 @@ async def test_reminder_reaches_only_members_who_can_open_the_plan_page(
     await add_member(admin_engine, tid, permissions=[PLAN_VIEW], scope_all=True, status="inactive")
     ends = NOW + 3 * DAY
     await _set(admin_engine, tid, ends=ends)
-    monkeypatch.setattr(jobs, "get_plan_sessions", lambda: session_factory)
-    monkeypatch.setattr(jobs, "get_job_queue", lambda: PostgresJobQueue(session_factory))
-    monkeypatch.setattr(jobs, "get_realtime", MemoryRealtime)
-    sql = "SELECT * FROM notifications WHERE tenant_id = :t"
 
-    async def send(deadline: datetime) -> list[Any]:
-        with tenant_context(tid):
-            await jobs.send_trial_reminder({"trial_ends_at": deadline.isoformat()})
-        rows = await _rows(admin_engine, sql, tid)
-        return [r for r in rows if r["event_type"] == jobs.TRIAL_ENDING]
-
-    assert await send(ends - DAY) == []  # tenggat lama (trial diperpanjang) → basi
-    rows = await send(ends)
+    assert await reminder.send(ends - DAY) == []  # tenggat lama (trial diperpanjang) → basi
+    rows = await reminder.send(ends)
     assert {r["user_id"] for r in rows} == {world.owner_id, viewer}
     assert {(r["payload"]["days"], r["link"]) for r in rows} == {(3, jobs.PLAN_ROUTE)}
 
     await _set(admin_engine, tid, plan="business", status="active", ends=ends)
-    assert len(await send(ends)) == 2  # sudah upgrade → tidak ada pengingat baru
+    assert len(await reminder.send(ends)) == 2  # sudah upgrade → tidak ada pengingat baru
+
+
+async def test_late_worker_sends_only_the_reminder_that_still_applies(
+    world: World, admin_engine: AsyncEngine, reminder: Reminder
+) -> None:
+    ends = NOW + timedelta(hours=20)
+    await _set(admin_engine, world.tenant_id, ends=ends)
+    assert await reminder.send(ends, day=3) == []
+    assert [r["payload"]["days"] for r in await reminder.send(ends, day=1)] == [1]
+
+
+async def test_suspended_tenant_gets_no_reminder(
+    world: World, admin_engine: AsyncEngine, reminder: Reminder
+) -> None:
+    ends = NOW + 3 * DAY
+    await _set(admin_engine, world.tenant_id, ends=ends)
+    async with admin_engine.begin() as conn:
+        await conn.execute(
+            text("UPDATE tenants SET status = 'suspended' WHERE id = :t"), {"t": world.tenant_id}
+        )
+    assert await reminder.send(ends) == []
+
+
+async def test_retry_after_a_partial_failure_does_not_email_anyone_twice(
+    world: World,
+    admin_engine: AsyncEngine,
+    session_factory: Factory,
+    reminder: Reminder,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    for _ in range(2):
+        await add_member(admin_engine, world.tenant_id, permissions=[PLAN_VIEW], scope_all=True)
+    ends = NOW + 3 * DAY
+    await _set(admin_engine, world.tenant_id, ends=ends)
+
+    class FailsOnThird(PostgresJobQueue):
+        calls = 0
+
+        async def enqueue(self, *args: Any, **kwargs: Any) -> str:
+            type(self).calls += 1
+            if type(self).calls == 3:
+                raise ConnectionError("queue unavailable")
+            return await super().enqueue(*args, **kwargs)
+
+    monkeypatch.setattr(jobs, "get_job_queue", lambda: FailsOnThird(session_factory))
+    with pytest.raises(ConnectionError):
+        await reminder.send(ends)
+    assert len(await reminder.emails()) == 2 and await reminder.sent() == []
+    assert len(await reminder.send(ends)) == 3
+    emails = await reminder.emails()
+    assert len(emails) == len(set(emails)) == 3

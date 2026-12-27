@@ -13,6 +13,7 @@ tiap transisi satu transaksi ber-kunci per tenant dan ter-audit (`plan_change`,
 import logging
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
+from functools import partial
 from uuid import UUID
 
 import sqlalchemy as sa
@@ -21,7 +22,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from app.core.plans.models import TenantPlanAssignment
 from app.core.ports.jobs import JobQueue
 from app.core.tenancy.context import tenant_context
-from app.modules.plans.admin import Change, advance
+from app.modules.plans.admin import Change, PlanAdminError, PlanState, advance
 
 logger = logging.getLogger(__name__)
 
@@ -46,9 +47,55 @@ async def run_lifecycle(
     now: datetime | None = None,
 ) -> LifecycleResult:
     """Majukan semua tenant yang jatuh tempo; galat satu tenant tidak menghentikan yang lain."""
-    now = now or datetime.now(UTC)
+    async with factory() as session:
+        # Jam database, bukan jam host CLI: host yang jamnya maju akan mengunci trial lebih awal.
+        now = now or (await session.execute(sa.select(sa.func.now()))).scalar_one()
+        rows = (await session.execute(_due(now))).all()
+    result = LifecycleResult()
+    for tenant_id, status, ends, version in rows:
+        try:
+            if status == "trial" and ends is not None and ends > now:
+                if (days := reminder_day(ends, now)) is None:
+                    continue
+                if apply:
+                    await _enqueue_reminder(queue, tenant_id, ends, days)
+                result.reminders.append((tenant_id, days))
+                continue
+            change = await advance(
+                factory,
+                tenant_id,
+                operator=OPERATOR,
+                next_status=partial(_next_status, now=now),
+                expected_version=version,
+                apply=apply,
+            )
+            if change.changed:
+                result.changes.append(change)
+        except Exception as exc:
+            # Pesan driver bisa memuat rincian koneksi owner: hanya kelasnya yang dicatat.
+            reason = str(exc) if isinstance(exc, PlanAdminError) else type(exc).__name__
+            logger.error("plan lifecycle failed for %s (%s)", tenant_id, reason)
+            result.failed.append(tenant_id)
+    return result
+
+
+def reminder_day(ends: datetime, now: datetime) -> int | None:
+    """Pengingat yang berlaku saat ini (H-n terkecil yang sudah tercapai)."""
+    return next((n for n in REMINDER_DAYS if ends - now <= timedelta(days=n)), None)
+
+
+def _next_status(state: PlanState, *, now: datetime) -> str | None:
+    """Dicek ulang di bawah kunci; lama `read_only` sudah dijamin `version` yang sama."""
+    if state.status == "trial" and state.trial_ends_at is not None and state.trial_ends_at <= now:
+        return "read_only"
+    if state.status == "read_only" and state.plan_code == "trial":
+        return "archived"
+    return None
+
+
+def _due(now: datetime) -> sa.Select[UUID, str, datetime | None, int]:
     plan = TenantPlanAssignment
-    stmt = (
+    return (
         sa.select(plan.tenant_id, plan.status, plan.trial_ends_at, plan.version)
         .where(
             sa.or_(
@@ -65,32 +112,6 @@ async def run_lifecycle(
         )
         .order_by(plan.tenant_id)
     )
-    async with factory() as session:
-        rows = (await session.execute(stmt)).all()
-    result = LifecycleResult()
-    for tenant_id, status, ends, version in rows:
-        try:
-            if status == "trial" and ends is not None and ends > now:
-                days = next(n for n in REMINDER_DAYS if ends - now <= timedelta(days=n))
-                if apply:
-                    await _enqueue_reminder(queue, tenant_id, ends, days)
-                result.reminders.append((tenant_id, days))
-                continue
-            change = await advance(
-                factory,
-                tenant_id,
-                operator=OPERATOR,
-                status="read_only" if status == "trial" else "archived",
-                expected_version=version,
-                apply=apply,
-            )
-            if change.changed:
-                result.changes.append(change)
-        except Exception as exc:
-            # Kelas galat saja: pesan driver bisa memuat rincian koneksi owner.
-            logger.error("plan lifecycle failed for %s (%s)", tenant_id, type(exc).__name__)
-            result.failed.append(tenant_id)
-    return result
 
 
 async def _enqueue_reminder(queue: JobQueue, tenant_id: UUID, ends: datetime, days: int) -> None:
@@ -98,7 +119,7 @@ async def _enqueue_reminder(queue: JobQueue, tenant_id: UUID, ends: datetime, da
     with tenant_context(tenant_id):
         await queue.enqueue(
             REMINDER_JOB,
-            {"trial_ends_at": deadline},
+            {"trial_ends_at": deadline, "day": days},
             # Sekali per tenggat: trial yang diperpanjang mendapat pengingat baru.
             idempotency_key=f"{deadline}:{days}",
         )

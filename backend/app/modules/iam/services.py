@@ -32,6 +32,7 @@ from app.modules.iam.models import (
 from app.modules.iam.templates import TEMPLATES
 
 MAX_LIST = 200
+_TENANTS = sa.table("tenants", sa.column("id"), sa.column("status"))
 RESERVED_TEMPLATE_KEYS = frozenset(t.key for t in TEMPLATES)
 
 
@@ -265,13 +266,15 @@ def _active_role_holders(tenant_id: UUID, *criteria: sa.ColumnElement[bool]) -> 
 
 
 async def members_with_permission(session: AsyncSession, code: str) -> set[UUID]:
-    """`user_id` member AKTIF yang memegang permission `code` (Owner selalu), scope apa pun.
+    """`user_id` member AKTIF tenant aktif yang memegang `code` (Owner selalu), scope apa pun.
 
     API publik untuk penerima notifikasi tingkat tenant; bukan pengganti `require_permission`.
     """
     tenant_id = await ensure_tenant_bound(session)
     holds = sa.or_(Role.grants_all.is_(True), Role.permissions.contains([code]))
-    return set((await session.scalars(_active_role_holders(tenant_id, holds))).all())
+    # Tenant yang ditangguhkan: tak seorang pun bisa masuk (sama dengan `access._load_grant`).
+    active = sa.exists().where(_TENANTS.c.id == Membership.tenant_id, _TENANTS.c.status == "active")
+    return set((await session.scalars(_active_role_holders(tenant_id, holds, active))).all())
 
 
 async def members_with_role(

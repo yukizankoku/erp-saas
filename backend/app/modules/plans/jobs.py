@@ -18,7 +18,7 @@ from app.core.tenancy.session import ensure_tenant_bound
 from app.modules.iam.services import members_with_permission
 from app.modules.notifications.events import EventType, events
 from app.modules.notifications.service import MAX_RECIPIENTS, NotificationService
-from app.modules.plans.lifecycle import REMINDER_JOB
+from app.modules.plans.lifecycle import REMINDER_JOB, reminder_day
 from app.modules.plans.permissions import PLAN_VIEW
 
 TRIAL_ENDING = "plan.trial_ending"
@@ -51,10 +51,17 @@ async def send_trial_reminder(payload: dict[str, Any]) -> None:
         # Sudah upgrade, diperpanjang, atau habis sejak diantre → pengingat ini basi.
         if plan.status != "trial" or ends is None:
             return
-        if ends != datetime.fromisoformat(str(payload["trial_ends_at"])):
+        deadline, day = str(payload["trial_ends_at"]), int(payload["day"])
+        now = datetime.now(UTC)
+        # H-3 yang baru jalan saat sudah H-1 dilewati: pengingat H-1 punya job sendiri.
+        if ends != datetime.fromisoformat(deadline) or reminder_day(ends, now) != day:
             return
         recipients = sorted(await members_with_permission(session, PLAN_VIEW))[:MAX_RECIPIENTS]
-        days = math.ceil((ends - datetime.now(UTC)).total_seconds() / 86400)
+        days = math.ceil((ends - now).total_seconds() / 86400)
         await NotificationService(session, get_job_queue(), get_realtime()).notify(
-            TRIAL_ENDING, recipients, {"days": days}, link=PLAN_ROUTE
+            TRIAL_ENDING,
+            recipients,
+            {"days": days},
+            link=PLAN_ROUTE,
+            dedupe_key=f"{deadline}:{day}",
         )

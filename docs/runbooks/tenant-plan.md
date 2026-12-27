@@ -40,6 +40,9 @@ uv run --project backend python scripts/plan.py lifecycle --apply
   `archived`. Tenant trial H-3/H-1 mendapat pengingat (sekali per tenggat) lewat job `plans.trial_reminder`.
 - `read_only` pada paket berbayar tidak pernah diarsipkan otomatis, dan tidak ada yang di-purge: purge tetap manual.
 - Aman diulang atau dijalankan bersamaan. Satu tenant gagal tidak menghentikan yang lain; id-nya dicetak, exit 1.
+- Pengingat hanya **diantre**: baru terkirim setelah pekerja job (`get_job_runner`) dijalankan, yang belum ada.
+- Tenant `archived` kehilangan akses baca, dan rute ekspor data belum ada. Sebelum ekspor tersedia, periksa dry-run dan
+  hubungi tenant yang akan diarsipkan lebih dulu.
 - Belum terjadwal. Tanpa dijalankan, trial tetap terkunci baca-saja tepat waktu (status efektif); yang tertunda hanya
   arsip dan pengingat. Jalankan sekali sehari supaya H-3 dan H-1 tidak terlewat.
 

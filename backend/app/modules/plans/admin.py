@@ -116,20 +116,23 @@ def parse_overrides(sets: Sequence[str], unsets: Sequence[str]) -> tuple[dict[st
     return values, removed
 
 
-async def _resolve(session: AsyncSession, ref: str) -> TenantRef:
+async def _resolve(session: AsyncSession, ref: str | UUID) -> TenantRef:
+    """`str` = masukan operator (slug atau id, ambigu ditolak); `UUID` = id pasti dari database."""
     async with session.begin():
-        matches = await find_tenants(session, ref)
+        matches = await find_tenants(session, str(ref))
+    if isinstance(ref, UUID):
+        matches = [match for match in matches if match[0] == ref]
     if len(matches) > 1:
         raise PlanAdminError(
             f"ambiguous tenant {ref!r}: it is one tenant's id and another tenant's slug"
         )
     try:
-        wanted_id: UUID | None = UUID(ref)
+        wanted_id: UUID | None = UUID(str(ref))
     except ValueError:
         wanted_id = None
     # Ref berbentuk UUID hanya berlaku sebagai id, tidak pernah sebagai slug.
     if not matches or (wanted_id is not None and matches[0][0] != wanted_id):
-        raise PlanAdminError(f"unknown tenant: {ref!r}")
+        raise PlanAdminError(f"unknown tenant: {str(ref)!r}")
     return TenantRef(*matches[0])
 
 
@@ -172,7 +175,10 @@ async def _write(
         if inserted.scalar_one_or_none() is None:
             raise PlanAdminError("plan row was created concurrently; run the command again")
         return
-    if before.status != after.status:
+    # Arsip otomatis = 30 hari sebagai `trial` + `read_only` (§7): pindah paket saat baca-saja
+    # memulai ulang hitungannya.
+    moved = after.status == "read_only" and before.plan_code != after.plan_code
+    if before.status != after.status or moved:
         values["status_changed_at"] = sa.func.now()
     await session.execute(sa.update(_PLAN).where(_PLAN.tenant_id == tenant_id).values(**values))
 
@@ -188,7 +194,7 @@ def _audit_changes(before: PlanState | None, after: PlanState) -> dict[str, Any]
 
 async def _change(
     factory: async_sessionmaker[AsyncSession],
-    ref: str,
+    ref: str | UUID,
     operator: str,
     apply: bool,
     mutate: Callable[[PlanState | None], PlanState],
@@ -306,18 +312,20 @@ async def advance(
     tenant_id: UUID,
     *,
     operator: str,
-    status: str,
+    next_status: Callable[[PlanState], str | None],
     expected_version: int,
     apply: bool = False,
 ) -> Change:
     """Satu transisi siklus hidup, di bawah kunci yang sama dengan `assign`/`override`.
 
-    Baris yang versinya berubah sejak dipilih (mis. baru di-upgrade) dibiarkan.
+    Baris yang versinya berubah sejak dipilih (mis. baru di-upgrade) atau yang menurut
+    `next_status` tidak lagi jatuh tempo dibiarkan.
     """
 
     def mutate(before: PlanState | None) -> PlanState:
         if before is None:
             raise PlanAdminError("tenant has no plan row")
-        return before if before.version != expected_version else replace(before, status=status)
+        status = next_status(before) if before.version == expected_version else None
+        return before if status is None else replace(before, status=status)
 
-    return await _change(factory, str(tenant_id), operator, apply, mutate)
+    return await _change(factory, tenant_id, operator, apply, mutate)
