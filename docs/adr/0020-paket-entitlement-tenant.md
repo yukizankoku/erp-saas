@@ -283,6 +283,9 @@ Partisi bulanan dipakai bersama semua tenant (ADR 0010 §2), jadi retensi dipisa
   - `allow_when_read_only`: status baca notifikasi (`read-all`, `{id}/read`), preferensi dan jam tenang notifikasi, serta
     menonaktifkan member (`POST /iam/members/{id}/suspend`, #259). Yang terakhir hanya mencabut akses: tanpa ini akses baca
     mantan karyawan tidak bisa dihentikan sampai tenant membayar. Mengaktifkan ulang dan mengubah role/scope tetap ditolak.
+    Konsekuensi yang diterima: member yang dinonaktifkan saat baca-saja (termasuk karena salah klik, atau admin oleh admin
+    setara) baru bisa diaktifkan lagi setelah paket aktif. UI wajib meminta konfirmasi yang menyebut hal ini. Tenant tidak
+    bisa terkunci total: Owner aktif terakhir tidak dapat dinonaktifkan.
   - `allow_when_archived`: `GET /tenant/plan`.
 - Rute tanpa tenant (login, refresh, logout, MFA, `/auth/me`, sesi, `switch-tenant`) tidak terpengaruh. Rute export
   belum ada; saat dibuat, tandai `allow_when_archived` dan tambahkan ke daftar putih.
