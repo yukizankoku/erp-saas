@@ -86,6 +86,7 @@ function CompanyList({ meta, companyId, reloadKey, onRows, rowActions }: ListPro
       rowActions={rowActions}
       reloadKey={reloadKey}
       onRows={onRows}
+      companyId={companyId}
       messages={{
         search: t("companies.search"),
         empty: t("companies.empty"),

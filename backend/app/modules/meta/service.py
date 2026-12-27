@@ -11,6 +11,7 @@ from uuid import UUID
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.modules.registry import ModuleRegistry
+from app.framework.custom_fields.field_types import DEFAULT_TEXT_LENGTH
 from app.framework.ui_meta import (
     META_VERSION,
     build_meta,
@@ -87,6 +88,16 @@ def _custom_meta(d: CustomFieldDef) -> dict[str, Any]:
         ]
     if d.multiple:
         out["multiple"] = True
+    if d.max_length is not None:
+        out["maxLength"] = d.max_length
+        if d.max_length > DEFAULT_TEXT_LENGTH:
+            out["widget"] = "textarea"
+    if d.scale is not None:
+        out["scale"] = d.scale
+    if d.currency is not None:
+        out["currency"] = d.currency
+    if d.default is not None:
+        out["defaultValue"] = d.default
     if d.ref_model is not None:
         pair = ui_models().get(d.ref_model)
         out["ref"] = {"model": d.ref_model, "labelField": pair[0].title_field if pair else "id"}

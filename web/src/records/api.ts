@@ -2,6 +2,7 @@
 import { ApiError } from "@erp/api-client";
 import type { ApiClient } from "@erp/api-client";
 
+import { flattenCustom, nestCustom } from "./custom";
 import type { ListDataSource, ListQuery } from "./datasource";
 import { groupableFields, isSortable } from "./meta";
 import type { FieldMeta, LookupItem, LookupSource, ModelMeta, Row } from "./meta";
@@ -57,7 +58,7 @@ function validValue(f: FieldMeta, v: string): boolean {
       return !!f.options?.some((o) => o.value === v);
     case "number":
     case "money":
-      return /^-?\d+(\.\d+)?$/.test(v);
+      return /^-?\d+(\.\d+)?$/.test(v) && (f.scale === undefined || (v.split(".")[1] ?? "").length <= f.scale);
     case "date":
       return /^\d{4}-\d{2}-\d{2}$/.test(v) && !Number.isNaN(Date.parse(v));
     case "datetime":
@@ -69,11 +70,11 @@ function validValue(f: FieldMeta, v: string): boolean {
   }
 }
 
-/** Operator: `contains` untuk teks bila ditawarkan, selain itu `eq`. */
+/** Operator: `contains` untuk teks (sebagian) atau pilihan ganda (memuat opsi) bila ditawarkan, selain itu `eq`. */
 export function filterTerm(f: FieldMeta, raw: string): [string, string] | null {
   const value = f.type === "text" ? raw.trim().slice(0, Q_MAX) : raw.trim();
   if (!f.filterable || !value || !validValue(f, value)) return null;
-  const op = f.type === "text" && f.filterOps?.includes("contains") ? "contains" : f.filterOps?.includes("eq") ? "eq" : null;
+  const op = (f.type === "text" || f.multiple) && f.filterOps?.includes("contains") ? "contains" : f.filterOps?.includes("eq") ? "eq" : null;
   return op ? [`filter[${f.key}][${op}]`, value] : null;
 }
 
@@ -113,7 +114,7 @@ export function createApiListDataSource({ client, meta, companyId, minQ = 2 }: A
         params: { query: { ...(companyId ? { company_id: companyId } : ({} as { company_id: string })), ...listQueryParams(meta, q, minQ) } },
         headers: companyHeaders(companyId),
       });
-      const items = (data?.items ?? []) as unknown as Row[];
+      const items = ((data?.items ?? []) as unknown as Row[]).map((r) => flattenCustom(r, meta));
       const seen = (q.page - 1) * Math.min(q.pageSize, API_MAX_PAGE_SIZE) + items.length;
       return {
         rows: items,
@@ -167,7 +168,7 @@ export interface RecordSource {
   update(id: string, version: unknown, body: Row): Promise<Row>;
 }
 
-/** GET satu / POST / PATCH (`If-Match`) pada `endpoints.base` model. */
+/** GET satu / POST / PATCH (`If-Match`) pada `endpoints.base` model. Field kustom memakai key `cf.*`. */
 export function createApiRecordSource({ client, meta, companyId }: Omit<ApiListOptions, "minQ">): RecordSource {
   const base = `/api/v1${meta.endpoints?.base}`;
   const one = (id: string) => `${base}/${encodeURIComponent(id)}` as "/api/v1/org/branches/{branch_id}";
@@ -176,15 +177,15 @@ export function createApiRecordSource({ client, meta, companyId }: Omit<ApiListO
   return {
     async get(id) {
       const { data } = await client.GET(one(id), { headers } as never);
-      return data as unknown as Row;
+      return flattenCustom(data as unknown as Row, meta);
     },
     async create(body) {
-      const { data } = await client.POST(base as "/api/v1/org/branches", { headers, body: { ...scoped, ...body } as never });
-      return data as unknown as Row;
+      const { data } = await client.POST(base as "/api/v1/org/branches", { headers, body: { ...scoped, ...nestCustom(body) } as never });
+      return flattenCustom(data as unknown as Row, meta);
     },
     async update(id, version, body) {
-      const { data } = await client.PATCH(one(id), { headers: { ...headers, "If-Match": `"${String(version)}"` }, body } as never);
-      return data as unknown as Row;
+      const { data } = await client.PATCH(one(id), { headers: { ...headers, "If-Match": `"${String(version)}"` }, body: nestCustom(body) } as never);
+      return flattenCustom(data as unknown as Row, meta);
     },
   };
 }

@@ -1,9 +1,10 @@
 import { Badge, Button, Input, Select } from "@erp/ui";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { ReactNode } from "react";
 
 import { isForbidden } from "../auth/errors";
 import { useI18n } from "../i18n-context";
+import { useApiLookupSource, useRefLabels } from "./ApiLookup";
 import type { ListDataSource, ListQuery } from "./datasource";
 import { formatCell, isNumeric } from "./format";
 import { Lookup } from "./Lookup";
@@ -63,6 +64,8 @@ export interface ListViewProps {
   reloadKey?: number;
   /** Baris yang sedang ada di memori. */
   onRows?: (rows: Row[]) => void;
+  /** Company aktif: label & filter relasi field kustom diambil lewat API model target. */
+  companyId?: string;
 }
 
 export interface FieldOptions {
@@ -73,6 +76,17 @@ export interface FieldOptions {
   lookup?: LookupSource;
 }
 
+/** Tanpa tampilan: melaporkan label & sumber pencarian satu relasi field kustom ke daftar. */
+function CustomRef({ field, companyId, ids, onOptions }: { field: FieldMeta; companyId: string; ids: string[]; onOptions: (key: string, o: FieldOptions) => void }) {
+  const source = useApiLookupSource(field.ref!.model, companyId);
+  const labels = useRefLabels(source, ids);
+  useEffect(() => {
+    if (source) onOptions(field.key, { options: labels, lookup: source });
+  }, [source, labels, field.key, onOptions]);
+  return null;
+}
+const isCustomRef = (f: FieldMeta) => f.custom === true && f.type === "reference";
+
 type Item =
   | { kind: "group"; key: string; label: string; count: number; collapsed: boolean }
   | { kind: "row"; row: Row }
@@ -80,9 +94,12 @@ type Item =
 
 export function ListView({
   model, dataSource, can, onOpen, onCreate, bulkActions, height = 400, pageSize: initialSize = 100, debounceMs = 300, viewStore,
-  rowActions, selectable = true, fieldOptions, messages, reloadKey = 0, onRows,
+  rowActions, selectable = true, fieldOptions: pageOptions, messages, reloadKey = 0, onRows, companyId,
 }: ListViewProps) {
-  const { t, locale } = useI18n();
+  const { t, locale, timeZone } = useI18n();
+  const [refOptions, setRefOptions] = useState<Record<string, FieldOptions>>({});
+  const onOptions = useCallback((key: string, o: FieldOptions) => setRefOptions((all) => ({ ...all, [key]: o })), []);
+  const fieldOptions = useMemo<Record<string, FieldOptions>>(() => ({ ...refOptions, ...pageOptions }), [refOptions, pageOptions]);
   const idKey = model.idKey ?? "id";
   const readable = useMemo(() => readableFields(model, can), [model, can]);
   const colsKey = `erp.cols.${model.key}`;
@@ -217,8 +234,9 @@ export function ListView({
   // Header hanya untuk hasil yang memang diminta dengan groupBy ini (hindari header di data basi saat loading).
   const groupField = groupBy && view.groupBy === groupBy ? readable.find((f) => f.key === groupBy) : undefined;
   const cellText = (f: FieldMeta, r: Row): string => {
-    const known = fieldOptions?.[f.key];
-    if (!known) return formatCell(f, r, t, locale);
+    // Relasi kustom: `ref.labelField` milik model target, bukan kolom baris ini.
+    const known = fieldOptions?.[f.key] ?? (isCustomRef(f) ? { options: [] } : undefined);
+    if (!known) return formatCell(f, r, t, locale, timeZone);
     const v = r[f.key] === null || r[f.key] === undefined ? "" : String(r[f.key]);
     return known.options.find((o) => o.value === v)?.label ?? (r[`${f.key}_label`] as string | undefined) ?? shortId(v);
   };
@@ -267,6 +285,10 @@ export function ListView({
 
   return (
     <div className="space-y-3">
+      {companyId !== undefined && readable.filter((f) => isCustomRef(f) && f.ref && (f.filterable || visible.includes(f.key))).map((f) => (
+        <CustomRef key={f.key} field={f} companyId={companyId} onOptions={onOptions}
+          ids={visible.includes(f.key) ? loadedRows.flatMap((r) => (r[f.key] ? [String(r[f.key])] : [])) : []} />
+      ))}
       <div className="flex flex-wrap items-end gap-2">
         <div className="min-w-48 flex-1">
           <label htmlFor={`${model.key}-q`} className="mb-1 block">{messages?.search ?? t("common.search")}</label>
@@ -294,7 +316,8 @@ export function ListView({
                       : f.options?.map((o) => <option key={o.value} value={o.value}>{labelText(o, t, locale)}</option>)}
                 </Select>
               ) : (
-                <Input id={fid} value={filters[f.key] ?? ""} onChange={change} />
+                <Input id={fid} type={f.type === "date" ? "date" : undefined} value={filters[f.key] ?? ""} onChange={change}
+                  placeholder={f.type === "text" && f.filterOps && !f.filterOps.includes("contains") ? t("records.filter.exact") : undefined} />
               )}
             </div>
           );

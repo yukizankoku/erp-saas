@@ -56,6 +56,12 @@ export interface FieldMeta {
   multiple?: boolean;
   maxLength?: number;
   widget?: string;
+  /** Digit di belakang koma; 0 = bilangan bulat. */
+  scale?: number;
+  /** Mata uang tetap (money field kustom). */
+  currency?: string;
+  /** Nilai awal record baru, dalam bentuk nilai API. */
+  defaultValue?: unknown;
 }
 
 export interface LookupItem {

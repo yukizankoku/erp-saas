@@ -14,7 +14,7 @@ from uuid import UUID
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.framework.custom_fields.field_types import FieldSpec
+from app.framework.custom_fields.field_types import DEFAULT_TEXT_LENGTH, FieldSpec
 from app.framework.custom_fields.registry import customizable
 from app.framework.custom_fields.service import CustomFieldService
 from app.framework.custom_fields.visibility import FieldAudience, is_editable, is_visible
@@ -61,6 +61,12 @@ def to_def(spec: FieldSpec, audience: FieldAudience) -> CustomFieldDef | None:
         multiple=multiple,
         ref_model=spec.config.get("target_model") if spec.field_type == "relation" else None,
         filter_ops=("contains",) if multiple else ("eq", "in"),
+        max_length=spec.config.get("max_length", DEFAULT_TEXT_LENGTH)
+        if spec.field_type == "text"
+        else None,
+        scale=0 if spec.field_type == "integer" else spec.config.get("scale"),
+        currency=spec.config.get("currency"),
+        default=spec.default_value,
     )
 
 

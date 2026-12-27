@@ -8,6 +8,8 @@ import { isForbidden, useErrorMessage } from "../auth/errors";
 import { useI18n } from "../i18n-context";
 import type { RecordSource } from "./api";
 import { ApiLookup } from "./ApiLookup";
+import { asMoney, customChange, isHiddenRef } from "./custom";
+import { DateInput, INCOMPLETE, MoneyInput, MultiChoice } from "./CustomInputs";
 import { Lookup } from "./Lookup";
 import { allowedActions, canWrite, labelText, readableFields, rebase, safeGet, safeSet } from "./meta";
 import type { ActionMeta, Can, FieldMeta, LookupSource, ModelMeta, Row } from "./meta";
@@ -17,11 +19,17 @@ const AUDIT_FIELDS = new Set(["created_at", "updated_at", "created_by"]);
 const GENERAL_TAB = "records.tab.general";
 const SIDE_TABS = ["activity", "history", "attachments", "approval"] as const;
 
-export function validateField(f: FieldMeta, v: unknown): "required" | "number" | null {
-  const empty = v === undefined || v === null || v === "";
-  if (f.required && f.type !== "boolean" && empty) return "required";
-  if ((f.type === "number" || f.type === "money") && !empty && !NUM_RE.test(String(v).trim())) return "number";
-  return null;
+type FieldIssue = "required" | "number" | "integer" | "currency" | "date";
+
+export function validateField(f: FieldMeta, value: unknown): FieldIssue | null {
+  const money = asMoney(value);
+  const v = money ? money.amount : value;
+  const empty = v === undefined || v === null || String(v).trim() === "" || (Array.isArray(v) && v.length === 0);
+  if (empty) return f.required && f.type !== "boolean" && !isHiddenRef(f, v) ? "required" : null;
+  if ((f.type === "number" || f.type === "money") && !NUM_RE.test(String(v).trim())) return "number";
+  if (f.scale === 0 && String(v).includes(".")) return "integer";
+  if (money && !f.currency && !/^[A-Z]{3}$/.test(money.currency)) return "currency";
+  return v === INCOMPLETE && (f.type === "date" || f.type === "datetime") ? "date" : null;
 }
 
 export interface FormViewProps {
@@ -58,6 +66,11 @@ function requestBody(fields: FieldMeta[], can: Can, values: Row, before: Row | n
   const clean = (f: FieldMeta, v: unknown) => (typeof v === "string" ? v.trim() : v) ?? (f.type === "text" ? "" : null);
   for (const f of fields) {
     if (!canWrite(f, can) || (before && f.immutable)) continue;
+    if (f.custom) {
+      const change = customChange(f, values[f.key], before);
+      if (change) out[f.key] = change.value;
+      continue;
+    }
     const v = clean(f, values[f.key]);
     if (before) {
       if (v !== clean(f, before[f.key])) out[f.key] = v === "" && f.type !== "text" ? null : v;
@@ -124,15 +137,17 @@ function ApiForm({ record, model, can, onSaved, onConflict, forbiddenMessage, ..
       } else if (isForbidden(e)) setMessage(forbiddenMessage ?? errorMessage(e));
       else {
         const byField: Record<string, string> = {};
+        // Pesan field kustom dari server sudah dalam bahasa pengguna (`Accept-Language`).
+        const custom = e instanceof ApiError && e.code === "custom_field.invalid";
         if (e instanceof ApiError && e.status === 422) {
           for (const fe of e.fieldErrors) {
             const last = String(fe.loc.at(-1));
             const key = fe.loc.at(-2) === "custom_fields" ? `cf.${last}` : last;
-            if (model.fields.some((f) => f.key === key)) byField[key] = t("records.form.invalid_field");
+            if (model.fields.some((f) => f.key === key)) byField[key] = (custom && fe.msg) || t("records.form.invalid_field");
           }
         }
         setServerErrors(byField);
-        if (Object.keys(byField).length === 0) setMessage(errorMessage(e));
+        if (Object.keys(byField).length === 0) setMessage((custom && e.fieldErrors[0]?.msg) || errorMessage(e));
       }
     } finally {
       setBusy(false);
@@ -170,6 +185,7 @@ function Form({
   const [init] = useState(() => {
     const base: Row = { ...(initial ?? {}) };
     if (wf && base[wf.field] === undefined) base[wf.field] = wf.states[0]?.value;
+    if (!initial) for (const f of model.fields) if (f.defaultValue !== undefined && canWrite(f, can)) base[f.key] = f.defaultValue;
     const raw = draftKey ? safeGet(draftKey) : null;
     if (raw) {
       try {
@@ -218,7 +234,7 @@ function Form({
     return () => clearTimeout(id);
   }, [values, fields, can, draftKey, debounceMs]);
 
-  const errors: Record<string, "required" | "number" | null> = {};
+  const errors: Record<string, FieldIssue | null> = {};
   for (const f of fields) if (canWrite(f, can)) errors[f.key] = validateField(f, values[f.key]);
   const shown = (k: string) => (touched.has(k) ? errors[k] : null);
   const touch = (k: string) => setTouched((s) => new Set(s).add(k));
@@ -265,16 +281,19 @@ function Form({
     const writable = canSave && canWrite(f, can) && wf?.field !== f.key && !(existing && f.immutable);
     const local = shown(f.key);
     const err = local ? t(`validation.${local}`) : edited.keys.has(f.key) ? undefined : serverErrors?.[f.key];
+    const hidden = isHiddenRef(f, values[f.key]);
+    const described = [err && `${id}-err`, hidden && `${id}-hint`].filter(Boolean).join(" ") || undefined;
     const common = {
       id,
       disabled: !writable,
       readOnly: !writable,
       "aria-invalid": err ? true : undefined,
-      "aria-describedby": err ? `${id}-err` : undefined,
+      "aria-describedby": described,
       "aria-required": f.required || undefined,
       onBlur: () => touch(f.key),
     } as const;
     const v = values[f.key];
+    const special = { ...common, value: v, onChange: (next: unknown) => set(f.key, next) };
     let input;
     if (f.type === "boolean") {
       input = (
@@ -285,7 +304,7 @@ function Form({
       const lf = f.ref.labelField;
       const shared = {
         id, disabled: !writable, value: String(v ?? ""), onBlur: () => touch(f.key), "aria-invalid": err ? true : undefined,
-        "aria-describedby": err ? `${id}-err` : undefined, "aria-required": f.required || undefined,
+        "aria-describedby": described, "aria-required": f.required || undefined,
       };
       const source = lookups?.[f.ref.model];
       // Dari API `ref.labelField` adalah field milik target; label di baris induk bernama `<field>_label`.
@@ -296,6 +315,12 @@ function Form({
         <ApiLookup {...shared} target={f.ref.model} companyId={companyId!} rowLabel={values[`${f.key}_label`] as string | undefined}
           onChange={(rid) => set(f.key, rid)} />
       );
+    } else if (f.type === "select" && f.multiple) {
+      input = <MultiChoice {...special} field={f} labelledBy={`${id}-label`} />;
+    } else if (f.type === "money" && f.custom) {
+      input = <MoneyInput {...special} field={f} label={labelText(f, t, locale)} />;
+    } else if (f.type === "date" || f.type === "datetime") {
+      input = <DateInput {...special} type={f.type} />;
     } else if (f.type === "select") {
       input = (
         <Select {...common} value={String(v ?? "")} onChange={(e) => set(f.key, e.target.value)}>
@@ -310,7 +335,7 @@ function Form({
       );
     } else {
       input = (
-        <Input {...common} maxLength={f.maxLength} type={f.type === "date" ? "date" : "text"}
+        <Input {...common} maxLength={f.maxLength}
           inputMode={f.type === "number" || f.type === "money" ? "decimal" : undefined}
           className={f.type === "number" || f.type === "money" ? "text-right tabular-nums" : undefined}
           value={String(v ?? "")} onChange={(e) => set(f.key, e.target.value)} />
@@ -318,10 +343,11 @@ function Form({
     }
     return (
       <div key={f.key}>
-        <label htmlFor={id} className="mb-1 block">
+        <label id={`${id}-label`} htmlFor={f.multiple ? undefined : id} className="mb-1 block">
           {labelText(f, t, locale)}{f.required && <span aria-hidden="true" className="text-danger"> *</span>}
         </label>
         {input}
+        {hidden && <p id={`${id}-hint`} className="mt-1 text-muted">{t("records.ref.hidden")}</p>}
         {err && <p id={`${id}-err`} role="alert" className="mt-1 text-danger">{err}</p>}
       </div>
     );

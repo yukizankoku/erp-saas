@@ -35,8 +35,9 @@ function field(v: unknown): FieldMeta[] {
   const known = typeof v.type === "string" && TYPES.includes(v.type);
   const type = known ? (v.type as FieldType) : "text";
   const custom = v.custom === true;
-  // Endpoint list modul belum menerima field kustom di query (422): jangan tawarkan sort/filter/group.
-  const queryable = known && !custom;
+  const currency = str(v.currency);
+  // Filter field kustom hanya cocok-persis: datetime (presisi detik) dan uang tanpa mata uang tetap tak ditawarkan.
+  const exactOnly = custom && (type === "datetime" || (type === "money" && !currency));
   const out: FieldMeta = {
     key,
     labelKey: str(v.labelKey) ?? key,
@@ -45,11 +46,11 @@ function field(v: unknown): FieldMeta[] {
     readOnly: !known || v.readOnly === true,
     immutable: v.immutable === true,
     listDefault: v.listDefault === true,
-    sortable: queryable && v.sortable === true,
-    searchable: queryable && v.searchable === true,
-    filterable: queryable && v.filterable === true,
-    groupable: queryable && v.groupable === true,
-    filterOps: queryable ? strings(v.filterOps) : [],
+    sortable: known && v.sortable === true,
+    searchable: known && v.searchable === true,
+    filterable: known && v.filterable === true && !exactOnly,
+    groupable: known && v.groupable === true,
+    filterOps: known ? strings(v.filterOps) : [],
     custom,
     multiple: v.multiple === true,
   };
@@ -60,6 +61,9 @@ function field(v: unknown): FieldMeta[] {
   if (str(v.tab)) out.tab = str(v.tab);
   if (str(v.widget)) out.widget = str(v.widget);
   if (typeof v.maxLength === "number" && v.maxLength > 0) out.maxLength = v.maxLength;
+  if (typeof v.scale === "number" && Number.isInteger(v.scale) && v.scale >= 0) out.scale = v.scale;
+  if (currency) out.currency = currency;
+  if (v.defaultValue !== undefined && v.defaultValue !== null) out.defaultValue = v.defaultValue;
   // `readPerm`/`writePerm` sengaja tak diambil: server sudah menyaring per user (`readOnly`).
   return [out];
 }
