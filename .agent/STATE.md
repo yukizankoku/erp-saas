@@ -1,7 +1,7 @@
 # STATE — status terkini proyek
 > Diperbarui setiap checkpoint oleh PM Agent. Maks. 150 baris; ganti isi lama, jangan menumpuk riwayat.
 
-**Diperbarui:** 2026-12-27 WIB (run 2026-12-27T1859 manual; s.d. PR #256)
+**Diperbarui:** 2026-12-27 WIB (run 2026-12-27T2041 manual; s.d. PR #256)
 **Fase aktif:** 1 — Platform Inti · **Mode:** active
 **Batas pemakaian:** berhenti bila mingguan ≥ 65% Sen–Jum; Sab–Min WIB s.d. 100% (keputusan PO 25 Nov). Terakhir: mingguan 6% (30 Nov 20:42 WIB).
 
@@ -30,8 +30,7 @@
 - **22–25 Des:** #153 (#9 B) audit `login` per tenant (ADR 0010 addendum C); #155 log JSON; #158 GC logo lama; #159 logo company presign;
   #162 route dev `/_local-storage/{key}` (hanya local/test, ADR 0009); #163 hapus company/cabang/gudang (409 `org.in_use`). Detail: git log/ADR.
   Sisa: Sentry (PO), GC unggahan logo yatim, UI `settings` company, pemilih cabang aktif.
-- **Run 0011 (26 Des):** #168 (ADR 0020 tugas 1: `tenant_plans`, migrasi `0018`, katalog `app/core/plans/catalog.py`, `EntitlementService`
-  fail-closed), #170 (tugas 2: `PlanLimitExceeded` 409/`PlanReadOnly` 403, `core.plan.view`, `GET /api/v1/tenant/plan`). Detail: ADR 0020.
+- **Run 0011 (26 Des):** #168/#170 ADR 0020 tugas 1–2 (katalog `app/core/plans/catalog.py`, `EntitlementService` fail-closed). Detail: ADR 0020.
   Catatan: signup #26 wajib bind konteks dulu; cache paket tak dibuang saat ROLLBACK TO SAVEPOINT.
 - **26 Des (run 0511/1011/1511):** #174 halaman paket, #175 cache entitlement savepoint, #177 `scripts/plan.py`, #181 aksesibilitas TopBar,
   #182/#184 API & halaman penomoran, #187 cabut sesi lain, #188 editor kondisi approval, #191 seri unik (migrasi `0019`). Detail: git log.
@@ -93,15 +92,16 @@
 - **Run 2026-12-27T1859 (manual, PO "lanjutkan"):** #252 (`43d846e`, #241 ditutup, disetujui PO) restore/purge Recycle Bin memakai scope
   yang sama dengan hapus. #253 (`350686e`, #248 butir 1–2) job purge berhalaman melewati record tertahan, batas 5 menit/run. #255 (`c2c031b`,
   #254 ditutup) ADR 0020 tugas 7: `scripts/plan.py lifecycle` (trial → `read_only` → 30 hr `archived`; pengingat H-3/H-1; `notify(dedupe_key=...)`
-  WAJIB dari handler job). #256 (#65 sebagian,
-  merge hanya atas persetujuan PO) API role `/api/v1/iam/{permissions,roles}`; aturan baru: non-Owner tak bisa ubah izin role yang ia pegang,
-  aktor ber-scope terbatas tak bisa ubah role template (ADR 0008). Sec PWN, diperbaiki. #257 = batas entri galat 422. Tanpa migrasi.
+  WAJIB dari handler job). #256 (`0659bbf`, #65 sebagian, disetujui PO) API role `/api/v1/iam/{permissions,roles}`: non-Owner tak bisa ubah
+  izin role yang ia pegang, aktor ber-scope terbatas tak bisa ubah role template (ADR 0008). #257 = batas entri galat 422. Tanpa migrasi.
 ## Dalam review / menunggu
+- **API member (#65) MENUNGGU PO** (PR berlabel `needs-po` di `claude/fervent-carson-9sabb0`, run 2026-12-27T2041; jangan dikerjakan ulang):
+  `/api/v1/iam/members` daftar/detail, `PUT .../roles`, `PUT .../scopes`; member di luar scope aktor = 404; `version` naik saat role/scope berubah.
 - **#165 ADR 0020 Diterima** (PO 25 Des): Trial 30 hr (PO 26 Des, migrasi `0021`; awalnya 14)/5 user/1 co/2 cab/2 gdg/200 MB; tenant lama `business`; audit lihat 90 hr,
   simpan fisik min 1 thn; baca-saja +profil/password/MFA/paket; arsip 30 hr→purge manual; user suspend tak dihitung.
   Tugas 1–7, 8A, 10A, 10B selesai (`lifecycle` belum terjadwal: butuh secret owner → PO). 8B, 9, 11 belum ada issue. Job partisi audit (8) tak mendesak (partisi s.d. 2028-12; butuh jalur owner). Nit #171 masih terbuka.
 ## Berikutnya (urutan)
-0. #65 sisa: API member (daftar, detail, role, scope; anggota di luar scope aktor jangan tampil — tanpa oracle #194), lalu halaman iam di web.
+0. Halaman iam di web: role dulu (API sudah di develop), member setelah PR API member merged.
    Pekerja job (`get_job_runner`) belum ada di deployment: pengingat, purge, dan GC hanya mengantre (#248 butir 3, #247).
 1. ADR 0020: 9 imx `import_max_rows` (menunggu endpoint impor #13; WAJIB `ensure_capacity(adding=n)`; `bulk_*` dilarang);
    8B job `audit.prune_partitions` (jalur owner). Penulis IAM baru WAJIB `_serialize_authz_changes` pertama (ADR 0008);
@@ -131,6 +131,7 @@
   baru, cek keanggotaan); **company aktif lewat header `X-Company-Id`** divalidasi ke hak akses user tiap request.
 - Penyedia email production: **Resend** → #59. `db-production` Required reviewers aktif.
 ## Menunggu PO
+- PR API member (#65). #258 `edit_role` menolak bila pemegang berizin lebih luas (saran: ya). #259 suspend saat paket baca-saja (saran: ya).
 - HOLD (jangan diingatkan): Resend (domain, secret, `MAILER_BACKEND`, `OUTBOX_DISPATCH_SECRET`) & penjadwal outbox.
 ## Catatan teknis
 - Uji web yang memicu muat ulang `ListView`: bungkus pengecekan jumlah GET dengan `waitFor` (CI #230 sempat gagal).
