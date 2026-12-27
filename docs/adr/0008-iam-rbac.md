@@ -309,6 +309,9 @@ dengan tenant / `switch-tenant` (#3B, §4).
   dipinjamkan lewat role sementara bisa disalin ke role sendiri dan bertahan setelah role sementara dicabut. Aktor
   ber-scope terbatas tidak boleh menyentuh role template, karena template dipakai seluruh tenant (role tanpa pemegang
   lolos cek pemegang). Keduanya hanya di `edit_role`; `set_role_permissions` (kode sistem) tidak berubah.
+  Yang **tidak** dicegah (akibat aturan "boleh memberi izin yang dipegang"; tercatat di audit): dua admin saling
+  menyalin izin ke role masing-masing, dan aktor ber-scope terbatas menambah izinnya ke role kustom tanpa pemegang yang
+  kelak ditugaskan orang lain. API member wajib menampilkan isi role saat menugaskan.
 - `iam.role.create`/`iam.role.edit` dicek ulang setelah kunci tenant didapat (`add_role`, `edit_role`).
 - Nama role dinormalkan NFKC dan karakter tak terlihat ditolak, sehingga nama tiruan bentrok dengan aslinya. Huruf serupa
   dari aksara lain (mis. "О" Kiril) tidak dideteksi: UI wajib menampilkan penanda role bawaan dari `template_key`.

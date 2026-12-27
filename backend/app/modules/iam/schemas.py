@@ -24,7 +24,9 @@ MAX_DESCRIPTION = 500
 MAX_NAME = 100
 _HIDDEN_CATEGORIES = frozenset({"Cc", "Cf", "Cn", "Co", "Cs", "Zl", "Zp"})
 # Tampak kosong tetapi berkategori huruf/tanda/simbol (Hangul filler, CGJ, braille kosong, dll.).
-_BLANK = frozenset("\u034f\u115f\u1160\u17b4\u17b5\u2800\u3164\uffa0")
+_BLANK = frozenset(
+    "\u034f\u115f\u1160\u17b4\u17b5\u180b\u180c\u180d\u180f\u2800\u3164\uffa0\U00016fe4\U0001d159"
+)
 
 
 def _hidden(char: str) -> bool:
@@ -39,7 +41,7 @@ def _hidden(char: str) -> bool:
 def _role_name(value: str) -> str:
     """Nama role satu baris tanpa karakter tersembunyi, dinormalkan NFKC: dua role yang tampak sama
     harus bentrok, agar role tiruan tidak ditugaskan karena keliru."""
-    name = unicodedata.normalize("NFKC", value).strip()
+    name = " ".join(unicodedata.normalize("NFKC", value).split())  # spasi ganda tampak tunggal
     if any(_hidden(c) for c in (*value, *name)):
         raise ValueError("must not contain control or invisible characters")
     if not 1 <= len(name) <= MAX_NAME:

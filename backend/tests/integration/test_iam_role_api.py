@@ -124,6 +124,7 @@ async def test_patch_without_a_change_keeps_the_version(
         {"name": "a\u202eb"},
         {"name": "Owner\ufe0f"},
         {"name": "\u3164"},
+        {"name": "Owner\u180b"},
         {"name": "A", "permissions": ["org.company.fly"]},
         {"name": "A", "description": "a\x00"},
         {"name": "A", "description": "a\u202eb"},
@@ -284,8 +285,10 @@ async def test_lookalike_name_conflicts_with_the_original(
     fullwidth = await client.post(API, json={"name": "\uff21dmin"}, headers=headers)
     assert fullwidth.status_code == 409
     await _create(client, headers, name="Caf\u00e9")
-    decomposed = await client.post(API, json={"name": "Cafe\u0301"}, headers=headers)
-    assert decomposed.status_code == 409
+    await _create(client, headers, name="Super Kasir")
+    for name in ("Cafe\u0301", "Super  Kasir", "Super\u1680Kasir"):
+        lookalike = await client.post(API, json={"name": name}, headers=headers)
+        assert lookalike.status_code == 409, ascii(name)
 
 
 async def test_non_owner_cannot_change_permissions_of_a_role_they_hold(
@@ -355,7 +358,7 @@ async def test_permission_revoked_while_waiting_is_noticed(
             )
 
 
-async def test_stale_permission_codes_do_not_block_editing(
+async def test_stale_permission_codes_do_not_block_editing_and_are_removed(
     client: httpx.AsyncClient, headers: Headers, admin_engine: AsyncEngine
 ) -> None:
     role = await _create(client, headers, permissions=[VIEW])
@@ -365,6 +368,10 @@ async def test_stale_permission_codes_do_not_block_editing(
     url = f"{API}/{role['id']}"
     current = await client.get(url, headers=headers)
     assert current.json()["permissions"] == [VIEW]
-    version = {"If-Match": current.headers["ETag"]}
-    body = {"name": "Baru", "permissions": current.json()["permissions"]}
-    assert (await client.patch(url, json=body, headers=headers | version)).status_code == 200
+    for body in ({"name": "Baru"}, {"permissions": [VIEW]}):
+        version = {"If-Match": (await client.get(url, headers=headers)).headers["ETag"]}
+        assert (await client.patch(url, json=body, headers=headers | version)).status_code == 200
+        async with admin_engine.connect() as conn:
+            sql = text("SELECT permissions FROM iam_roles WHERE id = :i")
+            stored = (await conn.execute(sql, {"i": UUID(role["id"])})).scalar_one()
+        assert ("old.module.view" in stored) is ("permissions" not in body)

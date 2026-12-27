@@ -715,9 +715,11 @@ async def edit_role(
             role = await update_role(session, actor_id=actor_id, role_id=role_id, values=labels)
         except IntegrityError as exc:
             raise _role_conflict(exc) from exc
-    if "permissions" in values and set(values["permissions"]) != current:
-        if not is_owner and await _holds_role(session, actor_id, role_id):
-            raise PermissionDenied()
+    wanted = set(values["permissions"]) if "permissions" in values else set(role.permissions)
+    changes_grants = "permissions" in values and wanted != current
+    if changes_grants and not is_owner and await _holds_role(session, actor_id, role_id):
+        raise PermissionDenied()
+    if wanted != set(role.permissions):  # termasuk membuang kode usang yang tak tampak di API
         role = await set_role_permissions(
             session, actor_id=actor_id, role_id=role_id, permissions=values["permissions"]
         )
