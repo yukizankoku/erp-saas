@@ -5,6 +5,7 @@ import { seriousViolations } from "../axe";
 import { App } from "../App";
 import { jsonResponse, mockApi, problem, TOKEN } from "../auth/test-utils";
 import { maskNpwp } from "./api";
+import { COMPANY_META_PATH, companyMeta } from "./metaFixtures";
 
 const C1 = {
   id: "0192a000-0000-7000-8000-000000000001",
@@ -29,6 +30,7 @@ const PATCH = `PATCH /api/v1/org/companies/${C1.id}`;
 function setup(handlers: Record<string, (r: Request) => Response> = {}) {
   const f = mockApi({
     "POST /api/v1/auth/refresh": () => jsonResponse(200, TOKEN),
+    [COMPANY_META_PATH]: () => jsonResponse(200, companyMeta()),
     [LIST]: () => jsonResponse(200, { items: [C1], page: 1, page_size: 50, has_more: false }),
     ...handlers,
   });
@@ -37,9 +39,9 @@ function setup(handlers: Record<string, (r: Request) => Response> = {}) {
   return f;
 }
 const fillCreate = () => {
-  fireEvent.change(screen.getByLabelText("Kode"), { target: { value: "PT2" } });
+  fireEvent.change(screen.getByLabelText("Kode", { selector: "#co-form-code" }), { target: { value: "PT2" } });
   fireEvent.change(screen.getByLabelText("Nama legal", { selector: "#co-form-legal_name" }), { target: { value: "PT Dua" } });
-  fireEvent.change(screen.getByLabelText(/^NPWP/), { target: { value: "01.234.567.8-901.234" } });
+  fireEvent.change(screen.getByLabelText(/^NPWP/, { selector: "#co-form-npwp" }), { target: { value: "01.234.567.8-901.234" } });
   fireEvent.click(screen.getByRole("button", { name: "Simpan" }));
 };
 
@@ -65,6 +67,7 @@ describe("Halaman perusahaan", () => {
     const f = setup({ [POST]: () => jsonResponse(201, { ...C1, code: "PT2" }) });
     render(<App />);
     await screen.findByText("PT Satu");
+    await screen.findByRole("form", { name: "Tambah perusahaan" });
     fillCreate();
     expect(await screen.findByText("Perusahaan disimpan.")).toBeInTheDocument();
     const post = f.calls.find((c) => c.key === POST);
@@ -88,21 +91,24 @@ describe("Halaman perusahaan", () => {
     });
     render(<App />);
     await screen.findByText("PT Satu");
+    await screen.findByRole("form", { name: "Tambah perusahaan" });
     fillCreate();
     expect(await screen.findByText("Nilai tidak valid.")).toBeInTheDocument();
-    expect(screen.getByLabelText(/^NPWP/)).toHaveAttribute("aria-invalid", "true");
+    expect(screen.getByLabelText(/^NPWP/, { selector: "#co-form-npwp" })).toHaveAttribute("aria-invalid", "true");
   });
 
   it("403 dan 409 pada simpan ditampilkan sebagai pesan umum", async () => {
     setup({ [POST]: () => problem(403, "permission.denied") });
     const first = render(<App />);
     await screen.findByText("PT Satu");
+    await screen.findByRole("form", { name: "Tambah perusahaan" });
     fillCreate();
     expect(await screen.findByText("Anda tidak memiliki izin untuk menyimpan perusahaan.")).toBeInTheDocument();
     first.unmount();
     setup({ [POST]: () => problem(409, "org.code_conflict") });
     render(<App />);
     await screen.findByText("PT Satu");
+    await screen.findByRole("form", { name: "Tambah perusahaan" });
     fillCreate();
     expect(await screen.findByText(/Kode ini sudah digunakan/)).toBeInTheDocument();
   });
@@ -119,8 +125,8 @@ describe("Halaman perusahaan", () => {
     await screen.findByText("PT Satu");
     fireEvent.click(await screen.findByRole("button", { name: "Ubah PT Satu" }));
     const form = screen.getByRole("form", { name: "Ubah perusahaan" });
-    expect(within(form).getByLabelText(/^NPWP/)).toHaveValue("");
-    fireEvent.change(within(form).getByLabelText("Nama legal"), { target: { value: "PT Satu Baru" } });
+    expect(within(form).getByLabelText(/^NPWP/, { selector: "#co-form-npwp" })).toHaveValue("");
+    fireEvent.change(within(form).getByLabelText("Nama legal", { selector: "input" }), { target: { value: "PT Satu Baru" } });
     fireEvent.click(within(form).getByRole("button", { name: "Simpan" }));
     expect(await screen.findByText("Perusahaan disimpan.")).toBeInTheDocument();
     expect(f.calls.find((c) => c.key === PATCH)?.body).toEqual({ legal_name: "PT Satu Baru" });

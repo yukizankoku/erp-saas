@@ -158,10 +158,11 @@ describe("Gudang", () => {
     const f = setup("/org/warehouses", { [`POST ${WHP}`]: () => jsonResponse(201, WH) });
     render(<App />);
     await screen.findByText("Gudang Utama");
-    await screen.findAllByRole("option", { name: "JKT — Jakarta" });
-    fireEvent.change(screen.getByLabelText("Kode gudang"), { target: { value: "WH2" } });
-    fireEvent.change(screen.getByLabelText("Nama gudang"), { target: { value: "Gudang Dua" } });
-    fireEvent.change(screen.getByLabelText("Cabang (opsional)"), { target: { value: B1 } });
+    fireEvent.change(screen.getByLabelText(/^Kode gudang/), { target: { value: "WH2" } });
+    fireEvent.change(screen.getByLabelText(/^Nama gudang/), { target: { value: "Gudang Dua" } });
+    const branch = await screen.findByRole("combobox", { name: "Cabang (opsional)" });
+    fireEvent.keyDown(branch, { key: "ArrowDown" });
+    fireEvent.click(await screen.findByRole("option", { name: "JKT — Jakarta" }));
     fireEvent.click(screen.getByRole("button", { name: "Simpan" }));
     expect(await screen.findByText("Gudang disimpan.")).toBeInTheDocument();
     expect(f.calls.find((c) => c.key === `POST ${WHP}`)?.body).toEqual({ company_id: C1, code: "WH2", name: "Gudang Dua", branch_id: B1 });

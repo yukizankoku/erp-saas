@@ -4,6 +4,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { seriousViolations } from "../axe";
 import { App } from "../App";
 import { jsonResponse, mockApi, problem, TOKEN } from "../auth/test-utils";
+import { COMPANY_META_PATH, companyMeta } from "./metaFixtures";
 
 const ID = "0192a000-0000-7000-8000-000000000001";
 const C1 = {
@@ -32,6 +33,7 @@ const puts: { url: string; type: string | null }[] = [];
 function setup(company = C1, handlers: Record<string, (r: Request) => Response> = {}, putStatus = 200) {
   const api = mockApi({
     "POST /api/v1/auth/refresh": () => jsonResponse(200, TOKEN),
+    [COMPANY_META_PATH]: () => jsonResponse(200, companyMeta()),
     "GET /api/v1/org/companies": () => jsonResponse(200, { items: [company], page: 1, page_size: 50, has_more: false }),
     [UPLOAD]: () => jsonResponse(200, { logo_key: KEY, upload: { url: "/_storage/put?sig=1", method: "PUT", headers: { "Content-Type": "image/png" }, expires_at: C1.created_at } }),
     [DOWNLOAD]: () => jsonResponse(200, { url: "/_storage/get?sig=2", expires_at: C1.created_at }),
