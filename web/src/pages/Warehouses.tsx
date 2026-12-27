@@ -115,6 +115,7 @@ function WarehousePageView({ meta, companyId }: OrgListContext) {
           reloadKey={reloadKey}
           onRows={onRows}
           fieldOptions={fieldOptions}
+          companyId={companyId}
           messages={{
             search: t("org.warehouse.search"),
             empty: t("org.warehouse.empty"),

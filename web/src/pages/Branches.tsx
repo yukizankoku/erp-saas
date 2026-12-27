@@ -174,6 +174,7 @@ function BranchPageView({ meta, companyId }: OrgListContext) {
           rowActions={canEdit || canDelete ? rowActions : undefined}
           reloadKey={reloadKey}
           onRows={onRows}
+          companyId={companyId}
           messages={{
             search: t("org.branch.search"),
             empty: t("org.branch.empty"),

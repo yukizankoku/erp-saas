@@ -7,7 +7,7 @@ lewat dependency `get_custom_field_source` (di-override test).
 
 from collections.abc import Sequence
 from dataclasses import dataclass
-from typing import Protocol
+from typing import Any, Protocol
 from uuid import UUID
 
 from app.framework.custom_fields.visibility import FieldAudience
@@ -35,6 +35,10 @@ class CustomFieldDef:
     # Operator filter field kustom (ADR 0014 §6: eq/in, contains untuk multi_choice); kosong =
     # bawaan tipe metadata.
     filter_ops: tuple[str, ...] = ()
+    max_length: int | None = None  # text
+    scale: int | None = None  # digit di belakang koma; 0 = bilangan bulat
+    currency: str | None = None  # money dengan mata uang tetap
+    default: Any = None  # bentuk JSON kanonik; mengisi form record baru
 
 
 @dataclass(frozen=True, slots=True)

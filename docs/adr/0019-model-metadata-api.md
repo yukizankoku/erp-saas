@@ -86,6 +86,9 @@ isolasi tenant.
   - `relation` → `reference` dengan `ref.model = target_model`.
   - `file` dilewati: tidak ada tipe metadata, lampiran lewat panel.
   - `filterOps` mengikuti operator field kustom: `eq`/`in`, atau `contains` untuk `multi_choice`.
+  - Kunci aditif untuk form (#231): `maxLength` (teks; > 255 → `widget: textarea`), `scale` (`0` = bilangan bulat,
+    nilainya dikirim sebagai angka JSON), `currency` (uang dengan mata uang tetap), `defaultValue`.
+  - Web tidak menawarkan filter untuk `datetime` dan uang tanpa mata uang tetap: operatornya hanya cocok-persis.
   - Urutan: `tab`, `section`, `sort_order`, key.
   - Label dan opsi adalah teks bebas dari admin tenant: frontend wajib merendernya sebagai teks saja (bukan HTML,
     Markdown, atau `href`).

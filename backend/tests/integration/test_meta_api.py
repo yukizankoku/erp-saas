@@ -330,12 +330,22 @@ async def test_real_source_maps_types_and_follows_role_visibility(
         admin_engine, tenant, "parent", "relation", config={"target_model": "org.company"}
     )
     await _define(admin_engine, tenant, "doc", "file")
+    await _define(admin_engine, tenant, "note", config={"max_length": 1000})
+    await _define(
+        admin_engine,
+        tenant,
+        "fee",
+        "money",
+        config={"currency": "IDR"},
+        default_value={"amount": 5},
+    )
     await _define(admin_engine, tenant, "secret", visible_role_ids=[seer_role])
     await _define(admin_engine, tenant, "locked", editable_role_ids=[seer_role])
     await _define(admin_engine, tenant, "gone", active=False)
 
     mine = _custom((await client.get(URL, headers=seer)).json())
-    assert set(mine) == {"cf.grade", "cf.tier", "cf.tags", "cf.parent", "cf.secret", "cf.locked"}
+    base = {"cf.grade", "cf.tier", "cf.tags", "cf.parent", "cf.note", "cf.fee"}
+    assert set(mine) == base | {"cf.secret", "cf.locked"}
     assert mine["cf.grade"]["type"] == "number" and mine["cf.grade"]["required"] is True
     assert mine["cf.grade"]["filterOps"] == ["eq", "in"]
     assert mine["cf.grade"]["label"] == {"id": "Label grade", "en": "grade label"}
@@ -348,6 +358,13 @@ async def test_real_source_maps_types_and_follows_role_visibility(
     assert mine["cf.parent"]["type"] == "reference"
     assert mine["cf.parent"]["ref"] == {"model": "org.company", "labelField": "legal_name"}
     assert mine["cf.locked"]["readOnly"] is False
+    # Kunci aditif untuk form (#231).
+    assert mine["cf.grade"]["scale"] == 0 and "currency" not in mine["cf.grade"]
+    assert mine["cf.locked"]["maxLength"] == 255 and "widget" not in mine["cf.locked"]
+    assert (mine["cf.note"]["maxLength"], mine["cf.note"]["widget"]) == (1000, "textarea")
+    fee = mine["cf.fee"]
+    assert (fee["scale"], fee["currency"]) == (2, "IDR")
+    assert fee["defaultValue"] == {"amount": "5.00", "currency": "IDR"}
 
     theirs = _custom((await client.get(URL, headers=other)).json())
     assert "cf.secret" not in theirs and "cf.doc" not in theirs and "cf.gone" not in theirs

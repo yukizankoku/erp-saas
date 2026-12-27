@@ -209,7 +209,7 @@ describe("metadata dari server", () => {
     expect(listQueryParams(rich(), q, 2)).toEqual({
       page: 3, page_size: 200, q: "ab", sort: "-q", group_by: "kind",
       "filter[q][contains]": "x y", "filter[kind][eq]": "a", "filter[flag][eq]": "true",
-      "filter[n][eq]": "1.5", "filter[d][eq]": "2026-12-01", "filter[owner][eq]": U1,
+      "filter[n][eq]": "1.5", "filter[d][eq]": "2026-12-01", "filter[owner][eq]": U1, "filter[cf.note][eq]": "z",
     });
     const stale: ListQuery = {
       page: 1, pageSize: 100, search: "a", sort: { key: "kind", dir: "asc" }, groupBy: "q",
