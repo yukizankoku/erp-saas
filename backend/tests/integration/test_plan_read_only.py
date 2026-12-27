@@ -8,7 +8,7 @@ import pytest
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
 
-from tests.integration.iam_helpers import World
+from tests.integration.iam_helpers import World, add_member
 from tests.integration.test_attachments import att_tables  # noqa: F401
 from tests.integration.test_auth import Factory, auth_tables  # noqa: F401
 from tests.integration.test_currency import currency_tables  # noqa: F401
@@ -58,6 +58,30 @@ async def test_expired_trial_allows_reads_and_personal_settings_only(
     await _set_plan(admin_engine, world.tenant_id, "business", "active")
     created = await client.post(f"{ORG}/companies", json=COMPANY, headers=h)
     assert created.status_code == 201, created.text
+
+
+async def test_read_only_tenant_can_still_revoke_access(
+    app: Any, client: httpx.AsyncClient, admin_engine: AsyncEngine, world: World
+) -> None:
+    """Karyawan keluar saat trial habis: aksesnya bisa dicabut, tetapi tidak dikembalikan (#259)."""
+    perms = ["iam.member.view", "iam.member.edit"]
+    h = await _hdr(app, client, admin_engine, world, perms)
+    _, _, target, _ = await add_member(admin_engine, world.tenant_id)
+    url = f"/api/v1/iam/members/{target}"
+    await _set_plan(admin_engine, world.tenant_id, "trial", "trial", ends="2020-01-01T00:00:00Z")
+    suspended = await client.post(f"{url}/suspend", headers=h)
+    assert (suspended.status_code, suspended.json()["status"]) == (200, "inactive"), suspended.text
+    await _denied(await client.post(f"{url}/reactivate", headers=h))
+    version = {"If-Match": (await client.get(url, headers=h)).headers["ETag"]}
+    await _denied(await client.put(f"{url}/roles", json={"role_ids": []}, headers=h | version))
+    scopes = {"scope_all": False, "scopes": []}
+    await _denied(await client.put(f"{url}/scopes", json=scopes, headers=h | version))
+    # Izin tetap dicek; tenant yang diarsipkan tetap tertutup.
+    viewer = await _hdr(app, client, admin_engine, world, ["iam.member.view"])
+    no_perm = await client.post(f"{url}/suspend", headers=viewer)
+    assert (no_perm.status_code, no_perm.json()["code"]) == (403, "permission.denied")
+    await _set_plan(admin_engine, world.tenant_id, "business", "archived")
+    await _denied(await client.post(f"{url}/suspend", headers=h))
 
 
 @pytest.mark.parametrize("status", ["archived", "purge_pending"])

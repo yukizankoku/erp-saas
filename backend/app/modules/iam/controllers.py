@@ -13,6 +13,7 @@ from pydantic import BaseModel, ConfigDict
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.db import get_session
+from app.core.iam.markers import allow_when_read_only
 from app.core.iam.registry import registry
 from app.framework.errors import InvalidInput
 from app.framework.http_version import IfMatch, set_etag
@@ -179,6 +180,7 @@ async def replace_member_scopes(
 
 
 @router.post("/members/{membership_id}/suspend", response_model=MemberStatusRead)
+@allow_when_read_only  # hanya mencabut akses, mis. karyawan keluar (ADR 0020 §6, #259)
 async def suspend_member(
     membership_id: UUID, access: MemberEditor, session: Session
 ) -> MemberStatusRead:
