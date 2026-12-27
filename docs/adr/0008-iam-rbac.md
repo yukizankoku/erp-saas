@@ -309,6 +309,10 @@ dengan tenant / `switch-tenant` (#3B, §4).
   dipinjamkan lewat role sementara bisa disalin ke role sendiri dan bertahan setelah role sementara dicabut. Aktor
   ber-scope terbatas tidak boleh menyentuh role template, karena template dipakai seluruh tenant (role tanpa pemegang
   lolos cek pemegang). Keduanya hanya di `edit_role`; `set_role_permissions` (kode sistem) tidak berubah.
+  Daftar permission juga tidak dapat diubah bila salah satu pemegang role itu (aktif maupun nonaktif) berizin lebih luas
+  dari aktor, atau Owner (#258, keputusan PO 27 Des 2026): tanpa ini, aturan #128 bisa dilewati lewat role kecil yang juga
+  dipegang member itu. Nama/deskripsi tetap boleh. Konsekuensi yang diterima: role dasar yang dipakai bersama hanya bisa
+  diubah izinnya oleh admin yang setara dengan pemegang terkuatnya, atau Owner.
   Yang **tidak** dicegah (akibat aturan "boleh memberi izin yang dipegang"; tercatat di audit): dua admin saling
   menyalin izin ke role masing-masing, dan aktor ber-scope terbatas menambah izinnya ke role kustom tanpa pemegang yang
   kelak ditugaskan orang lain. API member wajib menampilkan isi role saat menugaskan.
