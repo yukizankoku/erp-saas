@@ -1,6 +1,7 @@
 """Repository lampiran + operasi massal untuk soft delete induk (P1-10 memanggilnya)."""
 
 from datetime import UTC, datetime, timedelta
+from typing import Any
 from uuid import UUID
 
 import sqlalchemy as sa
@@ -14,6 +15,7 @@ from app.framework.attachments.models import (
     STATUS_REJECTED,
     Attachment,
 )
+from app.framework.plan_quota import prepare_quota_lock
 from app.framework.repository import (
     DEFAULT_PAGE_SIZE,
     MAX_PAGE_SIZE,
@@ -69,6 +71,7 @@ class AttachmentRepository(TenantRepository[Attachment]):
         sama-sama lolos kuota. Diambil juga untuk paket tanpa batas, agar unggahan yang sedang
         berjalan saat paket diturunkan tetap diserialkan dengan unggahan sesudahnya."""
         tenant_id = await ensure_tenant_bound(self.session)
+        await prepare_quota_lock(self.session, "attachment quota")  # RC + lock_timeout 3s (#229)
         await self.session.execute(
             sa.text("SELECT pg_advisory_xact_lock(hashtextextended(:k, 0))"),
             {"k": f"attachments-quota:{tenant_id}"},
@@ -79,38 +82,38 @@ class AttachmentRepository(TenantRepository[Attachment]):
         await self.lock_quota()
         return await self.usage_bytes(pending_ttl_seconds=pending_ttl_seconds)
 
+    @staticmethod
+    def _quota_select(*columns: sa.ColumnElement[Any]) -> sa.Select[Any]:
+        """Baris tenant untuk hitungan kuota, TERMASUK yang terhapus: `pending` yang ikut terhapus
+        bersama induknya tetap memesan kuota sampai TTL/GC (#229) — tanpa ini, hapus induk lalu
+        minta unggah lagi memberi URL unggah baru di luar batas paket/per pengguna."""
+        return sa.select(*columns).where(Attachment.tenant_id == require_tenant_id())
+
     async def usage_bytes(self, *, pending_ttl_seconds: int) -> int:
-        """Pemakaian: `ready` aktif + `pending` yang belum kedaluwarsa (tanpa kunci; baca saja)."""
+        """Pemakaian: `ready` aktif + `pending` belum kedaluwarsa, terhapus atau tidak (tanpa
+        kunci; baca saja)."""
         await ensure_tenant_bound(self.session)
         cutoff = datetime.now(UTC) - timedelta(seconds=pending_ttl_seconds)
-        stmt = (
-            self.select()
-            .with_only_columns(sa.func.coalesce(sa.func.sum(Attachment.size_bytes), 0))
-            .where(
-                sa.or_(
-                    Attachment.status == STATUS_READY,
-                    sa.and_(Attachment.status == STATUS_PENDING, Attachment.created_at > cutoff),
-                )
+        stmt = self._quota_select(sa.func.coalesce(sa.func.sum(Attachment.size_bytes), 0)).where(
+            sa.or_(
+                sa.and_(Attachment.status == STATUS_READY, Attachment.deleted_at.is_(None)),
+                sa.and_(Attachment.status == STATUS_PENDING, Attachment.created_at > cutoff),
             )
         )
         return int((await self.session.execute(stmt)).scalar_one())
 
     async def pending_of(self, user_id: UUID, *, pending_ttl_seconds: int) -> tuple[int, int]:
-        """(jumlah, byte) `pending` belum kedaluwarsa milik satu pengunggah.
+        """(jumlah, byte) `pending` belum kedaluwarsa milik satu pengunggah, terhapus atau tidak.
 
         Panggil di bawah `lock_quota`."""
         await ensure_tenant_bound(self.session)
         cutoff = datetime.now(UTC) - timedelta(seconds=pending_ttl_seconds)
-        stmt = (
-            self.select()
-            .with_only_columns(
-                sa.func.count(), sa.func.coalesce(sa.func.sum(Attachment.size_bytes), 0)
-            )
-            .where(
-                Attachment.uploaded_by == user_id,
-                Attachment.status == STATUS_PENDING,
-                Attachment.created_at > cutoff,
-            )
+        stmt = self._quota_select(
+            sa.func.count(), sa.func.coalesce(sa.func.sum(Attachment.size_bytes), 0)
+        ).where(
+            Attachment.uploaded_by == user_id,
+            Attachment.status == STATUS_PENDING,
+            Attachment.created_at > cutoff,
         )
         count, total = (await self.session.execute(stmt)).one()
         return int(count), int(total)
@@ -135,13 +138,18 @@ class AttachmentRepository(TenantRepository[Attachment]):
         return batch
 
     async def restore_for_parent(self, parent_model: str, parent_id: UUID, batch_id: UUID) -> None:
-        """Pulihkan hanya lampiran yang ikut terhapus dalam batch induk tersebut."""
+        """Pulihkan hanya lampiran yang ikut terhapus dalam batch induk tersebut.
+
+        Unggahan `pending` tidak dihidupkan lagi (#229): pesanan kuotanya akan lolos tanpa cek batas
+        paket/per pengguna. Baris itu tetap terhapus dan GC tetap mengakhirinya (TTL → `rejected`).
+        """
         await ensure_tenant_bound(self.session)
         await self.session.execute(
             sa.update(Attachment)
             .where(
                 *self._parent_clause(parent_model, parent_id),
                 Attachment.delete_batch_id == batch_id,
+                Attachment.status != STATUS_PENDING,
             )
             .values(
                 deleted_at=None,
