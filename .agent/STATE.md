@@ -131,8 +131,7 @@
   baru, cek keanggotaan); **company aktif lewat header `X-Company-Id`** divalidasi ke hak akses user tiap request.
 - Penyedia email production: **Resend** → #59. `db-production` Required reviewers aktif.
 ## Menunggu PO
-- PR API member (#65, di atas). #258: `edit_role` juga menolak bila pemegang role berizin lebih luas (saran: ya). #259: suspend member saat paket
-  baca-saja (saran: ya).
+- PR API member (#65). #258 `edit_role` menolak bila pemegang berizin lebih luas (saran: ya). #259 suspend saat paket baca-saja (saran: ya).
 - HOLD (jangan diingatkan): Resend (domain, secret, `MAILER_BACKEND`, `OUTBOX_DISPATCH_SECRET`) & penjadwal outbox.
 ## Catatan teknis
 - Uji web yang memicu muat ulang `ListView`: bungkus pengecekan jumlah GET dengan `waitFor` (CI #230 sempat gagal).
