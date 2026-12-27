@@ -120,6 +120,51 @@ def tenant_plans_grants_sql(role: str) -> str:
     return str(module.GRANTS_SQL).replace("app_runtime", role)
 
 
+def runtime_grants_sql(role: str) -> str:
+    """Salin hak `app_runtime` hasil migrasi (tabel, kolom, fungsi di skema public) ke `role` uji.
+
+    Sumbernya katalog setelah `upgrade head`, jadi grant uji selalu sama dengan produksi dan setiap
+    file test bisa jalan sendiri di database baru (#224), tanpa bergantung urutan file lain.
+    """
+    return f"""
+    DO $$
+    DECLARE r record;
+    BEGIN
+      FOR r IN
+        SELECT c.oid::regclass AS rel, c.relkind, a.privilege_type
+        FROM pg_class c
+        JOIN pg_namespace n ON n.oid = c.relnamespace
+        CROSS JOIN LATERAL aclexplode(c.relacl) a
+        WHERE n.nspname = 'public' AND a.grantee = 'app_runtime'::regrole
+      LOOP
+        EXECUTE format('GRANT %s ON %s %s TO {role}', r.privilege_type,
+                       CASE WHEN r.relkind = 'S' THEN 'SEQUENCE' ELSE 'TABLE' END, r.rel);
+      END LOOP;
+      FOR r IN
+        SELECT c.oid::regclass AS rel, att.attname, a.privilege_type
+        FROM pg_attribute att
+        JOIN pg_class c ON c.oid = att.attrelid
+        JOIN pg_namespace n ON n.oid = c.relnamespace
+        CROSS JOIN LATERAL aclexplode(att.attacl) a
+        WHERE n.nspname = 'public' AND a.grantee = 'app_runtime'::regrole
+      LOOP
+        EXECUTE format('GRANT %s (%I) ON TABLE %s TO {role}', r.privilege_type, r.attname, r.rel);
+      END LOOP;
+      FOR r IN
+        SELECT p.oid::regprocedure AS fn
+        FROM pg_proc p
+        JOIN pg_namespace n ON n.oid = p.pronamespace
+        CROSS JOIN LATERAL aclexplode(p.proacl) a
+        WHERE n.nspname = 'public' AND a.grantee = 'app_runtime'::regrole
+          AND a.privilege_type = 'EXECUTE'
+      LOOP
+        EXECUTE format('GRANT EXECUTE ON FUNCTION %s TO {role}', r.fn);
+      END LOOP;
+    END
+    $$
+    """
+
+
 def _upgrade_head(connection: Connection) -> None:
     config = Config()  # tanpa file ini env.py tidak memanggil fileConfig (logging pytest utuh)
     config.set_main_option("script_location", str(BACKEND_DIR / "migrations"))
@@ -162,6 +207,7 @@ async def _setup(url: str) -> None:
             # Tulis BaseRecord otomatis menulis `audit_log` (ADR 0010): skema migrasi wajib ada,
             # dan role uji (setara app_runtime) boleh INSERT + SELECT di sana.
             await conn.run_sync(_upgrade_head)
+            await conn.execute(text(runtime_grants_sql(APP_TEST_ROLE)))
             await conn.execute(text(audit_grants_sql(APP_TEST_ROLE)))
             await conn.execute(text(notification_grants_sql(APP_TEST_ROLE)))
             await conn.execute(text(approval_grants_sql(APP_TEST_ROLE)))
