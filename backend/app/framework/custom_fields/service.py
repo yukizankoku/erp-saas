@@ -35,6 +35,7 @@ from app.framework.custom_fields.field_types import (
     ValueIssue,
     is_empty,
     normalize_value,
+    parse_uuid,
     validate_config,
     validate_default,
     validate_label,
@@ -712,6 +713,8 @@ class CustomFieldService:
     ) -> sa.ColumnElement[bool]:
         """`from_query=True`: nilai masih teks query string (`filter[cf.<key>][<op>]=...`)."""
         entry = customizable.require(model_key)
+        if any(FIELD_KEY_RE.fullmatch(key) is None for key, _, _ in filters):
+            raise NotFilterable()  # key mentah dari klien (mis. ber-NUL) tak sampai ke query
         specs = await self.effective_fields(model_key, company_id)
         if company_id is None and entry.has_company and filters:
             # Tanpa company terpilih hanya definisi tenant yang berlaku; override company yang
@@ -721,4 +724,17 @@ class CustomFieldService:
                 spec = _spec(row)
                 if not (row.active and row.filterable and is_visible(spec, access)):
                     raise NotFilterable()
-        return custom_filter_criteria(entry.model, specs, access, filters, from_query=from_query)
+        clauses = [
+            custom_filter_criteria(entry.model, specs, access, filters, from_query=from_query)
+        ]
+        # Relasi ke target yang tak terlihat actor dibaca sebagai `null` (`serialize`), jadi filter
+        # atasnya juga tak boleh cocok: tanpa ini, filter membocorkan apa yang disembunyikan baca.
+        for key, op, raw in filters:
+            if specs[key].field_type != "relation":
+                continue
+            values = (raw.split(",") if from_query else raw) if op == "in" else [raw]
+            ids = [parse_uuid(v) for v in values]  # sudah tervalidasi di atas
+            found = await self._visible_targets(specs[key].config["target_model"], ids) or {}
+            visible = [entry.model.custom_fields.contains({key: i}) for i in ids if i in found]
+            clauses.append(sa.or_(*visible) if visible else sa.false())
+        return sa.and_(*clauses)

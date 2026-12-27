@@ -109,7 +109,9 @@ async def test_relation_to_an_invisible_target_is_null(
     app: Any, client: httpx.AsyncClient, admin_engine: AsyncEngine, world: World, factory: Factory
 ) -> None:
     t = world.tenant_id
-    await define(factory, t, "pair", "relation", config={"target_model": "org.branch"})
+    await define(
+        factory, t, "pair", "relation", config={"target_model": "org.branch"}, filterable=True
+    )
     await write_company(factory, t, world.company_x, {"pair": str(world.branch_b)})
     url = f"{API}/companies/{world.company_x}"
     owner = await _owner(app, client, admin_engine, world)
@@ -122,6 +124,14 @@ async def test_relation_to_an_invisible_target_is_null(
     )  # fmt: skip
     r = await client.get(url, headers=only_a)
     assert r.status_code == 200 and r.json()["custom_fields"] == {"pair": None}
+    # Filter tidak boleh membocorkan target yang disembunyikan saat dibaca.
+    both = f"{world.branch_a},{world.branch_b}"
+    for op, value in (("eq", str(world.branch_b)), ("in", both)):
+        params = {f"filter[cf.pair][{op}]": value}
+        hidden = await client.get(f"{API}/companies", params=params, headers=only_a)
+        assert _ids(hidden) == set() and hidden.json()["total"] == 0
+        seen = await client.get(f"{API}/companies", params=params, headers=owner)
+        assert _ids(seen) == {str(world.company_x)}
 
 
 async def test_filter_by_custom_field_types_and_errors(
@@ -135,6 +145,7 @@ async def test_filter_by_custom_field_types_and_errors(
     await define(factory, t, "open", "boolean", **mk)
     await define(factory, t, "tags", "multi_choice", config=options, **mk)
     await define(factory, t, "rent", "money", config={"currency": "IDR"}, **mk)
+    await define(factory, t, "at", "datetime", **mk)
     await define(factory, t, "closed", "text", model_key="org.branch")
     await define(factory, t, "hidden", "text", visible_role_ids=[], **mk)
     b1 = await _branch(
@@ -156,6 +167,9 @@ async def test_filter_by_custom_field_types_and_errors(
     assert _ids(await get(tags__contains="b")) == {str(b2)}
     assert _ids(await get(rent__eq="10")) == {str(b1)}
     assert _ids(await get(zone__eq="utara", size__eq="7")) == set()  # digabung AND
+    assert _ids(await get(rent__eq="9" * 30)) == set()  # 30 digit sah, di atas presisi bawaan
+    for edge in ("0001-01-01T00:00:00+14:00", "9999-12-31T23:59:59-14:00"):
+        assert _code(await get(at__eq=edge)) == (422, "custom_field.invalid")
     # Digabung dengan pencarian biasa dan `total` ikut terfilter.
     mixed = await client.get(
         f"{API}/branches",
@@ -176,6 +190,9 @@ async def test_filter_by_custom_field_types_and_errors(
     assert len({r.text for r in bodies}) == 1
     for bad in (await get(size__eq="x"), await get(open__eq="1"), await get(size__eq="9" * 19)):
         assert _code(bad) == (422, "custom_field.invalid")
+    for path in ("branches", "warehouses", "companies"):  # key mentah ber-NUL: bukan 500
+        r = await client.get(f"{API}/{path}?filter[cf.a%00b][eq]=x", headers=h)
+        assert _code(r) == (422, "custom_field.not_filterable")
     for raw in ("", "a\x00b", "x" * 2001):
         assert (await get(zone__eq=raw)).status_code == 422
     # Pemanggil tanpa izin view tetap 403 sebelum filter diperiksa.
