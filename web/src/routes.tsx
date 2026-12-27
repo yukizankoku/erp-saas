@@ -35,6 +35,7 @@ const Branches = lazy(() => import("./pages/Branches"));
 const Warehouses = lazy(() => import("./pages/Warehouses"));
 const Numbering = lazy(() => import("./pages/Numbering"));
 const AuditLog = lazy(() => import("./pages/AuditLog"));
+const IamRoles = lazy(() => import("./pages/IamRoles"));
 const Home = lazy(() => import("./pages/Home"));
 
 /** Halaman dev yang sengaja tidak memerlukan login. */
@@ -54,6 +55,7 @@ export function renderRoute(path: string): ReactElement {
   if (path === "/notifications") return <Notifications />;
   if (path === "/approvals") return <Approvals />;
   if (path === "/audit") return <AuditLog />;
+  if (path === "/iam/roles") return <IamRoles />;
   if (path === "/recycle-bin") return <RecycleBin />;
   if (path === "/settings/approval-flows") return <ApprovalFlows />;
   if (path === "/settings/modules") return <ModulesRoute />;
