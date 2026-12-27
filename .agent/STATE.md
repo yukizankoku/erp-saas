@@ -1,7 +1,7 @@
 # STATE — status terkini proyek
 > Diperbarui setiap checkpoint oleh PM Agent. Maks. 150 baris; ganti isi lama, jangan menumpuk riwayat.
 
-**Diperbarui:** 2026-12-27 WIB (run 2026-12-27T1258 manual; s.d. PR #235)
+**Diperbarui:** 2026-12-27 WIB (run 2026-12-27T1354 manual; s.d. PR #237)
 **Fase aktif:** 1 — Platform Inti · **Mode:** active
 **Batas pemakaian:** berhenti bila mingguan ≥ 65% Sen–Jum; Sab–Min WIB s.d. 100% (keputusan PO 25 Nov). Terakhir: mingguan 6% (30 Nov 20:42 WIB).
 
@@ -88,6 +88,9 @@
   sesi test membuat `app_runtime` (NOLOGIN) bila cluster kosong → setiap file integrasi lulus sendiri. #235 (`cfff116`, #217 ditutup)
   lapis kedua kuota: jatah per transaksi dari `ensure_capacity`, `before_flush` + `do_orm_execute` menolak penambahan tanpa cek
   (`PlanQuotaNotChecked`), `bulk_*` legacy dilarang di seluruh `app/`. Sec 3 putaran → PWN. Tanpa migrasi.
+- **Run 2026-12-27T1354 (manual):** #237 (`9c8a48f`, #229 butir 2–3) `lock_quota` lampiran pakai `prepare_quota_lock` (RC + 3s);
+  `pending` terhapus bersama induk tetap dihitung kuota/batas per user s.d. TTL; restore induk tak menghidupkan `pending`
+  (ADR 0009 addendum #229). Sec 2 putaran → LULUS. Temuan: restore company tak memulihkan lampiran → #238 (p2). Tanpa migrasi.
 ## Dalam review / menunggu
 - Tidak ada PR terbuka.
 - **#165 ADR 0020 Diterima** (PO 25 Des): Trial 30 hr (PO 26 Des, migrasi `0021`; awalnya 14)/5 user/1 co/2 cab/2 gdg/200 MB; tenant lama `business`; audit lihat 90 hr,
@@ -96,7 +99,8 @@
 ## Berikutnya (urutan)
 0. #231 (UI-META-4B form/lookup, ukuran M). Anggaran web kini per JS awal (123,6/200 KB) — total semua chunk hanya dilaporkan.
 1. ADR 0020: 9 imx `import_max_rows` (impor massal WAJIB `ensure_capacity(adding=n)`; `bulk_*` dilarang); 7 job `plans.lifecycle`;
-   8B job `audit.prune_partitions` (jalur owner); #229. Penulis IAM baru WAJIB `_serialize_authz_changes` pertama (ADR 0008);
+   8B job `audit.prune_partitions` (jalur owner); #238 (restore lampiran + kuota byte); #229 sisa butir 1 (batal tiket) & 4
+   (rate limit per user). Penulis IAM baru WAJIB `_serialize_authz_changes` pertama (ADR 0008);
    penambahan record ber-kuota hanya lewat repository/`ensure_capacity` (guard flush menolak selain itu, ADR 0020 §5 + catatan #217).
 2. #16 sisa (tautan email, HR, admin-cancel); #65 sisa (undangan — `create_membership(actor_id=...)` sudah ber-guard; foto, API role/scope).
 3. Adapter storage nyata (S3-kompatibel; biaya/layanan → PO); route local-storage dev selesai (#162). Frontend: halaman nyata rute menu (iam — perlu API HTTP dulu); UI `settings` company. Pemilih cabang
