@@ -387,6 +387,36 @@ async def test_restore_company_brings_back_only_attachments_of_its_batch(
         assert (await service.download_url(ready)).url.method == "GET"
 
 
+async def test_attachments_hidden_and_restored_with_parent_leave_one_audit_summary(
+    factory: Factory, admin_engine: AsyncEngine, registry: object
+) -> None:
+    """#241: UPDATE massal tak lewat listener audit; ringkasan jumlahnya tetap tercatat."""
+    storage = CountingStorage()
+    tenant, user = await new_tenant(admin_engine), uuid7()
+    company = await make_company(factory, tenant, user)
+    await _delete_company(factory, tenant, user, company)  # tanpa lampiran: tanpa ringkasan
+    await _restore(factory, tenant, user, company)
+    for _ in range(2):
+        await _confirmed(factory, storage, registry, tenant, user, company)
+    await upload(factory, storage, registry, tenant, user, company)  # type: ignore[arg-type]
+    await _delete_company(factory, tenant, user, company)
+    await _restore(factory, tenant, user, company)
+
+    async with admin_engine.connect() as conn:
+        rows = await conn.execute(
+            text(
+                "SELECT action, actor_user_id, details FROM audit_log WHERE tenant_id = :t "
+                "AND entity_type = 'attachments' AND action IN ('delete', 'restore') ORDER BY id"
+            ),
+            {"t": tenant},
+        )
+        got = [(r.action, r.actor_user_id, r.details) for r in rows]
+    # `pending` ikut tersembunyi tetapi tidak dihidupkan lagi (#229).
+    assert [(a, u, d["count"]) for a, u, d in got] == [("delete", user, 3), ("restore", user, 2)]
+    assert {(d["parent_model"], d["parent_id"]) for *_, d in got} == {("org.company", str(company))}
+    assert got[0][2]["batch_id"] == got[1][2]["batch_id"]
+
+
 async def test_restore_company_checks_attachment_byte_quota(
     factory: Factory, admin_engine: AsyncEngine, registry: object
 ) -> None:

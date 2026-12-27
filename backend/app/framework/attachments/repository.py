@@ -1,10 +1,11 @@
 """Repository lampiran + operasi massal untuk soft delete induk (P1-10 memanggilnya)."""
 
 from datetime import UTC, datetime, timedelta
-from typing import Any
+from typing import Any, cast
 from uuid import UUID
 
 import sqlalchemy as sa
+from sqlalchemy import CursorResult
 
 from app.core.ids import uuid7
 from app.core.tenancy.context import current_user_id, require_tenant_id
@@ -15,6 +16,7 @@ from app.framework.attachments.models import (
     STATUS_REJECTED,
     Attachment,
 )
+from app.framework.audit.recorder import record_event
 from app.framework.plan_quota import prepare_quota_lock
 from app.framework.repository import (
     DEFAULT_PAGE_SIZE,
@@ -124,7 +126,7 @@ class AttachmentRepository(TenantRepository[Attachment]):
         """Soft delete semua lampiran aktif induk; `delete_batch_id` = batch induk (restore)."""
         await ensure_tenant_bound(self.session)
         batch = batch_id or uuid7()
-        await self.session.execute(
+        result = await self.session.execute(
             sa.update(Attachment)
             .where(*self._parent_clause(parent_model, parent_id), Attachment.deleted_at.is_(None))
             .values(
@@ -135,7 +137,21 @@ class AttachmentRepository(TenantRepository[Attachment]):
             )
             .execution_options(synchronize_session="fetch")
         )
+        await self._audit_bulk("delete", parent_model, parent_id, batch, result)
         return batch
+
+    async def _audit_bulk(
+        self, action: str, parent_model: str, parent_id: UUID, batch_id: UUID, result: Any
+    ) -> None:
+        """UPDATE massal melewati listener audit: satu baris ringkasan, bukan satu per berkas."""
+        if (count := cast(CursorResult[Any], result).rowcount) > 0:
+            details = {
+                "parent_model": parent_model,
+                "parent_id": parent_id,
+                "batch_id": batch_id,
+                "count": count,
+            }
+            await record_event(self.session, action, entity_type="attachments", details=details)
 
     async def restorable_bytes(self, parent_model: str, parent_id: UUID, batch_id: UUID) -> int:
         """Byte `ready` terhapus yang akan dihitung lagi bila batch induk ini dipulihkan."""
@@ -155,7 +171,7 @@ class AttachmentRepository(TenantRepository[Attachment]):
         dan yang sudah `rejected` juga tidak dihidupkan.
         """
         await ensure_tenant_bound(self.session)
-        await self.session.execute(
+        result = await self.session.execute(
             sa.update(Attachment)
             .where(
                 *self._parent_clause(parent_model, parent_id),
@@ -170,6 +186,7 @@ class AttachmentRepository(TenantRepository[Attachment]):
             )
             .execution_options(synchronize_session="fetch")
         )
+        await self._audit_bulk("restore", parent_model, parent_id, batch_id, result)
 
     async def purge_for_parent(
         self, parent_model: str | None, parent_id: UUID, storage_keys: tuple[str, ...] = ()
