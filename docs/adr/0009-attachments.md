@@ -71,5 +71,7 @@ hanya bila `STORAGE_BACKEND` salah satunya dan `ENVIRONMENT` local/test (bukan p
 Tiket tanpa PUT tetap memesan kuota sampai `ATTACHMENT_PENDING_TTL_SECONDS`, sehingga satu pengguna bisa memblokir unggahan
 seluruh tenant. `request_upload` kini menolak (409 `attachment.pending_limit`) bila byte `pending` belum kedaluwarsa milik
 pengguna itu + berkas baru > `ATTACHMENT_PENDING_MAX_FILES_PER_USER` (default 2) x `ATTACHMENT_MAX_BYTES`. Dihitung di bawah
-kunci kuota tenant, berlaku juga untuk paket tanpa batas. Byte, bukan jumlah berkas: banyak berkas kecil paralel tetap boleh.
-Kolusi beberapa pengguna masih bisa memenuhi kuota kecil; rate limit per rute belum ada.
+kunci kuota tenant, berlaku juga untuk paket tanpa batas. Berkas kecil dibatasi jumlahnya
+(`ATTACHMENT_PENDING_MAX_COUNT_PER_USER`, default 100).
+Sisa risiko: bila sisa kuota <= batas ini (atau beberapa pengguna bekerja sama), kuota masih bisa dipesan habis; tiket yang
+ditinggalkan baru bebas setelah TTL (belum ada endpoint pembatalan); rate limit per rute belum ada.

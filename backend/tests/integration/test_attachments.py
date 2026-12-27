@@ -340,6 +340,19 @@ async def test_pending_limit_per_user(
     await request(user)
 
 
+async def test_pending_count_limit_per_user(
+    factory: Factory, admin_engine: AsyncEngine, storage: MemoryStorage, registry: Any
+) -> None:
+    tenant, user = await new_tenant(admin_engine), uuid7()
+    parent = await make_company(factory, tenant, user)
+    async with scope(factory, tenant, user) as s:
+        service = svc(s, storage, registry, attachment_pending_max_count_per_user=3)
+        for _ in range(3):
+            await service.request_upload(PARENT_MODEL, parent, "a.pdf", 1)
+        with pytest.raises(PendingLimitExceeded):
+            await service.request_upload(PARENT_MODEL, parent, "a.pdf", 1)
+
+
 async def test_parallel_requests_cannot_exceed_pending_limit(
     factory: Factory, admin_engine: AsyncEngine, storage: MemoryStorage, registry: Any
 ) -> None:

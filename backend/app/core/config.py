@@ -67,6 +67,8 @@ class Settings(BaseSettings):
     attachment_pending_ttl_seconds: int = Field(default=3600, ge=60, le=86400)
     # Batas byte `pending` per pengguna per tenant = kelipatan `attachment_max_bytes` (#213).
     attachment_pending_max_files_per_user: int = Field(default=2, ge=1, le=100)
+    # Batas jumlah baris `pending` per pengguna (berkas mungil tak tertahan batas byte).
+    attachment_pending_max_count_per_user: int = Field(default=100, ge=1, le=10_000)
 
     # Recycle Bin (CORE-REC-05, ADR 0013): lama data terhapus disimpan sebelum di-purge job.
     recycle_retention_days: int = Field(default=30, ge=1, le=3650)
