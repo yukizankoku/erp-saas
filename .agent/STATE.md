@@ -97,7 +97,7 @@
 - **Run 2041 & 2146 (27 Des, PO setuju semua):** #262 (`76a520f`, #65 sebagian) API member `/api/v1/iam/members` (daftar/detail, `PUT .../roles`,
   `PUT .../scopes`): di luar scope aktor = 404; `version` naik saat role/scope berubah. #263 (#258 ditutup) izin role tak bisa diubah bila
   pemegangnya berizin lebih luas dari aktor. #259 ditutup: suspend member boleh saat paket baca-saja. #260 = pengerasan kecil IAM (p3).
-- **Run 2026-12-28T0011 (terjadwal, mode hemat):** #266 (#265) halaman web `/iam/roles` (`web/src/iam/`, `pages/IamRoles.tsx`): daftar,
+- **Run 2026-12-28T0011 (terjadwal, mode hemat):** #266 (`c8da03c`, #265 ditutup) halaman web `/iam/roles` (`web/src/iam/`, `pages/IamRoles.tsx`): daftar,
   detail per menu, buat/ubah, konflik versi; izin tulis via probe tanpa efek (pola Penomoran). Belum diuji browser vs backend nyata.
 ## Dalam review / menunggu
 - **#165 ADR 0020 Diterima** (PO 25 Des): Trial 30 hr (PO 26 Des, migrasi `0021`; awalnya 14)/5 user/1 co/2 cab/2 gdg/200 MB; tenant lama `business`; audit lihat 90 hr,
@@ -138,7 +138,7 @@
 ## Catatan teknis
 - Uji web yang memicu muat ulang `ListView`: bungkus pengecekan jumlah GET dengan `waitFor` (CI #230 sempat gagal).
 - Uji backend penuh bisa dipecah ke 3–4 cluster `dev_pg.sh` (`PG_DEV_PORT`/`PG_DEV_DIR` berbeda; ±4 mnt vs 5,5), tetapi 5 test gagal grant bila filenya terpisah (#224).
-- Uji backend akhir di database **baru** dengan `CI=true`: grant sisa di DB lokal menutupi fixture grant yang kurang (CI #182 sempat gagal).
+- Uji backend akhir di DB **baru** dengan `CI=true` (grant sisa DB lokal menutupi fixture yang kurang).
 - Tenant test tanpa baris paket = fail-closed (batas 0, baca-saja): fixture pakai `unlimited_plan` (conftest) kecuali menguji paket.
 - Sesi agent cloud tidak bisa TCP ke Postgres Neon (hanya HTTPS); uji Neon lewat GitHub Actions (`neon-smoke`).
   Migrasi produksi: push commit ke `ops/db-migrate` → PO approve environment `db-production` (runbook neon.md).
@@ -149,4 +149,4 @@
   (merge develop ke branch), bukan close/reopen.
 - CI `backend`: uji migrasi naik/turun memakai DB bersih `erp_migrate` (data test berisi user ber-MFA membuat
   downgrade `0005` menolak, sesuai ADR 0007). Uji lokal juga di DB bersih.
-- Operasi agent: routine UI sesi baru (lihat `.agent/ROUTINES.md`): work run 00:07 & 18:07, Sab–Min 05:07/10:07/15:07, laporan 04:47.
+- Operasi agent: lihat `.agent/ROUTINES.md`.
