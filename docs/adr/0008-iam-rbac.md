@@ -320,4 +320,24 @@ dengan tenant / `switch-tenant` (#3B, §4).
   diterima di body (422). Kode permission tak terdaftar → 422; nama kembar (tanpa beda huruf besar/kecil) → 409
   `iam.role_name_conflict`.
 - Pemegang `iam.role.view` melihat isi semua role tenant (konfigurasi tenant, bukan data ber-scope).
-- Belum ada: hapus role (butuh aturan untuk alur approval yang merujuknya) dan API member (daftar, role, scope).
+- Belum ada: hapus role (butuh aturan untuk alur approval yang merujuknya).
+
+## Addendum (#65): API member
+- `GET /iam/members` (cari nama/email, filter status) dan `GET /iam/members/{id}` butuh `iam.member.view`;
+  `PUT /iam/members/{id}/roles` dan `PUT /iam/members/{id}/scopes` (`If-Match` wajib, mengganti seluruh daftar) butuh
+  `iam.member.edit` **dan** `iam.member.view`, karena responsnya memuat detail member. Maksimal 50 role dan 100 baris scope:
+  baris ditulis satu per satu di bawah kunci tenant.
+- **Jangkauan baca = jangkauan ubah.** Aktor non-Owner tanpa `scope_all` hanya melihat member yang seluruh scope-nya di
+  dalam scope-nya sendiri (termasuk member tanpa scope), ditambah dirinya sendiri. Di luar itu 404, sama dengan tidak ada,
+  untuk detail maupun `PUT`. `suspend`/`reactivate` tetap 403 (addendum #128, risiko diterima). Syarat SQL di
+  `members._visible_to` adalah cermin `services._check_within`; `test_reach_is_the_same_for_list_detail_and_edit` menjaga
+  keduanya tetap sama.
+- `PUT` memakai guard §9 (`assign_roles`, `set_scopes`) ditambah: diri sendiri selalu 403; aktor non-Owner tidak dapat
+  mengubah **role** member yang izinnya lebih luas dari miliknya, sama dengan aturan status dan scope (#128);
+  `iam.member.edit` dicek ulang setelah kunci tenant didapat.
+- `version` membership kini naik juga saat role atau scope-nya berubah. Tanpa ini, form lama milik admin A dapat
+  mengembalikan akses yang baru dicabut admin B (409 `record.version_conflict`).
+- Role dan unit yang **ditambahkan** harus masih ada (422 `record.reference_invalid`; FK saja menerima yang di Recycle Bin).
+  Baris lama yang unitnya sudah dihapus boleh tetap ada. Untuk aktor ber-scope terbatas, unit di luar scope dan unit yang
+  tidak ada sama-sama 403.
+- Detail member memuat isi role (kode permission), sehingga pemegang `iam.member.view` melihatnya tanpa `iam.role.view`.

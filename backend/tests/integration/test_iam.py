@@ -1058,6 +1058,8 @@ _AUTHZ_WRITERS = (
     "update_role",
     "add_role",
     "edit_role",
+    "replace_member_roles",
+    "replace_member_scopes",
 )
 
 
@@ -1095,6 +1097,17 @@ async def test_every_iam_writer_waits_for_the_tenant_authz_lock(
             actor_id=world.owner_id,
             role_id=role,
             values={"name": "R201"},
+            expected_version=1,
+        ),
+        "replace_member_roles": lambda s: services.replace_member_roles(
+            s, actor_id=world.owner_id, membership_id=member, role_ids=[], expected_version=1
+        ),
+        "replace_member_scopes": lambda s: services.replace_member_scopes(
+            s,
+            actor_id=world.owner_id,
+            membership_id=member,
+            scope_all=False,
+            scopes=[ScopeSpec(world.company_x)],
             expected_version=1,
         ),
     }

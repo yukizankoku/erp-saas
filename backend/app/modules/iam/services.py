@@ -7,7 +7,7 @@ ada di `details` (tabel global tidak punya kolom tenant). `user_id` = aktor. Dip
 
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, cast
 from uuid import UUID
 
 import sqlalchemy as sa
@@ -22,6 +22,7 @@ from app.framework.errors import (
     LastOwnerRequired,
     PermissionDenied,
     RecordNotFound,
+    RecordReferenceInvalid,
     RoleNameConflict,
     VersionConflict,
 )
@@ -37,15 +38,23 @@ from app.modules.iam.models import (
     Role,
 )
 from app.modules.iam.templates import TEMPLATES
+from app.modules.org.services import org_units_exist
 
 MAX_LIST = 200
 _TENANTS = sa.table("tenants", sa.column("id"), sa.column("status"))
 ROLE_CREATE, ROLE_EDIT = "iam.role.create", "iam.role.edit"
+MEMBER_VIEW, MEMBER_EDIT = "iam.member.view", "iam.member.edit"
 RESERVED_TEMPLATE_KEYS = frozenset(t.key for t in TEMPLATES)
 
 
 class MembershipRepository(TenantRepository[Membership]):
     model = Membership
+
+    async def touch(self, membership: Membership) -> None:
+        """Naikkan `version` tanpa mengubah kolom lain: `If-Match` member juga mencakup role dan
+        scope-nya (tabel anak). `updated_at` bukan kolom audit: tidak ada baris audit kosong."""
+        cast(Any, membership).updated_at = sa.func.now()
+        await self._flush()
 
 
 class RoleRepository(TenantRepository[Role]):
@@ -842,6 +851,78 @@ async def set_role_permissions(
     return updated
 
 
+async def replace_member_roles(
+    session: AsyncSession,
+    *,
+    actor_id: UUID,
+    membership_id: UUID,
+    role_ids: Iterable[UUID],
+    expected_version: int,
+) -> None:
+    """`assign_roles` untuk API (#65): lihat `_editable_member`; role baru harus masih ada."""
+    wanted = set(role_ids)
+    await _editable_member(session, actor_id, membership_id, expected_version)
+    held = await MembershipRoleRepository(session).for_membership(membership_id)
+    added = wanted - {r.role_id for r in held}
+    stmt = RoleRepository(session).select().with_only_columns(Role.id).where(Role.id.in_(added))
+    if added != set((await session.scalars(stmt)).all()):
+        raise RecordReferenceInvalid()
+    await assign_roles(session, actor_id=actor_id, membership_id=membership_id, role_ids=wanted)
+
+
+async def replace_member_scopes(
+    session: AsyncSession,
+    *,
+    actor_id: UUID,
+    membership_id: UUID,
+    scope_all: bool,
+    scopes: Iterable[ScopeSpec],
+    expected_version: int,
+) -> None:
+    """`set_scopes` untuk API (#65): lihat `_editable_member`; baris baru harus merujuk
+    company/cabang/gudang yang masih ada (FK saja menerima yang di Recycle Bin)."""
+    wanted = {spec.key(): spec for spec in scopes}
+    await _editable_member(session, actor_id, membership_id, expected_version)
+    added = wanted.keys() - set(await _member_scope_rows(session, membership_id))
+    # Scope aktor dulu: di luar scope selalu 403, ada ataupun tidak ada.
+    await _guard_scope_within_actor(session, actor_id, scope_all=scope_all, rows=added)
+    if not await org_units_exist(session, added):
+        raise RecordReferenceInvalid()
+    await set_scopes(
+        session,
+        actor_id=actor_id,
+        membership_id=membership_id,
+        scopes=wanted.values(),
+        scope_all=scope_all,
+    )
+
+
+async def _editable_member(
+    session: AsyncSession, actor_id: UUID, membership_id: UUID, expected_version: int
+) -> None:
+    """Kunci tenant + target, lalu semua syarat mengubah akses member lewat API (#65).
+
+    Di luar scope aktor = 404 (sama dengan tidak ada, konsisten dengan daftar member). Diri sendiri,
+    Owner oleh non-Owner, dan member berizin lebih luas dari aktor = 403, dengan atau tanpa
+    perubahan. Versi dicek terakhir. `iam.member.edit` dicek ulang: bisa dicabut selama request
+    menunggu kunci tenant. `iam.member.view` ikut wajib karena respons memuat detail member.
+    """
+    await _serialize_authz_changes(session)
+    await _lock_target(session, Membership, membership_id)
+    membership = await MembershipRepository(session).get(membership_id)
+    await _guard_within_actor(session, actor_id, {MEMBER_VIEW, MEMBER_EDIT})
+    if membership is None:
+        raise RecordNotFound()
+    _guard_not_self(membership, actor_id)
+    try:
+        await _guard_target_within_actor(session, actor_id, membership)
+    except PermissionDenied:
+        raise RecordNotFound() from None
+    await _guard_owner_target(session, actor_id, membership_id)
+    if membership.version != expected_version:
+        raise VersionConflict()
+
+
 async def assign_roles(
     session: AsyncSession, *, actor_id: UUID | None, membership_id: UUID, role_ids: Iterable[UUID]
 ) -> None:
@@ -876,6 +957,7 @@ async def assign_roles(
         await repo.soft_delete(current[role_id].id, expected_version=current[role_id].version)
     added, removed = wanted - current.keys(), current.keys() - wanted
     if added or removed:
+        await MembershipRepository(session).touch(membership)
         audit(
             session,
             "iam.member.roles_changed",
@@ -937,6 +1019,8 @@ async def set_scopes(
         await members.update(
             membership_id, {"scope_all": scope_all}, expected_version=membership.version
         )
+    elif wanted.keys() != current.keys():
+        await members.touch(membership)
     after_all = before_all if scope_all is None else scope_all
     if wanted.keys() != current.keys() or after_all != before_all:
         audit(

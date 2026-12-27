@@ -5,10 +5,10 @@ pemanggil (dependency sesi). Setelah error dari service, sesi wajib di-rollback 
 """
 
 import contextlib
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, date, datetime
-from typing import Any
+from typing import Any, cast
 from uuid import UUID
 
 import sqlalchemy as sa
@@ -88,6 +88,36 @@ async def count_org_units(session: AsyncSession) -> OrgUnitCounts:
 
     row = (await session.execute(sa.select(count(Company), count(Branch), count(Warehouse)))).one()
     return OrgUnitCounts(companies=row[0], branches=row[1], warehouses=row[2])
+
+
+async def org_units_exist(
+    session: AsyncSession, rows: Iterable[tuple[UUID, UUID | None, UUID | None]]
+) -> bool:
+    """Semua `(company, cabang, gudang)` ada, belum dihapus, dan sepasang (scope member #65). API
+    publik. Sengaja mengabaikan DataScope: pemanggil sudah memeriksa scope aktor."""
+    rows = list(rows)
+    tenant_id = await ensure_tenant_bound(session)
+
+    async def found(
+        model: type[Company] | type[Branch] | type[Warehouse], ids: set[UUID]
+    ) -> dict[UUID, UUID]:
+        if not ids:
+            return {}
+        owner = model.id if model is Company else cast(Any, model).company_id
+        stmt = sa.select(model.id, owner).where(
+            model.tenant_id == tenant_id, model.deleted_at.is_(None), model.id.in_(ids)
+        )
+        return {row[0]: row[1] for row in await session.execute(stmt)}
+
+    companies = await found(Company, {c for c, _, _ in rows})
+    branches = await found(Branch, {b for _, b, _ in rows if b is not None})
+    warehouses = await found(Warehouse, {w for _, _, w in rows if w is not None})
+    return all(
+        c in companies
+        and (b is None or branches.get(b) == c)
+        and (w is None or warehouses.get(w) == c)
+        for c, b, w in rows
+    )
 
 
 async def find_tenants(session: AsyncSession, ref: str) -> list[tuple[UUID, str, str]]:
