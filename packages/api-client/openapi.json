@@ -540,6 +540,11 @@
             "title": "Created At",
             "type": "string"
           },
+          "custom_fields": {
+            "additionalProperties": true,
+            "title": "Custom Fields",
+            "type": "object"
+          },
           "id": {
             "format": "uuid",
             "title": "Id",
@@ -806,6 +811,11 @@
             "format": "date-time",
             "title": "Created At",
             "type": "string"
+          },
+          "custom_fields": {
+            "additionalProperties": true,
+            "title": "Custom Fields",
+            "type": "object"
           },
           "default_language": {
             "title": "Default Language",
@@ -4240,6 +4250,17 @@
             ],
             "title": "Branch Id"
           },
+          "branch_id_label": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Branch Id Label"
+          },
           "code": {
             "title": "Code",
             "type": "string"
@@ -4253,6 +4274,11 @@
             "format": "date-time",
             "title": "Created At",
             "type": "string"
+          },
+          "custom_fields": {
+            "additionalProperties": true,
+            "title": "Custom Fields",
+            "type": "object"
           },
           "id": {
             "format": "uuid",

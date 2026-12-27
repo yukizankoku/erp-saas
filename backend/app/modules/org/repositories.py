@@ -82,10 +82,10 @@ class BranchRepository(_CompanyChildRepository[Branch]):
         self,
         params: ListParams,
         permissions: frozenset[str],
-        *,
+        *extra: sa.ColumnElement[bool],
         company_id: UUID | None = None,
     ) -> ListResult[Branch]:
-        criteria = [] if company_id is None else [Branch.company_id == company_id]
+        criteria = [*extra] if company_id is None else [*extra, Branch.company_id == company_id]
         return await self.list_grammar(params, permissions, *criteria)
 
 
@@ -96,11 +96,11 @@ class WarehouseRepository(_CompanyChildRepository[Warehouse]):
         self,
         params: ListParams,
         permissions: frozenset[str],
-        *,
+        *extra: sa.ColumnElement[bool],
         company_id: UUID | None = None,
         branch_id: UUID | None = None,
     ) -> ListResult[Warehouse]:
-        criteria = []
+        criteria = [*extra]
         if company_id is not None:
             criteria.append(Warehouse.company_id == company_id)
         if branch_id is not None:

@@ -5,7 +5,7 @@ pemanggil (dependency sesi). Setelah error dari service, sesi wajib di-rollback 
 """
 
 import contextlib
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, date, datetime
 from typing import Any
@@ -21,6 +21,7 @@ from app.core.ports.storage import ObjectStorage, PresignedUrl
 from app.core.tenancy.context import get_context
 from app.core.tenancy.session import ensure_tenant_bound
 from app.framework.attachments.service import soft_delete_for_parent
+from app.framework.custom_fields.errors import NotFilterable
 from app.framework.custom_fields.service import CustomFieldService
 from app.framework.custom_fields.visibility import FieldAudience
 from app.framework.errors import (
@@ -32,7 +33,12 @@ from app.framework.errors import (
     ScopeDenied,
     VersionConflict,
 )
-from app.framework.list_query import DEFAULT_LIST_PARAMS, ListParams, ListResult
+from app.framework.list_query import (
+    DEFAULT_LIST_PARAMS,
+    ListParams,
+    ListResult,
+    split_custom_filters,
+)
 from app.framework.recycle import (
     release_replaced_storage_key,
     storage_key_allowed,
@@ -136,6 +142,58 @@ async def _custom_values(
     return {"custom_fields": validated}
 
 
+async def _custom_filters(
+    session: AsyncSession,
+    model_key: str,
+    params: ListParams,
+    company_id: UUID | None,
+    access: FieldAudience | None,
+) -> tuple[ListParams, list[sa.ColumnElement[bool]]]:
+    """`filter[cf.*]` → kriteria (ADR 0014 §6); definisi mengikuti company yang membatasi daftar."""
+    rest, terms = split_custom_filters(params)
+    if not terms:
+        return params, []
+    if access is None:
+        raise NotFilterable()
+    if company_id is None and (ctx := get_context()) is not None:
+        company_id = ctx.company_id
+    criteria = await CustomFieldService(session).filter_criteria(
+        model_key, company_id, terms, access, from_query=True
+    )
+    return rest, [criteria]
+
+
+async def read_custom_fields(
+    session: AsyncSession,
+    records: Sequence[Company] | Sequence[Branch] | Sequence[Warehouse],
+    access: FieldAudience,
+) -> list[dict[str, Any]]:
+    """Nilai field kustom yang boleh dilihat pemanggil, seurutan `records` (satu model)."""
+    if not records:
+        return []
+    return await CustomFieldService(session).serialize_many(
+        records[0].__custom_fields_model__,
+        [(getattr(r, "company_id", None), r.custom_fields) for r in records],
+        access,
+    )
+
+
+async def branch_labels(session: AsyncSession, warehouses: Sequence[Warehouse]) -> dict[UUID, str]:
+    """id cabang → nama, untuk cabang yang dirujuk `warehouses` (label referensi, ADR 0019 §3).
+
+    Sengaja tanpa scope/izin cabang dan termasuk yang terhapus; pemanggil hanya boleh mengirim
+    gudang yang sudah lolos akses.
+    """
+    ids = {w.branch_id for w in warehouses if w.branch_id is not None}
+    if not ids:
+        return {}
+    tenant_id = await ensure_tenant_bound(session)
+    rows = await session.execute(
+        sa.select(Branch.id, Branch.name).where(Branch.tenant_id == tenant_id, Branch.id.in_(ids))
+    )
+    return {row.id: row.name for row in rows}
+
+
 ATTACHMENT_PARENT = "org.company"
 
 
@@ -160,9 +218,14 @@ class CompanyService:
         return company
 
     async def list(
-        self, params: ListParams = DEFAULT_LIST_PARAMS, permissions: frozenset[str] = frozenset()
+        self,
+        params: ListParams = DEFAULT_LIST_PARAMS,
+        permissions: frozenset[str] = frozenset(),
+        *,
+        access: FieldAudience | None = None,
     ) -> ListResult[Company]:
-        return await self.companies.list_grammar(params, permissions)
+        params, custom = await _custom_filters(self.session, "org.company", params, None, access)
+        return await self.companies.list_grammar(params, permissions, *custom)
 
     async def create(
         self,
@@ -340,9 +403,13 @@ class BranchService:
         permissions: frozenset[str] = frozenset(),
         *,
         company_id: UUID | None = None,
+        access: FieldAudience | None = None,
     ) -> ListResult[Branch]:
         """Tanpa `company_id`: semua yang terlihat (company aktif & scope membatasi otomatis)."""
-        return await self.branches.search(params, permissions, company_id=company_id)
+        params, custom = await _custom_filters(
+            self.session, "org.branch", params, company_id, access
+        )
+        return await self.branches.search(params, permissions, *custom, company_id=company_id)
 
     async def list_by_company(
         self, company_id: UUID, *, page: int = 1, page_size: int = 50
@@ -458,10 +525,14 @@ class WarehouseService:
         *,
         company_id: UUID | None = None,
         branch_id: UUID | None = None,
+        access: FieldAudience | None = None,
     ) -> ListResult[Warehouse]:
         """Tanpa `company_id`: semua yang terlihat (company aktif & scope membatasi otomatis)."""
+        params, custom = await _custom_filters(
+            self.session, "org.warehouse", params, company_id, access
+        )
         return await self.warehouses.search(
-            params, permissions, company_id=company_id, branch_id=branch_id
+            params, permissions, *custom, company_id=company_id, branch_id=branch_id
         )
 
     async def list_by_company(

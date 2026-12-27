@@ -5,6 +5,7 @@ untuk key tak dikenal/tersembunyi, tanpa oracle). Operator: `eq` (semua tipe kec
 `in` (OR beberapa `@>`), `contains` (multi_choice). Rentang dan teks parsial ditunda.
 """
 
+import re
 from collections.abc import Mapping, Sequence
 from typing import Any
 
@@ -21,6 +22,25 @@ from app.framework.custom_fields.visibility import FieldAudience, is_visible
 
 OPERATORS = ("eq", "in", "contains")
 MAX_IN_VALUES = 50
+_INTEGER = re.compile(r"-?[0-9]{1,19}")
+
+
+def _from_query(spec: FieldSpec, op: str, raw: str) -> Any:
+    """Teks query string → bentuk yang diterima `normalize_value`. `in` = daftar dipisah koma;
+    `money` = nominal saja, mata uangnya dari definisi (tanpa mata uang tetap → `currency`)."""
+
+    def one(text: str) -> Any:
+        if spec.field_type == "integer":
+            if _INTEGER.fullmatch(text) is None:
+                raise ValueIssue("type")
+            return int(text)
+        if spec.field_type == "boolean":
+            if text not in ("true", "false"):
+                raise ValueIssue("type")
+            return text == "true"
+        return {"amount": text} if spec.field_type == "money" else text
+
+    return [one(part) for part in raw.split(",")] if op == "in" else one(raw)
 
 
 def custom_filter_criteria(
@@ -28,8 +48,11 @@ def custom_filter_criteria(
     specs: Mapping[str, FieldSpec],
     audience: FieldAudience,
     filters: Sequence[tuple[str, str, Any]],
+    *,
+    from_query: bool = False,
 ) -> sa.ColumnElement[bool]:
-    """`filters` = `[(key, op, value)]` (hasil parse `filter[cf.<key>][<op>]`), digabung AND."""
+    """`filters` = `[(key, op, value)]` (hasil parse `filter[cf.<key>][<op>]`), digabung AND.
+    `from_query=True`: nilai masih teks query string dan diubah ke tipe field lebih dulu."""
     column = model.custom_fields
     clauses: list[sa.ColumnElement[bool]] = []
     issues: list[FieldIssue] = []
@@ -45,6 +68,8 @@ def custom_filter_criteria(
         ):
             raise NotFilterable()
         try:
+            if from_query:
+                raw = _from_query(spec, op, raw)
             if op == "eq":
                 clauses.append(column.contains({key: normalize_value(spec, raw, for_filter=True)}))
             elif op == "in":

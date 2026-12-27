@@ -8,7 +8,7 @@ ada di service. Nilai input tidak pernah dimasukkan ke pesan error.
 import re
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime
-from decimal import Decimal, InvalidOperation
+from decimal import Context, Decimal, InvalidOperation
 from typing import Any, Final
 from uuid import UUID
 
@@ -38,6 +38,7 @@ MAX_SCALE = 6
 DEFAULT_SCALE = 2
 INT64_MIN, INT64_MAX = -(2**63), 2**63 - 1
 MAX_DECIMAL_DIGITS = 30
+_QUANTIZE = Context(prec=100)
 MAX_LABEL_LENGTH = 120
 LABEL_LANGUAGES = ("id", "en")
 
@@ -226,7 +227,7 @@ def canonical_decimal(raw: Any, scale: int) -> str:
         raise ValueIssue("type")
     # Nol di belakang koma yang melebihi skala boleh (1.500 → 1.50), digit bermakna tidak.
     quantum = Decimal(1).scaleb(-scale)
-    q = d.quantize(quantum)
+    q = d.quantize(quantum, context=_QUANTIZE)  # presisi bawaan (28) < MAX_DECIMAL_DIGITS + skala
     if q != d:
         raise ValueIssue("scale")
     if q == 0:
@@ -260,7 +261,11 @@ def parse_datetime(raw: Any) -> str:
         raise ValueIssue("type")
     if dt.tzinfo is None or dt.utcoffset() is None:
         raise ValueIssue("type")
-    return dt.astimezone(UTC).replace(microsecond=0).strftime("%Y-%m-%dT%H:%M:%SZ")
+    try:
+        utc = dt.astimezone(UTC)
+    except OverflowError:  # tepi tahun 1/9999 dengan offset
+        raise ValueIssue("type") from None
+    return utc.replace(microsecond=0).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
 def parse_uuid(raw: Any) -> str:

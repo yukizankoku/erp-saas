@@ -14,7 +14,7 @@ whitelist, nilai selalu terparameter dan di-parse sesuai tipe kolom.
 
 import re
 from collections.abc import Callable, Collection, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, date, datetime
 from decimal import Decimal, InvalidOperation
 from typing import Annotated, Any
@@ -49,6 +49,8 @@ MAX_GROUPS = 200
 COUNT_CAP = 100_000  # subkueri `LIMIT COUNT_CAP + 1`
 _MAX_VALUE_LENGTH = 200
 _INT64 = 2**63
+CUSTOM_PREFIX = "cf."  # sama dengan kunci field kustom di metadata
+_MAX_CUSTOM_LENGTH = 2000  # `in` memuat s.d. 50 nilai (UUID 36 karakter)
 
 _FILTER_KEY = re.compile(r"^filter\[([^\[\]]{1,64})\]\[([^\[\]]{1,16})\]$")
 _NAME = re.compile(r"^[a-z][a-z0-9_]{0,63}$")
@@ -154,6 +156,24 @@ def _parse_filters(request: Request) -> tuple[FilterTerm, ...]:
     if len(terms) > 20:
         raise InvalidListParam("filter")
     return tuple(terms)
+
+
+def split_custom_filters(
+    params: ListParams,
+) -> tuple[ListParams, list[tuple[str, str, str]]]:
+    """Pisahkan `filter[cf.<key>][op]` (ADR 0014 §6) dari filter kolom: `(params lain, [(key, op,
+    nilai mentah)])`. Endpoint yang tidak memanggil ini tetap menolaknya (`list.field_not_allowed`).
+    """
+    custom: list[tuple[str, str, str]] = []
+    rest: list[FilterTerm] = []
+    for term in params.filters:
+        if not term.field.startswith(CUSTOM_PREFIX):
+            rest.append(term)
+            continue
+        if not term.raw or len(term.raw) > _MAX_CUSTOM_LENGTH or "\x00" in term.raw:
+            raise InvalidListParam(term.param)
+        custom.append((term.field.removeprefix(CUSTOM_PREFIX), term.op, term.raw))
+    return (replace(params, filters=tuple(rest)) if custom else params), custom
 
 
 # ------------------------------------------------------------------ whitelist & parse nilai

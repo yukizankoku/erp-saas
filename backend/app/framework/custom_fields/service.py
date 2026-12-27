@@ -35,6 +35,7 @@ from app.framework.custom_fields.field_types import (
     ValueIssue,
     is_empty,
     normalize_value,
+    parse_uuid,
     validate_config,
     validate_default,
     validate_label,
@@ -139,13 +140,13 @@ class DefinitionRepository(TenantRepository[CustomFieldDefinition]):
         return list((await self.session.scalars(stmt)).all())
 
     async def for_model(
-        self, model_key: str, company_id: UUID | None
+        self, model_key: str, company_ids: Collection[UUID] = ()
     ) -> list[CustomFieldDefinition]:
-        """Definisi tenant + (bila ada) definisi `company_id`; tenant lebih dulu."""
+        """Definisi tenant + definisi company di `company_ids`; tenant lebih dulu."""
         await ensure_tenant_bound(self.session)
         scope: sa.ColumnElement[bool] = CustomFieldDefinition.company_id.is_(None)
-        if company_id is not None:
-            scope = sa.or_(scope, CustomFieldDefinition.company_id == company_id)
+        if company_ids:
+            scope = sa.or_(scope, CustomFieldDefinition.company_id.in_(list(company_ids)))
         stmt = (
             self.select()
             .where(CustomFieldDefinition.model_key == model_key, scope)
@@ -478,16 +479,29 @@ class CustomFieldService:
         self, model_key: str, company_id: UUID | None
     ) -> dict[str, FieldSpec]:
         """Definisi aktif efektif: tenant + company; definisi company meng-override key sama."""
+        return (await self._effective_many(model_key, {company_id}))[company_id]
+
+    async def _effective_many(
+        self, model_key: str, company_ids: Collection[UUID | None]
+    ) -> dict[UUID | None, dict[str, FieldSpec]]:
+        """`effective_fields` untuk beberapa company: satu query untuk yang belum di-cache."""
         entry = customizable.require(model_key)
-        company = company_id if entry.has_company else None
+        wanted = {c: c if entry.has_company else None for c in company_ids}
         cache: dict[Any, dict[str, FieldSpec]] = self.session.info.setdefault(_CACHE_KEY, {})
-        cache_key = (require_tenant_id(), model_key, company)
-        if cache_key not in cache:
-            by_key: dict[str, CustomFieldDefinition] = {}
-            for row in await self.definitions.for_model(model_key, company):
-                by_key[row.field_key] = row  # tenant dulu, company menimpa
-            cache[cache_key] = {k: _spec(r) for k, r in sorted(by_key.items()) if r.active}
-        return cache[cache_key]
+        tenant_id = require_tenant_id()
+        missing = {c for c in wanted.values() if (tenant_id, model_key, c) not in cache}
+        if missing:
+            rows = await self.definitions.for_model(
+                model_key, {c for c in missing if c is not None}
+            )
+            for company in missing:
+                by_key = {  # tenant dulu, company menimpa
+                    r.field_key: r for r in rows if r.company_id is None or r.company_id == company
+                }
+                cache[(tenant_id, model_key, company)] = {
+                    k: _spec(r) for k, r in sorted(by_key.items()) if r.active
+                }
+        return {c: cache[(tenant_id, model_key, key)] for c, key in wanted.items()}
 
     async def describe(
         self, model_key: str, company_id: UUID | None, access: FieldAudience
@@ -654,17 +668,38 @@ class CustomFieldService:
     ) -> dict[str, Any]:
         """Nilai untuk actor: hanya key dengan definisi aktif yang terlihat; relasi ke target yang
         tak terlihat actor → `None`. Nilai tersembunyi/yatim tidak pernah keluar."""
-        specs = await self.effective_fields(model_key, company_id)
-        out = {k: stored[k] for k in sorted(stored) if k in specs and is_visible(specs[k], access)}
-        by_target: dict[str, list[str]] = {}
-        for key in out:
-            if specs[key].field_type == "relation" and isinstance(out[key], str):
-                by_target.setdefault(specs[key].config["target_model"], []).append(key)
-        for target, keys in by_target.items():
-            found = await self._visible_targets(target, {out[k] for k in keys})
-            for key in keys:
-                if found is None or out[key] not in found:
-                    out[key] = None
+        return (await self.serialize_many(model_key, [(company_id, stored)], access))[0]
+
+    async def serialize_many(
+        self,
+        model_key: str,
+        rows: Sequence[tuple[UUID | None, Mapping[str, Any]]],
+        access: FieldAudience,
+    ) -> list[dict[str, Any]]:
+        """`serialize` untuk satu halaman `(company_id, nilai)`: satu query definisi dan satu query
+        per model target relasi, berapa pun jumlah barisnya; tanpa query bila semua nilai kosong."""
+        companies = {company for company, stored in rows if stored}
+        if not companies:
+            return [{} for _ in rows]
+        effective = await self._effective_many(model_key, companies)
+        out: list[dict[str, Any]] = []
+        by_target: dict[str, list[tuple[dict[str, Any], str]]] = {}
+        for company, stored in rows:
+            specs = effective[company] if stored else {}
+            values = {
+                k: stored[k] for k in sorted(stored) if k in specs and is_visible(specs[k], access)
+            }
+            out.append(values)
+            for key, value in values.items():
+                if specs[key].field_type == "relation" and isinstance(value, str):
+                    by_target.setdefault(specs[key].config["target_model"], []).append(
+                        (values, key)
+                    )
+        for target, refs in by_target.items():
+            found = await self._visible_targets(target, {values[key] for values, key in refs})
+            for values, key in refs:
+                if found is None or values[key] not in found:
+                    values[key] = None
         return out
 
     async def filter_criteria(
@@ -673,8 +708,13 @@ class CustomFieldService:
         company_id: UUID | None,
         filters: Sequence[tuple[str, str, Any]],
         access: FieldAudience,
+        *,
+        from_query: bool = False,
     ) -> sa.ColumnElement[bool]:
+        """`from_query=True`: nilai masih teks query string (`filter[cf.<key>][<op>]=...`)."""
         entry = customizable.require(model_key)
+        if any(FIELD_KEY_RE.fullmatch(key) is None for key, _, _ in filters):
+            raise NotFilterable()  # key mentah dari klien (mis. ber-NUL) tak sampai ke query
         specs = await self.effective_fields(model_key, company_id)
         if company_id is None and entry.has_company and filters:
             # Tanpa company terpilih hanya definisi tenant yang berlaku; override company yang
@@ -684,4 +724,17 @@ class CustomFieldService:
                 spec = _spec(row)
                 if not (row.active and row.filterable and is_visible(spec, access)):
                     raise NotFilterable()
-        return custom_filter_criteria(entry.model, specs, access, filters)
+        clauses = [
+            custom_filter_criteria(entry.model, specs, access, filters, from_query=from_query)
+        ]
+        # Relasi ke target yang tak terlihat actor dibaca sebagai `null` (`serialize`), jadi filter
+        # atasnya juga tak boleh cocok: tanpa ini, filter membocorkan apa yang disembunyikan baca.
+        for key, op, raw in filters:
+            if specs[key].field_type != "relation":
+                continue
+            values = (raw.split(",") if from_query else raw) if op == "in" else [raw]
+            ids = [parse_uuid(v) for v in values]  # sudah tervalidasi di atas
+            found = await self._visible_targets(specs[key].config["target_model"], ids) or {}
+            visible = [entry.model.custom_fields.contains({key: i}) for i in ids if i in found]
+            clauses.append(sa.or_(*visible) if visible else sa.false())
+        return sa.and_(*clauses)
