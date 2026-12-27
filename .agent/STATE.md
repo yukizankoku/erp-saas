@@ -97,8 +97,7 @@
 - **Run 2041 & 2146 (27 Des, PO setuju semua):** #262 (`76a520f`, #65 sebagian) API member `/api/v1/iam/members` (daftar/detail, `PUT .../roles`,
   `PUT .../scopes`): di luar scope aktor = 404; `version` naik saat role/scope berubah. #263 (#258 ditutup) izin role tak bisa diubah bila
   pemegangnya berizin lebih luas dari aktor. #259 ditutup: suspend member boleh saat paket baca-saja. #260 = pengerasan kecil IAM (p3).
-- **Run 2026-12-28T0011 (terjadwal, mode hemat):** #266 (`c8da03c`, #265 ditutup) halaman web `/iam/roles` (`web/src/iam/`, `pages/IamRoles.tsx`): daftar,
-  detail per menu, buat/ubah, konflik versi; izin tulis via probe tanpa efek (pola Penomoran). Belum diuji browser vs backend nyata.
+- **Run 2026-12-28T0011 (terjadwal, mode hemat):** #266 (`c8da03c`, #265 ditutup) halaman web `/iam/roles` (`web/src/iam/`, `pages/IamRoles.tsx`): daftar, detail per menu, buat/ubah; izin tulis via probe (pola Penomoran). Belum diuji browser.
 ## Dalam review / menunggu
 - **#165 ADR 0020 Diterima** (PO 25 Des): Trial 30 hr (PO 26 Des, migrasi `0021`; awalnya 14)/5 user/1 co/2 cab/2 gdg/200 MB; tenant lama `business`; audit lihat 90 hr,
   simpan fisik min 1 thn; baca-saja +profil/password/MFA/paket; arsip 30 hr→purge manual; user suspend tak dihitung.
@@ -133,8 +132,7 @@
 - Tenant/company aktif (#3 B): **tenant dikunci di access token** (dipilih saat login / endpoint ganti tenant → token
   baru, cek keanggotaan); **company aktif lewat header `X-Company-Id`** divalidasi ke hak akses user tiap request.
 - Penyedia email production: **Resend** → #59. `db-production` Required reviewers aktif.
-## Menunggu PO
-- HOLD (jangan diingatkan): Resend (domain, secret, `MAILER_BACKEND`, `OUTBOX_DISPATCH_SECRET`) & penjadwal outbox.
+## Menunggu PO — HOLD (jangan diingatkan): Resend (domain, secret, `MAILER_BACKEND`, `OUTBOX_DISPATCH_SECRET`) & penjadwal outbox.
 ## Catatan teknis
 - Uji web yang memicu muat ulang `ListView`: bungkus pengecekan jumlah GET dengan `waitFor` (CI #230 sempat gagal).
 - Uji backend penuh bisa dipecah ke 3–4 cluster `dev_pg.sh` (`PG_DEV_PORT`/`PG_DEV_DIR` berbeda; ±4 mnt vs 5,5), tetapi 5 test gagal grant bila filenya terpisah (#224).
