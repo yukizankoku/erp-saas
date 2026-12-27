@@ -10,10 +10,12 @@ import asyncio
 import json
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
+from datetime import UTC, datetime
 from typing import Any
 from uuid import UUID
 
 import pytest
+import sqlalchemy as sa
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
 
@@ -22,10 +24,17 @@ from app.core.plans.catalog import LIMIT_KEYS
 from app.core.tenancy.context import tenant_context
 from app.core.tenancy.scope import DataScope
 from app.framework.errors import PermissionDenied, PlanLimitExceeded
-from app.framework.plan_quota import QUOTA_ATTR
+from app.framework.plan_quota import (
+    BUDGET_KEY,
+    QUOTA_ATTR,
+    PlanQuotaNotChecked,
+    ensure_record_capacity,
+    quota_guard,
+)
 from app.framework.record import BaseRecord
 from app.framework.recycle import RecycleBinService, record_models
 from app.modules.iam import services as iam
+from app.modules.iam.models import Membership
 from app.modules.iam.provisioning import provision_tenant
 from app.modules.org.models import Branch, Company, Warehouse
 from app.modules.org.schemas import BranchCreate, CompanyCreate, WarehouseCreate
@@ -280,3 +289,270 @@ async def test_quota_check_requires_read_committed(
             pytest.raises(RuntimeError, match="READ COMMITTED"),
         ):
             await CompanyService(s).create(_company("A"))
+
+
+# --- Lapis kedua (#217): `before_flush` menolak penambahan yang belum dicek -----------------------
+
+
+def test_guarded_models_are_the_quota_models_plus_member_seats() -> None:
+    guarded = {
+        name: guard.key
+        for name, model in record_models().items()
+        if (guard := quota_guard(model)) is not None
+    }
+    assert guarded == {
+        "companies": "max_companies",
+        "branches": "max_branches",
+        "warehouses": "max_warehouses",
+        "iam_memberships": "max_users",
+    }
+
+
+async def test_direct_add_without_quota_check_fails_at_flush(
+    factory: Factory, admin_engine: AsyncEngine
+) -> None:
+    tenant = await new_tenant(admin_engine)
+    await set_plan(admin_engine, tenant, "enterprise")  # juga tanpa batas: wajib lewat cek
+    async with factory() as s:
+        with tenant_context(tenant, user_id=uuid7(), scope=DataScope(all=True)):
+            s.add(Company(code="X", legal_name="PT X"))
+            with pytest.raises(PlanQuotaNotChecked) as exc:
+                await s.flush()
+            assert exc.value.key == "max_companies"
+        await s.rollback()
+
+
+async def test_one_check_covers_one_row_only(factory: Factory, admin_engine: AsyncEngine) -> None:
+    tenant = await new_tenant(admin_engine)
+    await set_plan(admin_engine, tenant, "business")
+    async with factory() as s:
+        with tenant_context(tenant, user_id=uuid7(), scope=DataScope(all=True)):
+            await CompanyService(s).create(_company("A"))  # cek + baris: jatahnya habis
+            s.add(Company(code="B", legal_name="PT B"))
+            with pytest.raises(PlanQuotaNotChecked):
+                await s.flush()
+        await s.rollback()
+
+
+async def test_check_does_not_carry_over_to_the_next_transaction(
+    factory: Factory, admin_engine: AsyncEngine
+) -> None:
+    tenant = await new_tenant(admin_engine)
+    await set_plan(admin_engine, tenant, "business")
+    async with factory() as s:
+        with tenant_context(tenant, user_id=uuid7(), scope=DataScope(all=True)):
+            await ensure_record_capacity(s, Company)
+            await s.commit()  # kunci advisory lepas → jatah ikut dibuang
+            s.add(Company(code="X", legal_name="PT X"))
+            with pytest.raises(PlanQuotaNotChecked):
+                await s.flush()
+        await s.rollback()
+
+
+async def test_check_is_dropped_when_its_savepoint_rolls_back(
+    factory: Factory, admin_engine: AsyncEngine
+) -> None:
+    tenant = await new_tenant(admin_engine)
+    await set_plan(admin_engine, tenant, "business")
+    async with factory() as s:
+        with tenant_context(tenant, user_id=uuid7(), scope=DataScope(all=True)):
+            savepoint = await s.begin_nested()
+            await ensure_record_capacity(s, Company)
+            await savepoint.rollback()  # kunci advisory di savepoint ikut lepas
+            s.add(Company(code="X", legal_name="PT X"))
+            with pytest.raises(PlanQuotaNotChecked):
+                await s.flush()
+        await s.rollback()
+
+
+async def test_direct_restore_without_quota_check_fails(
+    factory: Factory, admin_engine: AsyncEngine
+) -> None:
+    tenant = await new_tenant(admin_engine)
+    await set_plan(admin_engine, tenant, "business")
+    company = await _create_company(factory, tenant, "A")
+    async with scope(factory, tenant) as s:
+        await CompanyService(s).soft_delete(company, expected_version=1)
+    async with factory() as s:
+        with tenant_context(tenant, user_id=uuid7(), scope=DataScope(all=True)):
+            row = await s.get(Company, company)
+            assert row is not None
+            row.legal_name = "PT A2"  # perubahan biasa pada baris terhapus: bukan penambahan
+            await s.flush()
+            row.deleted_at = None
+            row.deleted_by = None
+            row.delete_batch_id = None
+            with pytest.raises(PlanQuotaNotChecked):
+                await s.flush()
+        await s.rollback()
+    async with scope(factory, tenant) as s:  # jalur resmi tetap jalan
+        await RecycleBinService.system(s).restore("companies", company)
+
+
+async def test_member_seat_without_check_fails_but_suspend_needs_none(
+    factory: Factory, admin_engine: AsyncEngine
+) -> None:
+    tenant = await new_tenant(admin_engine)
+    await set_plan(admin_engine, tenant, "business")
+    member = (await add_member(admin_engine, tenant))[2]
+    other, _ = await new_user(admin_engine)
+    async with factory() as s:
+        with tenant_context(tenant, user_id=uuid7(), scope=DataScope(all=True)):
+            s.add(Membership(user_id=other))  # status default server 'active' → kursi
+            with pytest.raises(PlanQuotaNotChecked) as exc:
+                await s.flush()
+            assert exc.value.key == "max_users"
+        await s.rollback()
+    async with scope(factory, tenant) as s:  # suspend membebaskan kursi: tanpa cek
+        row = await s.get(Membership, member)
+        assert row is not None
+        row.status = "inactive"
+        await s.flush()
+    async with factory() as s:
+        with tenant_context(tenant, user_id=uuid7(), scope=DataScope(all=True)):
+            row = await s.get(Membership, member)
+            assert row is not None
+            row.status = "active"  # mengaktifkan ulang tanpa `_ensure_seat`
+            with pytest.raises(PlanQuotaNotChecked):
+                await s.flush()
+        await s.rollback()
+    async with scope(factory, tenant) as s:  # jalur resmi tetap jalan
+        await iam.set_member_status(s, actor_id=None, membership_id=member, status="active")
+
+
+# Temuan review security #217: tulisan massal ORM, ekspresi SQL, jatah tersisa, savepoint.
+
+
+async def test_bulk_orm_writes_cannot_add_counted_rows(
+    factory: Factory, admin_engine: AsyncEngine
+) -> None:
+    tenant = await new_tenant(admin_engine)
+    await set_plan(admin_engine, tenant, "enterprise")
+    company = await _create_company(factory, tenant, "A")
+    member = (await add_member(admin_engine, tenant))[2]
+    other, _ = await new_user(admin_engine)
+    blocked = [
+        sa.insert(Company).values(code="X", legal_name="PT X"),
+        sa.update(Company).where(Company.id == company).values(deleted_at=None),
+        sa.update(Company).where(Company.id == company).values(deleted_at=sa.func.now()),
+        sa.insert(Membership).values(user_id=other),
+        sa.update(Membership).where(Membership.id == member).values(status="active"),
+    ]
+    by_params: list[tuple[Any, dict[str, Any]]] = [
+        (sa.update(Membership).where(Membership.id == member), {"status": "active"}),
+        (
+            sa.update(Company).where(Company.id == company).values(legal_name="PT A2"),
+            {"deleted_at": None},
+        ),
+        (  # kunci umpan tidak boleh menutupi nilai SET dari bindparam
+            sa.update(Membership).where(Membership.id == member).values(status=sa.bindparam("x")),
+            {"x": "active", "status": "inactive"},
+        ),
+    ]
+    for stmt, params in [(stmt, {}) for stmt in blocked] + by_params:
+        async with factory() as s:
+            with (
+                tenant_context(tenant, user_id=uuid7(), scope=DataScope(all=True)),
+                pytest.raises(PlanQuotaNotChecked),
+            ):
+                await s.execute(stmt, params or None)
+            await s.rollback()
+    async with scope(factory, tenant) as s:  # mengurangi pemakaian tetap boleh
+        await s.execute(
+            sa.update(Membership).where(Membership.id == member).values(status="inactive")
+        )
+        await s.execute(
+            sa.update(Company)
+            .where(Company.id == company)
+            .values(deleted_at=sa.bindparam("at"), legal_name="PT A2"),
+            {"at": datetime.now(UTC)},
+        )
+
+
+async def test_sql_expression_values_count_as_unknown(
+    factory: Factory, admin_engine: AsyncEngine
+) -> None:
+    tenant = await new_tenant(admin_engine)
+    await set_plan(admin_engine, tenant, "enterprise")
+    company = await _create_company(factory, tenant, "A")
+    async with scope(factory, tenant) as s:
+        await CompanyService(s).soft_delete(company, expected_version=1)
+    async with factory() as s:
+        with tenant_context(tenant, user_id=uuid7(), scope=DataScope(all=True)):
+            s.add(Company(code="X", legal_name="PT X", deleted_at=sa.null()))
+            with pytest.raises(PlanQuotaNotChecked):
+                await s.flush()
+        await s.rollback()
+    async with factory() as s:
+        with tenant_context(tenant, user_id=uuid7(), scope=DataScope(all=True)):
+            row = await s.get(Company, company)
+            assert row is not None
+            row.deleted_at = sa.null()
+            with pytest.raises(PlanQuotaNotChecked):
+                await s.flush()
+        await s.rollback()
+
+
+async def test_unused_checks_count_against_the_limit(
+    factory: Factory, admin_engine: AsyncEngine
+) -> None:
+    tenant = await new_tenant(admin_engine)
+    await set_plan(admin_engine, tenant, "business", max_companies=1)
+    async with factory() as s:
+        with tenant_context(tenant, user_id=uuid7(), scope=DataScope(all=True)):
+            await ensure_record_capacity(s, Company)
+            with pytest.raises(PlanLimitExceeded) as exc:
+                await ensure_record_capacity(s, Company)
+            assert exc.value.details["current"] == 1
+        await s.rollback()
+
+
+async def test_unrelated_savepoint_rollback_keeps_the_outer_check(
+    factory: Factory, admin_engine: AsyncEngine
+) -> None:
+    tenant = await new_tenant(admin_engine)
+    await set_plan(admin_engine, tenant, "business")
+    async with factory() as s:
+        with tenant_context(tenant, user_id=uuid7(), scope=DataScope(all=True)):
+            await ensure_record_capacity(s, Company)
+            savepoint = await s.begin_nested()
+            await savepoint.rollback()
+            assert s.info[BUDGET_KEY] == {"max_companies": 1}
+            await CompanyService(s).create(_company("A"))  # jalur resmi: cek baru + baris
+            assert s.info[BUDGET_KEY] == {"max_companies": 1}
+        await s.rollback()
+        assert BUDGET_KEY not in s.info
+
+
+async def test_suspending_an_expired_member_needs_no_check(
+    factory: Factory, admin_engine: AsyncEngine
+) -> None:
+    tenant = await new_tenant(admin_engine)
+    await set_plan(admin_engine, tenant, "business")
+    member = (await add_member(admin_engine, tenant))[2]
+    async with scope(factory, tenant) as s:
+        row = await s.get(Membership, member)
+        assert row is not None
+        s.expire(row)
+        row.status = "inactive"
+        await s.flush()
+
+
+async def test_failed_flush_inside_a_savepoint_keeps_the_outer_check(
+    factory: Factory, admin_engine: AsyncEngine
+) -> None:
+    tenant = await new_tenant(admin_engine)
+    await set_plan(admin_engine, tenant, "business")
+    await _create_company(factory, tenant, "A")
+    async with factory() as s:
+        with tenant_context(tenant, user_id=uuid7(), scope=DataScope(all=True)):
+            await ensure_record_capacity(s, Company)
+            savepoint = await s.begin_nested()
+            s.add(Company(code="A", legal_name="PT A duplikat"))  # memakai jatah, lalu gagal
+            with pytest.raises(sa.exc.IntegrityError):
+                await s.flush()
+            # Rollback subtransaksi flush tidak membuang jatah; savepoint memulihkan yang terpakai.
+            assert s.info[BUDGET_KEY] == {"max_companies": 0}
+            await savepoint.rollback()
+            assert s.info[BUDGET_KEY] == {"max_companies": 1}
+        await s.rollback()

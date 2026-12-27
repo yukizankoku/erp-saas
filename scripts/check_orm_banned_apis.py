@@ -12,12 +12,17 @@ tetapi kode bisnis tidak boleh memakainya sama sekali:
   `Name` berawalan huruf kapital (kelas model). `db.query("...")` pada objek non-sesi dengan
   argumen string tidak ditandai (minim false positive; alias sesi bernama lain bisa lolos).
 
+- `bulk_save_objects` / `bulk_insert_mappings` / `bulk_update_mappings` (#217): persistensi massal
+  legacy melewati `before_flush` dan `do_orm_execute`, jadi guard kuota paket (ADR 0020) tidak
+  melihatnya.
+
 - GUC `app.self_user_id` (ADR 0008 §4, #3B: penemuan tenant milik user lewat policy
   `self_membership_select`): string itu hanya boleh muncul di `modules/iam/tenant_access.py`
   (satu fungsi yang men-set-nya) dan migrasi; tempat lain bisa membuka keanggotaan user mana pun.
 
 Pemakaian: `python scripts/check_orm_banned_apis.py [path ...]` (default `backend/app`).
-`<root>/framework/` dikecualikan (internal framework). Exit 1 bila ada temuan; exit 2 bila path
+`<root>/framework/` dikecualikan (internal framework), kecuali larangan persistensi massal legacy
+(impor massal kelak ditulis di framework). Exit 1 bila ada temuan; exit 2 bila path
 tidak ada.
 """
 
@@ -29,6 +34,8 @@ from pathlib import Path
 DML_FUNCS = frozenset({"insert", "update", "delete", "pg_insert"})
 DEFAULT_ROOT = Path(__file__).resolve().parent.parent / "backend" / "app"
 MERGE_FUNCS = frozenset({"merge", "merge_all"})
+LEGACY_BULK_FUNCS = frozenset({"bulk_save_objects", "bulk_insert_mappings", "bulk_update_mappings"})
+LEGACY_BULK_SUFFIX = "(persistensi massal legacy)"
 SELF_USER_GUC = "app.self_user_id"
 SELF_USER_GUC_ALLOWED = ("modules", "iam", "tenant_access.py")  # akhiran path file yang diizinkan
 EXCLUDED_DIR = "framework"  # relatif terhadap root pemindaian (mis. backend/app/framework)
@@ -104,6 +111,8 @@ def find_violations(source: str, filename: str = "<string>") -> Iterator[tuple[i
                 yield node.lineno, "session.query(...) (API legacy)"
             if name in MERGE_FUNCS and isinstance(node.func, ast.Attribute) and _unsafe_merge(node):
                 yield node.lineno, f"{name}(..., load=False)"
+            if name in LEGACY_BULK_FUNCS and isinstance(node.func, ast.Attribute):
+                yield node.lineno, f"{name}(...) {LEGACY_BULK_SUFFIX}"
         if isinstance(node, ast.Name | ast.Attribute):
             if _func_name(node) == "make_transient_to_detached":
                 yield node.lineno, "make_transient_to_detached"
@@ -113,15 +122,15 @@ def find_violations(source: str, filename: str = "<string>") -> Iterator[tuple[i
                     yield node.lineno, "make_transient_to_detached"
 
 
-def _python_files(paths: list[Path]) -> Iterator[Path]:
+def _python_files(paths: list[Path]) -> Iterator[tuple[Path, bool]]:
+    """(file, internal framework?) — framework hanya diperiksa untuk persistensi massal legacy."""
     for path in paths:
         if path.is_file():
-            yield path
+            yield path, False
             continue
         excluded = path / EXCLUDED_DIR
         for file in sorted(path.rglob("*.py")):
-            if not file.is_relative_to(excluded):
-                yield file
+            yield file, file.is_relative_to(excluded)
 
 
 def main(argv: list[str]) -> int:
@@ -131,8 +140,10 @@ def main(argv: list[str]) -> int:
         print(f"path tidak ditemukan: {', '.join(map(str, missing))}")
         return 2
     found = 0
-    for file in _python_files(paths):
+    for file, internal in _python_files(paths):
         for lineno, message in find_violations(file.read_text(encoding="utf-8"), str(file)):
+            if internal and not message.endswith(LEGACY_BULK_SUFFIX):
+                continue
             print(f"{file}:{lineno}: API ORM terlarang: {message} (lihat ADR 0004 §7a, #36)")
             found += 1
     return 1 if found else 0

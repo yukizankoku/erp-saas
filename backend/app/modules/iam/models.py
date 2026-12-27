@@ -5,6 +5,8 @@ Semua tabel = `BaseRecord` + RLS (migrasi 0006); FK antar-tabel bisnis komposit 
 scope membatasi data bisnis, bukan data IAM itu sendiri.
 """
 
+from collections.abc import Mapping
+from typing import Any
 from uuid import UUID
 
 from sqlalchemy import (
@@ -21,6 +23,7 @@ from sqlalchemy.dialects.postgresql import ARRAY
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.core.db import Base
+from app.framework.plan_quota import QuotaGuard
 from app.framework.record import BaseRecord, tenant_fk, tenant_fk_column
 
 NOT_DELETED = text("deleted_at IS NULL")
@@ -31,8 +34,15 @@ SEAT_STATUSES = ("active", "invited")
 MAX_ROLE_PERMISSIONS = 2000
 
 
+def _holds_seat(values: Mapping[str, Any]) -> bool:
+    # `status` kosong (None) = default server 'active' pada baris baru → dihitung (fail closed).
+    return values["deleted_at"] is None and values["status"] in (None, *SEAT_STATUSES)
+
+
 class Membership(BaseRecord, Base):
     __tablename__ = "iam_memberships"
+    # Lapis kedua kursi `max_users` (#217): jalur resmi = `services._ensure_seat`.
+    __plan_quota_guard__ = QuotaGuard("max_users", ("deleted_at", "status"), _holds_seat)
     __table_args__ = (
         ForeignKeyConstraint(["tenant_id"], ["tenants.id"], ondelete="RESTRICT"),
         CheckConstraint("status IN ('active', 'inactive')", name="status"),

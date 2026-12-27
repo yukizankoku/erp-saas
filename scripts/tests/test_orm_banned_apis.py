@@ -41,6 +41,14 @@ def test_make_transient_to_detached_is_banned(src: str) -> None:
 
 
 @pytest.mark.parametrize(
+    "name", ["bulk_save_objects", "bulk_insert_mappings", "bulk_update_mappings"]
+)
+def test_legacy_bulk_persistence_is_banned(name: str) -> None:
+    src = f"session.sync_session.{name}(rows)"
+    assert violations(src) == [f"{name}(...) (persistensi massal legacy)"]
+
+
+@pytest.mark.parametrize(
     "src",
     [
         "session.merge(obj, load=False)",
@@ -111,6 +119,8 @@ def test_main_scans_tree_and_skips_framework(tmp_path: Path) -> None:
     assert chk.main([str(tmp_path / "app")]) == 1  # hanya <root>/framework yang dikecualikan
     nested.write_text("x = 1\n")
     assert chk.main([str(tmp_path / "app")]) == 0
+    internal.write_text("session.sync_session.bulk_save_objects(rows)\n")  # #217: juga di framework
+    assert chk.main([str(tmp_path / "app")]) == 1
 
 
 def test_missing_path_is_an_error(tmp_path: Path) -> None:
