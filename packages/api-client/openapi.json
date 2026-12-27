@@ -434,6 +434,11 @@
             "title": "Company Id",
             "type": "string"
           },
+          "custom_fields": {
+            "additionalProperties": true,
+            "title": "Custom Fields",
+            "type": "object"
+          },
           "name": {
             "maxLength": 200,
             "minLength": 1,
@@ -616,6 +621,18 @@
             ],
             "title": "Code"
           },
+          "custom_fields": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Custom Fields"
+          },
           "name": {
             "anyOf": [
               {
@@ -673,6 +690,11 @@
             "minLength": 1,
             "title": "Code",
             "type": "string"
+          },
+          "custom_fields": {
+            "additionalProperties": true,
+            "title": "Custom Fields",
+            "type": "object"
           },
           "default_language": {
             "default": "id",
@@ -940,6 +962,18 @@
               }
             ],
             "title": "Code"
+          },
+          "custom_fields": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Custom Fields"
           },
           "default_language": {
             "anyOf": [
@@ -4161,6 +4195,11 @@
             "title": "Company Id",
             "type": "string"
           },
+          "custom_fields": {
+            "additionalProperties": true,
+            "title": "Custom Fields",
+            "type": "object"
+          },
           "name": {
             "maxLength": 200,
             "minLength": 1,
@@ -4339,6 +4378,18 @@
               }
             ],
             "title": "Code"
+          },
+          "custom_fields": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Custom Fields"
           },
           "name": {
             "anyOf": [

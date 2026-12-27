@@ -191,9 +191,8 @@ async def write_company(
         current = await CompanyService(s).get(company)
         updated = await CompanyService(s).update(
             company,
-            CompanyUpdate(),
+            CompanyUpdate(custom_fields=values),
             expected_version=current.version,
-            custom_fields=values,
             access=aud,
         )
         return dict(updated.custom_fields)
@@ -299,7 +298,7 @@ async def test_defaults_applied_on_create_only(factory: Factory, admin_engine: A
     await define(factory, t, "active", "boolean", default_value=True)
     async with scope(factory, t) as s:
         c = await CompanyService(s).create(
-            CompanyCreate(code="D", legal_name="PT D"), custom_fields={"level": 4}, access=ADMIN
+            CompanyCreate(code="D", legal_name="PT D", custom_fields={"level": 4}), access=ADMIN
         )
         assert c.custom_fields == {"level": 4, "active": True}
     # default tidak di-backfill ke record lama
@@ -316,7 +315,7 @@ async def test_caller_without_access_cannot_pass_custom_fields(
     async with scope(factory, t) as s:
         with pytest.raises(ValueError, match="access"):
             await CompanyService(s).create(
-                CompanyCreate(code="N", legal_name="PT N"), custom_fields={"a": 1}
+                CompanyCreate(code="N", legal_name="PT N", custom_fields={"a": 1})
             )
 
 
@@ -568,18 +567,17 @@ async def test_company_override_and_type_consistency(
     async with scope(factory, t) as s:
         with pytest.raises(CustomFieldsInvalid) as exc:
             await BranchService(s).update(
-                b1, BranchUpdate(), expected_version=1, custom_fields={}, access=ADMIN
+                b1, BranchUpdate(custom_fields={}), expected_version=1, access=ADMIN
             )
         assert exc.value.errors == ({"loc": ["custom_fields", "zone"], "code": "required"},)
     async with scope(factory, t) as s:
         await BranchService(s).update(
-            b1, BranchUpdate(), expected_version=1, custom_fields={"zone": "ab"}, access=ADMIN
+            b1, BranchUpdate(custom_fields={"zone": "ab"}), expected_version=1, access=ADMIN
         )
         await BranchService(s).update(
             b2,
-            BranchUpdate(),
+            BranchUpdate(custom_fields={"zone": "panjang sekali"}),
             expected_version=1,
-            custom_fields={"zone": "panjang sekali"},
             access=ADMIN,
         )
     # nonaktifkan field untuk satu company lewat override `active=False`
@@ -810,8 +808,7 @@ async def test_file_field_requires_ready_attachment_of_this_record(
     async with scope(factory, t) as s:
         with pytest.raises(CustomFieldsInvalid):
             await CompanyService(s).create(
-                CompanyCreate(code="NEW", legal_name="PT"),
-                custom_fields={"doc": str(good)},
+                CompanyCreate(code="NEW", legal_name="PT", custom_fields={"doc": str(good)}),
                 access=ADMIN,
             )
 
@@ -858,16 +855,15 @@ async def test_relation_requires_same_company_for_company_scoped_records(
     await define(factory, t, "pic", "relation", model_key="org.warehouse", config=target)
     async with scope(factory, t) as s:
         ok = await WarehouseService(s).create(
-            WarehouseCreate(company_id=c1, code="W1", name="G"),
-            custom_fields={"pic": str(b1)},
+            WarehouseCreate(company_id=c1, code="W1", name="G", custom_fields={"pic": str(b1)}),
             access=ADMIN,
         )
         assert ok.custom_fields == {"pic": str(b1)}
     async with scope(factory, t) as s:
         with pytest.raises(CustomFieldsInvalid) as exc:
             await WarehouseService(s).create(
-                WarehouseCreate(company_id=c1, code="W2", name="G"),
-                custom_fields={"pic": str(b2)},  # cabang company lain
+                # cabang company lain
+                WarehouseCreate(company_id=c1, code="W2", name="G", custom_fields={"pic": str(b2)}),
                 access=ADMIN,
             )
         assert exc.value.errors == ({"loc": ["custom_fields", "pic"], "code": "reference_invalid"},)

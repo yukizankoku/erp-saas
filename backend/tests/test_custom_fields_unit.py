@@ -115,6 +115,10 @@ def test_date_and_datetime_canonical() -> None:
     assert normalize_value(dt, "2026-06-15T10:00:00Z") == "2026-06-15T10:00:00Z"
     assert code_of(dt, "2026-06-15T10:00:00") == "type"  # tanpa zona ditolak
     assert code_of(dt, "bukan tanggal") == "type"
+    # Tahun < 1000 tetap empat digit, jadi perbandingan teks min/max benar.
+    assert normalize_value(dt, "0999-06-01T00:00:00Z") == "0999-06-01T00:00:00Z"
+    recent = spec("datetime", min="2020-01-01T00:00:00Z")
+    assert code_of(recent, "0999-06-01T00:00:00Z") == "min"
 
 
 def test_boolean_choice_multi_relation_file() -> None:

@@ -265,7 +265,8 @@ def parse_datetime(raw: Any) -> str:
         utc = dt.astimezone(UTC)
     except OverflowError:  # tepi tahun 1/9999 dengan offset
         raise ValueIssue("type") from None
-    return utc.replace(microsecond=0).strftime("%Y-%m-%dT%H:%M:%SZ")
+    # Bukan strftime: `%Y` tidak mengisi nol untuk tahun < 1000, jadi urutan teks (min/max) rusak.
+    return utc.replace(microsecond=0, tzinfo=None).isoformat() + "Z"
 
 
 def parse_uuid(raw: Any) -> str:
@@ -293,6 +294,11 @@ def _check_range(value: Decimal | int | str, spec: FieldSpec) -> None:
         raise ValueIssue("max")
 
 
+def _storable(value: str) -> bool:
+    """False untuk NUL atau surrogate tak berpasangan: ditolak `jsonb`, jadi 500 bila lolos."""
+    return "\x00" not in value and not any("\ud800" <= c <= "\udfff" for c in value)
+
+
 def normalize_value(spec: FieldSpec, raw: Any, *, for_filter: bool = False) -> Any:
     """Nilai kanonik, atau `ValueIssue`. `for_filter` melewati batas/opsi."""
     t, cfg = spec.field_type, spec.config
@@ -300,8 +306,10 @@ def normalize_value(spec: FieldSpec, raw: Any, *, for_filter: bool = False) -> A
         if not isinstance(raw, str):
             raise ValueIssue("type")
         text = raw.strip()
-        if for_filter and len(text) > MAX_TEXT_LENGTH:
+        if len(text) > MAX_TEXT_LENGTH:  # sebelum memindai isi
             raise ValueIssue("max_length")
+        if not _storable(text):
+            raise ValueIssue("type")
         if not for_filter:
             if len(text) < cfg.get("min_length", 0):
                 raise ValueIssue("min_length")
