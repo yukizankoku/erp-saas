@@ -137,6 +137,16 @@ class AttachmentRepository(TenantRepository[Attachment]):
         )
         return batch
 
+    async def restorable_bytes(self, parent_model: str, parent_id: UUID, batch_id: UUID) -> int:
+        """Byte `ready` terhapus yang akan dihitung lagi bila batch induk ini dipulihkan."""
+        await ensure_tenant_bound(self.session)
+        stmt = sa.select(sa.func.coalesce(sa.func.sum(Attachment.size_bytes), 0)).where(
+            *self._parent_clause(parent_model, parent_id),
+            Attachment.delete_batch_id == batch_id,
+            Attachment.status == STATUS_READY,
+        )
+        return int((await self.session.execute(stmt)).scalar_one())
+
     async def restore_for_parent(self, parent_model: str, parent_id: UUID, batch_id: UUID) -> None:
         """Pulihkan hanya lampiran yang ikut terhapus dalam batch induk tersebut.
 
