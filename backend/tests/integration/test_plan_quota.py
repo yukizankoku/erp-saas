@@ -444,6 +444,10 @@ async def test_bulk_orm_writes_cannot_add_counted_rows(
             sa.update(Company).where(Company.id == company).values(legal_name="PT A2"),
             {"deleted_at": None},
         ),
+        (  # kunci umpan tidak boleh menutupi nilai SET dari bindparam
+            sa.update(Membership).where(Membership.id == member).values(status=sa.bindparam("x")),
+            {"x": "active", "status": "inactive"},
+        ),
     ]
     for stmt, params in [(stmt, {}) for stmt in blocked] + by_params:
         async with factory() as s:

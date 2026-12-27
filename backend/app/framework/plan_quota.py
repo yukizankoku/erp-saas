@@ -204,8 +204,8 @@ def _update_rows(state: ORMExecuteState) -> list[dict[str, Any]]:
     base = {getattr(k, "key", k): _set_value(v, params) for k, v in pairs}
     # Parameter eksekusi bernama kolom juga menjadi SET (`execute(update(M), {"status": ...})`);
     # kunci lain (nilai bindparam) tidak cocok dengan kolom guard, jadi aman ikut digabung.
-    if isinstance(params, Mapping):
-        return [{**base, **{k: _known(v) for k, v in params.items()}}]
+    if isinstance(params, Mapping):  # dua tafsir (tanpa/dengan params) diperiksa: fail closed
+        return [base, {**base, **{k: _known(v) for k, v in params.items()}}]
     if isinstance(params, list | tuple) and params:  # UPDATE massal per primary key
         return [{**base, **{k: _known(v) for k, v in row.items()}} for row in params]
     return [base]
