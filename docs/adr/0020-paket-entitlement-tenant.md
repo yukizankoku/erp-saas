@@ -265,8 +265,8 @@ Partisi bulanan dipakai bersama semua tenant (ADR 0010 §2), jadi retensi dipisa
   Tanpa `lock_timeout` dari pemanggil, tunggu kunci dibatasi 3 detik (55P03 → 409).
 - Bila kelak satu transaksi mengambil beberapa kunci kuota (restore campuran, template onboarding), ambil dengan
   urutan tetap companies → branches → warehouses → users agar tidak deadlock.
-- Penegakan masih konvensi (hook create/restore + panggilan eksplisit di IAM); guard `before_flush` sebagai lapis
-  kedua: #217.
+- Penegakan: hook create/restore + panggilan eksplisit di IAM, ditambah guard `before_flush` sebagai lapis kedua
+  (#217, lihat catatan di bawah).
 - Fixture test memakai paket tanpa batas (`tests/integration/conftest.py::unlimited_plan`); kuota diuji di
   `tests/integration/test_plan_quota.py`.
 
@@ -303,3 +303,25 @@ Partisi bulanan dipakai bersama semua tenant (ADR 0010 §2), jadi retensi dipisa
   menu ikut ditolak). Pengguna lain mendapat banner tanpa angka/tautan dari penolakan itu sendiri.
 - Penolakan dicatat klien API bersama tenant pemilik token; hanya di memori, dibuang saat keluar, ganti tenant, atau paket terbaca pulih.
 - `useErrorMessage` merinci `plan.limit_exceeded` dari `details`; `isForbidden` web tidak mencakup `plan.read_only`.
+
+## Catatan implementasi (#217, guard flush kuota)
+- Setiap `ensure_capacity(key, adding=n)` yang lolos (juga batas `None`) memberi jatah `n` untuk `key` di
+  `session.info`. Jatah yang belum terpakai ikut dihitung pada cek berikutnya (`current + jatah + adding > limit`).
+  Jatah dibuang di akhir transaksi terluar dan saat rollback. Rollback savepoint memulihkan salinan jatah saat
+  savepoint dibuka: jatah dari cek di dalamnya hilang (kunci advisory-nya ikut lepas), jatah induk tetap.
+- Listener `before_flush` (`app/framework/plan_quota.py`) memakai satu jatah untuk setiap baris yang mulai memakai
+  kuota: baris baru, restore (`deleted_at` → NULL), atau perubahan kolom yang membuatnya terhitung. Jatah kurang →
+  `PlanQuotaNotChecked` (galat program/500, fail closed). Nilai yang tidak diketahui (kolom tidak termuat, ekspresi
+  SQL seperti `sa.null()`/`func.now()`) diganti `None`, yang selalu dihitung; nilai lama yang tak diketahui dianggap
+  belum terhitung.
+- Listener `do_orm_execute`: INSERT ORM ke model ber-kuota selalu ditolak (tambah lewat repository/flush), UPDATE ORM
+  ditolak bila SET-nya bisa membuat baris terhitung (`deleted_at` → NULL/ekspresi, status member → `active`). UPDATE
+  yang mengurangi pemakaian (soft delete dengan nilai waktu, suspend) tetap boleh.
+- Aturan per model: `__plan_quota__` → hitung bila `deleted_at IS NULL`; kursi member memakai
+  `Membership.__plan_quota_guard__` (`deleted_at IS NULL` dan status `active`/`invited`; status kosong pada baris baru =
+  default `active`). Suspend dan soft delete tidak butuh jatah.
+- Belum ada jalur yang sengaja melewati kuota, jadi belum ada penanda bypass. Job/skrip platform yang kelak butuh
+  wajib menambah penanda eksplisit lewat review security, bukan menulis tanpa cek.
+- `bulk_save_objects`/`bulk_*_mappings` melewati kedua listener, jadi dilarang di `backend/app` oleh
+  `scripts/check_orm_banned_apis.py`. DML Core pada `Table` sudah ditolak filter tenant (ADR 0004). Yang tersisa
+  hanya SQL mentah `text()`, yang wajib memanggil `ensure_capacity` sendiri.

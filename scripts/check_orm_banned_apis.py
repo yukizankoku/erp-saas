@@ -12,6 +12,10 @@ tetapi kode bisnis tidak boleh memakainya sama sekali:
   `Name` berawalan huruf kapital (kelas model). `db.query("...")` pada objek non-sesi dengan
   argumen string tidak ditandai (minim false positive; alias sesi bernama lain bisa lolos).
 
+- `bulk_save_objects` / `bulk_insert_mappings` / `bulk_update_mappings` (#217): persistensi massal
+  legacy melewati `before_flush` dan `do_orm_execute`, jadi guard kuota paket (ADR 0020) tidak
+  melihatnya.
+
 - GUC `app.self_user_id` (ADR 0008 §4, #3B: penemuan tenant milik user lewat policy
   `self_membership_select`): string itu hanya boleh muncul di `modules/iam/tenant_access.py`
   (satu fungsi yang men-set-nya) dan migrasi; tempat lain bisa membuka keanggotaan user mana pun.
@@ -29,6 +33,7 @@ from pathlib import Path
 DML_FUNCS = frozenset({"insert", "update", "delete", "pg_insert"})
 DEFAULT_ROOT = Path(__file__).resolve().parent.parent / "backend" / "app"
 MERGE_FUNCS = frozenset({"merge", "merge_all"})
+LEGACY_BULK_FUNCS = frozenset({"bulk_save_objects", "bulk_insert_mappings", "bulk_update_mappings"})
 SELF_USER_GUC = "app.self_user_id"
 SELF_USER_GUC_ALLOWED = ("modules", "iam", "tenant_access.py")  # akhiran path file yang diizinkan
 EXCLUDED_DIR = "framework"  # relatif terhadap root pemindaian (mis. backend/app/framework)
@@ -104,6 +109,8 @@ def find_violations(source: str, filename: str = "<string>") -> Iterator[tuple[i
                 yield node.lineno, "session.query(...) (API legacy)"
             if name in MERGE_FUNCS and isinstance(node.func, ast.Attribute) and _unsafe_merge(node):
                 yield node.lineno, f"{name}(..., load=False)"
+            if name in LEGACY_BULK_FUNCS and isinstance(node.func, ast.Attribute):
+                yield node.lineno, f"{name}(...) (persistensi massal legacy)"
         if isinstance(node, ast.Name | ast.Attribute):
             if _func_name(node) == "make_transient_to_detached":
                 yield node.lineno, "make_transient_to_detached"

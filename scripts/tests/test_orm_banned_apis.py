@@ -41,6 +41,14 @@ def test_make_transient_to_detached_is_banned(src: str) -> None:
 
 
 @pytest.mark.parametrize(
+    "name", ["bulk_save_objects", "bulk_insert_mappings", "bulk_update_mappings"]
+)
+def test_legacy_bulk_persistence_is_banned(name: str) -> None:
+    src = f"session.sync_session.{name}(rows)"
+    assert violations(src) == [f"{name}(...) (persistensi massal legacy)"]
+
+
+@pytest.mark.parametrize(
     "src",
     [
         "session.merge(obj, load=False)",
