@@ -299,3 +299,25 @@ async def override(
         return replace(before, overrides=kept | values)
 
     return await _change(factory, ref, operator, apply, mutate)
+
+
+async def advance(
+    factory: async_sessionmaker[AsyncSession],
+    tenant_id: UUID,
+    *,
+    operator: str,
+    status: str,
+    expected_version: int,
+    apply: bool = False,
+) -> Change:
+    """Satu transisi siklus hidup, di bawah kunci yang sama dengan `assign`/`override`.
+
+    Baris yang versinya berubah sejak dipilih (mis. baru di-upgrade) dibiarkan.
+    """
+
+    def mutate(before: PlanState | None) -> PlanState:
+        if before is None:
+            raise PlanAdminError("tenant has no plan row")
+        return before if before.version != expected_version else replace(before, status=status)
+
+    return await _change(factory, str(tenant_id), operator, apply, mutate)

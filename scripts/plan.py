@@ -10,6 +10,7 @@ Usage (from the repository root):
         [--trial-ends-at ISO] --operator NAME [--apply]
     uv run --project backend python scripts/plan.py override <tenant> [--set key=int ...] \
         [--unset key ...] --operator NAME [--apply]
+    uv run --project backend python scripts/plan.py lifecycle [--apply]
 Exit code: 0 = done, 1 = rejected or failed, 2 = bad command line.
 """
 
@@ -28,9 +29,10 @@ from sqlalchemy import text
 from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
+from app.core.adapters.pg_jobs import PostgresJobQueue
 from app.core.db import engine_options, to_async_url
 from app.core.migration_target import describe_target, select_migration_target
-from app.modules.plans import admin
+from app.modules.plans import admin, lifecycle
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -50,6 +52,8 @@ def build_parser() -> argparse.ArgumentParser:
         else:
             sub.add_argument("--set", nargs="+", action="extend", default=[], metavar="KEY=INT")
             sub.add_argument("--unset", nargs="+", action="extend", default=[], metavar="KEY")
+    cycle = commands.add_parser("lifecycle", allow_abbrev=False)
+    cycle.add_argument("--apply", action="store_true", help="write (default: dry run)")
     return parser
 
 
@@ -76,6 +80,18 @@ def _print_change(change: admin.Change) -> None:
         print("dry run: nothing written (use --apply)")
 
 
+def _print_lifecycle(result: lifecycle.LifecycleResult, applied: bool) -> None:
+    for change in result.changes:
+        _print_change(change)
+    for tenant_id, days in result.reminders:
+        print(f"reminder H-{days}: tenant {tenant_id}")
+    verb = "done" if applied else "dry run, nothing written (use --apply)"
+    print(
+        f"lifecycle {verb}: {len(result.changes)} changed, {len(result.reminders)} reminders, "
+        f"{len(result.failed)} failed"
+    )
+
+
 async def run(args: argparse.Namespace, url: str, committed: list[bool]) -> None:
     engine = create_async_engine(to_async_url(url), **engine_options(0))
     try:
@@ -91,6 +107,17 @@ async def run(args: argparse.Namespace, url: str, committed: list[bool]) -> None
             tenant, state = await admin.show(factory, args.tenant)
             print(_tenant_line(tenant))
             print(_dump(state))
+            return
+        if args.command == "lifecycle":
+            result = await lifecycle.run_lifecycle(
+                factory, PostgresJobQueue(factory), apply=args.apply
+            )
+            committed.extend(change.applied for change in result.changes)
+            _print_lifecycle(result, args.apply)
+            sys.stdout.flush()
+            if result.failed:
+                failed = ", ".join(str(t) for t in result.failed)
+                raise admin.PlanAdminError(f"lifecycle failed for: {failed}")
             return
         if args.command == "assign":
             ends = args.trial_ends_at
