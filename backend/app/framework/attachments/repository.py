@@ -95,6 +95,21 @@ class AttachmentRepository(TenantRepository[Attachment]):
         )
         return int((await self.session.execute(stmt)).scalar_one())
 
+    async def pending_bytes_of(self, user_id: UUID, *, pending_ttl_seconds: int) -> int:
+        """Byte `pending` belum kedaluwarsa milik satu pengunggah. Panggil di bawah `lock_quota`."""
+        await ensure_tenant_bound(self.session)
+        cutoff = datetime.now(UTC) - timedelta(seconds=pending_ttl_seconds)
+        stmt = (
+            self.select()
+            .with_only_columns(sa.func.coalesce(sa.func.sum(Attachment.size_bytes), 0))
+            .where(
+                Attachment.uploaded_by == user_id,
+                Attachment.status == STATUS_PENDING,
+                Attachment.created_at > cutoff,
+            )
+        )
+        return int((await self.session.execute(stmt)).scalar_one())
+
     async def soft_delete_for_parent(
         self, parent_model: str, parent_id: UUID, *, batch_id: UUID | None = None
     ) -> UUID:

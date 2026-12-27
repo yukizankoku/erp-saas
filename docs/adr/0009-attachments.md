@@ -66,3 +66,10 @@ Syarat: TTL presigned URL unduh harus lebih pendek daripada retensi GC `rejected
 `PUT`/`GET /_local-storage/{key}` (`app/framework/local_storage.py`) melayani URL adapter `local`/`memory`; dipasang
 hanya bila `STORAGE_BACKEND` salah satunya dan `ENVIRONMENT` local/test (bukan preview). Tanpa auth: HMAC saja
 (tenant dari segmen `t/<uuid>`), gagal = 403 seragam, body > `max_bytes` = 413. Di luar skema OpenAPI. Bukan untuk S3.
+
+## Addendum (#213): batas pending per pengguna
+Tiket tanpa PUT tetap memesan kuota sampai `ATTACHMENT_PENDING_TTL_SECONDS`, sehingga satu pengguna bisa memblokir unggahan
+seluruh tenant. `request_upload` kini menolak (409 `attachment.pending_limit`) bila byte `pending` belum kedaluwarsa milik
+pengguna itu + berkas baru > `ATTACHMENT_PENDING_MAX_FILES_PER_USER` (default 2) x `ATTACHMENT_MAX_BYTES`. Dihitung di bawah
+kunci kuota tenant, berlaku juga untuk paket tanpa batas. Byte, bukan jumlah berkas: banyak berkas kecil paralel tetap boleh.
+Kolusi beberapa pengguna masih bisa memenuhi kuota kecil; rate limit per rute belum ada.

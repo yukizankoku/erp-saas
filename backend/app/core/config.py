@@ -65,6 +65,8 @@ class Settings(BaseSettings):
     attachment_download_url_ttl_seconds: int = Field(default=60, ge=10, le=900)
     # Upload pending lebih tua dari ini: tak dihitung kuota, tak bisa dikonfirmasi.
     attachment_pending_ttl_seconds: int = Field(default=3600, ge=60, le=86400)
+    # Batas byte `pending` per pengguna per tenant = kelipatan `attachment_max_bytes` (#213).
+    attachment_pending_max_files_per_user: int = Field(default=2, ge=1, le=100)
 
     # Recycle Bin (CORE-REC-05, ADR 0013): lama data terhapus disimpan sebelum di-purge job.
     recycle_retention_days: int = Field(default=30, ge=1, le=3650)
