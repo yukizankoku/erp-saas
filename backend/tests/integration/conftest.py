@@ -187,6 +187,30 @@ def _database_url() -> str:
     pytest.skip("butuh DATABASE_URL (CI / scripts/dev_pg.sh)")
 
 
+# Migrasi memberi grant ke `app_runtime` hanya bila role itu ada (produksi: infra/sql/).
+# Container CI kosong tidak memilikinya, jadi dibuat (tanpa hak istimewa) sebelum migrasi pertama
+# agar `runtime_grants_sql` punya sumber yang sama dengan produksi (#224).
+RUNTIME_ROLE_SQL = """
+DO $$
+BEGIN
+  IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname = 'app_runtime') THEN
+    CREATE ROLE app_runtime NOLOGIN NOSUPERUSER NOBYPASSRLS NOCREATEDB NOCREATEROLE;
+  END IF;
+EXCEPTION WHEN duplicate_object THEN NULL;  -- sesi test paralel di cluster yang sama
+END
+$$
+"""
+
+
+async def _ensure_runtime_role(url: str) -> None:
+    engine = create_async_engine(url, poolclass=NullPool)
+    try:
+        async with engine.begin() as conn:
+            await conn.execute(text(RUNTIME_ROLE_SQL))
+    finally:
+        await engine.dispose()
+
+
 async def _is_superuser(url: str) -> bool:
     engine = create_async_engine(url, poolclass=NullPool)
     try:
@@ -260,6 +284,7 @@ def database_url() -> str:
             "DATABASE_URL harus menunjuk ke database uji lokal/CI dengan role superuser",
             pytrace=False,
         )
+    asyncio.run(_ensure_runtime_role(url))  # sebelum migrasi mana pun di sesi ini
     return url
 
 
