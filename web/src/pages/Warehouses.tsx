@@ -1,23 +1,19 @@
-import { Button, Input, Select } from "@erp/ui";
+import { Button } from "@erp/ui";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import type { FormEvent } from "react";
 
 import { useAuth } from "../auth/AuthProvider";
-import { isForbidden, useErrorMessage } from "../auth/errors";
 import { useI18n } from "../i18n-context";
-import { createBranchApi, createWarehouseApi, listAllBranches } from "../org/api";
-import type { Branch, Warehouse } from "../org/api";
-import { fieldErrorMap } from "../org/fieldErrors";
+import { createWarehouseApi } from "../org/api";
+import type { Warehouse } from "../org/api";
+import { createApiRecordSource } from "../records/api";
+import { useApiLookupSource, useRefLabels } from "../records/ApiLookup";
+import { FormView } from "../records/FormView";
 import { ListView } from "../records/ListView";
 import type { Row } from "../records/meta";
 import { DeleteDialog } from "../org/DeleteDialog";
 import { OrgListPage } from "../org/OrgListPage";
 import type { OrgListContext } from "../org/OrgListPage";
 import { allowAll, useOrgList } from "../org/useOrgList";
-
-type FieldKey = "code" | "name" | "branch_id";
-const FIELDS = ["code", "name", "branch_id"] as const;
-const BLANK = { code: "", name: "", branch_id: "" };
 
 /** Gudang (CORE-ORG-03): daftar generik + buat/ubah untuk company aktif. Backend otoritatif atas izin. */
 export default function Warehouses() {
@@ -29,111 +25,63 @@ export default function Warehouses() {
 }
 
 const COLUMNS = ["code", "name", "branch_id"];
+const FORM_LABELS: Record<string, string> = {
+  code: "org.warehouse.form.code",
+  name: "org.warehouse.form.name",
+  branch_id: "org.warehouse.form.branch",
+};
 
 function WarehousePageView({ meta, companyId }: OrgListContext) {
   const { t } = useI18n();
-  const errorMessage = useErrorMessage();
   const { api: client } = useAuth();
   const api = useMemo(() => createWarehouseApi(client), [client]);
   const [deleting, setDeleting] = useState<Warehouse | null>(null);
-  const branchApi = useMemo(() => createBranchApi(client), [client]);
-  const [branches, setBranches] = useState<Branch[]>([]);
   const { model, dataSource } = useOrgList(client, meta, companyId, COLUMNS);
   const [reloadKey, setReloadKey] = useState(0);
   const reload = () => setReloadKey((n) => n + 1);
-  const rows = useRef<Row[]>([]);
-  const onRows = useCallback((next: Row[]) => {
-    rows.current = next;
-  }, []);
+  const [rows, setRows] = useState<Row[]>([]);
+  const onRows = useCallback((next: Row[]) => setRows(next), []);
 
-  useEffect(() => {
-    let alive = true;
-    // Tanpa izin lihat cabang (403) dropdown kosong; gudang tetap bisa dikelola tanpa cabang.
-    listAllBranches(branchApi, companyId).then(
-      (b) => alive && setBranches(b),
-      () => alive && setBranches([]),
-    );
-    return () => {
-      alive = false;
-    };
-  }, [branchApi, companyId]);
-
+  // Label cabang hanya untuk baris yang dimuat; filter & form mencari ke server.
+  const branches = useApiLookupSource("org.branch", companyId);
+  const branchLabels = useRefLabels(branches, rows.flatMap((r) => (r.branch_id && !r.branch_id_label ? [String(r.branch_id)] : [])));
   const fieldOptions = useMemo(
     () => ({
       branch_id: {
-        options: branches.map((b) => ({ value: b.id, label: `${b.code} — ${b.name}` })),
+        options: branchLabels,
+        lookup: branches ?? undefined,
         filterLabel: t("org.warehouse.filter.branch"),
-        allLabel: t("org.warehouse.filter.all_branches"),
       },
     }),
-    [branches, t],
+    [branchLabels, branches, t],
   );
 
-  const [form, setForm] = useState(BLANK);
-  const [editing, setEditing] = useState<Warehouse | null>(null);
-  const [errors, setErrors] = useState<Partial<Record<FieldKey, string>>>({});
-  const [formError, setFormError] = useState<string | null>(null);
+  const [editing, setEditing] = useState<string | null>(null);
+  const [formNo, setFormNo] = useState(0);
   const [saved, setSaved] = useState(false);
-  const [busy, setBusy] = useState(false);
-
-  const setF = (k: FieldKey) => (e: { target: { value: string } }) => setForm((p) => ({ ...p, [k]: e.target.value }));
-  const edit = (w: Warehouse) => {
-    setEditing(w);
-    setForm({ code: w.code, name: w.name, branch_id: w.branch_id ?? "" });
-    setErrors({});
-    setFormError(null);
-    setSaved(false);
-  };
+  const source = useMemo(() => createApiRecordSource({ client, meta, companyId }), [client, meta, companyId]);
+  const formModel = useMemo(
+    () => ({ ...model, fields: model.fields.map((f) => ({ ...f, labelKey: FORM_LABELS[f.key] ?? f.labelKey })) }),
+    [model],
+  );
+  // Simpan yang selesai setelah pengguna pindah baris tak boleh menutup form baris lain.
+  const formKey = editing ?? `new-${formNo}`;
+  const openForm = useRef(formKey);
+  useEffect(() => {
+    openForm.current = formKey;
+  }, [formKey]);
   const reset = () => {
     setEditing(null);
-    setForm(BLANK);
-    setErrors({});
+    setFormNo((n) => n + 1);
+  };
+  const edit = (w: Warehouse) => {
+    setEditing(w.id);
+    setSaved(false);
   };
 
   const canCreate = meta.actions?.create === true;
   const canEdit = meta.actions?.edit === true;
   const canDelete = meta.actions?.delete === true;
-
-  const submit = async (e: FormEvent) => {
-    e.preventDefault();
-    setSaved(false);
-    setFormError(null);
-    const next: Partial<Record<FieldKey, string>> = {};
-    if (!form.code.trim()) next.code = t("org.warehouse.err.required");
-    if (!form.name.trim()) next.name = t("org.warehouse.err.required");
-    setErrors(next);
-    if (Object.keys(next).length > 0) return;
-    const body: { code: string; name: string; branch_id?: string | null } = {
-      code: form.code.trim(),
-      name: form.name.trim(),
-      branch_id: form.branch_id || null,
-    };
-    // Ubah: kirim branch_id hanya bila berubah (cabang lama yang sudah dihapus tidak memblokir edit lain).
-    if (editing && body.branch_id === (editing.branch_id ?? null)) delete body.branch_id;
-    setBusy(true);
-    try {
-      if (editing) await api.update(companyId, editing, body);
-      else await api.create(companyId, body);
-      setSaved(true);
-      reset();
-      reload();
-    } catch (err) {
-      const byField = fieldErrorMap(err, FIELDS, t("org.warehouse.err.invalid_field"));
-      setErrors(byField);
-      if (isForbidden(err)) setFormError(t("org.warehouse.forbidden_write"));
-      else if (Object.keys(byField).length === 0) setFormError(errorMessage(err));
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  const fieldErr = (k: FieldKey) =>
-    errors[k] ? (
-      <span id={`wh-form-${k}-err`} className="text-danger">
-        {errors[k]}
-      </span>
-    ) : null;
-  const inv = (k: FieldKey) => ({ "aria-invalid": errors[k] ? true : undefined, "aria-describedby": errors[k] ? `wh-form-${k}-err` : undefined });
 
   const rowActions = (row: Row) => {
     const item = row as unknown as Warehouse;
@@ -166,7 +114,7 @@ function WarehousePageView({ meta, companyId }: OrgListContext) {
           rowActions={canEdit || canDelete ? rowActions : undefined}
           reloadKey={reloadKey}
           onRows={onRows}
-        fieldOptions={fieldOptions}
+          fieldOptions={fieldOptions}
           messages={{
             search: t("org.warehouse.search"),
             empty: t("org.warehouse.empty"),
@@ -178,56 +126,32 @@ function WarehousePageView({ meta, companyId }: OrgListContext) {
       </div>
 
       {(editing ? canEdit : canCreate) && (
-      <form className="mt-6 flex max-w-xl flex-col gap-3" onSubmit={(e) => void submit(e)} noValidate aria-labelledby="wh-form-title">
-        <h2 id="wh-form-title" className="text-lg font-semibold">
-          {editing ? t("org.warehouse.form.edit_title") : t("org.warehouse.form.title")}
-        </h2>
-        <div className="flex flex-col gap-1">
-          <label htmlFor="wh-form-code">{t("org.warehouse.form.code")}</label>
-          <Input id="wh-form-code" maxLength={32} autoComplete="off" value={form.code} onChange={setF("code")} {...inv("code")} />
-          {fieldErr("code")}
-        </div>
-        <div className="flex flex-col gap-1">
-          <label htmlFor="wh-form-name">{t("org.warehouse.form.name")}</label>
-          <Input id="wh-form-name" maxLength={200} autoComplete="off" value={form.name} onChange={setF("name")} {...inv("name")} />
-          {fieldErr("name")}
-        </div>
-        <div className="flex flex-col gap-1">
-          <label htmlFor="wh-form-branch_id">{t("org.warehouse.form.branch")}</label>
-          <Select id="wh-form-branch_id" value={form.branch_id} onChange={setF("branch_id")} {...inv("branch_id")}>
-            <option value="">{t("org.warehouse.form.no_branch")}</option>
-            {form.branch_id && !branches.some((b) => b.id === form.branch_id) && (
-              <option value={form.branch_id}>{form.branch_id.slice(0, 8)}</option>
-            )}
-            {branches.map((b) => (
-              <option key={b.id} value={b.id}>
-                {b.code} — {b.name}
-              </option>
-            ))}
-          </Select>
-          {fieldErr("branch_id")}
-        </div>
-        {formError ? (
-          <p role="alert" className="text-danger">
-            {formError}
-          </p>
-        ) : null}
-        {saved ? (
-          <p role="status" className="text-success">
-            {t("org.warehouse.form.saved")}
-          </p>
-        ) : null}
-        <div className="flex gap-2">
-          <Button type="submit" disabled={busy}>
-            {t("common.save")}
-          </Button>
-          {editing ? (
-            <Button type="button" variant="secondary" onClick={reset}>
-              {t("common.cancel")}
-            </Button>
+        <section className="mt-6 flex max-w-xl flex-col gap-3" aria-labelledby="wh-form-title">
+          <h2 id="wh-form-title" className="text-lg font-semibold">
+            {editing ? t("org.warehouse.form.edit_title") : t("org.warehouse.form.title")}
+          </h2>
+          <FormView
+            key={formKey}
+            model={formModel}
+            can={allowAll}
+            record={{ source, companyId, id: editing ?? undefined }}
+            forbiddenMessage={t("org.warehouse.forbidden_write")}
+            onSubmit={() => setSaved(false)}
+            onSaved={() => {
+              reload();
+              if (openForm.current !== formKey) return;
+              setSaved(true);
+              reset();
+            }}
+            onConflict={reload}
+            onCancel={editing ? reset : undefined}
+          />
+          {saved ? (
+            <p role="status" className="text-success">
+              {t("org.warehouse.form.saved")}
+            </p>
           ) : null}
-        </div>
-      </form>
+        </section>
       )}
       <DeleteDialog
         label={deleting ? deleting.code : null}
@@ -236,9 +160,9 @@ function WarehousePageView({ meta, companyId }: OrgListContext) {
         onConfirm={async () => {
           if (!deleting) return;
           // Versi terbaru dari daftar (dimuat ulang setelah konflik versi) → coba lagi tidak 409 terus.
-          const row = (rows.current.find((x) => x.id === deleting.id) as unknown as Warehouse | undefined) ?? deleting;
+          const row = (rows.find((x) => x.id === deleting.id) as unknown as Warehouse | undefined) ?? deleting;
           await api.remove(companyId, row);
-          if (editing?.id === deleting.id) reset();
+          if (editing === deleting.id) reset();
           reload();
         }}
       />

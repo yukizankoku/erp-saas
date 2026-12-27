@@ -7,6 +7,7 @@ import { seriousViolations } from "../axe";
 import type { TenantPlan } from "./api";
 import { daysLeft } from "./PlanBanner";
 import { clearPlanSignal, notePlanDenial, usePlanSignal } from "./planSignal";
+import { COMPANY_META_PATH, companyMeta } from "../org/metaFixtures";
 
 const PLAN = "GET /api/v1/tenant/plan";
 const MENU = "GET /api/v1/modules/menu";
@@ -205,12 +206,12 @@ describe("Galat paket di form", () => {
   const company = { id: "bbbbbbbb-0000-4000-8000-000000000001", code: "A", legal_name: "PT A", display_name: null, version: 1 };
   const page = { items: [company], page: 1, page_size: 50, has_more: false };
   const submit = async (res: () => Response) => {
-    setup({ "GET /api/v1/org/companies": () => jsonResponse(200, page), "POST /api/v1/org/companies": res, [PLAN]: () => jsonResponse(200, plan({ plan_code: "business", status: "active" })) }, "/org/companies");
+    setup({ [COMPANY_META_PATH]: () => jsonResponse(200, companyMeta()), "GET /api/v1/org/companies": () => jsonResponse(200, page), "POST /api/v1/org/companies": res, [PLAN]: () => jsonResponse(200, plan({ plan_code: "business", status: "active" })) }, "/org/companies");
     // Tunggu company aktif terpilih (isi halaman di-mount ulang) sebelum mengisi form.
     await screen.findByRole("button", { name: "Ubah PT A" });
     await waitFor(() => expect(localStorage.getItem(`erp.activeCompany.${T1}`)).toBe(company.id));
     await screen.findByRole("button", { name: "Ubah PT A" });
-    fireEvent.change(await screen.findByLabelText("Kode"), { target: { value: "B" } });
+    fireEvent.change(await screen.findByLabelText("Kode", { selector: "#co-form-code" }), { target: { value: "B" } });
     fireEvent.change(screen.getByLabelText("Nama legal", { selector: "#co-form-legal_name" }), { target: { value: "PT B" } });
     fireEvent.click(screen.getByRole("button", { name: "Simpan" }));
   };

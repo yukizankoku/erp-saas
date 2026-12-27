@@ -4,11 +4,13 @@ import type { ApiClient } from "@erp/api-client";
 
 import type { ListDataSource, ListQuery } from "./datasource";
 import { groupableFields, isSortable } from "./meta";
-import type { FieldMeta, ModelMeta, Row } from "./meta";
+import type { FieldMeta, LookupItem, LookupSource, ModelMeta, Row } from "./meta";
 import { metaCacheEpoch, metaCacheKey, readMetaCache, writeMetaCache } from "./metaCache";
 import { parseModelMeta } from "./parseMeta";
 
 type Client = ApiClient["client"];
+/** Tenant tanpa company (mis. sebelum company pertama dibuat): header tidak dikirim. */
+const companyHeaders = (companyId: string): Record<string, string> => (companyId ? { "X-Company-Id": companyId } : {});
 
 export interface MetaScope {
   tenantId: string | null;
@@ -25,7 +27,7 @@ export function createApiMetaSource(client: Client) {
       try {
         const { data, response } = await client.GET("/api/v1/meta/models/{model_key}", {
           params: { path: { model_key: modelKey } },
-          headers: { "X-Company-Id": companyId, ...(hit ? { "If-None-Match": hit.etag } : {}) },
+          headers: { ...companyHeaders(companyId), ...(hit ? { "If-None-Match": hit.etag } : {}) },
           cache: "no-store",
         });
         const meta = parseModelMeta(data);
@@ -108,8 +110,8 @@ export function createApiListDataSource({ client, meta, companyId, minQ = 2 }: A
       if (!base) throw new Error("model has no list endpoint");
       // Path datang dari metadata (sudah divalidasi di `parseModelMeta`); tipe mengikuti salah satu endpoint list.
       const { data } = await client.GET(`/api/v1${base}` as "/api/v1/org/branches", {
-        params: { query: { company_id: companyId, ...listQueryParams(meta, q, minQ) } },
-        headers: { "X-Company-Id": companyId },
+        params: { query: { ...(companyId ? { company_id: companyId } : ({} as { company_id: string })), ...listQueryParams(meta, q, minQ) } },
+        headers: companyHeaders(companyId),
       });
       const items = (data?.items ?? []) as unknown as Row[];
       const seen = (q.page - 1) * Math.min(q.pageSize, API_MAX_PAGE_SIZE) + items.length;
@@ -119,6 +121,70 @@ export function createApiListDataSource({ client, meta, companyId, minQ = 2 }: A
         totalExact: data?.total_exact !== false,
         ...(data?.groups ? { groups: data.groups.map((g) => ({ key: g.key ?? "", label: g.label, count: g.count })) } : {}),
       };
+    },
+  };
+}
+
+export const LOOKUP_PAGE_SIZE = 20;
+
+export interface ApiLookupSource extends LookupSource {
+  search(q: string, pageSize?: number): Promise<LookupItem[]>;
+  resolve(id: string): Promise<LookupItem>;
+}
+
+/** Lookup field `reference` lewat endpoint list model target (ADR 0019 §3). */
+export function createApiLookupSource({ client, meta, companyId, minQ = 1 }: ApiListOptions): ApiLookupSource {
+  const base = meta.endpoints?.base;
+  const searchable = meta.fields.some((f) => f.searchable);
+  const item = (row: Row): LookupItem => {
+    const id = String(row[meta.idKey ?? "id"]);
+    const title = String(row[meta.titleField ?? "name"] ?? id);
+    return { id, label: typeof row.code === "string" && row.code !== title ? `${row.code} — ${title}` : title };
+  };
+  return {
+    async search(q, pageSize = LOOKUP_PAGE_SIZE) {
+      const needle = q.trim().slice(0, Q_MAX);
+      const { data } = await client.GET(`/api/v1${base}` as "/api/v1/org/branches", {
+        params: {
+          query: { company_id: companyId, page: 1, page_size: pageSize, ...(searchable && needle.length >= minQ ? { q: needle } : {}) },
+        },
+        headers: companyHeaders(companyId),
+      });
+      return ((data?.items ?? []) as unknown as Row[]).map(item);
+    },
+    async resolve(id) {
+      const { data } = await client.GET(`/api/v1${base}/${encodeURIComponent(id)}` as "/api/v1/org/branches", {
+        headers: companyHeaders(companyId),
+      } as never);
+      return item(data as unknown as Row);
+    },
+  };
+}
+
+export interface RecordSource {
+  get(id: string): Promise<Row>;
+  create(body: Row): Promise<Row>;
+  update(id: string, version: unknown, body: Row): Promise<Row>;
+}
+
+/** GET satu / POST / PATCH (`If-Match`) pada `endpoints.base` model. */
+export function createApiRecordSource({ client, meta, companyId }: Omit<ApiListOptions, "minQ">): RecordSource {
+  const base = `/api/v1${meta.endpoints?.base}`;
+  const one = (id: string) => `${base}/${encodeURIComponent(id)}` as "/api/v1/org/branches/{branch_id}";
+  const headers = companyHeaders(companyId);
+  const scoped = meta.fields.some((f) => f.key === "company_id") ? { company_id: companyId } : {};
+  return {
+    async get(id) {
+      const { data } = await client.GET(one(id), { headers } as never);
+      return data as unknown as Row;
+    },
+    async create(body) {
+      const { data } = await client.POST(base as "/api/v1/org/branches", { headers, body: { ...scoped, ...body } as never });
+      return data as unknown as Row;
+    },
+    async update(id, version, body) {
+      const { data } = await client.PATCH(one(id), { headers: { ...headers, "If-Match": `"${String(version)}"` }, body } as never);
+      return data as unknown as Row;
     },
   };
 }

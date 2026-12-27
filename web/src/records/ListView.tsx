@@ -6,12 +6,13 @@ import { isForbidden } from "../auth/errors";
 import { useI18n } from "../i18n-context";
 import type { ListDataSource, ListQuery } from "./datasource";
 import { formatCell, isNumeric } from "./format";
-import { groupableFields, isSortable, labelText, readableFields, safeGet, safeSet } from "./meta";
+import { Lookup } from "./Lookup";
+import { groupableFields, isSortable, labelText, readableFields, safeGet, safeSet, shortId } from "./meta";
 import { VIEW_NAME_MAX, createLocalSavedViewStore, validateViewName } from "./savedViews";
 import type { SavedView, SavedViewStore } from "./savedViews";
 import { useListPages } from "./useListPages";
 import type { ListFilter, PagesState } from "./useListPages";
-import type { Can, FieldMeta, ModelMeta, Row } from "./meta";
+import type { Can, FieldMeta, ModelMeta, Row, LookupSource } from "./meta";
 
 const ROW_H = 41; // 40px isi + 1px garis
 const OVERSCAN = 5;
@@ -68,6 +69,8 @@ export interface FieldOptions {
   options: { value: string; label: string }[];
   filterLabel?: string;
   allLabel?: string;
+  /** Filter lewat pencarian server; `options` hanya label yang sudah diketahui. */
+  lookup?: LookupSource;
 }
 
 type Item =
@@ -106,7 +109,11 @@ export function ListView({
   });
   const columns = readable.filter((f) => visible.includes(f.key));
   // Reference dari server tanpa daftar opsi tak bisa diisi manusia (nilai = id): tanpa kontrol filter.
-  const filterable = readable.filter((f) => f.filterable && !(f.type === "reference" && f.filterOps && !fieldOptions?.[f.key]));
+  const filterable = readable.filter((f) => {
+    const known = fieldOptions?.[f.key];
+    return f.filterable && !(f.type === "reference" && f.filterOps && !known?.lookup && !known?.options.length);
+  });
+  const [picked, setPicked] = useState<Record<string, string>>({});
 
   const [search, setSearch] = useState(initView?.search ?? "");
   const dSearch = useDebounced(search, debounceMs).trim();
@@ -123,7 +130,7 @@ export function ListView({
   // Nilai filter reference yang tak ada di opsi (mis. view dari company lain) diabaikan.
   const effectiveFilters = Object.entries(dFilters).filter(([k, v]) => {
     const known = fieldOptions?.[k]?.options;
-    return v && (!known?.length || known.some((o) => o.value === v));
+    return v && (fieldOptions?.[k]?.lookup || !known?.length || known.some((o) => o.value === v));
   });
   const filtersKey = JSON.stringify(effectiveFilters);
   const filter = useMemo<ListFilter>(
@@ -213,7 +220,7 @@ export function ListView({
     const known = fieldOptions?.[f.key];
     if (!known) return formatCell(f, r, t, locale);
     const v = r[f.key] === null || r[f.key] === undefined ? "" : String(r[f.key]);
-    return known.options.find((o) => o.value === v)?.label ?? v.slice(0, 8);
+    return known.options.find((o) => o.value === v)?.label ?? (r[`${f.key}_label`] as string | undefined) ?? shortId(v);
   };
   // Mode pager: item virtual = baris + header grup; baris grup yang di-collapse dilewati.
   const items: Item[] = [];
@@ -273,7 +280,11 @@ export function ListView({
           return (
             <div key={f.key}>
               <label htmlFor={fid} className="mb-1 block">{known?.filterLabel ?? label(f)}</label>
-              {known || f.type === "select" || f.type === "boolean" ? (
+              {known?.lookup ? (
+                <Lookup id={fid} source={known.lookup} value={filters[f.key] ?? ""}
+                  label={filters[f.key] ? (known.options.find((o) => o.value === filters[f.key])?.label ?? picked[f.key] ?? shortId(filters[f.key]!)) : ""}
+                  onChange={(v, text) => { setPicked((p) => ({ ...p, [f.key]: text })); change({ target: { value: v } }); }} />
+              ) : known || f.type === "select" || f.type === "boolean" ? (
                 <Select id={fid} value={filters[f.key] ?? ""} onChange={change}>
                   <option value="">{known?.allLabel ?? t("records.filter.all")}</option>
                   {known

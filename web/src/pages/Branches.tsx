@@ -1,3 +1,4 @@
+import { ApiError } from "@erp/api-client";
 import { Button, Input } from "@erp/ui";
 import { useCallback, useMemo, useRef, useState } from "react";
 import type { FormEvent } from "react";
@@ -8,7 +9,9 @@ import { useI18n } from "../i18n-context";
 import { createBranchApi } from "../org/api";
 import type { Branch } from "../org/api";
 import { fieldErrorMap } from "../org/fieldErrors";
+import { createApiRecordSource } from "../records/api";
 import { ListView } from "../records/ListView";
+import { rebase } from "../records/meta";
 import type { Row } from "../records/meta";
 import { DeleteDialog } from "../org/DeleteDialog";
 import { OrgListPage } from "../org/OrgListPage";
@@ -18,6 +21,8 @@ import { allowAll, useOrgList } from "../org/useOrgList";
 type FieldKey = "code" | "name" | "address" | "timezone";
 const FIELDS = ["code", "name", "address", "timezone"] as const;
 const BLANK = { code: "", name: "", address: "", timezone: "" };
+
+const toForm = (b: Branch) => ({ code: b.code, name: b.name, address: b.address, timezone: b.timezone ?? "" });
 
 const zones = (): string[] => {
   try {
@@ -61,14 +66,18 @@ function BranchPageView({ meta, companyId }: OrgListContext) {
   const [busy, setBusy] = useState(false);
 
   const setF = (k: FieldKey) => (e: { target: { value: string } }) => setForm((p) => ({ ...p, [k]: e.target.value }));
+  // Baris yang sedang dibuka; respons untuk baris lain tak boleh menyentuh form.
+  const editingId = useRef<string | null>(null);
   const edit = (b: Branch) => {
+    editingId.current = b.id;
     setEditing(b);
-    setForm({ code: b.code, name: b.name, address: b.address, timezone: b.timezone ?? "" });
+    setForm(toForm(b));
     setErrors({});
     setFormError(null);
     setSaved(false);
   };
   const reset = () => {
+    editingId.current = null;
     setEditing(null);
     setForm(BLANK);
     setErrors({});
@@ -88,20 +97,41 @@ function BranchPageView({ meta, companyId }: OrgListContext) {
     setErrors(next);
     if (Object.keys(next).length > 0) return;
     const body = { code: form.code.trim(), name: form.name.trim(), address: form.address.trim(), timezone: form.timezone.trim() || null };
+    const target = editing?.id ?? null;
     setBusy(true);
     try {
       if (editing) await api.update(companyId, editing, body);
       else await api.create(companyId, body);
+      reload();
+      if (editingId.current !== target) return;
       setSaved(true);
       reset();
-      reload();
     } catch (err) {
+      if (editingId.current !== target) return;
+      if (editing && err instanceof ApiError && err.code === "record.version_conflict") {
+        await refresh(editing);
+        return;
+      }
       const byField = fieldErrorMap(err, FIELDS, t("org.branch.err.invalid_field"));
       setErrors(byField);
       if (isForbidden(err)) setFormError(t("org.branch.forbidden_write"));
       else if (Object.keys(byField).length === 0) setFormError(errorMessage(err));
     } finally {
       setBusy(false);
+    }
+  };
+
+  // Versi basi: ambil yang terbaru; isian yang sudah diubah dipertahankan, sisanya ikut server.
+  const refresh = async (old: Branch) => {
+    reload();
+    try {
+      const row = (await createApiRecordSource({ client, meta, companyId }).get(old.id)) as unknown as Branch;
+      if (editingId.current !== row.id) return;
+      setEditing(row);
+      setForm((prev) => rebase(prev, toForm(old), toForm(row)));
+      setFormError(t("records.form.conflict"));
+    } catch (e) {
+      if (editingId.current === old.id) setFormError(errorMessage(e));
     }
   };
 

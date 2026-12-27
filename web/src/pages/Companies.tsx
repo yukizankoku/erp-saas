@@ -1,7 +1,7 @@
 import { ApiError } from "@erp/api-client";
-import { Button, Input, Select, Table, Td, Th } from "@erp/ui";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import type { FormEvent } from "react";
+import { Button, Input, Select } from "@erp/ui";
+import { useCallback, useMemo, useRef, useState } from "react";
+import type { FormEvent, ReactNode } from "react";
 
 import { useAuth } from "../auth/AuthProvider";
 import { isForbidden, useErrorMessage } from "../auth/errors";
@@ -9,11 +9,15 @@ import { useCompany } from "../company/CompanyContext";
 import { useI18n } from "../i18n-context";
 import { createOrgApi, maskNpwp } from "../org/api";
 import { CompanyLogo } from "../org/CompanyLogo";
-import { useDebouncedValue } from "../org/useDebouncedValue";
 import type { CompanyPatch, CompanyRow } from "../org/api";
 import { DeleteDialog } from "../org/DeleteDialog";
+import { allowAll, useOrgList } from "../org/useOrgList";
+import { ListView } from "../records/ListView";
+import { rebase } from "../records/meta";
+import type { ModelMeta, Row } from "../records/meta";
+import { useModelMeta } from "../records/useModelMeta";
 
-const PAGE_SIZE = 50;
+const COLUMNS = ["code", "legal_name", "npwp", "functional_currency", "timezone"];
 type FieldKey = "code" | "legal_name" | "npwp" | "address" | "functional_currency" | "timezone" | "default_language" | "fiscal_year_start_month";
 const FIELDS: FieldKey[] = ["code", "legal_name", "npwp", "address", "functional_currency", "timezone", "default_language", "fiscal_year_start_month"];
 const MONTHS = Array.from({ length: 12 }, (_, i) => i + 1);
@@ -50,25 +54,74 @@ const fromRow = (c: CompanyRow): FormState => ({
   fiscal_year_start_month: String(c.fiscal_year_start_month),
 });
 
+interface ListProps {
+  meta: ModelMeta;
+  companyId: string;
+  reloadKey: number;
+  onRows: (rows: Row[]) => void;
+  rowActions?: (row: Row) => ReactNode;
+}
+
+/** Daftar generik dari metadata; NPWP disamarkan sebelum masuk ke list. */
+function CompanyList({ meta, companyId, reloadKey, onRows, rowActions }: ListProps) {
+  const { t } = useI18n();
+  const { api: client } = useAuth();
+  const { model, dataSource } = useOrgList(client, meta, companyId, COLUMNS);
+  const masked = useMemo(
+    () => ({
+      ...dataSource,
+      async fetchPage(q: Parameters<typeof dataSource.fetchPage>[0]) {
+        const res = await dataSource.fetchPage(q);
+        return { ...res, rows: res.rows.map((r) => ({ ...r, npwp: maskNpwp(r.npwp as string | null) })) };
+      },
+    }),
+    [dataSource],
+  );
+  return (
+    <ListView
+      model={model}
+      dataSource={masked}
+      can={allowAll}
+      selectable={false}
+      rowActions={rowActions}
+      reloadKey={reloadKey}
+      onRows={onRows}
+      messages={{
+        search: t("companies.search"),
+        empty: t("companies.empty"),
+        emptyFiltered: t("companies.empty_filtered"),
+        error: t("companies.error"),
+        forbidden: t("companies.forbidden"),
+      }}
+    />
+  );
+}
+
 /**
- * Perusahaan (CORE-ORG-01..04). Izin per-tombol tidak diketahui web: form selalu tersedia,
- * 403/409/422 dari backend (otoritatif) ditampilkan dengan aman. `settings` di luar cakupan.
+ * Perusahaan (CORE-ORG-01..04). Tombol mengikuti `actions` dari metadata; backend tetap otoritatif.
+ * `settings` di luar cakupan.
  */
 export default function Companies() {
   const { t } = useI18n();
   const errorMessage = useErrorMessage();
   const { api: client } = useAuth();
-  const { reload } = useCompany();
+  const { reload, companyId = "" } = useCompany();
   const api = useMemo(() => createOrgApi(client), [client]);
   const [deleting, setDeleting] = useState<CompanyRow | null>(null);
-  const [items, setItems] = useState<CompanyRow[] | null>(null);
-  const [page, setPage] = useState(1);
-  const [hasMore, setHasMore] = useState(false);
-  const [state, setState] = useState<"ok" | "forbidden" | "error">("ok");
-  const lastPage = useRef(1);
-  const seq = useRef(0);
-  const [search, setSearch] = useState("");
-  const q = useDebouncedValue(search.trim());
+  const [reloadKey, setReloadKey] = useState(0);
+  const reloadList = () => setReloadKey((n) => n + 1);
+  const rows = useRef<Row[]>([]);
+  const onRows = useCallback((next: Row[]) => {
+    rows.current = next;
+  }, []);
+  const { meta: loaded, error: metaError, retry } = useModelMeta("org.company", companyId);
+  // Metadata lama dipertahankan saat company berganti (mis. setelah company pertama dibuat) agar form tak hilang.
+  const [kept, setKept] = useState<ModelMeta | null>(null);
+  if (loaded && loaded !== kept) setKept(loaded);
+  const meta = metaError ? null : kept;
+  const canCreate = meta?.actions?.create === true;
+  const canEdit = meta?.actions?.edit === true;
+  const canDelete = meta?.actions?.delete === true;
 
   const [editing, setEditing] = useState<CompanyRow | null>(null);
   const [form, setForm] = useState<FormState>(EMPTY);
@@ -76,31 +129,6 @@ export default function Companies() {
   const [formError, setFormError] = useState<string | null>(null);
   const [saved, setSaved] = useState(false);
   const [busy, setBusy] = useState(false);
-
-  const load = useCallback(
-    async (nextPage: number) => {
-      const mine = ++seq.current;
-      lastPage.current = nextPage;
-      try {
-        const res = await api.companies(nextPage, PAGE_SIZE, q);
-        if (mine !== seq.current) return;
-        setItems((prev) => (nextPage > 1 && prev ? [...prev, ...res.items] : res.items));
-        setPage(nextPage);
-        setHasMore(res.has_more);
-        setState("ok");
-      } catch (e) {
-        if (mine !== seq.current) return;
-        setState(isForbidden(e) ? "forbidden" : "error");
-        setItems((prev) => prev ?? []);
-      }
-    },
-    [api, q],
-  );
-
-  useEffect(() => {
-    // eslint-disable-next-line react-hooks/set-state-in-effect
-    void load(1);
-  }, [load]);
 
   const setF = (k: FieldKey) => (e: { target: { value: string } }) => setForm((p) => ({ ...p, [k]: e.target.value }));
   const editingId = useRef<string | null>(null);
@@ -134,6 +162,7 @@ export default function Companies() {
       default_language: v.default_language,
       fiscal_year_start_month: Number(v.fiscal_year_start_month),
     };
+    const target = editing?.id ?? null;
     setBusy(true);
     try {
       if (editing) {
@@ -149,13 +178,18 @@ export default function Companies() {
       } else {
         await api.create({ ...body, npwp: v.npwp || null });
       }
+      reloadList();
+      reload();
+      if (editingId.current !== target) return;
       setSaved(true);
       startEditKeepSaved();
-      await load(1);
-      reload();
     } catch (err) {
+      if (editingId.current !== target) return;
       if (isForbidden(err)) setFormError(t("companies.forbidden_write"));
-      else if (err instanceof ApiError && err.status === 422) {
+      else if (editing && err instanceof ApiError && (err.code === "record.version_conflict" || err.status === 412)) {
+        const refreshed = await refreshEditing(editing);
+        if (editingId.current === target) setFormError(refreshed ? t("records.form.conflict") : errorMessage(err));
+      } else if (err instanceof ApiError && err.status === 422) {
         const byField: Partial<Record<FieldKey, string>> = {};
         for (const fe of err.fieldErrors) {
           const k = fe.loc[fe.loc.length - 1] as FieldKey;
@@ -165,8 +199,6 @@ export default function Companies() {
         if (Object.keys(byField).length === 0) setFormError(errorMessage(err));
       } else {
         setFormError(errorMessage(err));
-        // Versi basi: segarkan daftar agar "Ubah" berikutnya memakai versi terbaru.
-        if (editing && err instanceof ApiError && (err.status === 409 || err.status === 412)) void load(1);
       }
     } finally {
       setBusy(false);
@@ -180,21 +212,20 @@ export default function Companies() {
     setErrors({});
   };
 
-  // Versi basi dari aksi logo: ambil baris terbaru agar percobaan ulang tak konflik lagi. Field yang
-  // belum disentuh pengguna mengikuti nilai terbaru, supaya Simpan tak menimpa perubahan orang lain.
-  const refreshEditing = async (old: CompanyRow) => {
-    void load(1);
+  // Versi basi: ambil baris terbaru agar percobaan ulang tak konflik lagi. Field yang belum disentuh
+  // pengguna mengikuti nilai terbaru, supaya Simpan tak menimpa perubahan orang lain.
+  const refreshEditing = async (old: CompanyRow): Promise<boolean> => {
+    reloadList();
     let row: CompanyRow;
     try {
       row = await api.company(old.id);
     } catch {
-      return; // pesan konflik sudah tampil; daftar yang dimuat ulang tetap bisa dipakai
+      return false; // pesan konflik sudah tampil; daftar yang dimuat ulang tetap bisa dipakai
     }
-    if (editingId.current !== row.id) return;
-    const before = fromRow(old);
-    const after = fromRow(row);
+    if (editingId.current !== row.id) return false;
     setEditing(row);
-    setForm((prev) => Object.fromEntries(FIELDS.map((k) => [k, prev[k] === before[k] ? after[k] : prev[k]])) as unknown as FormState);
+    setForm((prev) => rebase(prev, fromRow(old), fromRow(row)));
+    return true;
   };
 
   const fieldErr = (k: FieldKey) =>
@@ -229,68 +260,54 @@ export default function Companies() {
       <h1 className="text-xl font-semibold">{t("companies.title")}</h1>
       <p className="text-muted">{t("companies.intro")}</p>
 
-      <div className="my-3 flex max-w-xl flex-col gap-1">
-        <label htmlFor="co-search">{t("companies.search")}</label>
-        <Input id="co-search" type="search" maxLength={100} autoComplete="off" value={search} onChange={(e) => setSearch(e.target.value)} />
+      <div className="my-3">
+        {meta ? (
+          <CompanyList
+            meta={meta}
+            companyId={companyId}
+            reloadKey={reloadKey}
+            onRows={onRows}
+            rowActions={
+              canEdit || canDelete
+                ? (row) => {
+                    const c = row as unknown as CompanyRow;
+                    return (
+                      <>
+                        {canEdit && (
+                          <Button variant="secondary" aria-label={t("companies.edit_row", { name: c.legal_name })} onClick={() => startEdit(c)}>
+                            {t("companies.edit")}
+                          </Button>
+                        )}
+                        {canDelete && (
+                          <Button variant="ghost" className="ml-2" aria-label={`${t("org.delete")} ${c.code}`} onClick={() => setDeleting(c)}>
+                            {t("org.delete")}
+                          </Button>
+                        )}
+                      </>
+                    );
+                  }
+                : undefined
+            }
+          />
+        ) : !metaError ? (
+          <p role="status" className="text-muted">
+            {t("page.loading")}
+          </p>
+        ) : isForbidden(metaError) || (metaError instanceof ApiError && metaError.code === "meta.model_unknown") ? (
+          <p role="alert" className="text-danger">
+            {t("companies.forbidden")}
+          </p>
+        ) : (
+          <div role="alert" className="flex items-center gap-2 text-danger">
+            {t("companies.error")}
+            <Button variant="secondary" onClick={retry}>
+              {t("companies.retry")}
+            </Button>
+          </div>
+        )}
       </div>
 
-      {state === "error" ? (
-        <div role="alert" className="my-2 flex items-center gap-2 text-danger">
-          {t("companies.error")}
-          <Button variant="secondary" onClick={() => void load(lastPage.current)}>
-            {t("companies.retry")}
-          </Button>
-        </div>
-      ) : null}
-      {state === "forbidden" ? (
-        <p role="alert" className="text-danger">
-          {t("companies.forbidden")}
-        </p>
-      ) : items === null ? (
-        <p role="status" className="text-muted">
-          {t("page.loading")}
-        </p>
-      ) : items.length === 0 ? (
-        state === "error" ? null : <p role="status" className="text-muted">{t(q ? "companies.empty_filtered" : "companies.empty")}</p>
-      ) : (
-        <Table>
-          <thead>
-            <tr>
-              <Th>{t("companies.col.code")}</Th>
-              <Th>{t("companies.col.name")}</Th>
-              <Th>{t("companies.col.npwp")}</Th>
-              <Th>{t("companies.col.currency")}</Th>
-              <Th>{t("companies.col.timezone")}</Th>
-              <Th>{t("companies.col.actions")}</Th>
-            </tr>
-          </thead>
-          <tbody>
-            {items.map((c) => (
-              <tr key={c.id}>
-                <Td>{c.code}</Td>
-                <Td>{c.legal_name}</Td>
-                <Td className="tabular-nums">{maskNpwp(c.npwp)}</Td>
-                <Td>{c.functional_currency}</Td>
-                <Td>{c.timezone}</Td>
-                <Td>
-                  <Button variant="secondary" aria-label={t("companies.edit_row", { name: c.legal_name })} onClick={() => startEdit(c)}>
-                    {t("companies.edit")}
-                  </Button>
-                  <Button variant="ghost" className="ml-2" aria-label={`${t("org.delete")} ${c.code}`} onClick={() => setDeleting(c)}>
-                    {t("org.delete")}
-                  </Button>
-                </Td>
-              </tr>
-            ))}
-          </tbody>
-        </Table>
-      )}
-      {hasMore && state !== "forbidden" ? (
-        <Button className="mt-3" variant="secondary" onClick={() => void load(page + 1)}>
-          {t("companies.load_more")}
-        </Button>
-      ) : null}
-
+      {(editing ? canEdit : canCreate) && (
       <form className="mt-6 flex max-w-xl flex-col gap-3" onSubmit={(e) => void submit(e)} noValidate aria-labelledby="co-form-title">
         <h2 id="co-form-title" className="text-lg font-semibold">
           {editing ? t("companies.form.edit") : t("companies.form.create")}
@@ -327,7 +344,7 @@ export default function Companies() {
             api={api}
             onChanged={(row) => {
               setEditing((cur) => (cur?.id === row.id ? row : cur));
-              setItems((prev) => prev?.map((c) => (c.id === row.id ? row : c)) ?? prev);
+              reloadList();
             }}
             onStale={() => void refreshEditing(editing)}
           />
@@ -353,17 +370,18 @@ export default function Companies() {
           ) : null}
         </div>
       </form>
+      )}
       <DeleteDialog
         label={deleting ? deleting.code : null}
         onClose={() => setDeleting(null)}
-        onStale={() => void load(1)}
+        onStale={reloadList}
         onConfirm={async () => {
           if (!deleting) return;
           // Versi terbaru dari daftar (dimuat ulang setelah konflik versi) → coba lagi tidak 409 terus.
-          const row = items?.find((x) => x.id === deleting.id) ?? deleting;
+          const row = (rows.current.find((x) => x.id === deleting.id) as unknown as CompanyRow | undefined) ?? deleting;
           await api.remove(row);
           if (editing?.id === deleting.id) startEdit(null);
-          await load(1);
+          reloadList();
           reload(); // pemilih company: company aktif yang dihapus diganti company pertama
         }}
       />

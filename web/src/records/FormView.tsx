@@ -1,14 +1,19 @@
 import {
   Badge, Button, Dialog, DialogClose, DialogContent, Input, Select, Tabs, TabsContent, TabsList, TabsTrigger,
 } from "@erp/ui";
+import { ApiError } from "@erp/api-client";
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 
+import { isForbidden, useErrorMessage } from "../auth/errors";
 import { useI18n } from "../i18n-context";
+import type { RecordSource } from "./api";
+import { ApiLookup } from "./ApiLookup";
 import { Lookup } from "./Lookup";
-import { allowedActions, canWrite, labelText, readableFields, safeGet, safeSet } from "./meta";
+import { allowedActions, canWrite, labelText, readableFields, rebase, safeGet, safeSet } from "./meta";
 import type { ActionMeta, Can, FieldMeta, LookupSource, ModelMeta, Row } from "./meta";
 
 const NUM_RE = /^-?\d+(\.\d+)?$/;
+const AUDIT_FIELDS = new Set(["created_at", "updated_at", "created_by"]);
 const GENERAL_TAB = "records.tab.general";
 const SIDE_TABS = ["activity", "history", "attachments", "approval"] as const;
 
@@ -31,19 +36,141 @@ export interface FormViewProps {
   /** Sumber lookup per `ref.model` untuk field reference. */
   lookups?: Record<string, LookupSource>;
   debounceMs?: number;
+  /** Mode API: record dimuat (bila `id` diisi) dan disimpan lewat endpoint model. */
+  record?: { source: RecordSource; companyId: string; id?: string };
+  onSaved?: (row: Row) => void;
+  /** Versi basi: record terbaru sudah dimuat ke form; pemanggil bisa memuat ulang daftarnya. */
+  onConflict?: () => void;
+  forbiddenMessage?: string;
+  /** Dipanggil pada setiap percobaan simpan, sebelum validasi. */
+  onSubmit?: () => void;
 }
 
-export function FormView({ model, can, initial, onSave, onAction, onCancel, lookups, debounceMs = 500 }: FormViewProps) {
+export function FormView(props: FormViewProps) {
+  return props.record ? <ApiForm {...props} record={props.record} /> : <Form {...props} />;
+}
+
+const blank = (v: unknown) => v === undefined || v === null || v === "";
+
+/** Body POST (field terisi) atau PATCH (field yang berubah saja); read-only/immutable tidak dikirim. */
+function requestBody(fields: FieldMeta[], can: Can, values: Row, before: Row | null): Row {
+  const out: Row = {};
+  const clean = (f: FieldMeta, v: unknown) => (typeof v === "string" ? v.trim() : v) ?? (f.type === "text" ? "" : null);
+  for (const f of fields) {
+    if (!canWrite(f, can) || (before && f.immutable)) continue;
+    const v = clean(f, values[f.key]);
+    if (before) {
+      if (v !== clean(f, before[f.key])) out[f.key] = v === "" && f.type !== "text" ? null : v;
+    } else if (!blank(v)) out[f.key] = v;
+  }
+  return out;
+}
+
+function ApiForm({ record, model, can, onSaved, onConflict, forbiddenMessage, ...rest }: FormViewProps & { record: NonNullable<FormViewProps["record"]> }) {
+  const { t } = useI18n();
+  const errorMessage = useErrorMessage();
+  const { source, id } = record;
+  const [row, setRow] = useState<Row | null>(null);
+  const [loadError, setLoadError] = useState<unknown>(null);
+  const [attempt, setAttempt] = useState(0);
+  const [serverErrors, setServerErrors] = useState<Record<string, string>>({});
+  const [message, setMessage] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  // Sumber dibaca lewat ref: identitasnya boleh berganti tanpa memuat ulang record.
+  const src = useRef(source);
+  useEffect(() => {
+    src.current = source;
+  });
+
+  useEffect(() => {
+    if (!id) return;
+    let live = true;
+    src.current.get(id).then(
+      (r) => live && setRow(r),
+      (e: unknown) => live && setLoadError(e),
+    );
+    return () => {
+      live = false;
+    };
+  }, [id, attempt]);
+
+  if (id && !row) {
+    return loadError ? (
+      <div role="alert" className="flex items-center gap-2 text-danger">
+        {errorMessage(loadError)}
+        <Button variant="secondary" onClick={() => { setLoadError(null); setAttempt((n) => n + 1); }}>{t("org.retry")}</Button>
+      </div>
+    ) : <p role="status" className="text-muted">{t("page.loading")}</p>;
+  }
+
+  const save = async (values: Row) => {
+    setMessage(null);
+    setServerErrors({});
+    const body = requestBody(readableFields(model, can), can, values, row);
+    if (row && Object.keys(body).length === 0) return setMessage(t("records.form.no_change"));
+    setBusy(true);
+    try {
+      const saved = id && row ? await source.update(id, row.version, body) : await source.create(body);
+      onSaved?.(saved);
+    } catch (e) {
+      if (id && e instanceof ApiError && (e.code === "record.version_conflict" || e.status === 412)) {
+        try {
+          setRow(await source.get(id));
+          setMessage(t("records.form.conflict"));
+          onConflict?.();
+        } catch (reloadError) {
+          setMessage(errorMessage(reloadError));
+        }
+      } else if (isForbidden(e)) setMessage(forbiddenMessage ?? errorMessage(e));
+      else {
+        const byField: Record<string, string> = {};
+        if (e instanceof ApiError && e.status === 422) {
+          for (const fe of e.fieldErrors) {
+            const last = String(fe.loc.at(-1));
+            const key = fe.loc.at(-2) === "custom_fields" ? `cf.${last}` : last;
+            if (model.fields.some((f) => f.key === key)) byField[key] = t("records.form.invalid_field");
+          }
+        }
+        setServerErrors(byField);
+        if (Object.keys(byField).length === 0) setMessage(errorMessage(e));
+      }
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const allowed = model.actions?.[id ? "edit" : "create"] === true;
+  return (
+    <Form {...rest} model={model} can={can} initial={row ?? undefined} companyId={record.companyId} serverErrors={serverErrors}
+      message={message} busy={busy} canSave={allowed} onSave={(v) => void save(v)} />
+  );
+}
+
+interface FormProps extends FormViewProps {
+  /** Ada = mode API: tanpa draft & panel samping; reference memakai `ApiLookup`. */
+  companyId?: string;
+  serverErrors?: Record<string, string>;
+  message?: string | null;
+  busy?: boolean;
+  canSave?: boolean;
+}
+
+function Form({
+  model, can, initial, onSave, onSubmit, onAction, onCancel, lookups, debounceMs = 500, companyId, serverErrors, message, busy, canSave = true,
+}: FormProps) {
+  const api = companyId !== undefined;
   const { t, locale } = useI18n();
   const uid = useId();
   const idKey = model.idKey ?? "id";
-  const draftKey = `erp.draft.${model.key}.${String(initial?.[idKey] ?? "new")}`;
+  // Data server tidak disimpan di localStorage (ADR 0019 §5).
+  const draftKey = api ? null : `erp.draft.${model.key}.${String(initial?.[idKey] ?? "new")}`;
+  const existing = initial?.[idKey] !== undefined;
   const wf = model.workflow;
 
   const [init] = useState(() => {
     const base: Row = { ...(initial ?? {}) };
     if (wf && base[wf.field] === undefined) base[wf.field] = wf.states[0]?.value;
-    const raw = safeGet(draftKey);
+    const raw = draftKey ? safeGet(draftKey) : null;
     if (raw) {
       try {
         const d: unknown = JSON.parse(raw);
@@ -57,14 +184,27 @@ export function FormView({ model, can, initial, onSave, onAction, onCancel, look
   const [touched, setTouched] = useState<Set<string>>(new Set());
   const [pending, setPending] = useState<ActionMeta | null>(null);
   const dirty = useRef(false);
+  // Errors server hilang begitu field-nya diubah.
+  const [edited, setEdited] = useState<{ of: unknown; keys: Set<string> }>({ of: serverErrors, keys: new Set() });
+  if (edited.of !== serverErrors) setEdited({ of: serverErrors, keys: new Set() });
+  const [base, setBase] = useState(initial);
+  if (api && initial !== base) {
+    // Versi terbaru dimuat (konflik): isian pengguna dipertahankan, sisanya ikut server.
+    setBase(initial);
+    setValues((v) => rebase(v, base ?? {}, initial ?? {}));
+  }
 
-  const fields = useMemo(() => readableFields(model, can), [model, can]);
+  // Form API: kolom audit yang hanya-baca bukan isian (tetap tampil di list).
+  const fields = useMemo(
+    () => readableFields(model, can).filter((f) => !(api && f.readOnly && AUDIT_FIELDS.has(f.key))),
+    [model, can, api],
+  );
   const status = wf ? String(values[wf.field] ?? "") : undefined;
   const actions = allowedActions(model, status, can);
 
   // Autosave draft (debounced). Hanya field yang boleh ditulis & dibaca.
   useEffect(() => {
-    if (!dirty.current) return;
+    if (!dirty.current || !draftKey) return;
     const id = setTimeout(() => {
       const draft: Row = {};
       for (const f of fields) {
@@ -82,21 +222,27 @@ export function FormView({ model, can, initial, onSave, onAction, onCancel, look
   for (const f of fields) if (canWrite(f, can)) errors[f.key] = validateField(f, values[f.key]);
   const shown = (k: string) => (touched.has(k) ? errors[k] : null);
   const touch = (k: string) => setTouched((s) => new Set(s).add(k));
-  const set = (k: string, v: unknown) => { dirty.current = true; setValues((s) => ({ ...s, [k]: v })); };
+  const set = (k: string, v: unknown) => {
+    dirty.current = true;
+    setEdited((e) => ({ ...e, keys: new Set(e.keys).add(k) }));
+    setValues((s) => ({ ...s, [k]: v }));
+  };
   const valid = () => {
     setTouched(new Set(fields.map((f) => f.key)));
     return Object.values(errors).every((e) => !e);
   };
 
   const discard = () => {
-    safeSet(draftKey, null);
+    if (draftKey) safeSet(draftKey, null);
     dirty.current = false;
     setValues({ ...(initial ?? {}), ...(wf && initial?.[wf.field] === undefined ? { [wf.field]: wf.states[0]?.value } : {}) });
     setHasDraft(false);
   };
   const save = () => {
+    if (!canSave || busy) return;
+    onSubmit?.();
     if (!valid()) return;
-    safeSet(draftKey, null);
+    if (draftKey) safeSet(draftKey, null);
     setHasDraft(false);
     dirty.current = false;
     onSave?.(values);
@@ -116,8 +262,9 @@ export function FormView({ model, can, initial, onSave, onAction, onCancel, look
 
   const renderField = (f: FieldMeta) => {
     const id = `${uid}-${f.key}`;
-    const writable = canWrite(f, can) && wf?.field !== f.key;
-    const err = shown(f.key);
+    const writable = canSave && canWrite(f, can) && wf?.field !== f.key && !(existing && f.immutable);
+    const local = shown(f.key);
+    const err = local ? t(`validation.${local}`) : edited.keys.has(f.key) ? undefined : serverErrors?.[f.key];
     const common = {
       id,
       disabled: !writable,
@@ -134,14 +281,20 @@ export function FormView({ model, can, initial, onSave, onAction, onCancel, look
         <input type="checkbox" id={id} checked={v === true} disabled={!writable}
           onChange={(e) => set(f.key, e.target.checked)} />
       );
-    } else if (f.type === "reference" && f.ref && lookups?.[f.ref.model]) {
+    } else if (f.type === "reference" && f.ref && (api || lookups?.[f.ref.model])) {
       const lf = f.ref.labelField;
-      input = (
-        <Lookup id={id} source={lookups[f.ref.model]!} disabled={!writable} value={String(v ?? "")}
-          label={String(values[lf] ?? "")} onBlur={() => touch(f.key)}
-          aria-invalid={err ? true : undefined} aria-describedby={err ? `${id}-err` : undefined}
-          aria-required={f.required || undefined}
-          onChange={(rid, rlabel) => { dirty.current = true; setValues((s) => ({ ...s, [f.key]: rid, [lf]: rlabel })); }} />
+      const shared = {
+        id, disabled: !writable, value: String(v ?? ""), onBlur: () => touch(f.key), "aria-invalid": err ? true : undefined,
+        "aria-describedby": err ? `${id}-err` : undefined, "aria-required": f.required || undefined,
+      };
+      const source = lookups?.[f.ref.model];
+      // Dari API `ref.labelField` adalah field milik target; label di baris induk bernama `<field>_label`.
+      input = source ? (
+        <Lookup {...shared} source={source} label={String(values[lf] ?? "")}
+          onChange={(rid, rlabel) => { set(f.key, rid); setValues((s) => ({ ...s, [lf]: rlabel })); }} />
+      ) : (
+        <ApiLookup {...shared} target={f.ref.model} companyId={companyId!} rowLabel={values[`${f.key}_label`] as string | undefined}
+          onChange={(rid) => set(f.key, rid)} />
       );
     } else if (f.type === "select") {
       input = (
@@ -150,9 +303,14 @@ export function FormView({ model, can, initial, onSave, onAction, onCancel, look
           {f.options?.map((o) => <option key={o.value} value={o.value}>{labelText(o, t, locale)}</option>)}
         </Select>
       );
+    } else if (f.widget === "textarea") {
+      input = (
+        <textarea {...common} rows={3} maxLength={f.maxLength} value={String(v ?? "")} onChange={(e) => set(f.key, e.target.value)}
+          className="w-full rounded-md border border-border bg-surface px-3 py-2" />
+      );
     } else {
       input = (
-        <Input {...common} type={f.type === "date" ? "date" : "text"}
+        <Input {...common} maxLength={f.maxLength} type={f.type === "date" ? "date" : "text"}
           inputMode={f.type === "number" || f.type === "money" ? "decimal" : undefined}
           className={f.type === "number" || f.type === "money" ? "text-right tabular-nums" : undefined}
           value={String(v ?? "")} onChange={(e) => set(f.key, e.target.value)} />
@@ -164,13 +322,13 @@ export function FormView({ model, can, initial, onSave, onAction, onCancel, look
           {labelText(f, t, locale)}{f.required && <span aria-hidden="true" className="text-danger"> *</span>}
         </label>
         {input}
-        {err && <p id={`${id}-err`} role="alert" className="mt-1 text-danger">{t(`validation.${err}`)}</p>}
+        {err && <p id={`${id}-err`} role="alert" className="mt-1 text-danger">{err}</p>}
       </div>
     );
   };
 
   return (
-    <div className="grid gap-4 lg:grid-cols-[1fr_18rem]">
+    <div className={api ? "" : "grid gap-4 lg:grid-cols-[1fr_18rem]"}>
       <form noValidate className="min-w-0 space-y-4" onSubmit={(e) => { e.preventDefault(); save(); }}>
         {wf && (
           <ol className="flex flex-wrap gap-2" aria-label={t("records.status")}>
@@ -189,18 +347,23 @@ export function FormView({ model, can, initial, onSave, onAction, onCancel, look
             <Button variant="ghost" onClick={discard}>{t("records.draft.discard")}</Button>
           </p>
         )}
-        <Tabs defaultValue={tabs[0]}>
-          <TabsList aria-label={t(model.labelKey)}>
-            {tabs.map((tab) => <TabsTrigger key={tab} value={tab}>{t(tab)}</TabsTrigger>)}
-          </TabsList>
-          {tabs.map((tab) => (
-            <TabsContent key={tab} value={tab} className="grid gap-3 pt-4 sm:grid-cols-2">
-              {fields.filter((f) => (f.tab ?? GENERAL_TAB) === tab).map(renderField)}
-            </TabsContent>
-          ))}
-        </Tabs>
+        {tabs.length === 1 ? (
+          <div className="grid gap-3 sm:grid-cols-2">{fields.map(renderField)}</div>
+        ) : (
+          <Tabs defaultValue={tabs[0]}>
+            <TabsList aria-label={t(model.labelKey)}>
+              {tabs.map((tab) => <TabsTrigger key={tab} value={tab}>{t(tab)}</TabsTrigger>)}
+            </TabsList>
+            {tabs.map((tab) => (
+              <TabsContent key={tab} value={tab} className="grid gap-3 pt-4 sm:grid-cols-2">
+                {fields.filter((f) => (f.tab ?? GENERAL_TAB) === tab).map(renderField)}
+              </TabsContent>
+            ))}
+          </Tabs>
+        )}
+        {message && <p role="alert" className="text-danger">{message}</p>}
         <div className="flex flex-wrap gap-2">
-          <Button type="submit" variant="primary">{t("common.save")}</Button>
+          {canSave && <Button type="submit" variant="primary" disabled={busy}>{t("common.save")}</Button>}
           {actions.map((a) => (
             <Button key={a.key} variant={a.risky ? "danger" : "secondary"} onClick={() => run(a)}>{t(a.labelKey)}</Button>
           ))}
@@ -208,16 +371,18 @@ export function FormView({ model, can, initial, onSave, onAction, onCancel, look
         </div>
       </form>
 
-      <aside aria-label={t("records.side")} className="min-w-0 rounded-lg border border-border p-3">
-        <Tabs defaultValue={SIDE_TABS[0]}>
-          <TabsList aria-label={t("records.side")}>
-            {SIDE_TABS.map((k) => <TabsTrigger key={k} value={k}>{t(`records.side.${k}`)}</TabsTrigger>)}
-          </TabsList>
-          {SIDE_TABS.map((k) => (
-            <TabsContent key={k} value={k}><p className="text-muted">{t("records.side.empty")}</p></TabsContent>
-          ))}
-        </Tabs>
-      </aside>
+      {!api && (
+        <aside aria-label={t("records.side")} className="min-w-0 rounded-lg border border-border p-3">
+          <Tabs defaultValue={SIDE_TABS[0]}>
+            <TabsList aria-label={t("records.side")}>
+              {SIDE_TABS.map((k) => <TabsTrigger key={k} value={k}>{t(`records.side.${k}`)}</TabsTrigger>)}
+            </TabsList>
+            {SIDE_TABS.map((k) => (
+              <TabsContent key={k} value={k}><p className="text-muted">{t("records.side.empty")}</p></TabsContent>
+            ))}
+          </Tabs>
+        </aside>
+      )}
 
       <Dialog open={pending !== null} onOpenChange={(o) => { if (!o) setPending(null); }}>
         {pending && (

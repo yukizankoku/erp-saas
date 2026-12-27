@@ -52,5 +52,20 @@ export const warehouseMeta = (actions = true) =>
     "/org/warehouses",
   );
 
+export const companyMeta = (actions = true) =>
+  meta(
+    "org.company",
+    [
+      field("org.company", "code", "text", { required: true, sortable: true, searchable: true, listDefault: true }),
+      field("org.company", "legal_name", "text", { required: true, sortable: true, searchable: true, listDefault: true }),
+      field("org.company", "npwp"),
+      field("org.company", "functional_currency", "text", { listDefault: true }),
+      field("org.company", "timezone"),
+    ],
+    actions,
+    "/org/companies",
+  );
+
+export const COMPANY_META_PATH = "GET /api/v1/meta/models/org.company";
 export const BRANCH_META_PATH = "GET /api/v1/meta/models/org.branch";
 export const WAREHOUSE_META_PATH = "GET /api/v1/meta/models/org.warehouse";

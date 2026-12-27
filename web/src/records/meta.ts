@@ -133,6 +133,18 @@ export function allowedActions(m: ModelMeta, state: string | undefined, can: Can
   return (m.workflow?.actions ?? []).filter((a) => !!state && a.from.includes(state) && can(a.perm));
 }
 
+/** Gabungkan versi terbaru: yang belum disentuh pengguna ikut `after`, yang sudah diubah dipertahankan. */
+export function rebase<T extends object>(current: T, before: T, after: T): T {
+  const out = { ...current } as Record<string, unknown>;
+  for (const [k, v] of Object.entries(after)) {
+    if (out[k] === (before as Record<string, unknown>)[k]) out[k] = v;
+  }
+  return out as T;
+}
+
+/** Pengganti label yang tak tersedia. Ujung id: awal UUIDv7 adalah waktu, sama untuk record berdekatan. */
+export const shortId = (id: string) => id.slice(-8);
+
 export function safeGet(key: string): string | null {
   try {
     return localStorage.getItem(key);

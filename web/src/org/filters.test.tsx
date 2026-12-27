@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { App } from "../App";
 import { jsonResponse, mockApi, TOKEN } from "../auth/test-utils";
-import { BRANCH_META_PATH, WAREHOUSE_META_PATH, branchMeta, warehouseMeta } from "./metaFixtures";
+import { BRANCH_META_PATH, COMPANY_META_PATH, WAREHOUSE_META_PATH, branchMeta, companyMeta, warehouseMeta } from "./metaFixtures";
 
 const C1 = "0192a000-0000-7000-8000-000000000001";
 const B1 = "0192a000-0000-7000-8000-0000000000b1";
@@ -22,10 +22,11 @@ function setup(path: string, kind: "companies" | "branches" | "warehouses", rows
     const sp = new URL(r.url).searchParams;
     searches.push(sp);
     if (sp.get("q") === "zzz") return page([]);
-    return page(rows, Number(sp.get("page") ?? 1), opts.hasMore ?? false, opts.hasMore && kind !== "companies" ? 300 : undefined);
+    return page(rows, Number(sp.get("page") ?? 1), opts.hasMore ?? false, opts.hasMore ? 300 : undefined);
   };
   const f = mockApi({
     "POST /api/v1/auth/refresh": () => jsonResponse(200, TOKEN),
+    [COMPANY_META_PATH]: () => jsonResponse(200, companyMeta()),
     [BRANCH_META_PATH]: () => jsonResponse(200, branchMeta()),
     [WAREHOUSE_META_PATH]: () => jsonResponse(200, warehouseMeta()),
     "GET /api/v1/org/companies": kind === "companies" ? list : () => page([COMPANY]),
@@ -41,7 +42,7 @@ beforeEach(() => localStorage.clear());
 afterEach(() => vi.unstubAllGlobals());
 
 describe.each([
-  ["/org/companies", "companies", "Cari perusahaan", "PT Alfa", "Tidak ada perusahaan yang cocok dengan pencarian.", "Muat lebih banyak"],
+  ["/org/companies", "companies", "Cari perusahaan", "PT Alfa", "Tidak ada perusahaan yang cocok dengan pencarian.", null],
   ["/org/branches", "branches", "Cari cabang", "Jakarta", "Tidak ada cabang yang cocok dengan pencarian.", null],
   ["/org/warehouses", "warehouses", "Cari gudang", "Gudang Utama", "Tidak ada gudang yang cocok dengan filter.", null],
 ] as const)("Pencarian %s", (path, kind, label, cell, emptyMsg, more) => {
@@ -99,10 +100,11 @@ describe("Filter cabang di gudang", () => {
     const searches = setup("/org/warehouses", "warehouses", [WH], { hasMore: true });
     render(<App />);
     await screen.findByRole("cell", { name: "Gudang Utama" });
-    await screen.findAllByRole("option", { name: "JKT — Jakarta" });
+    const filter = await screen.findByRole("combobox", { name: "Filter cabang" });
     scrollToPage2();
     await waitFor(() => expect(searches.map((sp) => sp.get("page"))).toContain("2"));
-    fireEvent.change(screen.getByLabelText("Filter cabang"), { target: { value: B1 } });
+    fireEvent.keyDown(filter, { key: "ArrowDown" });
+    fireEvent.click(await screen.findByRole("option", { name: "JKT — Jakarta" }));
     await waitFor(() => expect(searches.at(-1)?.get("filter[branch_id][eq]")).toBe(B1));
     expect(searches.at(-1)?.get("page")).toBe("1");
     expect(searches.at(-1)?.has("q")).toBe(false);
@@ -110,7 +112,7 @@ describe("Filter cabang di gudang", () => {
     await waitFor(() => expect(searches.at(-1)?.get("q")).toBe("wh"));
     expect(searches.at(-1)?.get("filter[branch_id][eq]")).toBe(B1);
     expect(searches.at(-1)?.get("company_id")).toBe(C1);
-    fireEvent.change(screen.getByLabelText("Filter cabang"), { target: { value: "" } });
+    fireEvent.change(filter, { target: { value: "" } });
     await waitFor(() => expect(searches.at(-1)?.has("filter[branch_id][eq]")).toBe(false));
   });
 });
