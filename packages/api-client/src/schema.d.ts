@@ -1376,6 +1376,8 @@ export interface components {
         AuditEventRead: {
             /** Action */
             action: string;
+            /** Actor Name */
+            actor_name?: string | null;
             /** Actor User Id */
             actor_user_id: string | null;
             /** Changes */

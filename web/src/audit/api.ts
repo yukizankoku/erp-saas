@@ -1,0 +1,60 @@
+import type { ApiClient, components } from "@erp/api-client";
+
+export type AuditEvent = components["schemas"]["AuditEventRead"];
+export type AuditPage = components["schemas"]["AuditPageRead"];
+
+export interface AuditQuery {
+  action?: string;
+  entityType?: string;
+  /** Instan ISO; `from` inklusif, `to` eksklusif. */
+  from?: string;
+  to?: string;
+  cursor?: string;
+  limit?: number;
+}
+
+/** Klien tipis `GET /api/v1/audit/events` (read-only); non-2xx dilempar sebagai `ApiError`. */
+export function createAuditApi(client: ApiClient["client"]) {
+  return {
+    async events(q: AuditQuery): Promise<AuditPage> {
+      const { data } = await client.GET("/api/v1/audit/events", {
+        params: {
+          query: {
+            action: q.action ? [q.action] : undefined,
+            entity_type: q.entityType || undefined,
+            date_from: q.from,
+            date_to: q.to,
+            cursor: q.cursor,
+            limit: q.limit,
+          },
+        },
+      });
+      return data ?? { items: [], next_cursor: null };
+    },
+  };
+}
+
+const REDACTED = "[redacted]";
+export type Shown = { kind: "text"; text: string } | { kind: "redacted" } | { kind: "empty" };
+export interface ChangeRow {
+  field: string;
+  /** `undefined` = snapshot (buat/hapus): tidak ada nilai sebelum. */
+  old?: Shown;
+  new: Shown;
+}
+
+function shown(v: unknown): Shown {
+  if (v === null || v === undefined || v === "") return { kind: "empty" };
+  if (v === REDACTED) return { kind: "redacted" };
+  return { kind: "text", text: typeof v === "object" ? JSON.stringify(v) : String(v) };
+}
+
+const isDiff = (v: unknown): v is { old?: unknown; new?: unknown } =>
+  typeof v === "object" && v !== null && !Array.isArray(v) && "new" in v && Object.keys(v).every((k) => k === "old" || k === "new");
+
+/** `changes` audit → baris tampilan. Perubahan = `{field: {old, new}}`; buat/hapus = `{field: nilai}`. */
+export function changeRows(changes: AuditEvent["changes"]): ChangeRow[] {
+  return Object.entries(changes ?? {}).map(([field, v]) =>
+    isDiff(v) ? { field, old: shown(v.old), new: shown(v.new) } : { field, new: shown(v) },
+  );
+}

@@ -17,6 +17,8 @@ class AuditEventRead(BaseModel):
     entity_id: UUID | None
     company_id: UUID | None
     actor_user_id: UUID | None
+    # Nama anggota tenant ini; None = sistem, atau aktor bukan (lagi) anggota.
+    actor_name: str | None = None
     source: str
     ip: str | None
     user_agent: str | None

@@ -49,3 +49,18 @@ export function businessDate(utc: Date | string, timeZone: string): string {
     day: "2-digit",
   }).format(new Date(utc));
 }
+
+/** Instan UTC awal hari `date` (YYYY-MM-DD) + `addDays` pada zona waktu tertentu (aman DST). */
+export function startOfDay(date: string, timeZone: string, addDays = 0): Date {
+  const [y = 0, m = 1, d = 1] = date.split("-").map(Number);
+  const wall = Date.UTC(y, m - 1, d + addDays);
+  const offset = (at: number): number => {
+    const parts = new Intl.DateTimeFormat("en-US", {
+      timeZone, hourCycle: "h23", year: "numeric", month: "numeric", day: "numeric", hour: "numeric", minute: "numeric", second: "numeric",
+    }).formatToParts(new Date(at));
+    const get = (type: string) => Number(parts.find((p) => p.type === type)?.value);
+    return Date.UTC(get("year"), get("month") - 1, get("day"), get("hour"), get("minute"), get("second")) - at;
+  };
+  // Dua langkah: offset pada tebakan pertama bisa berbeda dari offset pada hasilnya (pergantian DST).
+  return new Date(wall - offset(wall - offset(wall)));
+}
