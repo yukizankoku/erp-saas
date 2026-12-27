@@ -438,13 +438,20 @@ async def test_bulk_orm_writes_cannot_add_counted_rows(
         sa.insert(Membership).values(user_id=other),
         sa.update(Membership).where(Membership.id == member).values(status="active"),
     ]
-    for stmt in blocked:
+    by_params: list[tuple[Any, dict[str, Any]]] = [
+        (sa.update(Membership).where(Membership.id == member), {"status": "active"}),
+        (
+            sa.update(Company).where(Company.id == company).values(legal_name="PT A2"),
+            {"deleted_at": None},
+        ),
+    ]
+    for stmt, params in [(stmt, {}) for stmt in blocked] + by_params:
         async with factory() as s:
             with (
                 tenant_context(tenant, user_id=uuid7(), scope=DataScope(all=True)),
                 pytest.raises(PlanQuotaNotChecked),
             ):
-                await s.execute(stmt)
+                await s.execute(stmt, params or None)
             await s.rollback()
     async with scope(factory, tenant) as s:  # mengurangi pemakaian tetap boleh
         await s.execute(
@@ -525,3 +532,23 @@ async def test_suspending_an_expired_member_needs_no_check(
         s.expire(row)
         row.status = "inactive"
         await s.flush()
+
+
+async def test_failed_flush_inside_a_savepoint_keeps_the_outer_check(
+    factory: Factory, admin_engine: AsyncEngine
+) -> None:
+    tenant = await new_tenant(admin_engine)
+    await set_plan(admin_engine, tenant, "business")
+    await _create_company(factory, tenant, "A")
+    async with factory() as s:
+        with tenant_context(tenant, user_id=uuid7(), scope=DataScope(all=True)):
+            await ensure_record_capacity(s, Company)
+            savepoint = await s.begin_nested()
+            s.add(Company(code="A", legal_name="PT A duplikat"))  # memakai jatah, lalu gagal
+            with pytest.raises(sa.exc.IntegrityError):
+                await s.flush()
+            # Rollback subtransaksi flush tidak membuang jatah; savepoint memulihkan yang terpakai.
+            assert s.info[BUDGET_KEY] == {"max_companies": 0}
+            await savepoint.rollback()
+            assert s.info[BUDGET_KEY] == {"max_companies": 1}
+        await s.rollback()

@@ -119,6 +119,8 @@ def test_main_scans_tree_and_skips_framework(tmp_path: Path) -> None:
     assert chk.main([str(tmp_path / "app")]) == 1  # hanya <root>/framework yang dikecualikan
     nested.write_text("x = 1\n")
     assert chk.main([str(tmp_path / "app")]) == 0
+    internal.write_text("session.sync_session.bulk_save_objects(rows)\n")  # #217: juga di framework
+    assert chk.main([str(tmp_path / "app")]) == 1
 
 
 def test_missing_path_is_an_error(tmp_path: Path) -> None:

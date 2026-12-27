@@ -202,6 +202,10 @@ def _update_rows(state: ORMExecuteState) -> list[dict[str, Any]]:
     pairs += list(getattr(stmt, "_ordered_values", None) or [])
     params = state.parameters
     base = {getattr(k, "key", k): _set_value(v, params) for k, v in pairs}
+    # Parameter eksekusi bernama kolom juga menjadi SET (`execute(update(M), {"status": ...})`);
+    # kunci lain (nilai bindparam) tidak cocok dengan kolom guard, jadi aman ikut digabung.
+    if isinstance(params, Mapping):
+        return [{**base, **{k: _known(v) for k, v in params.items()}}]
     if isinstance(params, list | tuple) and params:  # UPDATE massal per primary key
         return [{**base, **{k: _known(v) for k, v in row.items()}} for row in params]
     return [base]
@@ -238,12 +242,17 @@ def _drop_budget(session: Session, transaction: SessionTransaction) -> None:
     if transaction.parent is None:  # akhir transaksi terluar: kunci advisory ikut lepas
         session.info.pop(BUDGET_KEY, None)
         session.info.pop(SAVEPOINTS_KEY, None)
+    # Salinan savepoint yang di-release tidak dibuang di sini: event ini jalan sebelum
+    # `after_soft_rollback`, yang masih membutuhkannya. Ukurannya kecil; dibuang di akhir transaksi.
 
 
 @event.listens_for(Session, "after_soft_rollback")
 def _drop_budget_on_rollback(session: Session, previous_transaction: SessionTransaction) -> None:
     # Rollback savepoint: kunci advisory yang diambil di dalamnya ikut lepas dan baris yang
     # ditulisnya batal → kembali ke salinan saat savepoint dibuka. Rollback lain: buang semua.
+    # Subtransaksi flush yang gagal diabaikan: savepoint/transaksi luarnya ikut di-rollback nanti.
+    if not previous_transaction.nested and previous_transaction.parent is not None:
+        return
     snapshot = None
     if previous_transaction.nested:
         snapshot = session.info.get(SAVEPOINTS_KEY, {}).pop(id(previous_transaction), None)

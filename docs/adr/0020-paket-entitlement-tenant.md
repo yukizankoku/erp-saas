@@ -308,20 +308,22 @@ Partisi bulanan dipakai bersama semua tenant (ADR 0010 §2), jadi retensi dipisa
 - Setiap `ensure_capacity(key, adding=n)` yang lolos (juga batas `None`) memberi jatah `n` untuk `key` di
   `session.info`. Jatah yang belum terpakai ikut dihitung pada cek berikutnya (`current + jatah + adding > limit`).
   Jatah dibuang di akhir transaksi terluar dan saat rollback. Rollback savepoint memulihkan salinan jatah saat
-  savepoint dibuka: jatah dari cek di dalamnya hilang (kunci advisory-nya ikut lepas), jatah induk tetap.
+  savepoint dibuka: jatah dari cek di dalamnya hilang (kunci advisory-nya ikut lepas), jatah induk tetap. Rollback
+  subtransaksi flush yang gagal tidak mengubah jatah.
 - Listener `before_flush` (`app/framework/plan_quota.py`) memakai satu jatah untuk setiap baris yang mulai memakai
   kuota: baris baru, restore (`deleted_at` → NULL), atau perubahan kolom yang membuatnya terhitung. Jatah kurang →
   `PlanQuotaNotChecked` (galat program/500, fail closed). Nilai yang tidak diketahui (kolom tidak termuat, ekspresi
   SQL seperti `sa.null()`/`func.now()`) diganti `None`, yang selalu dihitung; nilai lama yang tak diketahui dianggap
   belum terhitung.
 - Listener `do_orm_execute`: INSERT ORM ke model ber-kuota selalu ditolak (tambah lewat repository/flush), UPDATE ORM
-  ditolak bila SET-nya bisa membuat baris terhitung (`deleted_at` → NULL/ekspresi, status member → `active`). UPDATE
-  yang mengurangi pemakaian (soft delete dengan nilai waktu, suspend) tetap boleh.
+  ditolak bila SET-nya bisa membuat baris terhitung (`deleted_at` → NULL/ekspresi, status member → `active`), termasuk
+  SET dari parameter eksekusi (`execute(update(M), {"status": ...})`). UPDATE yang mengurangi pemakaian (soft delete
+  dengan nilai waktu, suspend) tetap boleh.
 - Aturan per model: `__plan_quota__` → hitung bila `deleted_at IS NULL`; kursi member memakai
   `Membership.__plan_quota_guard__` (`deleted_at IS NULL` dan status `active`/`invited`; status kosong pada baris baru =
   default `active`). Suspend dan soft delete tidak butuh jatah.
 - Belum ada jalur yang sengaja melewati kuota, jadi belum ada penanda bypass. Job/skrip platform yang kelak butuh
   wajib menambah penanda eksplisit lewat review security, bukan menulis tanpa cek.
-- `bulk_save_objects`/`bulk_*_mappings` melewati kedua listener, jadi dilarang di `backend/app` oleh
-  `scripts/check_orm_banned_apis.py`. DML Core pada `Table` sudah ditolak filter tenant (ADR 0004). Yang tersisa
+- `bulk_save_objects`/`bulk_*_mappings` melewati kedua listener, jadi dilarang di seluruh `backend/app` (termasuk
+  `framework/`) oleh `scripts/check_orm_banned_apis.py`. DML Core pada `Table` sudah ditolak filter tenant (ADR 0004). Yang tersisa
   hanya SQL mentah `text()`, yang wajib memanggil `ensure_capacity` sendiri.
