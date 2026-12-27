@@ -55,11 +55,17 @@ from app.framework.errors import (
     RecycleEntityUnknown,
     RestoreConflict,
     RestoreParentDeleted,
+    ScopeDenied,
     VersionConflict,
 )
 from app.framework.plan_quota import ensure_record_capacity
 from app.framework.record import BaseRecord
-from app.framework.scope import active_company_criteria, scope_criteria
+from app.framework.scope import (
+    active_company_criteria,
+    row_in_scope,
+    scope_columns,
+    scope_criteria,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -480,6 +486,22 @@ class RecycleBinService:
             raise RecordNotFound()  # tak ada / belum dihapus / tenant lain / di luar scope
         return record
 
+    def _check_write_scope(self, record: BaseRecord) -> None:
+        """Restore/purge = tulis: scope-nya sama dengan soft delete, bukan sekadar terlihat (#241).
+
+        Record tanpa cabang/gudang yang mewakili company itu sendiri (`Company`) butuh scope penuh
+        company. Tanpa DataScope (job/platform) tidak dibatasi, seperti `check_write_scope`.
+        """
+        ctx = get_context()
+        if self._system or ctx is None or ctx.scope is None or ctx.scope.all:
+            return
+        model, scope = type(record), ctx.scope
+        own_company = dict(scope_columns(model)) == {"company": "id"}
+        if (own_company and record.id not in scope.full_companies) or not row_in_scope(
+            model, scope, lambda attr: getattr(record, attr)
+        ):
+            raise ScopeDenied()
+
     def _to_item(self, entity_type: str, record: BaseRecord) -> DeletedRecord:
         model = type(record)
         deleted_at = record.deleted_at
@@ -575,6 +597,7 @@ class RecycleBinService:
         try:
             async with self.session.begin_nested():  # savepoint: gagal = semua batal
                 record = await self._load_deleted(model, id)
+                self._check_write_scope(record)
                 await self._restore_tree(record, restored, record.delete_batch_id)
         except IntegrityError as exc:
             self._raise_restore_error(exc)
@@ -705,6 +728,7 @@ class RecycleBinService:
             async with self.session.begin_nested():
                 # Kunci induk dulu, baru lampirannya: urutan sama dengan restore (tanpa deadlock).
                 record = await self._load_deleted(model, id, lock=True)
+                self._check_write_scope(record)
                 await self._purge_tree(record, cutoff, summary)
         except IntegrityError as exc:
             if getattr(exc.orig, "sqlstate", None) == FOREIGN_KEY_VIOLATION:

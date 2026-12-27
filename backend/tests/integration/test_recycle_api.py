@@ -165,6 +165,60 @@ async def test_restore_permissions_and_cross_tenant(
     assert (await client.post(url, headers=scoped)).status_code == 404
 
 
+async def test_company_restore_and_purge_need_full_company_scope(
+    app: Any, client: httpx.AsyncClient, admin_engine: AsyncEngine, world: World, factory: Factory
+) -> None:
+    """#241: terlihat lewat scope cabang belum tentu boleh dipulihkan; sama dengan aturan hapus."""
+    company = world.company_y
+    branch = await _new_branch(factory, world, company, "ZY")
+    perms = [VIEW, RESTORE, PURGE, "org.company.view", "org.company.delete"]
+    narrow = await _hdr(
+        app, client, admin_engine, world, perms,
+        scopes=[ScopeSpec(company_id=company, branch_id=branch)],
+    )  # fmt: skip
+    full = await _hdr(
+        app, client, admin_engine, world, perms, scopes=[ScopeSpec(company_id=company)]
+    )
+    await _delete_branch(factory, world, branch)
+    org = f"/api/v1/org/companies/{company}"
+    refused = await client.delete(org, headers={**narrow, "If-Match": "1"})
+    assert (refused.status_code, refused.json()["code"]) == (403, "scope.denied")
+    assert (await client.delete(org, headers={**full, "If-Match": "1"})).status_code == 204
+
+    url = f"{API}/companies/{company}"
+    for r in (
+        await client.post(f"{url}/restore", headers=narrow),
+        await client.delete(url, headers=narrow),
+    ):
+        assert (r.status_code, r.json()["code"]) == (403, "scope.denied")
+    assert "restore" not in await _actions(admin_engine, company)
+    ok = await client.post(f"{url}/restore", headers=full)
+    assert ok.status_code == 200, ok.text
+
+
+async def test_warehouse_restore_follows_the_delete_scope(
+    app: Any, client: httpx.AsyncClient, admin_engine: AsyncEngine, world: World, factory: Factory
+) -> None:
+    """Gudang terlihat lewat scope gudang, tetapi cabangnya di luar scope → hapus & pulihkan 403."""
+    perms = [VIEW, RESTORE, PURGE, "org.warehouse.view", "org.warehouse.delete"]
+    narrow = await _hdr(
+        app, client, admin_engine, world, perms,
+        scopes=[ScopeSpec(company_id=world.company_x, warehouse_id=world.wh_a)],
+    )  # fmt: skip
+    org = f"/api/v1/org/warehouses/{world.wh_a}"
+    refused = await client.delete(org, headers={**narrow, "If-Match": "1"})
+    assert (refused.status_code, refused.json()["code"]) == (403, "scope.denied")
+    full = await _hdr(app, client, admin_engine, world, perms)
+    assert (await client.delete(org, headers={**full, "If-Match": "1"})).status_code == 204
+    url = f"{API}/warehouses/{world.wh_a}"
+    for r in (
+        await client.post(f"{url}/restore", headers=narrow),
+        await client.delete(url, headers=narrow),
+    ):
+        assert (r.status_code, r.json()["code"]) == (403, "scope.denied")
+    assert (await client.post(f"{url}/restore", headers=full)).status_code == 200
+
+
 async def test_purge_removes_row_and_writes_audit(
     app: Any, client: httpx.AsyncClient, admin_engine: AsyncEngine, world: World, factory: Factory
 ) -> None:

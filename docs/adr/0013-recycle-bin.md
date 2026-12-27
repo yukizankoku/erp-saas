@@ -22,6 +22,9 @@ bentrok, dan hapus permanen hanya lewat jalur terkontrol (retensi, permission te
    dicek DB → `RestoreConflict` (409, `recycle.restore_conflict`); memulihkan anak saat induk masih terhapus →
    `RestoreParentDeleted` (409, `recycle.parent_deleted`). Gagal = seluruh perubahan record itu batal. `restore_many`
    atomik per item dan melaporkan kode error per item. Tenant lain / di luar scope / belum terhapus = 404.
+   **Scope tulis (#241):** restore dan purge memakai aturan scope yang sama dengan hapus. Record yang terlihat tetapi
+   tak boleh dihapus pengguna itu (mis. company bagi pemegang scope cabang saja) → `ScopeDenied` (403, `scope.denied`).
+   Cek berlaku pada record yang diminta; anak sebatch mengikuti induknya, sama seperti saat dihapus.
 5. **Purge = DELETE fisik lewat ORM** (`session.delete`), anak terhapus dulu lalu induk. Hanya untuk tabel yang
    mengizinkan DELETE bagi `app_runtime` (dicek runtime `has_table_privilege`; mis. `attachments`, `number_series`,
    `tenant_modules`, `users` ditolak: `PurgeUnsupported`, 422). Tidak ada GRANT baru. Anak aktif / belum lewat retensi /
