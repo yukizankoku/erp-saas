@@ -24,6 +24,7 @@ from app.core.adapters.storage import MemoryStorage, UrlSigner
 from app.core.config import Settings
 from app.core.ids import uuid7
 from app.core.ports.jobs import job_handlers
+from app.core.ports.storage import tenant_key
 from app.core.tenancy.context import require_tenant_id, tenant_context
 from app.core.tenancy.scope import DataScope
 from app.framework.attachments.access import ParentAccessRegistry
@@ -34,6 +35,7 @@ from app.framework.attachments.errors import (
     ParentForbidden,
     PendingLimitExceeded,
     TypeNotAllowed,
+    UploadRateLimited,
 )
 from app.framework.attachments.gc import JOB_NAME as GC_JOB
 from app.framework.attachments.gc import (
@@ -351,6 +353,92 @@ async def test_pending_count_limit_per_user(
             await service.request_upload(PARENT_MODEL, parent, "a.pdf", 1)
         with pytest.raises(PendingLimitExceeded):
             await service.request_upload(PARENT_MODEL, parent, "a.pdf", 1)
+
+
+async def test_upload_rate_limit_counts_every_ticket_of_the_user(
+    factory: Factory, admin_engine: AsyncEngine, storage: MemoryStorage, registry: Any
+) -> None:
+    """#229: tiket yang sudah selesai/ditolak tetap dihitung; pengguna lain tak terdampak."""
+    tenant, user, colleague = await new_tenant(admin_engine), uuid7(), uuid7()
+    parent = await make_company(factory, tenant, user)
+
+    async def request(who: UUID) -> UUID:
+        async with scope(factory, tenant, who) as s:
+            service = svc(s, storage, registry, attachment_uploads_per_minute_per_user=3)
+            return (
+                await service.request_upload(PARENT_MODEL, parent, "a.pdf", len(PDF))
+            ).attachment.id
+
+    done, rejected = await request(user), await request(user)
+    async with admin_engine.begin() as conn:
+        for id, status in ((done, "ready"), (rejected, "rejected")):
+            await conn.execute(
+                text(
+                    "UPDATE attachments SET status = :s, content_type = 'application/pdf', "
+                    "sha256 = repeat('0', 64) WHERE id = :i"
+                ),
+                {"s": status, "i": id},
+            )
+    results = await asyncio.gather(*(request(user) for _ in range(3)), return_exceptions=True)
+    limited = [r for r in results if isinstance(r, UploadRateLimited)]
+    assert len(limited) == 2 and limited[0].status_code == 429 and limited[0].retry_after == 60
+
+    async with scope(factory, tenant, colleague) as s:  # jadwal hapus objek bukan tiket
+        keys = tuple(tenant_key("logos", f"{n}.png") for n in range(3))
+        await AttachmentRepository(s).schedule_storage_keys(
+            PARENT_MODEL, parent, keys, reason="replaced"
+        )
+    await request(colleague)
+
+    async with admin_engine.begin() as conn:
+        await conn.execute(
+            text(
+                "UPDATE attachments SET created_at = now() - interval '61 seconds' "
+                "WHERE uploaded_by = :u"
+            ),
+            {"u": user},
+        )
+    await request(user)
+
+
+async def test_abandoned_ticket_frees_the_user_after_fifteen_minutes(
+    factory: Factory, admin_engine: AsyncEngine, storage: MemoryStorage, registry: Any
+) -> None:
+    tenant, user = await new_tenant(admin_engine), uuid7()
+    parent = await make_company(factory, tenant, user)
+    limits: dict[str, Any] = {
+        "attachment_max_bytes": 100,
+        "attachment_pending_max_files_per_user": 1,
+    }
+
+    async def request() -> UUID:
+        async with scope(factory, tenant, user) as s:
+            ticket = await svc(s, storage, registry, **limits).request_upload(
+                PARENT_MODEL, parent, "a.pdf", 100
+            )
+            return ticket.attachment.id
+
+    abandoned = await request()
+    for minutes, allowed in ((14, False), (16, True)):
+        async with admin_engine.begin() as conn:
+            await conn.execute(
+                text(
+                    "UPDATE attachments SET created_at = now() - make_interval(mins => :m) "
+                    "WHERE id = :i"
+                ),
+                {"m": minutes, "i": abandoned},
+            )
+        if allowed:
+            await request()
+        else:
+            with pytest.raises(PendingLimitExceeded):
+                await request()
+
+
+def test_pending_ttl_must_outlive_the_upload_url() -> None:
+    with pytest.raises(ValueError, match="attachment_pending_ttl_seconds"):
+        settings(attachment_pending_ttl_seconds=359)
+    assert settings(attachment_pending_ttl_seconds=360).attachment_pending_ttl_seconds == 360
 
 
 async def test_parallel_requests_cannot_exceed_pending_limit(

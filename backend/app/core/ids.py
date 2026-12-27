@@ -10,6 +10,7 @@ penanda urutan kejadian. Ganti dengan `uuid.uuid7` setelah pindah ke Python 3.14
 
 import os
 import time
+from datetime import datetime
 from uuid import UUID
 
 _TIMESTAMP_MASK = (1 << 48) - 1
@@ -31,6 +32,11 @@ def uuid7() -> UUID:
         | rand_b
     )
     return UUID(int=value)
+
+
+def uuid7_floor(at: datetime) -> UUID:
+    """Batas bawah UUIDv7 yang dibuat pada/setelah `at` (rentang waktu lewat indeks PK)."""
+    return UUID(int=(int(at.timestamp() * 1000) & _TIMESTAMP_MASK) << 80)
 
 
 def uuid7_unix_ms(value: UUID) -> int:

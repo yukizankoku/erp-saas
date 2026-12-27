@@ -7,7 +7,7 @@ from uuid import UUID
 import sqlalchemy as sa
 from sqlalchemy import CursorResult
 
-from app.core.ids import uuid7
+from app.core.ids import uuid7, uuid7_floor
 from app.core.tenancy.context import current_user_id, require_tenant_id
 from app.core.tenancy.session import ensure_tenant_bound
 from app.framework.attachments.models import (
@@ -119,6 +119,22 @@ class AttachmentRepository(TenantRepository[Attachment]):
         )
         count, total = (await self.session.execute(stmt)).one()
         return int(count), int(total)
+
+    async def recent_requests(self, user_id: UUID, window: timedelta) -> int:
+        """Tiket yang diminta pengguna dalam `window` terakhir, status apa pun (juga terhapus).
+
+        Baris penjadwalan GC (logo/induk di-purge) bukan tiket: kuncinya tak memuat id barisnya."""
+        await ensure_tenant_bound(self.session)
+        # Batas id memakai indeks PK, bukan pemindaian tabel di bawah kunci tenant; longgar satu
+        # menit untuk selisih jam aplikasi dan DB, `created_at` yang menentukan.
+        floor = uuid7_floor(datetime.now(UTC) - window - timedelta(minutes=1))
+        stmt = self._quota_select(sa.func.count()).where(
+            Attachment.id > floor,
+            Attachment.uploaded_by == user_id,
+            Attachment.created_at > sa.func.now() - window,
+            sa.func.strpos(Attachment.storage_key, sa.cast(Attachment.id, sa.Text)) > 0,
+        )
+        return int((await self.session.execute(stmt)).scalar_one())
 
     async def soft_delete_for_parent(
         self, parent_model: str, parent_id: UUID, *, batch_id: UUID | None = None

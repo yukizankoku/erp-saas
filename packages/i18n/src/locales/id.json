@@ -16,6 +16,7 @@
   "errors.attachment.too_large": "Ukuran berkas melebihi batas per berkas.",
   "errors.attachment.quota_exceeded": "Kuota penyimpanan lampiran tenant telah terlampaui.",
   "errors.attachment.pending_limit": "Selesaikan unggahan yang sedang berjalan atau coba lagi nanti.",
+  "errors.attachment.rate_limited": "Tunggu sebentar sebelum mengunggah berkas lagi.",
   "errors.attachment.type_not_allowed": "Isi berkas bukan jenis yang diizinkan.",
   "errors.attachment.rejected": "Berkas ditolak dan telah dihapus. Unggah ulang berkas yang valid.",
   "errors.attachment.not_pending": "Berkas belum ada di penyimpanan atau unggahan kedaluwarsa.",

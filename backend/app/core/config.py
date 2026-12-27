@@ -8,9 +8,9 @@ Urutan sumber (belakangan menang): `<repo>/.env`, `<repo>/.env.local` (dari `neo
 
 from functools import lru_cache
 from pathlib import Path
-from typing import Literal
+from typing import Literal, Self
 
-from pydantic import AliasChoices, Field, SecretStr
+from pydantic import AliasChoices, Field, SecretStr, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 _BACKEND_DIR = Path(__file__).resolve().parents[2]
@@ -63,12 +63,15 @@ class Settings(BaseSettings):
     attachment_max_bytes: int = Field(default=25 * 1024 * 1024, ge=1)
     attachment_upload_url_ttl_seconds: int = Field(default=300, ge=30, le=3600)
     attachment_download_url_ttl_seconds: int = Field(default=60, ge=10, le=900)
-    # Upload pending lebih tua dari ini: tak dihitung kuota, tak bisa dikonfirmasi.
-    attachment_pending_ttl_seconds: int = Field(default=3600, ge=60, le=86400)
+    # Upload pending lebih tua dari ini: tak dihitung kuota, tak bisa dikonfirmasi. Pendek agar
+    # tiket yang ditinggalkan tak lama mengunci penggunanya; wajib >= umur URL unggah + 60 (#229).
+    attachment_pending_ttl_seconds: int = Field(default=900, ge=60, le=86400)
     # Batas byte `pending` per pengguna per tenant = kelipatan `attachment_max_bytes` (#213).
     attachment_pending_max_files_per_user: int = Field(default=2, ge=1, le=100)
     # Batas jumlah baris `pending` per pengguna (berkas mungil tak tertahan batas byte).
     attachment_pending_max_count_per_user: int = Field(default=100, ge=1, le=10_000)
+    # Tiket unggah per pengguna per tenant dalam 60 detik terakhir, apa pun akhirnya (#229).
+    attachment_uploads_per_minute_per_user: int = Field(default=60, ge=1, le=10_000)
 
     # Recycle Bin (CORE-REC-05, ADR 0013): lama data terhapus disimpan sebelum di-purge job.
     recycle_retention_days: int = Field(default=30, ge=1, le=3650)
@@ -101,6 +104,16 @@ class Settings(BaseSettings):
     client_ip_header: str | None = None
     # URL aplikasi web untuk tautan di email (reset password).
     web_base_url: str = "http://localhost:5173"
+
+    @model_validator(mode="after")
+    def _pending_outlives_upload_url(self) -> Self:
+        # Lebih pendek = kuota sudah bebas padahal URL unggahnya masih bisa dipakai. Margin: baris
+        # dibuat (awal transaksi) lebih dulu dari URL-nya.
+        if self.attachment_pending_ttl_seconds < self.attachment_upload_url_ttl_seconds + 60:
+            raise ValueError(
+                "attachment_pending_ttl_seconds must be >= attachment_upload_url_ttl_seconds + 60"
+            )
+        return self
 
 
 @lru_cache
