@@ -31,6 +31,7 @@ from app.framework.attachments.errors import (
     FileTooLarge,
     NotPending,
     ParentForbidden,
+    PendingLimitExceeded,
     TypeNotAllowed,
 )
 from app.framework.attachments.filetype import (
@@ -102,6 +103,19 @@ class AttachmentService:
             )
             if used + size_bytes > quota:
                 raise PlanLimitExceeded("attachment_bytes", limit=quota, current=used)
+        # Satu pengguna tak boleh memesan seluruh kuota lewat unggahan yang tak pernah selesai;
+        # kunci kuota di atas masih dipegang, jadi permintaan paralel tak sama-sama lolos.
+        pending_count, pending = await self.attachments.pending_of(
+            user_id, pending_ttl_seconds=self.settings.attachment_pending_ttl_seconds
+        )
+        pending_max = (
+            self.settings.attachment_pending_max_files_per_user * self.settings.attachment_max_bytes
+        )
+        if (
+            pending + size_bytes > pending_max
+            or pending_count >= self.settings.attachment_pending_max_count_per_user
+        ):
+            raise PendingLimitExceeded()
         attachment_id = uuid7()
         # Kunci unggahan sementara; setelah lolos validasi isi disalin ke kunci final yang tak
         # pernah punya URL PUT (signed PUT masih valid s.d. TTL → bisa menimpa objek).

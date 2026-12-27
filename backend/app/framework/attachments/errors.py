@@ -20,6 +20,13 @@ class FileTooLarge(AttachmentError):
     status_code = 413
 
 
+class PendingLimitExceeded(AttachmentError):
+    """Unggahan `pending` pengguna ini sudah memesan terlalu banyak kuota tenant (#213)."""
+
+    code = "attachment.pending_limit"
+    status_code = 409
+
+
 class TypeNotAllowed(AttachmentError):
     code = "attachment.type_not_allowed"
     status_code = 422
