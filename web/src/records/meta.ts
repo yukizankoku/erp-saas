@@ -62,6 +62,12 @@ export interface FieldMeta {
   currency?: string;
   /** Nilai awal record baru, dalam bentuk nilai API. */
   defaultValue?: unknown;
+  /** Dikosongkan = `null`, bukan teks kosong. */
+  nullable?: boolean;
+  /** Kunci i18n keterangan di bawah isian (diatur halaman). */
+  hintKey?: string;
+  /** Saran isian teks (diatur halaman). */
+  suggestions?: string[];
 }
 
 export interface LookupItem {

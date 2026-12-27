@@ -32,6 +32,7 @@ function setup(handlers: Record<string, (r: Request) => Response> = {}) {
     "POST /api/v1/auth/refresh": () => jsonResponse(200, TOKEN),
     [COMPANY_META_PATH]: () => jsonResponse(200, companyMeta()),
     [LIST]: () => jsonResponse(200, { items: [C1], page: 1, page_size: 50, has_more: false }),
+    [`GET /api/v1/org/companies/${C1.id}`]: () => jsonResponse(200, C1),
     ...handlers,
   });
   vi.stubGlobal("fetch", f);
@@ -39,9 +40,10 @@ function setup(handlers: Record<string, (r: Request) => Response> = {}) {
   return f;
 }
 const fillCreate = () => {
-  fireEvent.change(screen.getByLabelText("Kode", { selector: "#co-form-code" }), { target: { value: "PT2" } });
-  fireEvent.change(screen.getByLabelText("Nama legal", { selector: "#co-form-legal_name" }), { target: { value: "PT Dua" } });
-  fireEvent.change(screen.getByLabelText(/^NPWP/, { selector: "#co-form-npwp" }), { target: { value: "01.234.567.8-901.234" } });
+  const form = within(screen.getByRole("region", { name: "Tambah perusahaan" }));
+  fireEvent.change(form.getByLabelText(/^Kode/), { target: { value: "PT2" } });
+  fireEvent.change(form.getByLabelText(/^Nama legal/), { target: { value: "PT Dua" } });
+  fireEvent.change(form.getByLabelText(/^NPWP/), { target: { value: "01.234.567.8-901.234" } });
   fireEvent.click(screen.getByRole("button", { name: "Simpan" }));
 };
 
@@ -67,7 +69,7 @@ describe("Halaman perusahaan", () => {
     const f = setup({ [POST]: () => jsonResponse(201, { ...C1, code: "PT2" }) });
     render(<App />);
     await screen.findByText("PT Satu");
-    await screen.findByRole("form", { name: "Tambah perusahaan" });
+    await screen.findByRole("region", { name: "Tambah perusahaan" });
     fillCreate();
     expect(await screen.findByText("Perusahaan disimpan.")).toBeInTheDocument();
     const post = f.calls.find((c) => c.key === POST);
@@ -75,7 +77,6 @@ describe("Halaman perusahaan", () => {
       code: "PT2",
       legal_name: "PT Dua",
       npwp: "01.234.567.8-901.234",
-      address: "",
       functional_currency: "IDR",
       timezone: "Asia/Jakarta",
       default_language: "id",
@@ -91,24 +92,24 @@ describe("Halaman perusahaan", () => {
     });
     render(<App />);
     await screen.findByText("PT Satu");
-    await screen.findByRole("form", { name: "Tambah perusahaan" });
+    await screen.findByRole("region", { name: "Tambah perusahaan" });
     fillCreate();
     expect(await screen.findByText("Nilai tidak valid.")).toBeInTheDocument();
-    expect(screen.getByLabelText(/^NPWP/, { selector: "#co-form-npwp" })).toHaveAttribute("aria-invalid", "true");
+    expect(within(screen.getByRole("region", { name: "Tambah perusahaan" })).getByLabelText(/^NPWP/)).toHaveAttribute("aria-invalid", "true");
   });
 
   it("403 dan 409 pada simpan ditampilkan sebagai pesan umum", async () => {
     setup({ [POST]: () => problem(403, "permission.denied") });
     const first = render(<App />);
     await screen.findByText("PT Satu");
-    await screen.findByRole("form", { name: "Tambah perusahaan" });
+    await screen.findByRole("region", { name: "Tambah perusahaan" });
     fillCreate();
     expect(await screen.findByText("Anda tidak memiliki izin untuk menyimpan perusahaan.")).toBeInTheDocument();
     first.unmount();
     setup({ [POST]: () => problem(409, "org.code_conflict") });
     render(<App />);
     await screen.findByText("PT Satu");
-    await screen.findByRole("form", { name: "Tambah perusahaan" });
+    await screen.findByRole("region", { name: "Tambah perusahaan" });
     fillCreate();
     expect(await screen.findByText(/Kode ini sudah digunakan/)).toBeInTheDocument();
   });
@@ -124,13 +125,34 @@ describe("Halaman perusahaan", () => {
     render(<App />);
     await screen.findByText("PT Satu");
     fireEvent.click(await screen.findByRole("button", { name: "Ubah PT Satu" }));
-    const form = screen.getByRole("form", { name: "Ubah perusahaan" });
-    expect(within(form).getByLabelText(/^NPWP/, { selector: "#co-form-npwp" })).toHaveValue("");
-    fireEvent.change(within(form).getByLabelText("Nama legal", { selector: "input" }), { target: { value: "PT Satu Baru" } });
+    const form = screen.getByRole("region", { name: "Ubah perusahaan" });
+    await within(form).findByDisplayValue("PT Satu");
+    const npwp = within(form).getByLabelText(/^NPWP/);
+    expect(npwp).toHaveValue("");
+    expect(npwp).toHaveAccessibleDescription("Kosongkan agar NPWP tidak berubah.");
+    expect(screen.queryByDisplayValue(/012345678901234/)).toBeNull();
+    fireEvent.change(within(form).getByLabelText(/^Nama legal/), { target: { value: "PT Satu Baru" } });
     fireEvent.click(within(form).getByRole("button", { name: "Simpan" }));
     expect(await screen.findByText("Perusahaan disimpan.")).toBeInTheDocument();
     expect(f.calls.find((c) => c.key === PATCH)?.body).toEqual({ legal_name: "PT Satu Baru" });
-    expect(ifMatch).toBe("3");
+    expect(ifMatch).toBe('"3"');
+  });
+
+  it("isian wajib yang punya default tidak boleh dikosongkan; bulan fiskal dikirim sebagai angka", async () => {
+    const f = setup({ [PATCH]: () => jsonResponse(200, { ...C1, version: 4 }) });
+    render(<App />);
+    fireEvent.click(await screen.findByRole("button", { name: "Ubah PT Satu" }));
+    const form = within(screen.getByRole("region", { name: "Ubah perusahaan" }));
+    const currency = await form.findByDisplayValue("IDR");
+    fireEvent.change(currency, { target: { value: "" } });
+    fireEvent.change(form.getByLabelText(/^Awal tahun fiskal/), { target: { value: "4" } });
+    fireEvent.click(form.getByRole("button", { name: "Simpan" }));
+    expect(currency).toHaveAttribute("aria-invalid", "true");
+    expect(f.calls.some((c) => c.key === PATCH)).toBe(false);
+    fireEvent.change(currency, { target: { value: "IDR" } });
+    fireEvent.click(form.getByRole("button", { name: "Simpan" }));
+    await screen.findByText("Perusahaan disimpan.");
+    expect(f.calls.find((c) => c.key === PATCH)?.body).toEqual({ fiscal_year_start_month: 4 });
   });
 
   it("hapus company: DELETE ber-If-Match lalu daftar dimuat ulang", async () => {

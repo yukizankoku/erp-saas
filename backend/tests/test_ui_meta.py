@@ -81,6 +81,17 @@ def test_company_derivations() -> None:
     assert branch["company_id"]["immutable"] is True and branch["company_id"]["groupable"]
 
 
+def test_defaults_and_nullable_follow_schema_and_column() -> None:
+    company = {f["key"]: f for f in build_meta("org.company", FULL)["fields"]}
+    assert company["functional_currency"]["defaultValue"] == "IDR"
+    assert company["fiscal_year_start_month"]["defaultValue"] == 1
+    assert "defaultValue" not in company["code"] and "defaultValue" not in company["address"]
+    assert company["npwp"]["nullable"] is True and "nullable" not in company["address"]
+    branch = {f["key"]: f for f in build_meta("org.branch", FULL)["fields"]}
+    assert branch["timezone"]["nullable"] is True and "nullable" not in branch["code"]
+    assert "nullable" not in branch["created_at"]
+
+
 def test_unknown_key_raises() -> None:
     with pytest.raises(KeyError):
         build_meta("org.nope", FULL)
@@ -89,7 +100,7 @@ def test_unknown_key_raises() -> None:
 _FIELD_KEYS = {
     "key", "labelKey", "type", "required", "readOnly", "listDefault", "searchable", "sortable",
     "filterable", "groupable", "immutable", "filterOps", "maxLength", "options", "ref", "widget",
-    "tab", "readPerm", "writePerm",
+    "tab", "readPerm", "writePerm", "defaultValue", "nullable",
 }  # fmt: skip
 
 

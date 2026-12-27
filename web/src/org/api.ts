@@ -2,7 +2,6 @@ import type { ApiClient, components } from "@erp/api-client";
 
 export type CompanyRow = components["schemas"]["CompanyRead"];
 export type CompanyPageData = components["schemas"]["CompanyPage"];
-export type CompanyInput = components["schemas"]["CompanyCreate"];
 export type CompanyPatch = components["schemas"]["CompanyUpdate"];
 export type LogoType = components["schemas"]["LogoUploadRequest"]["content_type"];
 export type LogoTicket = components["schemas"]["LogoUploadResponse"];
@@ -21,13 +20,6 @@ export function createOrgApi(client: ApiClient["client"]) {
     async companies(page = 1, pageSize = 50, q = ""): Promise<CompanyPageData> {
       const { data } = await client.GET("/api/v1/org/companies", { params: { query: { page, page_size: pageSize, ...searchParam(q) } } });
       return data ?? empty(pageSize);
-    },
-    async company(id: string): Promise<CompanyRow> {
-      const { data } = await client.GET("/api/v1/org/companies/{company_id}", { params: { path: { company_id: id } } });
-      return data!;
-    },
-    async create(body: CompanyInput): Promise<void> {
-      await client.POST("/api/v1/org/companies", { body });
     },
     async update(id: string, version: number, body: CompanyPatch): Promise<CompanyRow> {
       const { data } = await client.PATCH("/api/v1/org/companies/{company_id}", {
@@ -65,18 +57,6 @@ export type BranchPage = components["schemas"]["BranchPage"];
 export type Warehouse = components["schemas"]["WarehouseRead"];
 export type WarehousePage = components["schemas"]["WarehousePage"];
 
-export interface BranchInput {
-  code: string;
-  name: string;
-  address: string;
-  timezone: string | null;
-}
-export interface WarehouseInput {
-  code: string;
-  name: string;
-  branch_id?: string | null;
-}
-
 /** `q` dikirim hanya bila tidak kosong (setelah dipangkas); backend memangkas dan membatasi 100 karakter. */
 const searchParam = (q: string): { q?: string } => (q.trim() ? { q: q.trim() } : {});
 const empty = (pageSize: number) => ({
@@ -100,20 +80,6 @@ export function createBranchApi(client: ApiClient["client"]) {
       });
       return data ?? empty(pageSize);
     },
-    async create(companyId: string, body: BranchInput): Promise<void> {
-      const { timezone, ...rest } = body;
-      await client.POST("/api/v1/org/branches", {
-        body: { company_id: companyId, ...rest, ...(timezone ? { timezone } : {}) },
-        headers: companyHeader(companyId),
-      });
-    },
-    async update(companyId: string, row: Branch, body: BranchInput): Promise<void> {
-      await client.PATCH("/api/v1/org/branches/{branch_id}", {
-        params: { path: { branch_id: row.id } },
-        headers: { ...companyHeader(companyId), "If-Match": `"${row.version}"` },
-        body,
-      });
-    },
     async remove(companyId: string, row: Branch): Promise<void> {
       await client.DELETE("/api/v1/org/branches/{branch_id}", {
         params: { path: { branch_id: row.id } },
@@ -133,20 +99,6 @@ export function createWarehouseApi(client: ApiClient["client"]) {
         headers: companyHeader(companyId),
       });
       return data ?? empty(pageSize);
-    },
-    async create(companyId: string, body: WarehouseInput): Promise<void> {
-      const { branch_id, ...rest } = body;
-      await client.POST("/api/v1/org/warehouses", {
-        body: { company_id: companyId, ...rest, ...(branch_id ? { branch_id } : {}) },
-        headers: companyHeader(companyId),
-      });
-    },
-    async update(companyId: string, row: Warehouse, body: WarehouseInput): Promise<void> {
-      await client.PATCH("/api/v1/org/warehouses/{warehouse_id}", {
-        params: { path: { warehouse_id: row.id } },
-        headers: { ...companyHeader(companyId), "If-Match": `"${row.version}"` },
-        body,
-      });
     },
     async remove(companyId: string, row: Warehouse): Promise<void> {
       await client.DELETE("/api/v1/org/warehouses/{warehouse_id}", {

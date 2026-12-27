@@ -211,8 +211,9 @@ describe("Galat paket di form", () => {
     await screen.findByRole("button", { name: "Ubah PT A" });
     await waitFor(() => expect(localStorage.getItem(`erp.activeCompany.${T1}`)).toBe(company.id));
     await screen.findByRole("button", { name: "Ubah PT A" });
-    fireEvent.change(await screen.findByLabelText("Kode", { selector: "#co-form-code" }), { target: { value: "B" } });
-    fireEvent.change(screen.getByLabelText("Nama legal", { selector: "#co-form-legal_name" }), { target: { value: "PT B" } });
+    const form = within(await screen.findByRole("region", { name: "Tambah perusahaan" }));
+    fireEvent.change(form.getByLabelText(/^Kode/), { target: { value: "B" } });
+    fireEvent.change(form.getByLabelText(/^Nama legal/), { target: { value: "PT B" } });
     fireEvent.click(screen.getByRole("button", { name: "Simpan" }));
   };
 

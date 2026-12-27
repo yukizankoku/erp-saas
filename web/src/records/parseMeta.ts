@@ -64,6 +64,7 @@ function field(v: unknown): FieldMeta[] {
   if (typeof v.scale === "number" && Number.isInteger(v.scale) && v.scale >= 0) out.scale = v.scale;
   if (currency) out.currency = currency;
   if (v.defaultValue !== undefined && v.defaultValue !== null) out.defaultValue = v.defaultValue;
+  if (v.nullable === true) out.nullable = true;
   // `readPerm`/`writePerm` sengaja tak diambil: server sudah menyaring per user (`readOnly`).
   return [out];
 }

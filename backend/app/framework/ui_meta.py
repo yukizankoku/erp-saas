@@ -310,12 +310,17 @@ def _field_meta(
     }
     if create_f is not None and update_f is None:
         out["immutable"] = True  # boleh diisi saat create, tak bisa diubah (mis. company_id)
+    default = None if create_f is None or create_f.is_required() else create_f.default
+    if isinstance(default, str | int) and default != "":
+        out["defaultValue"] = default  # mengisi form record baru, sama dengan default server
+    col = _column(model, name)
+    if update_f is not None and col is not None and col.nullable:
+        out["nullable"] = True  # dikosongkan = `null`, bukan teks kosong
     if filterable:
         out["filterOps"] = list(filter_ops(typ))
     if (length := _max_length(ui, model, name)) is not None and typ == "text":
         out["maxLength"] = length
     if typ == "select":
-        col = _column(model, name)
         values = _check_options(model, col) if col is not None else None
         out["options"] = [
             {"value": v, "labelKey": f"enum.{ui.key}.{name}.{v}"} for v in (values or [])

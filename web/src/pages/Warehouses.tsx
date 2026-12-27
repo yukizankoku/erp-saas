@@ -1,5 +1,5 @@
 import { Button } from "@erp/ui";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useMemo, useState } from "react";
 
 import { useAuth } from "../auth/AuthProvider";
 import { useI18n } from "../i18n-context";
@@ -7,11 +7,11 @@ import { createWarehouseApi } from "../org/api";
 import type { Warehouse } from "../org/api";
 import { createApiRecordSource } from "../records/api";
 import { useApiLookupSource, useRefLabels } from "../records/ApiLookup";
-import { FormView } from "../records/FormView";
 import { ListView } from "../records/ListView";
 import type { Row } from "../records/meta";
 import { DeleteDialog } from "../org/DeleteDialog";
 import { OrgListPage } from "../org/OrgListPage";
+import { OrgRecordForm, withFields } from "../org/OrgRecordForm";
 import type { OrgListContext } from "../org/OrgListPage";
 import { allowAll, useOrgList } from "../org/useOrgList";
 
@@ -25,10 +25,13 @@ export default function Warehouses() {
 }
 
 const COLUMNS = ["code", "name", "branch_id"];
-const FORM_LABELS: Record<string, string> = {
-  code: "org.warehouse.form.code",
-  name: "org.warehouse.form.name",
-  branch_id: "org.warehouse.form.branch",
+const FORM_FIELDS = {
+  code: { labelKey: "org.warehouse.form.code" },
+  name: { labelKey: "org.warehouse.form.name" },
+  branch_id: { labelKey: "org.warehouse.form.branch" },
+};
+const FORM_TEXT = {
+  create: "org.warehouse.form.title", edit: "org.warehouse.form.edit_title", saved: "org.warehouse.form.saved", forbidden: "org.warehouse.forbidden_write",
 };
 
 function WarehousePageView({ meta, companyId }: OrgListContext) {
@@ -57,29 +60,9 @@ function WarehousePageView({ meta, companyId }: OrgListContext) {
   );
 
   const [editing, setEditing] = useState<string | null>(null);
-  const [formNo, setFormNo] = useState(0);
-  const [saved, setSaved] = useState(false);
   const source = useMemo(() => createApiRecordSource({ client, meta, companyId }), [client, meta, companyId]);
-  const formModel = useMemo(
-    () => ({ ...model, fields: model.fields.map((f) => ({ ...f, labelKey: FORM_LABELS[f.key] ?? f.labelKey })) }),
-    [model],
-  );
-  // Simpan yang selesai setelah pengguna pindah baris tak boleh menutup form baris lain.
-  const formKey = editing ?? `new-${formNo}`;
-  const openForm = useRef(formKey);
-  useEffect(() => {
-    openForm.current = formKey;
-  }, [formKey]);
-  const reset = () => {
-    setEditing(null);
-    setFormNo((n) => n + 1);
-  };
-  const edit = (w: Warehouse) => {
-    setEditing(w.id);
-    setSaved(false);
-  };
+  const formModel = useMemo(() => withFields(model, FORM_FIELDS), [model]);
 
-  const canCreate = meta.actions?.create === true;
   const canEdit = meta.actions?.edit === true;
   const canDelete = meta.actions?.delete === true;
 
@@ -88,7 +71,7 @@ function WarehousePageView({ meta, companyId }: OrgListContext) {
     return (
       <>
         {canEdit && (
-          <Button variant="secondary" aria-label={`${t("org.edit")} ${item.code}`} onClick={() => edit(item)}>
+          <Button variant="secondary" aria-label={`${t("org.edit")} ${item.code}`} onClick={() => setEditing(item.id)}>
             {t("org.edit")}
           </Button>
         )}
@@ -126,34 +109,7 @@ function WarehousePageView({ meta, companyId }: OrgListContext) {
         />
       </div>
 
-      {(editing ? canEdit : canCreate) && (
-        <section className="mt-6 flex max-w-xl flex-col gap-3" aria-labelledby="wh-form-title">
-          <h2 id="wh-form-title" className="text-lg font-semibold">
-            {editing ? t("org.warehouse.form.edit_title") : t("org.warehouse.form.title")}
-          </h2>
-          <FormView
-            key={formKey}
-            model={formModel}
-            can={allowAll}
-            record={{ source, companyId, id: editing ?? undefined }}
-            forbiddenMessage={t("org.warehouse.forbidden_write")}
-            onSubmit={() => setSaved(false)}
-            onSaved={() => {
-              reload();
-              if (openForm.current !== formKey) return;
-              setSaved(true);
-              reset();
-            }}
-            onConflict={reload}
-            onCancel={editing ? reset : undefined}
-          />
-          {saved ? (
-            <p role="status" className="text-success">
-              {t("org.warehouse.form.saved")}
-            </p>
-          ) : null}
-        </section>
-      )}
+      <OrgRecordForm model={formModel} source={source} companyId={companyId} text={FORM_TEXT} editing={editing} onClose={() => setEditing(null)} onChanged={reload} />
       <DeleteDialog
         label={deleting ? deleting.code : null}
         onClose={() => setDeleting(null)}
@@ -163,7 +119,7 @@ function WarehousePageView({ meta, companyId }: OrgListContext) {
           // Versi terbaru dari daftar (dimuat ulang setelah konflik versi) → coba lagi tidak 409 terus.
           const row = (rows.find((x) => x.id === deleting.id) as unknown as Warehouse | undefined) ?? deleting;
           await api.remove(companyId, row);
-          if (editing === deleting.id) reset();
+          if (editing === deleting.id) setEditing(null);
           reload();
         }}
       />

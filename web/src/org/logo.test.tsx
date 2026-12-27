@@ -35,6 +35,7 @@ function setup(company = C1, handlers: Record<string, (r: Request) => Response> 
     "POST /api/v1/auth/refresh": () => jsonResponse(200, TOKEN),
     [COMPANY_META_PATH]: () => jsonResponse(200, companyMeta()),
     "GET /api/v1/org/companies": () => jsonResponse(200, { items: [company], page: 1, page_size: 50, has_more: false }),
+    [`GET /api/v1/org/companies/${ID}`]: () => jsonResponse(200, company),
     [UPLOAD]: () => jsonResponse(200, { logo_key: KEY, upload: { url: "/_storage/put?sig=1", method: "PUT", headers: { "Content-Type": "image/png" }, expires_at: C1.created_at } }),
     [DOWNLOAD]: () => jsonResponse(200, { url: "/_storage/get?sig=2", expires_at: C1.created_at }),
     [PATCH]: () => jsonResponse(200, { ...company, version: 4, logo_key: company.logo_key ? null : KEY }),
@@ -55,7 +56,7 @@ function setup(company = C1, handlers: Record<string, (r: Request) => Response> 
 async function openEdit() {
   render(<App />);
   fireEvent.click(await screen.findByRole("button", { name: "Ubah PT Satu" }));
-  return screen.getByLabelText("Pilih berkas logo");
+  return screen.findByLabelText("Pilih berkas logo");
 }
 const pick = (input: HTMLElement, type: string, size = 10) => fireEvent.change(input, { target: { files: [new File([new Uint8Array(size)], "logo", { type })] } });
 
@@ -110,7 +111,7 @@ describe("Logo perusahaan", () => {
     const sent: (string | null)[] = [];
     const fresh = { ...C1, version: 7, legal_name: "PT Satu Baru" };
     const api = setup(C1, {
-      [`GET /api/v1/org/companies/${ID}`]: () => jsonResponse(200, fresh),
+      [`GET /api/v1/org/companies/${ID}`]: () => jsonResponse(200, sent.length ? fresh : C1),
       [PATCH]: (r) => {
         sent.push(r.headers.get("if-match"));
         return sent.length === 1 ? problem(409, "record.version_conflict") : jsonResponse(200, { ...fresh, version: 8, logo_key: KEY });
