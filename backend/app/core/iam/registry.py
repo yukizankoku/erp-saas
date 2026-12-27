@@ -54,6 +54,17 @@ class PermissionRegistry:
     def codes(self) -> frozenset[str]:
         return frozenset(self._codes)
 
+    def menus(self) -> list[tuple[str, str, str, tuple[str, ...]]]:
+        """(modul, menu, label_key, aksi menurut urutan `ACTIONS`), urutan pendaftaran."""
+        grouped: dict[tuple[str, str], tuple[str, list[str]]] = {}
+        for code, label_key in self._codes.items():
+            module, menu, action = code.split(".")
+            grouped.setdefault((module, menu), (label_key, []))[1].append(action)
+        return [
+            (module, menu, label_key, tuple(sorted(actions, key=ACTIONS.index)))
+            for (module, menu), (label_key, actions) in grouped.items()
+        ]
+
     def expand(self, pattern: str) -> frozenset[str]:
         """Ekspansi pola 3 segmen (`*` = semua nilai segmen itu) terhadap kode terdaftar."""
         parts = pattern.split(".")

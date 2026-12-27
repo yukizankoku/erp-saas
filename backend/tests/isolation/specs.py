@@ -37,6 +37,7 @@ from app.modules.approval.repositories import RequestRepository
 from app.modules.approval.service import ApprovalService
 from app.modules.currency.permissions import CURRENCY_CONFIGURE, CURRENCY_VIEW
 from app.modules.currency.service import CurrencyService
+from app.modules.iam import services as iam_services
 from app.modules.notifications.models import (
     Notification,
     NotificationPreference,
@@ -1316,5 +1317,77 @@ SPECS.update(
         ("POST", f"{_IAM}/members/{{membership_id}}/reactivate"): _member_status_spec(
             "reactivate", start="inactive", expected_after_attack="inactive"
         ),
+    }
+)
+
+
+async def _fresh_role(env: SeedEnv) -> UUID:
+    async with tenant_session(env.admin, env.tenant_id) as session:
+        role = await iam_services.create_role(session, actor_id=None, name=f"R-{uuid7().hex[-12:]}")
+        role_id = role.id
+        await session.commit()
+        return role_id
+
+
+async def _permissions_seed(env: SeedEnv) -> Call:
+    return Call("GET", f"{_IAM}/permissions")  # katalog statis, sama untuk semua tenant
+
+
+async def _role_list_seed(env: SeedEnv) -> Call:
+    return Call(
+        "GET",
+        f"{_IAM}/roles",
+        params={"page_size": 200},
+        ids=(str(await _fresh_role(env)),),
+    )
+
+
+async def _role_get_seed(env: SeedEnv) -> Call:
+    return Call("GET", f"{_IAM}/roles/{await _fresh_role(env)}")
+
+
+def _role_post_spec() -> IsolationSpec:
+    names: list[str] = []
+
+    async def seed(env: SeedEnv) -> Call:
+        names.append(f"R-{uuid7().hex[-12:]}")
+        return Call("POST", f"{_IAM}/roles", json={"name": names[-1]})
+
+    async def intact(env: SeedEnv) -> bool:  # tenant B membuat role di tenant B, bukan A
+        sql = "SELECT count(*) FROM iam_roles WHERE tenant_id = :t AND name = :n"
+        async with env.admin.connect() as conn:
+            row = await conn.execute(text(sql), {"t": env.tenant_id, "n": names[-1]})
+            return bool(row.scalar_one() == 0)
+
+    return IsolationSpec(seed=seed, intact=intact, cross_tenant="own_tenant", own_table="iam_roles")
+
+
+def _role_patch_spec() -> IsolationSpec:
+    ids: list[UUID] = []
+
+    async def seed(env: SeedEnv) -> Call:
+        ids.append(await _fresh_role(env))
+        body = {"name": f"X-{uuid7().hex[-12:]}"}
+        return Call("PATCH", f"{_IAM}/roles/{ids[-1]}", json=body, headers=_V1)
+
+    async def intact(env: SeedEnv) -> bool:
+        async with env.admin.connect() as conn:
+            row = (
+                await conn.execute(
+                    text("SELECT version, name FROM iam_roles WHERE id = :i"), {"i": ids[-1]}
+                )
+            ).one()
+        return bool(row.version == 1 and row.name.startswith("R-"))
+
+    return IsolationSpec(seed=seed, intact=intact)
+
+
+SPECS.update(
+    {
+        ("GET", f"{_IAM}/permissions"): IsolationSpec(seed=_permissions_seed, cross_tenant="self"),
+        ("GET", f"{_IAM}/roles"): IsolationSpec(seed=_role_list_seed, cross_tenant="empty"),
+        ("GET", f"{_IAM}/roles/{{role_id}}"): IsolationSpec(seed=_role_get_seed),
+        ("POST", f"{_IAM}/roles"): _role_post_spec(),
+        ("PATCH", f"{_IAM}/roles/{{role_id}}"): _role_patch_spec(),
     }
 )

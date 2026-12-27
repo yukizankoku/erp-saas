@@ -11,15 +11,22 @@ from typing import Any
 from uuid import UUID
 
 import sqlalchemy as sa
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.iam.registry import registry
 from app.core.tenancy.context import require_tenant_id
 from app.core.tenancy.scope import DataScope
 from app.core.tenancy.session import ensure_tenant_bound
-from app.framework.errors import LastOwnerRequired, PermissionDenied, RecordNotFound
+from app.framework.errors import (
+    LastOwnerRequired,
+    PermissionDenied,
+    RecordNotFound,
+    RoleNameConflict,
+    VersionConflict,
+)
 from app.framework.plan_quota import ensure_capacity
-from app.framework.repository import TenantRepository
+from app.framework.repository import Page, TenantRepository
 from app.modules.auth.models import SecurityEvent, User
 from app.modules.iam.models import (
     MEMBERSHIP_STATUSES,
@@ -33,6 +40,7 @@ from app.modules.iam.templates import TEMPLATES
 
 MAX_LIST = 200
 _TENANTS = sa.table("tenants", sa.column("id"), sa.column("status"))
+ROLE_CREATE, ROLE_EDIT = "iam.role.create", "iam.role.edit"
 RESERVED_TEMPLATE_KEYS = frozenset(t.key for t in TEMPLATES)
 
 
@@ -50,6 +58,17 @@ class RoleRepository(TenantRepository[Role]):
         return {
             r.template_key: r for r in (await self.session.scalars(stmt)).all() if r.template_key
         }
+
+    async def list_by_name(self, *, page: int, page_size: int) -> Page[Role]:
+        await ensure_tenant_bound(self.session)
+        stmt = (
+            self.select()
+            .order_by(sa.func.lower(Role.name), Role.id)
+            .offset((page - 1) * page_size)
+            .limit(page_size + 1)
+        )
+        rows = (await self.session.scalars(stmt)).all()
+        return Page(rows[:page_size], page, page_size, has_more=len(rows) > page_size)
 
 
 class MembershipRoleRepository(TenantRepository[MembershipRole]):
@@ -639,6 +658,101 @@ async def _role_permissions(session: AsyncSession, role_ids: Iterable[UUID]) -> 
     return {code for permissions in rows for code in permissions}
 
 
+async def list_roles(session: AsyncSession, *, page: int, page_size: int) -> Page[Role]:
+    return await RoleRepository(session).list_by_name(page=page, page_size=page_size)
+
+
+async def get_role(session: AsyncSession, role_id: UUID) -> Role:
+    role = await RoleRepository(session).get(role_id)
+    if role is None:
+        raise RecordNotFound()
+    return role
+
+
+async def add_role(session: AsyncSession, *, actor_id: UUID, **values: Any) -> Role:
+    """`create_role` untuk API: `iam.role.create` dicek ulang di bawah kunci tenant, karena bisa
+    dicabut selama request menunggu kunci itu."""
+    await _serialize_authz_changes(session)
+    await _guard_within_actor(session, actor_id, {ROLE_CREATE})
+    return await create_role(session, actor_id=actor_id, **values)
+
+
+async def edit_role(
+    session: AsyncSession,
+    *,
+    actor_id: UUID,
+    role_id: UUID,
+    values: Mapping[str, Any],
+    expected_version: int,
+) -> Role:
+    """Ubah role lewat API (#65): nama/deskripsi dan/atau permission dalam satu transaksi.
+
+    Role adalah hak bersama semua pemegangnya, jadi aktor non-Owner:
+    - hanya menyentuh role yang seluruh permission-nya ia pegang dan yang semua pemegangnya di dalam
+      scope-nya. Juga untuk nama/deskripsi: nama yang ditukar dapat menipu orang yang menugaskannya;
+    - tidak mengubah permission role yang ia pegang sendiri (izin sementara akan jadi permanen);
+    - tidak menyentuh role template bila scope-nya terbatas: template dipakai seluruh tenant.
+    Role Owner hanya oleh Owner, dan daftar permission-nya tidak dapat diubah (403).
+    """
+    await _serialize_authz_changes(session)
+    await _lock_target(session, Role, role_id)
+    role = await get_role(session, role_id)
+    is_owner, _ = await _actor_permissions(session, actor_id)
+    if role.grants_all and (not is_owner or "permissions" in values):
+        raise PermissionDenied()
+    # Sebelum cek versi dan no-op, agar respons tidak bergantung pada isi role di luar jangkauan.
+    # `iam.role.edit` dicek ulang: bisa dicabut selama request menunggu kunci tenant.
+    current = registered_permissions(role)
+    await _guard_within_actor(session, actor_id, {ROLE_EDIT, *current})
+    await _guard_role_holders_within_actor(session, actor_id, role_id)
+    if role.template_key is not None and await _limiting_scope(session, actor_id) is not None:
+        raise PermissionDenied()
+    if role.version != expected_version:
+        raise VersionConflict()
+    labels = {k: values[k] for k in ("name", "description") if k in values}
+    if any(getattr(role, key) != value for key, value in labels.items()):
+        try:
+            role = await update_role(session, actor_id=actor_id, role_id=role_id, values=labels)
+        except IntegrityError as exc:
+            raise _role_conflict(exc) from exc
+    wanted = set(values["permissions"]) if "permissions" in values else set(role.permissions)
+    changes_grants = "permissions" in values and wanted != current
+    if changes_grants and not is_owner and await _holds_role(session, actor_id, role_id):
+        raise PermissionDenied()
+    if wanted != set(role.permissions):  # termasuk membuang kode usang yang tak tampak di API
+        role = await set_role_permissions(
+            session, actor_id=actor_id, role_id=role_id, permissions=values["permissions"]
+        )
+    return role
+
+
+def registered_permissions(role: Role) -> set[str]:
+    """Permission role tanpa kode usang (menunya sudah tidak ada): tidak memberi hak apa pun."""
+    return {code for code in role.permissions if registry.is_registered(code)}
+
+
+async def _holds_role(session: AsyncSession, actor_id: UUID, role_id: UUID) -> bool:
+    """Role ditugaskan ke aktor (status member diabaikan: menolak lebih aman)."""
+    tenant_id = await ensure_tenant_bound(session)
+    stmt = (
+        sa.select(MembershipRole.id)
+        .join(Membership, Membership.id == MembershipRole.membership_id)
+        .where(
+            Membership.tenant_id == tenant_id,
+            Membership.user_id == actor_id,
+            Membership.deleted_at.is_(None),
+            MembershipRole.role_id == role_id,
+            MembershipRole.deleted_at.is_(None),
+        )
+    )
+    return await session.scalar(stmt) is not None
+
+
+def _role_conflict(exc: IntegrityError) -> Exception:
+    unique = getattr(exc.orig, "sqlstate", None) == "23505"
+    return RoleNameConflict() if unique else exc
+
+
 async def create_role(
     session: AsyncSession,
     *,
@@ -658,9 +772,12 @@ async def create_role(
         raise ValueError(f"unregistered permission codes: {unknown}")
     await _serialize_authz_changes(session)
     await _guard_within_actor(session, actor_id, codes)
-    role = await RoleRepository(session).create(
-        {"name": name, "description": description, "permissions": codes}
-    )
+    try:
+        role = await RoleRepository(session).create(
+            {"name": name, "description": description, "permissions": codes}
+        )
+    except IntegrityError as exc:
+        raise _role_conflict(exc) from exc
     audit(
         session,
         "iam.role.created",
