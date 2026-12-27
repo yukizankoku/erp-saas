@@ -137,6 +137,10 @@ float untuk desimal/uang (ditolak: presisi); GIN `jsonb_ops` default (lebih besa
   meneruskan `access`, jadi `required` berlaku pada setiap tulis lewat API. Bentuk key (1–64 karakter, tanpa NUL/surrogate)
   dicek schema (`request.invalid`), isinya oleh `prepare_write`. Versi `If-Match` dicek sebelum validasi nilai (409
   mendahului 422) karena nilai lama digabung pada versi itu. Teks ber-NUL/surrogate → item `type`.
+  Scope tulis dicek sebelum aturan field (403 mendahului 422) agar pemanggil di luar scope tidak melihat key wajib.
+- Diterima (review security #231, tingkat rendah): (1) relasi ke target yang tak terlihat dibaca `null`; klien yang
+  mengirim balik `null` menghapusnya (§5), jadi klien hanya mengirim key yang diubah pengguna. (2) `too_large` dihitung
+  dari seluruh nilai record, jadi pemanggil bisa menebak **panjang** nilai yang tersembunyi baginya, bukan isinya.
 - Definisi company di luar scope actor tak terlihat (get/list/update/delete → `record.not_found`; izin dicek lebih dulu).
 - Definisi company dengan `active=False` menonaktifkan key itu untuk company tersebut (override).
 

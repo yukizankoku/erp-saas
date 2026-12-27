@@ -389,6 +389,15 @@ async def test_write_scope_is_checked_before_field_values(
         assert _code(r) == (404, "record.not_found"), (path, r.text)
     ok = await _patch(client, f"{API}/warehouses/{world.wh_a}", h, {"note": "x"})
     assert ok.status_code == 200, ok.text
+    # Terlihat tetapi tak boleh ditulis (scope gudang saja), dan membuat company tanpa scope semua:
+    # `note` wajib tidak boleh bocor sebagai 422.
+    only = [ScopeSpec(world.company_x, None, world.wh_a), ScopeSpec(world.company_y)]
+    h = await _member(app, client, admin_engine, world, [*EDIT, "org.company.create"], only)
+    assert (await client.get(f"{API}/warehouses/{world.wh_a}", headers=h)).status_code == 200
+    r = await _patch(client, f"{API}/warehouses/{world.wh_a}", h, {"nope": 1})
+    assert _code(r) == (403, "scope.denied"), r.text
+    r = await client.post(f"{API}/companies", headers=h, json={"code": "N1", "legal_name": "N"})
+    assert _code(r) == (403, "scope.denied"), r.text
 
 
 async def test_warehouse_carries_branch_label_without_branch_view(

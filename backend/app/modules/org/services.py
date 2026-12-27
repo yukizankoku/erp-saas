@@ -150,8 +150,9 @@ async def _custom_changes(
     access: FieldAudience | None,
     expected_version: int,
 ) -> dict[str, Any]:
-    """`_custom_values` untuk update. Hasilnya memuat nilai lama yang digabung, jadi nilai itu
-    wajib dibaca pada versi `expected_version` (selain itu 409, sebelum validasi)."""
+    """`_custom_values` untuk update; pemanggil sudah memeriksa scope tulis. Hasilnya memuat nilai
+    lama yang digabung, jadi nilai itu wajib dibaca pada versi `expected_version` (selain itu 409,
+    sebelum validasi)."""
     if record.version != expected_version:
         raise VersionConflict()
     return await _custom_values(
@@ -257,6 +258,7 @@ class CompanyService:
         access: FieldAudience | None = None,
     ) -> Company:
         values = data.model_dump(exclude={"custom_fields"})
+        self.companies.check_create_scope(values)  # scope.denied sebelum aturan field kustom
         values |= await _custom_values(
             self.session, "org.company", None, data.custom_fields, None, access, None
         )
@@ -467,6 +469,7 @@ class BranchService:
     ) -> Branch:
         values = data.model_dump(exclude_unset=True, exclude={"custom_fields"})
         branch = await self.get(branch_id)
+        self.branches.check_write_scope(lambda attr: getattr(branch, attr))
         values |= await _custom_changes(
             self.session, branch, branch.company_id, data.custom_fields, access, expected_version
         )
@@ -589,6 +592,8 @@ class WarehouseService:
     ) -> Warehouse:
         values = data.model_dump(exclude_unset=True, exclude={"custom_fields"})
         warehouse = await self.get(warehouse_id)
+        # Terlihat belum tentu boleh ditulis (scope gudang saja): scope.denied sebelum aturan field.
+        self.warehouses.check_write_scope(lambda attr: getattr(warehouse, attr))
         values |= await _custom_changes(
             self.session,
             warehouse,
