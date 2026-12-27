@@ -47,6 +47,15 @@ _PRECHECK_SQL = sa.text(
 )
 
 
+async def prepare_quota_lock(session: AsyncSession, what: str = "plan quota") -> None:
+    """Syarat sebelum kunci advisory kuota: READ COMMITTED (COUNT sesudah kunci harus melihat commit
+    transaksi lain; isolasi lebih tinggi → tolak, fail closed) dan `lock_timeout` lokal transaksi
+    3 detik bila pemanggil belum memasangnya (55P03 → 409). Dipakai juga kuota lampiran (#229)."""
+    isolation = await session.scalar(_PRECHECK_SQL, {"t": QUOTA_LOCK_TIMEOUT})
+    if isolation != "read committed":
+        raise RuntimeError(f"{what} checks require READ COMMITTED isolation")
+
+
 def quota_key(model: type) -> str | None:
     key: str | None = getattr(model, QUOTA_ATTR, None)
     return key
@@ -101,11 +110,7 @@ async def ensure_capacity(
 ) -> None:
     limit = await (entitlements or EntitlementService(session)).limit(key)
     tenant_id = await ensure_tenant_bound(session)
-    # COUNT sesudah kunci harus melihat commit transaksi lain: hanya benar di READ COMMITTED
-    # (snapshot per statement). Isolasi lebih tinggi → tolak (fail closed), seperti kunci IAM.
-    isolation = await session.scalar(_PRECHECK_SQL, {"t": QUOTA_LOCK_TIMEOUT})
-    if isolation != "read committed":
-        raise RuntimeError("plan quota checks require READ COMMITTED isolation")
+    await prepare_quota_lock(session)
     await session.execute(
         sa.text("SELECT pg_advisory_xact_lock(hashtextextended(:k, 0))"),
         {"k": f"plan-quota:{key}:{tenant_id}"},

@@ -560,6 +560,45 @@ async def test_parent_soft_delete_hides_and_restore_brings_back(
         assert restored is not None and restored.deleted_at is None and restored.version == 4
 
 
+async def test_parent_restore_does_not_revive_pending_uploads(
+    factory: Factory, admin_engine: AsyncEngine, storage: MemoryStorage, registry: Any
+) -> None:
+    """#229: `pending` yang terhapus bersama induk tidak dipulihkan (pesanan kuota tanpa cek)."""
+    tenant, user = await new_tenant(admin_engine), uuid7()
+    parent = await make_company(factory, tenant, user)
+    ready = await upload(factory, storage, registry, tenant, user, parent)
+    async with scope(factory, tenant, user) as s:
+        await svc(s, storage, registry).confirm_upload(ready)
+    pending = await upload(factory, storage, registry, tenant, user, parent)
+    async with scope(factory, tenant, user) as s:
+        batch = await soft_delete_for_parent(s, PARENT_MODEL, parent)
+    async with scope(factory, tenant, user) as s:
+        await restore_for_parent(s, PARENT_MODEL, parent, batch)
+    async with scope(factory, tenant, user) as s:
+        restored = await s.get(Attachment, ready)
+        assert restored is not None and restored.deleted_at is None
+        kept = await s.get(Attachment, pending)
+        assert kept is not None and kept.status == "pending" and kept.deleted_at is not None
+        assert await AttachmentRepository(s).pending_of(user, pending_ttl_seconds=3600) == (0, 0)
+
+
+async def test_quota_lock_requires_read_committed_and_bounds_the_wait(
+    factory: Factory, admin_engine: AsyncEngine
+) -> None:
+    """#229: sama dengan kuota paket — isolasi > READ COMMITTED ditolak, tunggu kunci ≤ 3 detik."""
+    tenant, user = await new_tenant(admin_engine), uuid7()
+    async with factory() as s:
+        await s.connection(execution_options={"isolation_level": "REPEATABLE READ"})
+        with (
+            tenant_context(tenant, user_id=user),
+            pytest.raises(RuntimeError, match=r"attachment quota .* READ COMMITTED"),
+        ):
+            await AttachmentRepository(s).lock_quota()
+    async with scope(factory, tenant, user) as s:
+        await AttachmentRepository(s).lock_quota()
+        assert await s.scalar(text("SHOW lock_timeout")) == "3s"
+
+
 async def test_parent_soft_delete_does_not_touch_other_tenants_or_parents(
     factory: Factory, admin_engine: AsyncEngine, storage: MemoryStorage, registry: Any
 ) -> None:

@@ -14,6 +14,7 @@ from app.framework.attachments.models import (
     STATUS_REJECTED,
     Attachment,
 )
+from app.framework.plan_quota import prepare_quota_lock
 from app.framework.repository import (
     DEFAULT_PAGE_SIZE,
     MAX_PAGE_SIZE,
@@ -69,6 +70,7 @@ class AttachmentRepository(TenantRepository[Attachment]):
         sama-sama lolos kuota. Diambil juga untuk paket tanpa batas, agar unggahan yang sedang
         berjalan saat paket diturunkan tetap diserialkan dengan unggahan sesudahnya."""
         tenant_id = await ensure_tenant_bound(self.session)
+        await prepare_quota_lock(self.session, "attachment quota")  # RC + lock_timeout 3s (#229)
         await self.session.execute(
             sa.text("SELECT pg_advisory_xact_lock(hashtextextended(:k, 0))"),
             {"k": f"attachments-quota:{tenant_id}"},
@@ -135,13 +137,18 @@ class AttachmentRepository(TenantRepository[Attachment]):
         return batch
 
     async def restore_for_parent(self, parent_model: str, parent_id: UUID, batch_id: UUID) -> None:
-        """Pulihkan hanya lampiran yang ikut terhapus dalam batch induk tersebut."""
+        """Pulihkan hanya lampiran yang ikut terhapus dalam batch induk tersebut.
+
+        Unggahan `pending` tidak dihidupkan lagi (#229): pesanan kuotanya akan lolos tanpa cek batas
+        paket/per pengguna. Baris itu tetap terhapus dan GC tetap mengakhirinya (TTL → `rejected`).
+        """
         await ensure_tenant_bound(self.session)
         await self.session.execute(
             sa.update(Attachment)
             .where(
                 *self._parent_clause(parent_model, parent_id),
                 Attachment.delete_batch_id == batch_id,
+                Attachment.status != STATUS_PENDING,
             )
             .values(
                 deleted_at=None,
