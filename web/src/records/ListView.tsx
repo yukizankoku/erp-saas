@@ -13,7 +13,7 @@ import { useListPages } from "./useListPages";
 import type { ListFilter, PagesState } from "./useListPages";
 import type { Can, FieldMeta, ModelMeta, Row } from "./meta";
 
-const ROW_H = 40;
+const ROW_H = 41; // 40px isi + 1px garis
 const OVERSCAN = 5;
 
 function useDebounced<T>(value: T, ms: number): T {
@@ -288,13 +288,15 @@ export function ListView({
             </div>
           );
         })}
-        <div>
-          <label htmlFor={`${model.key}-g`} className="mb-1 block">{t("records.groupBy")}</label>
-          <Select id={`${model.key}-g`} value={groupBy ?? ""} onChange={(e) => changeGroup(e.target.value || null)}>
-            <option value="">{t("records.group.off")}</option>
-            {groupable.map((f) => <option key={f.key} value={f.key}>{label(f)}</option>)}
-          </Select>
-        </div>
+        {groupable.length > 0 && (
+          <div>
+            <label htmlFor={`${model.key}-g`} className="mb-1 block">{t("records.groupBy")}</label>
+            <Select id={`${model.key}-g`} value={groupBy ?? ""} onChange={(e) => changeGroup(e.target.value || null)}>
+              <option value="">{t("records.group.off")}</option>
+              {groupable.map((f) => <option key={f.key} value={f.key}>{label(f)}</option>)}
+            </Select>
+          </div>
+        )}
         <details className="relative">
           <summary className="inline-flex h-ctl cursor-pointer items-center rounded-md border border-border bg-surface px-3">
             {t("records.views")}

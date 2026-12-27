@@ -51,7 +51,7 @@ function server(total: number, opts: { failPage?: () => number | null; totalExac
 const model = parseModelMeta(branchMeta());
 const source = (client: ReturnType<typeof server>["client"], meta: ModelMeta = model) =>
   createApiListDataSource({ client, meta, companyId: C1 });
-const scrollTo = (row: number) => fireEvent.scroll(screen.getByRole("region", { name: "Cabang" }), { target: { scrollTop: row * 40 } });
+const scrollTo = (row: number) => fireEvent.scroll(screen.getByRole("region", { name: "Cabang" }), { target: { scrollTop: row * 41 } });
 
 beforeEach(() => {
   localStorage.clear();

@@ -15,7 +15,7 @@ export function useOrgList(client: ApiClient["client"], meta: ModelMeta, company
   const model = useMemo<ModelMeta>(
     () => ({
       ...meta,
-      fields: meta.fields.filter((f) => f.key !== "company_id").map((f) => ({ ...f, listDefault: columns.includes(f.key) })),
+      fields: meta.fields.filter((f) => f.key !== "company_id").map((f) => ({ ...f, listDefault: columns.includes(f.key) || (f.custom === true && f.listDefault === true) })),
     }),
     [meta, columns],
   );
