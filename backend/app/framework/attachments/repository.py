@@ -148,10 +148,11 @@ class AttachmentRepository(TenantRepository[Attachment]):
         return int((await self.session.execute(stmt)).scalar_one())
 
     async def restore_for_parent(self, parent_model: str, parent_id: UUID, batch_id: UUID) -> None:
-        """Pulihkan hanya lampiran yang ikut terhapus dalam batch induk tersebut.
+        """Pulihkan hanya lampiran `ready` yang ikut terhapus dalam batch induk tersebut.
 
         Unggahan `pending` tidak dihidupkan lagi (#229): pesanan kuotanya akan lolos tanpa cek batas
-        paket/per pengguna. Baris itu tetap terhapus dan GC tetap mengakhirinya (TTL → `rejected`).
+        paket/per pengguna. Baris itu tetap terhapus dan GC tetap mengakhirinya (TTL → `rejected`),
+        dan yang sudah `rejected` juga tidak dihidupkan.
         """
         await ensure_tenant_bound(self.session)
         await self.session.execute(
@@ -159,7 +160,7 @@ class AttachmentRepository(TenantRepository[Attachment]):
             .where(
                 *self._parent_clause(parent_model, parent_id),
                 Attachment.delete_batch_id == batch_id,
-                Attachment.status != STATUS_PENDING,
+                Attachment.status == STATUS_READY,
             )
             .values(
                 deleted_at=None,

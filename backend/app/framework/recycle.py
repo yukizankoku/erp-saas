@@ -428,13 +428,17 @@ class RecycleBinService:
         )
         return _scoped(model, stmt)
 
-    async def _load_deleted(self, model: type[BaseRecord], id: UUID) -> BaseRecord:
+    async def _load_deleted(
+        self, model: type[BaseRecord], id: UUID, *, lock: bool = False
+    ) -> BaseRecord:
         await ensure_tenant_bound(self.session)
         stmt = (
             self._deleted_select(model)
             .where(model.id == id)
             .execution_options(populate_existing=True)
         )
+        if lock:
+            stmt = stmt.with_for_update()
         record: BaseRecord | None = (await self.session.execute(stmt)).scalar_one_or_none()
         if record is None:
             raise RecordNotFound()  # tak ada / belum dihapus / tenant lain / di luar scope
@@ -663,7 +667,8 @@ class RecycleBinService:
         summary = PurgeSummary()
         try:
             async with self.session.begin_nested():
-                record = await self._load_deleted(model, id)
+                # Kunci induk dulu, baru lampirannya: urutan sama dengan restore (tanpa deadlock).
+                record = await self._load_deleted(model, id, lock=True)
                 await self._purge_tree(record, cutoff, summary)
         except IntegrityError as exc:
             if getattr(exc.orig, "sqlstate", None) == FOREIGN_KEY_VIOLATION:

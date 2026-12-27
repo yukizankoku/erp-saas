@@ -85,9 +85,10 @@ ditinggalkan baru bebas setelah TTL (belum ada endpoint pembatalan); rate limit 
 
 ## Addendum (#238): restore Recycle Bin memulihkan lampiran
 - `RecycleBinService._restore_tree` memanggil `restore_for_parent` untuk model ber-`__attachment_parent__`: hanya lampiran
-  yang terhapus dalam batch induk itu. Lampiran yang dihapus terpisah dan `pending` tetap terhapus.
+  `ready` yang terhapus dalam batch induk itu. Lampiran yang dihapus terpisah, `pending`, dan `rejected` tetap terhapus.
 - Restore = penambahan (ADR 0020 §5). Byte `ready` yang kembali dicek terhadap `attachment_bytes` paket di bawah
   `lock_quota`; terlampaui → 409 `plan.limit_exceeded` dan seluruh restore record itu batal (tetap di Recycle Bin). Tanpa cek,
   hapus induk → unggah lagi → restore melewati batas paket. Batch tanpa lampiran `ready` tidak dicek.
-- Urutan kunci: `plan-quota:*` lalu `attachments-quota`.
+- Urutan kunci: `plan-quota:*` lalu `attachments-quota`; baris induk lalu baris lampiran (purge mengunci induk
+  `FOR UPDATE` lebih dulu, sama dengan restore).
 - Induk yang dipulihkan sebelum perbaikan ini tidak diperbaiki otomatis (lampirannya masih terhapus).

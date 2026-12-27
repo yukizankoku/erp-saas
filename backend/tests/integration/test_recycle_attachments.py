@@ -9,6 +9,7 @@ from uuid import UUID
 
 import pytest
 from sqlalchemy import select, text
+from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import (
     AsyncEngine,
     AsyncSession,
@@ -430,3 +431,45 @@ async def test_restore_company_without_attachments_ignores_byte_quota(
         assert (
             await s.scalars(select(Company).where(Company.id == company))
         ).one().deleted_at is None
+
+
+async def test_restore_company_keeps_uploads_expired_in_the_bin_deleted(
+    factory: Factory, admin_engine: AsyncEngine, registry: object
+) -> None:
+    """`pending` yang kedaluwarsa selama induknya di Recycle Bin (`rejected`) tidak dihidupkan."""
+    storage = CountingStorage()
+    tenant, user = await new_tenant(admin_engine), uuid7()
+    company = await make_company(factory, tenant, user)
+    expired = await upload(factory, storage, registry, tenant, user, company)  # type: ignore[arg-type]
+    await _delete_company(factory, tenant, user, company)
+    with tenant_context(tenant):
+        await gc_pending_attachments(
+            factory, storage, settings(), clock=lambda: datetime.now(UTC) + timedelta(hours=2)
+        )
+    await _restore(factory, tenant, user, company)
+    assert await _deleted_ids(factory, tenant, user, company) == {expired}
+
+
+async def test_purge_locks_the_parent_before_its_attachments(
+    factory: Factory, admin_engine: AsyncEngine, registry: object, company_delete_grant: None
+) -> None:
+    """Urutan kunci sama dengan restore: selama baris company dikunci transaksi lain, purge menunggu
+    di sana dan belum mengunci lampirannya."""
+    storage = CountingStorage()
+    tenant, user = await new_tenant(admin_engine), uuid7()
+    company = await make_company(factory, tenant, user)
+    att = await _confirmed(factory, storage, registry, tenant, user, company)
+    await _delete_company(factory, tenant, user, company)
+    async with admin_engine.connect() as holder:
+        await holder.execute(
+            text("SELECT 1 FROM companies WHERE id = :c FOR UPDATE"), {"c": company}
+        )
+        async with factory() as session:
+            with tenant_context(tenant, user_id=user):
+                await session.execute(text("SET LOCAL lock_timeout = '300ms'"))
+                with pytest.raises(DBAPIError, match="lock timeout") as exc:
+                    await RecycleBinService.system(session).purge("companies", company)
+                assert "FROM companies" in str(exc.value.statement)
+                await session.rollback()
+        await holder.rollback()
+    assert await _deleted_ids(factory, tenant, user, company) == {att}
