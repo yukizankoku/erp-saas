@@ -50,14 +50,14 @@ describe("Log audit", () => {
     const system = screen.getAllByRole("row").find((r) => within(r).queryByText("Hapus permanen"))!;
     expect(within(system).getAllByText("Sistem")).toHaveLength(2);
 
-    fireEvent.click(screen.getByRole("button", { name: /^Lihat rincian Ubah / }));
+    fireEvent.click(screen.getByRole("button", { name: /^Lihat rincian: Ubah, / }));
     expect(screen.getByText("PT Lama")).toBeInTheDocument();
     expect(screen.getByText("<img src=x>")).toBeInTheDocument();
     expect(screen.getAllByText("(disamarkan)")).toHaveLength(2);
     expect(screen.getByText("203.0.113.7")).toBeInTheDocument();
     expect(container.querySelector("main img, main b")).toBeNull();
     expect(await seriousViolations(document.body)).toEqual([]);
-    fireEvent.click(screen.getByRole("button", { name: /^Tutup rincian Ubah / }));
+    fireEvent.click(screen.getByRole("button", { name: /^Tutup rincian: Ubah, / }));
     expect(screen.queryByText("PT Lama")).toBeNull();
   });
 
@@ -97,9 +97,13 @@ describe("Log audit", () => {
       return page([E2]);
     });
     render(<App />);
-    fireEvent.click(await screen.findByRole("button", { name: "Muat lagi" }));
+    const more = await screen.findByRole("button", { name: "Muat lagi" });
+    more.focus();
+    fireEvent.click(more);
     expect(await screen.findByText("Log audit gagal dimuat.")).toBeInTheDocument();
     expect(screen.getByText("Ani <b>Tester</b>")).toBeInTheDocument(); // baris lama bertahan
+    expect(more).toHaveFocus(); // tombol yang sama kini "Coba lagi", di bawah tabel
+    expect(more).toHaveTextContent("Coba lagi");
     fail = false;
     fireEvent.click(screen.getByRole("button", { name: "Coba lagi" }));
     expect(await screen.findByText("tabel_baru")).toBeInTheDocument();
@@ -136,13 +140,18 @@ describe("Log audit", () => {
 describe("changeRows", () => {
   it("membedakan perubahan, snapshot, dan nilai objek biasa", () => {
     expect(changeRows({ a: { old: 1, new: 2 }, b: "x", c: { new: 1, other: 2 }, d: false, e: "" })).toEqual([
-      { field: "a", old: { kind: "text", text: "1" }, new: { kind: "text", text: "2" } },
-      { field: "b", new: { kind: "text", text: "x" } },
-      { field: "c", new: { kind: "text", text: '{"new":1,"other":2}' } },
-      { field: "d", new: { kind: "text", text: "false" } },
-      { field: "e", new: { kind: "empty" } },
+      { field: "a", diff: true, old: { kind: "text", text: "1" }, new: { kind: "text", text: "2" } },
+      { field: "b", diff: false, new: { kind: "text", text: "x" } },
+      { field: "c", diff: false, new: { kind: "text", text: '{"new":1,"other":2}' } },
+      { field: "d", diff: false, new: { kind: "text", text: "false" } },
+      { field: "e", diff: false, new: { kind: "empty" } },
     ]);
     expect(changeRows(null)).toEqual([]);
+    // `old` tak tercatat ≠ kosong; redaksi bertingkat ikut disamarkan.
+    expect(changeRows({ x: { new: 1 }, cf: { new: { nik: "[redacted]" } } })).toEqual([
+      { field: "x", diff: true, new: { kind: "text", text: "1" } },
+      { field: "cf", diff: true, new: { kind: "text", text: '{"nik":"•••"}' } },
+    ]);
   });
 });
 
@@ -153,5 +162,7 @@ describe("startOfDay", () => {
     ["2026-03-08", "America/New_York", 0, "2026-03-08T05:00:00.000Z"], // hari mulai DST
     ["2026-03-08", "America/New_York", 1, "2026-03-09T04:00:00.000Z"],
     ["2026-11-01", "America/New_York", 1, "2026-11-02T05:00:00.000Z"], // hari akhir DST
+    ["2026-09-06", "America/Santiago", 0, "2026-09-06T04:00:00.000Z"], // 00:00 dilompati DST
+    ["2026-11-01", "America/Havana", 0, "2026-11-01T04:00:00.000Z"], // 00:00 terjadi dua kali
   ])("%s %s +%i", (d, tz, add, iso) => expect(startOfDay(d, tz, add).toISOString()).toBe(iso));
 });

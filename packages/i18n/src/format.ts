@@ -62,5 +62,7 @@ export function startOfDay(date: string, timeZone: string, addDays = 0): Date {
     return Date.UTC(get("year"), get("month") - 1, get("day"), get("hour"), get("minute"), get("second")) - at;
   };
   // Dua langkah: offset pada tebakan pertama bisa berbeda dari offset pada hasilnya (pergantian DST).
-  return new Date(wall - offset(wall - offset(wall)));
+  // Bila jam 00:00 dilompati DST (mis. Santiago), hasilnya jatuh ke hari sebelumnya → ambil saat pergantiannya.
+  const at = wall - offset(wall - offset(wall));
+  return new Date(Math.max(at, wall - offset(at)));
 }

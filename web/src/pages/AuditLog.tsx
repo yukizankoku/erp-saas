@@ -17,7 +17,9 @@ const ACTIONS = [
 /** Jenis yang punya nama terjemahan; jenis lain tetap tampil dengan nama teknisnya. */
 const ENTITIES = [
   "companies", "branches", "warehouses", "attachments", "iam_memberships", "iam_roles", "approval_flows", "approval_requests",
-  "number_series", "exchange_rates", "custom_field_definitions",
+  "number_series", "exchange_rates", "custom_field_definitions", "users", "tenant_plans", "tenant_modules", "iam_membership_roles",
+  "iam_membership_scopes", "approval_flow_versions", "approval_flow_routes", "approval_flow_levels", "notification_settings",
+  "notification_preferences",
 ];
 const SOURCES = ["ui", "api", "sync", "import", "system"];
 const NO_FILTER = { action: "", entity: "", from: "", to: "" };
@@ -39,7 +41,6 @@ export default function AuditLog() {
   const [open, setOpen] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const seq = useRef(0); // id request terbaru; respons basi (filter/company berganti) diabaikan
-  const lastCursor = useRef<string | undefined>(undefined);
   const badRange =
     !validDate(filter.from) || !validDate(filter.to) || (filter.from !== "" && filter.to !== "" && filter.from > filter.to);
   const ready = companyStatus !== "loading";
@@ -47,7 +48,6 @@ export default function AuditLog() {
   const load = useCallback(
     async (cursor?: string) => {
       const mine = ++seq.current;
-      lastCursor.current = cursor;
       setBusy(true);
       try {
         const res = await api.events({
@@ -93,7 +93,7 @@ export default function AuditLog() {
 
   const details = (i: AuditEvent) => {
     const rows = changeRows(i.changes);
-    const diff = rows.some((r) => r.old);
+    const diff = rows.some((r) => r.diff);
     return (
       <div className="flex flex-col gap-2">
         <dl className="flex flex-wrap gap-x-6 gap-y-1">
@@ -194,10 +194,10 @@ export default function AuditLog() {
         </p>
       ) : (
         <>
-          {state === "error" ? (
+          {state === "error" && items === null ? (
             <div role="alert" className="mb-2 flex items-center gap-2 text-danger">
               {t("audit.error")}
-              <Button variant="secondary" disabled={busy} onClick={() => void load(lastCursor.current)}>
+              <Button variant="secondary" disabled={busy} onClick={() => void load()}>
                 {t("audit.retry")}
               </Button>
             </div>
@@ -251,7 +251,10 @@ export default function AuditLog() {
                       </tr>
                       {expanded ? (
                         <tr>
-                          <Td colSpan={6}>{details(i)}</Td>
+                          <Td colSpan={6}>
+                            {/* Menempel di kiri & selebar layar: tetap terbaca saat tabel digulir ke samping di ponsel. */}
+                            <div className="sticky left-0 w-fit max-w-[calc(100vw-4rem)]">{details(i)}</div>
+                          </Td>
                         </tr>
                       ) : null}
                     </Fragment>
@@ -260,10 +263,18 @@ export default function AuditLog() {
               </tbody>
             </Table>
           )}
-          {next && state === "ok" ? (
-            <Button className="mt-3" variant="secondary" disabled={busy} onClick={() => void load(next)}>
-              {t("audit.load_more")}
-            </Button>
+          {next && items !== null ? (
+            // Galat halaman berikutnya tampil di sini; tombolnya sama (tidak dilepas/disabled) agar fokus bertahan.
+            <div className="mt-3 flex flex-wrap items-center gap-2">
+              {state === "error" ? (
+                <span role="alert" className="text-danger">
+                  {t("audit.error")}
+                </span>
+              ) : null}
+              <Button variant="secondary" aria-disabled={busy || undefined} onClick={() => (busy ? undefined : void load(next))}>
+                {t(state === "error" ? "audit.retry" : "audit.load_more")}
+              </Button>
+            </div>
           ) : null}
         </>
       )}

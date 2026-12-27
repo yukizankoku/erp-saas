@@ -38,15 +38,20 @@ const REDACTED = "[redacted]";
 export type Shown = { kind: "text"; text: string } | { kind: "redacted" } | { kind: "empty" };
 export interface ChangeRow {
   field: string;
-  /** `undefined` = snapshot (buat/hapus): tidak ada nilai sebelum. */
+  /** `false` = snapshot (buat/hapus): hanya ada satu nilai. */
+  diff: boolean;
+  /** `undefined` pada perubahan = nilai lama tidak tercatat (bukan kosong). */
   old?: Shown;
   new: Shown;
 }
 
+/** Redaksi di dalam objek (mis. `custom_fields`). */
+const mask = (_: string, v: unknown): unknown => (v === REDACTED ? "•••" : v);
+
 function shown(v: unknown): Shown {
   if (v === null || v === undefined || v === "") return { kind: "empty" };
   if (v === REDACTED) return { kind: "redacted" };
-  return { kind: "text", text: typeof v === "object" ? JSON.stringify(v) : String(v) };
+  return { kind: "text", text: typeof v === "object" ? JSON.stringify(v, mask) : String(v) };
 }
 
 const isDiff = (v: unknown): v is { old?: unknown; new?: unknown } =>
@@ -55,6 +60,8 @@ const isDiff = (v: unknown): v is { old?: unknown; new?: unknown } =>
 /** `changes` audit → baris tampilan. Perubahan = `{field: {old, new}}`; buat/hapus = `{field: nilai}`. */
 export function changeRows(changes: AuditEvent["changes"]): ChangeRow[] {
   return Object.entries(changes ?? {}).map(([field, v]) =>
-    isDiff(v) ? { field, old: shown(v.old), new: shown(v.new) } : { field, new: shown(v) },
+    isDiff(v)
+      ? { field, diff: true, ...("old" in v ? { old: shown(v.old) } : {}), new: shown(v.new) }
+      : { field, diff: false, new: shown(v) },
   );
 }
