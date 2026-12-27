@@ -1,7 +1,7 @@
 # STATE — status terkini proyek
 > Diperbarui setiap checkpoint oleh PM Agent. Maks. 150 baris; ganti isi lama, jangan menumpuk riwayat.
 
-**Diperbarui:** 2026-12-27 WIB (run 2026-12-27T1511 terjadwal; s.d. PR #243)
+**Diperbarui:** 2026-12-27 WIB (run 2026-12-27T1741 manual; s.d. PR #250)
 **Fase aktif:** 1 — Platform Inti · **Mode:** active
 **Batas pemakaian:** berhenti bila mingguan ≥ 65% Sen–Jum; Sab–Min WIB s.d. 100% (keputusan PO 25 Nov). Terakhir: mingguan 6% (30 Nov 20:42 WIB).
 
@@ -24,14 +24,9 @@
   append-only, `approval_requests` UPDATE per kolom), modul `approval/` tanpa HTTP, hook `__approval__` + `approval_status` milik
   engine (409 `record.approval_pending`). Default fail-closed: tak ada route cocok → 422 `approval.no_route` (auto-approve hanya bila
   tak ada flow), self-approval dilarang + empat mata, jabatan/atasan → 422. **Head develop = `0017`**. Sisa #16: bagian B (HTTP, email, HR).
-- #21 Recycle Bin (PR #124, 19 Des): `GET /recycle-bin`, restore, purge, halaman `/recycle-bin`; purge lampiran/logo di #129.
-- **Merged 19 Des:** #127/#132/#133/#135 approval API, inbox, form alur, nama pengaju (#16; nit: kondisi route JSON mentah, level draf belum bisa
-  diedit/hapus), #129 purge lampiran/logo, #130 ikon manifest, #131 halaman kurs, #134 `business_date_for` (**#18 ditutup**).
-- **Merged 20 Des:** #136 halaman `/settings/modules` (#8); #137 nama pengaju/aktor + filter `document_type` + web `/approvals` (#16);
-  #138 pemilih company nyata (`X-Company-Id` hanya origin sendiri; pemilih cabang belum ada) (#3). Detail: git log.
-- **20 Des (run 0511+):** #140/#141/#143 halaman & pencarian company/cabang/gudang (#3; NPWP terisi tak bisa dikosongkan lewat UI;
-  urutan tanpa company_id = (code, id)). #142 ADR 0019 metadata list/form (UI-META-1..5). #144 select jenis dokumen inbox. Detail: git log.
-- **21 Des:** #146 (#145) UI-META-1 `framework/ui_meta.py` + `__ui__` org; #149 (#147) UI-META-3 `framework/list_query.py`. Detail: git log/ADR 0019.
+- **19–21 Des:** #124/#129 Recycle Bin + purge lampiran, #127–#137 approval API/inbox/alur (#16; level draf belum bisa diedit/hapus), #130/#131/#134
+  (**#18 ditutup**), #136 `/settings/modules`, #138 pemilih company (`X-Company-Id` hanya origin sendiri), #140–#144 halaman org + ADR 0019,
+  #146 UI-META-1, #149 UI-META-3. Detail: git log/ADR.
 - **22–25 Des:** #153 (#9 B) audit `login` per tenant (ADR 0010 addendum C); #155 log JSON; #158 GC logo lama; #159 logo company presign;
   #162 route dev `/_local-storage/{key}` (hanya local/test, ADR 0009); #163 hapus company/cabang/gudang (409 `org.in_use`). Detail: git log/ADR.
   Sisa: Sentry (PO), GC unggahan logo yatim, UI `settings` company, pemilih cabang aktif.
@@ -96,21 +91,25 @@
   API org membawa `custom_fields` terlihat + `filter[cf.*]` (`split_custom_filters`) + `branch_id_label`; filter relasi hanya cocok ke
   target yang terlihat. Sec PWN, diperbaiki. #243 (`caa8ab7`, #231 web) `FormView` via API (Gudang), `ApiLookup` server-side, Company
   pakai `ListView`, konflik versi memuat ulang. QA browser PWN, 5 temuan diperbaiki (tak diuji ulang di browser). Tanpa migrasi.
+- **Run 2026-12-27T1741 (manual, PO "lanjutkan"):** #244 (`a8de22a`), #245 (`581efaf`), #246 (`b1a5912`) → **#231 ditutup**: API org menulis
+  `custom_fields`; `FormView`/`ListView` menampilkan, mengisi, dan memfilter `cf.*`; form Company/Cabang/Gudang satu komponen
+  (`org/OrgRecordForm.tsx`); metadata membawa `defaultValue`/`nullable`/`maxLength`/`scale`. #249 (`f24817b`) (#241 butir 2–3): job purge melewati
+  record terkunci (3s, berhenti setelah 20), anak sebatch hanya di-purge lewat induknya, ringkasan audit lampiran massal. #250 (`d8d8bbe`)
+  (#229 ditutup): TTL tiket `pending` 15 menit, 60 tiket/menit/user (429 `attachment.rate_limited`). Sec PWN. Tanpa migrasi.
 ## Dalam review / menunggu
-- Tidak ada PR terbuka.
+- **#241 butir 1 MENUNGGU PO** (PR berlabel `needs-po` di branch `claude/fervent-carson-9sabb0`; jangan merge tanpa persetujuan): restore/purge Recycle Bin memakai scope yang sama dengan hapus (403 `scope.denied`).
 - **#165 ADR 0020 Diterima** (PO 25 Des): Trial 30 hr (PO 26 Des, migrasi `0021`; awalnya 14)/5 user/1 co/2 cab/2 gdg/200 MB; tenant lama `business`; audit lihat 90 hr,
   simpan fisik min 1 thn; baca-saja +profil/password/MFA/paket; arsip 30 hr→purge manual; user suspend tak dihitung.
   Tugas 1–6, 7 (CLI saja; job `plans.lifecycle` belum), 8A, 10A, 10B selesai. 8B, 9, 11 belum ada issue. Job partisi audit (8) tak mendesak (partisi s.d. 2028-12; butuh jalur owner). Nit #171 masih terbuka.
 ## Berikutnya (urutan)
-0. #231 sisa: tulis `custom_fields` lewat HTTP (create/update), `cf.*` di web (form + filter), form Company/Cabang ke `FormView`. Anggaran web kini per JS awal (123,6/200 KB) — total semua chunk hanya dilaporkan.
+0. Setelah PO setuju: merge PR #241 butir 1. #248 (validasi `__recycle_children__`, antrean purge) sebelum modul dokumen pertama.
 1. ADR 0020: 9 imx `import_max_rows` (impor massal WAJIB `ensure_capacity(adding=n)`; `bulk_*` dilarang); 7 job `plans.lifecycle`;
-   8B job `audit.prune_partitions` (jalur owner); #241 (scope restore company, purge job); #229 sisa butir 1 (batal tiket) & 4
-   (rate limit per user). Penulis IAM baru WAJIB `_serialize_authz_changes` pertama (ADR 0008);
+   8B job `audit.prune_partitions` (jalur owner). Penulis IAM baru WAJIB `_serialize_authz_changes` pertama (ADR 0008);
    penambahan record ber-kuota hanya lewat repository/`ensure_capacity` (guard flush menolak selain itu, ADR 0020 §5 + catatan #217).
 2. #16 sisa (tautan email, HR, admin-cancel); #65 sisa (undangan — `create_membership(actor_id=...)` sudah ber-guard; foto, API role/scope).
-3. Adapter storage nyata (S3-kompatibel; biaya/layanan → PO); route local-storage dev selesai (#162). Frontend: halaman nyata rute menu (iam — perlu API HTTP dulu); UI `settings` company. Pemilih cabang
+3. Adapter storage nyata (S3-kompatibel; biaya/layanan → PO; prasyarat #247); route local-storage dev selesai (#162). Frontend: halaman nyata rute menu (iam — perlu API HTTP dulu); UI `settings` company. Pemilih cabang
    butuh desain konteks cabang di backend (belum ada `X-Branch-Id`) — perlu architect dulu.
-4. #21: UI-META-4B (#231) lalu UI-META-5 (panel samping, workflow; label kustom wajib teks — ADR 0019);
+4. #21: UI-META-5 (panel samping, workflow; label kustom wajib teks — ADR 0019);
    #26 signup; #22/#23 generator (#14 kini merged).
 ## Keputusan PO (26 Des 2026, chat)
 - Merge PR #82, #94, #98, #128 (perilaku Owner/last-owner/anti-eskalasi disetujui) & #151 (fingerprint `.gitleaksignore`).
@@ -132,6 +131,7 @@
   baru, cek keanggotaan); **company aktif lewat header `X-Company-Id`** divalidasi ke hak akses user tiap request.
 - Penyedia email production: **Resend** → #59. `db-production` Required reviewers aktif.
 ## Menunggu PO
+- #241 butir 1: perketat scope restore/purge Recycle Bin (gerbang model keamanan).
 - HOLD (jangan diingatkan): Resend (domain, secret, `MAILER_BACKEND`, `OUTBOX_DISPATCH_SECRET`) & penjadwal outbox.
 ## Catatan teknis
 - Uji web yang memicu muat ulang `ListView`: bungkus pengecekan jumlah GET dengan `waitFor` (CI #230 sempat gagal).
