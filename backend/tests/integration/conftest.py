@@ -120,13 +120,7 @@ def tenant_plans_grants_sql(role: str) -> str:
     return str(module.GRANTS_SQL).replace("app_runtime", role)
 
 
-def runtime_grants_sql(role: str) -> str:
-    """Salin hak `app_runtime` hasil migrasi (tabel, kolom, fungsi di skema public) ke `role` uji.
-
-    Sumbernya katalog setelah `upgrade head`, jadi grant uji selalu sama dengan produksi dan setiap
-    file test bisa jalan sendiri di database baru (#224), tanpa bergantung urutan file lain.
-    """
-    return f"""
+RUNTIME_GRANTS_SQL = """
     DO $$
     DECLARE r record;
     BEGIN
@@ -137,7 +131,7 @@ def runtime_grants_sql(role: str) -> str:
         CROSS JOIN LATERAL aclexplode(c.relacl) a
         WHERE n.nspname = 'public' AND a.grantee = 'app_runtime'::regrole
       LOOP
-        EXECUTE format('GRANT %s ON %s %s TO {role}', r.privilege_type,
+        EXECUTE format('GRANT %s ON %s %s TO __ROLE__', r.privilege_type,
                        CASE WHEN r.relkind = 'S' THEN 'SEQUENCE' ELSE 'TABLE' END, r.rel);
       END LOOP;
       FOR r IN
@@ -148,7 +142,7 @@ def runtime_grants_sql(role: str) -> str:
         CROSS JOIN LATERAL aclexplode(att.attacl) a
         WHERE n.nspname = 'public' AND a.grantee = 'app_runtime'::regrole
       LOOP
-        EXECUTE format('GRANT %s (%I) ON TABLE %s TO {role}', r.privilege_type, r.attname, r.rel);
+        EXECUTE format('GRANT %s (%I) ON TABLE %s TO __ROLE__', r.privilege_type, r.attname, r.rel);
       END LOOP;
       FOR r IN
         SELECT p.oid::regprocedure AS fn
@@ -158,11 +152,21 @@ def runtime_grants_sql(role: str) -> str:
         WHERE n.nspname = 'public' AND a.grantee = 'app_runtime'::regrole
           AND a.privilege_type = 'EXECUTE'
       LOOP
-        EXECUTE format('GRANT EXECUTE ON FUNCTION %s TO {role}', r.fn);
+        EXECUTE format('GRANT EXECUTE ON FUNCTION %s TO __ROLE__', r.fn);
       END LOOP;
     END
     $$
     """
+
+
+def runtime_grants_sql(role: str) -> str:
+    """Salin hak `app_runtime` hasil migrasi (tabel, kolom, fungsi di skema public) ke `role` uji.
+
+    Sumbernya katalog setelah `upgrade head`, jadi grant uji selalu sama dengan produksi dan setiap
+    file test bisa jalan sendiri di database baru (#224), tanpa bergantung urutan file lain.
+    """
+    assert role.isidentifier(), role  # nama role konstanta test, bukan input
+    return RUNTIME_GRANTS_SQL.replace("__ROLE__", role)
 
 
 def _upgrade_head(connection: Connection) -> None:
