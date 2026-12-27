@@ -652,6 +652,41 @@ async def _guard_role_holders_within_actor(
         _check_within(actor, scope_all=holder_all, rows=rows)
 
 
+async def _guard_role_holders_not_stronger(
+    session: AsyncSession, actor_id: UUID, role_id: UUID
+) -> None:
+    """Aktor non-Owner tidak mengubah izin member yang izinnya lebih luas (#128), juga tidak lewat
+    isi role yang dipegangnya (#258, PO 27 Des 2026): gabungan izin SEMUA role milik para pemegang
+    role ini (aktif maupun nonaktif) ⊆ izin aktor. Kode usang diabaikan (tidak memberi hak)."""
+    tenant_id = await ensure_tenant_bound(session)
+    holders = (
+        sa.select(MembershipRole.membership_id)
+        .join(Membership, Membership.id == MembershipRole.membership_id)
+        .where(
+            Membership.tenant_id == tenant_id,
+            Membership.deleted_at.is_(None),
+            MembershipRole.role_id == role_id,
+            MembershipRole.deleted_at.is_(None),
+        )
+    )
+    held_roles = sa.select(MembershipRole.role_id).where(
+        MembershipRole.tenant_id == tenant_id,
+        MembershipRole.membership_id.in_(holders),
+        MembershipRole.deleted_at.is_(None),
+    )
+    roles = await session.scalars(
+        sa.select(Role).where(
+            Role.tenant_id == tenant_id, Role.id.in_(held_roles), Role.deleted_at.is_(None)
+        )
+    )
+    codes: set[str] = set()
+    for role in roles:
+        if role.grants_all:  # pemegangnya Owner
+            raise PermissionDenied()
+        codes |= registered_permissions(role)
+    await _guard_within_actor(session, actor_id, codes)
+
+
 async def _member_scope_rows(session: AsyncSession, membership_id: UUID) -> list[ScopeRow]:
     rows = await MembershipScopeRepository(session).for_membership(membership_id)
     return [(r.company_id, r.branch_id, r.warehouse_id) for r in rows]
@@ -700,6 +735,7 @@ async def edit_role(
     - hanya menyentuh role yang seluruh permission-nya ia pegang dan yang semua pemegangnya di dalam
       scope-nya. Juga untuk nama/deskripsi: nama yang ditukar dapat menipu orang yang menugaskannya;
     - tidak mengubah permission role yang ia pegang sendiri (izin sementara akan jadi permanen);
+    - tidak mengubah permission role yang salah satu pemegangnya berizin lebih luas (#258);
     - tidak menyentuh role template bila scope-nya terbatas: template dipakai seluruh tenant.
     Role Owner hanya oleh Owner, dan daftar permission-nya tidak dapat diubah (403).
     """
@@ -726,8 +762,10 @@ async def edit_role(
             raise _role_conflict(exc) from exc
     wanted = set(values["permissions"]) if "permissions" in values else set(role.permissions)
     changes_grants = "permissions" in values and wanted != current
-    if changes_grants and not is_owner and await _holds_role(session, actor_id, role_id):
-        raise PermissionDenied()
+    if changes_grants and not is_owner:
+        if await _holds_role(session, actor_id, role_id):
+            raise PermissionDenied()
+        await _guard_role_holders_not_stronger(session, actor_id, role_id)
     if wanted != set(role.permissions):  # termasuk membuang kode usang yang tak tampak di API
         role = await set_role_permissions(
             session, actor_id=actor_id, role_id=role_id, permissions=values["permissions"]

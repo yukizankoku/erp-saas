@@ -321,6 +321,55 @@ async def test_non_owner_cannot_change_permissions_of_a_role_they_hold(
     assert (await client.patch(url, json=unchanged, headers=mine | version)).status_code == 200
 
 
+async def test_role_shared_with_a_stronger_member_is_protected(
+    app: Any,
+    client: httpx.AsyncClient,
+    world: World,
+    headers: Headers,
+    owner: Headers,
+    admin_engine: AsyncEngine,
+) -> None:
+    """Izin member yang lebih luas tidak boleh diubah lewat role kecil miliknya (#258)."""
+    tid = world.tenant_id
+    strong = await _create(client, owner, name="Kuat", permissions=["org.company.delete"])
+    shared = await _create(client, headers, name="Dasar", permissions=[VIEW])
+    _, _, member_id, _ = await add_member(admin_engine, tid, status="inactive")
+
+    async def assign(*role_ids: str) -> None:
+        async with tenant_session(admin_engine, tid) as session:
+            await services.assign_roles(
+                session,
+                actor_id=None,
+                membership_id=member_id,
+                role_ids=[UUID(role_id) for role_id in role_ids],
+            )
+            await session.commit()
+
+    async def patch(actor: Headers, **body: Any) -> int:
+        url = f"{API}/{shared['id']}"
+        version = {"If-Match": (await client.get(url, headers=actor)).headers["ETag"]}
+        return (await client.patch(url, json=body, headers=actor | version)).status_code
+
+    more, less = [VIEW, "org.company.view"], list[str]()
+    for other in (strong["id"], str(await _owner_role_id(admin_engine, tid))):
+        await assign(shared["id"], other)
+        assert await patch(headers, permissions=more) == 403
+        assert await patch(headers, permissions=less) == 403
+        assert await patch(headers, name="Tidak jadi", permissions=more) == 403
+        assert await patch(headers, permissions=[VIEW], description="Tetap boleh") == 200
+    assert (await client.get(f"{API}/{shared['id']}", headers=headers)).json()["name"] == "Dasar"
+    # Owner selalu boleh; admin yang izinnya setara dengan pemegang juga.
+    assert await patch(owner, permissions=more) == 200
+    await assign(shared["id"], strong["id"])
+    equal = await _headers(
+        app, client, admin_engine, tid, permissions=[*ADMIN, "org.company.delete"]
+    )
+    assert await patch(equal, permissions=[VIEW]) == 200
+    # Tanpa pemegang yang lebih kuat, admin biasa kembali boleh.
+    await assign(shared["id"])
+    assert await patch(headers, permissions=more) == 200
+
+
 async def test_limited_scope_actor_cannot_edit_tenant_wide_templates(
     app: Any, client: httpx.AsyncClient, world: World, headers: Headers, admin_engine: AsyncEngine
 ) -> None:
