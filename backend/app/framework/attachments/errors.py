@@ -27,6 +27,14 @@ class PendingLimitExceeded(AttachmentError):
     status_code = 409
 
 
+class UploadRateLimited(AttachmentError):
+    """Terlalu banyak tiket unggah diminta pengguna ini dalam semenit terakhir (#229)."""
+
+    code = "attachment.rate_limited"
+    status_code = 429
+    retry_after = 60
+
+
 class TypeNotAllowed(AttachmentError):
     code = "attachment.type_not_allowed"
     status_code = 422

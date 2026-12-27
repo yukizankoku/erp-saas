@@ -117,6 +117,16 @@ _MESSAGES: dict[str, dict[str, tuple[str, str]]] = {
             "Finish your uploads in progress or try again later.",
         ),
     },
+    "attachment.rate_limited": {
+        "id": (
+            "Terlalu sering mengunggah",
+            "Tunggu sebentar sebelum mengunggah berkas lagi.",
+        ),
+        "en": (
+            "Uploading too often",
+            "Wait a moment before uploading more files.",
+        ),
+    },
     "attachment.type_not_allowed": {
         "id": ("Jenis berkas tidak diizinkan", "Isi berkas bukan jenis yang diizinkan."),
         "en": ("File type not allowed", "The file content is not an allowed type."),

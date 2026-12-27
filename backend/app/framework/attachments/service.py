@@ -33,6 +33,7 @@ from app.framework.attachments.errors import (
     ParentForbidden,
     PendingLimitExceeded,
     TypeNotAllowed,
+    UploadRateLimited,
 )
 from app.framework.attachments.filetype import (
     ALLOWED_TYPES,
@@ -52,6 +53,7 @@ from app.framework.repository import Page
 
 # Klien selalu mengunggah sebagai biner opak; tipe sebenarnya ditentukan server saat konfirmasi.
 UPLOAD_CONTENT_TYPE = "application/octet-stream"
+RATE_WINDOW = timedelta(minutes=1)
 
 
 @dataclass(frozen=True, slots=True)
@@ -95,16 +97,19 @@ class AttachmentService:
         if size_bytes <= 0 or size_bytes > self.settings.attachment_max_bytes:
             raise FileTooLarge()
         quota = await self.entitlements.limit("attachment_bytes")
-        if quota is None:  # tanpa batas: tetap diserialkan, pemakaian tak perlu dihitung
-            await self.attachments.lock_quota()
-        else:
-            used = await self.attachments.used_bytes(  # di bawah kunci kuota per tenant
+        # Semua hitungan di bawah berjalan di bawah kunci per tenant, juga untuk paket tanpa batas:
+        # permintaan paralel tak sama-sama lolos.
+        await self.attachments.lock_quota()
+        recent = await self.attachments.recent_requests(user_id, RATE_WINDOW)
+        if recent >= self.settings.attachment_uploads_per_minute_per_user:
+            raise UploadRateLimited()  # sebelum menjumlah pemakaian tenant (lebih mahal)
+        if quota is not None:
+            used = await self.attachments.usage_bytes(
                 pending_ttl_seconds=self.settings.attachment_pending_ttl_seconds
             )
             if used + size_bytes > quota:
                 raise PlanLimitExceeded("attachment_bytes", limit=quota, current=used)
-        # Satu pengguna tak boleh memesan seluruh kuota lewat unggahan yang tak pernah selesai;
-        # kunci kuota di atas masih dipegang, jadi permintaan paralel tak sama-sama lolos.
+        # Satu pengguna tak boleh memesan seluruh kuota lewat unggahan yang tak pernah selesai.
         pending_count, pending = await self.attachments.pending_of(
             user_id, pending_ttl_seconds=self.settings.attachment_pending_ttl_seconds
         )

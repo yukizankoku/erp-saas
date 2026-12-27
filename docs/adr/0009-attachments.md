@@ -74,7 +74,7 @@ pengguna itu + berkas baru > `ATTACHMENT_PENDING_MAX_FILES_PER_USER` (default 2)
 kunci kuota tenant, berlaku juga untuk paket tanpa batas. Berkas kecil dibatasi jumlahnya
 (`ATTACHMENT_PENDING_MAX_COUNT_PER_USER`, default 100).
 Sisa risiko: bila sisa kuota <= batas ini (atau beberapa pengguna bekerja sama), kuota masih bisa dipesan habis; tiket yang
-ditinggalkan baru bebas setelah TTL (belum ada endpoint pembatalan); rate limit per rute belum ada.
+ditinggalkan baru bebas setelah TTL (diperpendek di addendum #229).
 
 ## Addendum (#229): pesanan `pending` dan hapus/restore induk
 - `pending` yang ikut terhapus bersama induknya tetap dihitung (kuota tenant dan batas per pengguna) sampai TTL. Sebelumnya
@@ -82,6 +82,13 @@ ditinggalkan baru bebas setelah TTL (belum ada endpoint pembatalan); rate limit 
 - Restore induk tidak memulihkan `pending`: barisnya tetap terhapus dan GC mengubahnya ke `rejected` setelah TTL.
 - Kunci kuota (`lock_quota`) memakai precheck yang sama dengan kuota paket: READ COMMITTED wajib, `lock_timeout` 3 detik
   (55P03 → 409).
+- **TTL `pending` 15 menit** (sebelumnya 1 jam; URL unggah tetap 5 menit): tiket yang ditinggalkan mengunci pengguna paling lama
+  15 menit. Dipilih di atas endpoint pembatalan, karena URL PUT tetap berlaku setelah tiket dibatalkan sehingga batal → minta
+  lagi memberi URL di luar batas. `Settings` menolak TTL yang lebih pendek dari umur URL unggah + 60 detik.
+  Celah serupa masih ada lewat konfirmasi yang ditolak (isi salah): kini dibatasi laju, ditutup bersama adapter storage.
+- **Batas laju** 60 tiket per menit per pengguna per tenant (`ATTACHMENT_UPLOADS_PER_MINUTE_PER_USER`), apa pun status
+  akhirnya, dihitung di bawah kunci kuota → 429 `attachment.rate_limited` + `Retry-After: 60`. Hanya tiket yang jadi yang
+  dihitung: permintaan yang ditolak (409/413) tidak dibatasi lajunya.
 
 ## Addendum (#238): restore Recycle Bin memulihkan lampiran
 - `RecycleBinService._restore_tree` memanggil `restore_for_parent` untuk model ber-`__attachment_parent__`: hanya lampiran
