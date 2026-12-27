@@ -1056,6 +1056,8 @@ _AUTHZ_WRITERS = (
     "set_role_permissions",
     "create_role",
     "update_role",
+    "add_role",
+    "edit_role",
 )
 
 
@@ -1086,6 +1088,14 @@ async def test_every_iam_writer_waits_for_the_tenant_authz_lock(
         "create_role": lambda s: services.create_role(s, actor_id=None, name="R201"),
         "update_role": lambda s: services.update_role(
             s, actor_id=None, role_id=role, values={"name": "R201"}
+        ),
+        "add_role": lambda s: services.add_role(s, actor_id=world.owner_id, name="R201"),
+        "edit_role": lambda s: services.edit_role(
+            s,
+            actor_id=world.owner_id,
+            role_id=role,
+            values={"name": "R201"},
+            expected_version=1,
         ),
     }
     assert set(calls) == set(_AUTHZ_WRITERS)

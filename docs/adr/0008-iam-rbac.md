@@ -305,6 +305,14 @@ dengan tenant / `switch-tenant` (#3B, §4).
   **semua** permission role itu saat ini, dan semua pemegangnya harus di dalam scope aktor. Berlaku juga untuk
   nama/deskripsi, karena role yang namanya ditukar dapat menipu orang yang menugaskannya. Guard berjalan sebelum cek
   versi, jadi 409 tidak membocorkan perubahan pada role di luar jangkauan aktor.
+- Aktor non-Owner juga tidak boleh **mengubah permission role yang ia pegang sendiri**: tanpa batas ini, izin yang
+  dipinjamkan lewat role sementara bisa disalin ke role sendiri dan bertahan setelah role sementara dicabut. Aktor
+  ber-scope terbatas tidak boleh menyentuh role template, karena template dipakai seluruh tenant (role tanpa pemegang
+  lolos cek pemegang). Keduanya hanya di `edit_role`; `set_role_permissions` (kode sistem) tidak berubah.
+- `iam.role.create`/`iam.role.edit` dicek ulang setelah kunci tenant didapat (`add_role`, `edit_role`).
+- Nama role dinormalkan NFKC dan karakter tak terlihat ditolak, sehingga nama tiruan bentrok dengan aslinya. Huruf serupa
+  dari aksara lain (mis. "О" Kiril) tidak dideteksi: UI wajib menampilkan penanda role bawaan dari `template_key`.
+- Kode permission usang tidak dikirim di respons dan tidak dihitung guard.
 - Role Owner: label hanya oleh Owner, daftar permission tidak pernah dapat diubah (403). `template_key`/`grants_all` tidak
   diterima di body (422). Kode permission tak terdaftar → 422; nama kembar (tanpa beda huruf besar/kecil) → 409
   `iam.role_name_conflict`.

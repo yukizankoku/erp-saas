@@ -40,6 +40,7 @@ from app.modules.iam.templates import TEMPLATES
 
 MAX_LIST = 200
 _TENANTS = sa.table("tenants", sa.column("id"), sa.column("status"))
+ROLE_CREATE, ROLE_EDIT = "iam.role.create", "iam.role.edit"
 RESERVED_TEMPLATE_KEYS = frozenset(t.key for t in TEMPLATES)
 
 
@@ -668,6 +669,14 @@ async def get_role(session: AsyncSession, role_id: UUID) -> Role:
     return role
 
 
+async def add_role(session: AsyncSession, *, actor_id: UUID, **values: Any) -> Role:
+    """`create_role` untuk API: `iam.role.create` dicek ulang di bawah kunci tenant, karena bisa
+    dicabut selama request menunggu kunci itu."""
+    await _serialize_authz_changes(session)
+    await _guard_within_actor(session, actor_id, {ROLE_CREATE})
+    return await create_role(session, actor_id=actor_id, **values)
+
+
 async def edit_role(
     session: AsyncSession,
     *,
@@ -678,10 +687,12 @@ async def edit_role(
 ) -> Role:
     """Ubah role lewat API (#65): nama/deskripsi dan/atau permission dalam satu transaksi.
 
-    Role adalah hak bersama semua pemegangnya, jadi aktor non-Owner hanya boleh menyentuh role yang
-    seluruh permission-nya ia pegang dan yang semua pemegangnya di dalam scope-nya. Berlaku juga
-    untuk nama/deskripsi: role yang namanya ditukar dapat menipu orang yang menugaskannya. Role
-    Owner hanya oleh Owner, dan daftar permission-nya tidak dapat diubah (403).
+    Role adalah hak bersama semua pemegangnya, jadi aktor non-Owner:
+    - hanya menyentuh role yang seluruh permission-nya ia pegang dan yang semua pemegangnya di dalam
+      scope-nya. Juga untuk nama/deskripsi: nama yang ditukar dapat menipu orang yang menugaskannya;
+    - tidak mengubah permission role yang ia pegang sendiri (izin sementara akan jadi permanen);
+    - tidak menyentuh role template bila scope-nya terbatas: template dipakai seluruh tenant.
+    Role Owner hanya oleh Owner, dan daftar permission-nya tidak dapat diubah (403).
     """
     await _serialize_authz_changes(session)
     await _lock_target(session, Role, role_id)
@@ -690,8 +701,12 @@ async def edit_role(
     if role.grants_all and (not is_owner or "permissions" in values):
         raise PermissionDenied()
     # Sebelum cek versi dan no-op, agar respons tidak bergantung pada isi role di luar jangkauan.
-    await _guard_within_actor(session, actor_id, role.permissions)
+    # `iam.role.edit` dicek ulang: bisa dicabut selama request menunggu kunci tenant.
+    current = registered_permissions(role)
+    await _guard_within_actor(session, actor_id, {ROLE_EDIT, *current})
     await _guard_role_holders_within_actor(session, actor_id, role_id)
+    if role.template_key is not None and await _limiting_scope(session, actor_id) is not None:
+        raise PermissionDenied()
     if role.version != expected_version:
         raise VersionConflict()
     labels = {k: values[k] for k in ("name", "description") if k in values}
@@ -700,11 +715,35 @@ async def edit_role(
             role = await update_role(session, actor_id=actor_id, role_id=role_id, values=labels)
         except IntegrityError as exc:
             raise _role_conflict(exc) from exc
-    if "permissions" in values and set(values["permissions"]) != set(role.permissions):
+    if "permissions" in values and set(values["permissions"]) != current:
+        if not is_owner and await _holds_role(session, actor_id, role_id):
+            raise PermissionDenied()
         role = await set_role_permissions(
             session, actor_id=actor_id, role_id=role_id, permissions=values["permissions"]
         )
     return role
+
+
+def registered_permissions(role: Role) -> set[str]:
+    """Permission role tanpa kode usang (menunya sudah tidak ada): tidak memberi hak apa pun."""
+    return {code for code in role.permissions if registry.is_registered(code)}
+
+
+async def _holds_role(session: AsyncSession, actor_id: UUID, role_id: UUID) -> bool:
+    """Role ditugaskan ke aktor (status member diabaikan: menolak lebih aman)."""
+    tenant_id = await ensure_tenant_bound(session)
+    stmt = (
+        sa.select(MembershipRole.id)
+        .join(Membership, Membership.id == MembershipRole.membership_id)
+        .where(
+            Membership.tenant_id == tenant_id,
+            Membership.user_id == actor_id,
+            Membership.deleted_at.is_(None),
+            MembershipRole.role_id == role_id,
+            MembershipRole.deleted_at.is_(None),
+        )
+    )
+    return await session.scalar(stmt) is not None
 
 
 def _role_conflict(exc: IntegrityError) -> Exception:

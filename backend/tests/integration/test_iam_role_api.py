@@ -10,8 +10,16 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
 
 from app.core.iam.registry import registry
+from app.framework.errors import PermissionDenied
+from app.modules.iam import services
 from app.modules.iam.services import ScopeSpec
-from tests.integration.iam_helpers import World, add_member, build_world, tenant_headers
+from tests.integration.iam_helpers import (
+    World,
+    add_member,
+    build_world,
+    tenant_headers,
+    tenant_session,
+)
 from tests.integration.test_auth import auth_tables  # noqa: F401
 from tests.integration.test_iam import (  # noqa: F401
     _events,
@@ -114,8 +122,11 @@ async def test_patch_without_a_change_keeps_the_version(
         {"name": "x" * 101},
         {"name": "a\x00b"},
         {"name": "a\u202eb"},
+        {"name": "Owner\ufe0f"},
+        {"name": "\u3164"},
         {"name": "A", "permissions": ["org.company.fly"]},
         {"name": "A", "description": "a\x00"},
+        {"name": "A", "description": "a\u202eb"},
         {"name": "A", "grants_all": True},
         {"name": "A", "template_key": "owner"},
     ],
@@ -265,3 +276,95 @@ async def test_permission_catalogue_lists_every_registered_code(
     assert codes == registry.codes()
     role = next(m for m in menus if (m["module"], m["menu"]) == ("iam", "role"))
     assert role["label_key"] == "iam.role" and role["actions"][:3] == ["view", "create", "edit"]
+
+
+async def test_lookalike_name_conflicts_with_the_original(
+    client: httpx.AsyncClient, headers: Headers
+) -> None:
+    fullwidth = await client.post(API, json={"name": "\uff21dmin"}, headers=headers)
+    assert fullwidth.status_code == 409
+    await _create(client, headers, name="Caf\u00e9")
+    decomposed = await client.post(API, json={"name": "Cafe\u0301"}, headers=headers)
+    assert decomposed.status_code == 409
+
+
+async def test_non_owner_cannot_change_permissions_of_a_role_they_hold(
+    app: Any, client: httpx.AsyncClient, world: World, owner: Headers, admin_engine: AsyncEngine
+) -> None:
+    """Izin sementara (role kedua) tidak boleh disalin ke role sendiri lalu bertahan selamanya."""
+    tid = world.tenant_id
+    user_id, email, member_id, role_id = await add_member(
+        admin_engine, tid, permissions=[VIEW, EDIT], scope_all=True
+    )
+    assert role_id is not None
+    temporary = await _create(client, owner, name="Sementara", permissions=["org.company.delete"])
+    async with tenant_session(admin_engine, tid) as session:
+        await services.assign_roles(
+            session,
+            actor_id=None,
+            membership_id=member_id,
+            role_ids=[role_id, UUID(temporary["id"])],
+        )
+        await session.commit()
+    mine = await tenant_headers(app, client, user_id, email, tid)
+    url = f"{API}/{role_id}"
+    version = {"If-Match": '"1"'}
+    for permissions in ([VIEW, EDIT, "org.company.delete"], [VIEW]):
+        response = await client.patch(
+            url, json={"permissions": permissions}, headers=mine | version
+        )
+        assert response.status_code == 403
+    unchanged = {"permissions": [VIEW, EDIT], "description": "Penyunting role"}
+    assert (await client.patch(url, json=unchanged, headers=mine | version)).status_code == 200
+
+
+async def test_limited_scope_actor_cannot_edit_tenant_wide_templates(
+    app: Any, client: httpx.AsyncClient, world: World, headers: Headers, admin_engine: AsyncEngine
+) -> None:
+    template = (await _create(client, headers, permissions=[VIEW]))["id"]
+    async with admin_engine.begin() as conn:
+        sql = text("UPDATE iam_roles SET template_key = 'uji' WHERE id = :i")
+        await conn.execute(sql, {"i": UUID(template)})
+    limited = await _headers(
+        app, client, admin_engine, world.tenant_id, scopes=[ScopeSpec(world.company_x)]
+    )
+    url, body = f"{API}/{template}", {"permissions": ["org.company.view"]}
+    version = {"If-Match": (await client.get(url, headers=headers)).headers["ETag"]}
+    assert (await client.patch(url, json=body, headers=limited | version)).status_code == 403
+    assert (await client.patch(url, json=body, headers=headers | version)).status_code == 200
+
+
+async def test_permission_revoked_while_waiting_is_noticed(
+    world: World, admin_engine: AsyncEngine
+) -> None:
+    """Service mengecek ulang `iam.role.*` setelah kunci tenant didapat."""
+    tid = world.tenant_id
+    user_id, *_ = await add_member(admin_engine, tid, permissions=[VIEW], scope_all=True)
+    *_, empty = await add_member(admin_engine, tid, permissions=[], scope_all=True)
+    assert empty is not None
+    async with tenant_session(admin_engine, tid) as session:
+        with pytest.raises(PermissionDenied):
+            await services.add_role(session, actor_id=user_id, name="Kosong")
+        with pytest.raises(PermissionDenied):
+            await services.edit_role(
+                session,
+                actor_id=user_id,
+                role_id=empty,
+                values={"name": "Lain"},
+                expected_version=1,
+            )
+
+
+async def test_stale_permission_codes_do_not_block_editing(
+    client: httpx.AsyncClient, headers: Headers, admin_engine: AsyncEngine
+) -> None:
+    role = await _create(client, headers, permissions=[VIEW])
+    async with admin_engine.begin() as conn:
+        sql = text("UPDATE iam_roles SET permissions = permissions || :c WHERE id = :i")
+        await conn.execute(sql, {"c": ["old.module.view"], "i": UUID(role["id"])})
+    url = f"{API}/{role['id']}"
+    current = await client.get(url, headers=headers)
+    assert current.json()["permissions"] == [VIEW]
+    version = {"If-Match": current.headers["ETag"]}
+    body = {"name": "Baru", "permissions": current.json()["permissions"]}
+    assert (await client.patch(url, json=body, headers=headers | version)).status_code == 200

@@ -97,7 +97,7 @@ async def get_role(role_id: UUID, _: RoleViewer, session: Session, response: Res
 async def create_role(
     body: RoleCreate, access: RoleCreator, session: Session, response: Response
 ) -> RoleRead:
-    role = await services.create_role(session, actor_id=access.user_id, **body.model_dump())
+    role = await services.add_role(session, actor_id=access.user_id, **body.model_dump())
     out = RoleRead.model_validate(role)
     await session.commit()
     set_etag(response, out.version)
