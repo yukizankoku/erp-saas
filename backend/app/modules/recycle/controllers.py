@@ -27,10 +27,12 @@ Purge = Annotated[AccessContext, Depends(require_permission(RECYCLE_PURGE))]
 
 
 def _service(session: AsyncSession, access: AccessContext) -> RecycleBinService:
+    settings = get_settings()
     return RecycleBinService(
         session,
         permissions=access.permissions,
-        retention_days=get_settings().recycle_retention_days,
+        retention_days=settings.recycle_retention_days,
+        attachment_pending_ttl_seconds=settings.attachment_pending_ttl_seconds,
     )
 
 

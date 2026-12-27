@@ -11,7 +11,8 @@ Deklarasi model (semua opsional, atribut kelas):
 - `__purge_exempt__ = True`: dikecualikan dari purge (retensi legal, mis. dokumen keuangan/pajak).
 - `__recycle_search__ = ("code", "name")`: kolom teks yang dicari filter `query` (ILIKE).
 - `__attachment_parent__ = "org.company"`: kunci registry `ParentAccessChecker` model ini; purge
-  menandai lampirannya `rejected` agar GC menghapus objek (tanpa ini purge ber-lampiran ditolak).
+  menandai lampirannya `rejected` agar GC menghapus objek (tanpa ini purge ber-lampiran ditolak);
+  restore memulihkan lampiran dari batch yang sama, dalam batas kuota byte paket.
 - `__purge_storage_keys__ = ("logo_key",)`: kolom kunci objek storage yang dijadwalkan dihapus saat
   purge (butuh `__attachment_parent__`).
 - `__recycle_module__`: kunci modul untuk filter per-modul (default: dari `app.modules.<m>`).
@@ -352,6 +353,7 @@ class RecycleBinService:
         *,
         permissions: Collection[str] = (),
         retention_days: int = 30,
+        attachment_pending_ttl_seconds: int = 3600,
         system: bool = False,
     ) -> None:
         """`permissions` = permission pemanggil dari `AccessContext` (jangan literal); kosong =
@@ -360,6 +362,7 @@ class RecycleBinService:
             raise ValueError("retention_days must be >= 1")
         self.session = session
         self.retention = timedelta(days=retention_days)
+        self._attachment_pending_ttl_seconds = attachment_pending_ttl_seconds
         self._permissions = frozenset(permissions)
         self._system = system
         self._privileges: dict[str, bool] = {}
@@ -425,13 +428,17 @@ class RecycleBinService:
         )
         return _scoped(model, stmt)
 
-    async def _load_deleted(self, model: type[BaseRecord], id: UUID) -> BaseRecord:
+    async def _load_deleted(
+        self, model: type[BaseRecord], id: UUID, *, lock: bool = False
+    ) -> BaseRecord:
         await ensure_tenant_bound(self.session)
         stmt = (
             self._deleted_select(model)
             .where(model.id == id)
             .execution_options(populate_existing=True)
         )
+        if lock:
+            stmt = stmt.with_for_update()
         record: BaseRecord | None = (await self.session.execute(stmt)).scalar_one_or_none()
         if record is None:
             raise RecordNotFound()  # tak ada / belum dihapus / tenant lain / di luar scope
@@ -593,6 +600,7 @@ class RecycleBinService:
         restored.append((model.__tablename__, record.id))  # type: ignore[attr-defined]
         if batch_id is None:
             return
+        await self._restore_attachments(record, batch_id)
         for child_model, fk_attr in recycle_children(model):
             stmt = (
                 self._deleted_select(child_model)
@@ -604,6 +612,21 @@ class RecycleBinService:
             )
             for child in (await self.session.scalars(stmt)).all():
                 await self._restore_tree(child, restored, batch_id)
+
+    async def _restore_attachments(self, record: BaseRecord, batch_id: UUID) -> None:
+        """Lampiran yang terhapus bersama `record` ikut pulih (#238); kuota byte dicek."""
+        parent_model: str | None = getattr(type(record), "__attachment_parent__", None)
+        if parent_model is None:
+            return
+        from app.framework.attachments.service import restore_for_parent  # lokal: melingkar
+
+        await restore_for_parent(
+            self.session,
+            parent_model,
+            record.id,
+            batch_id,
+            pending_ttl_seconds=self._attachment_pending_ttl_seconds,
+        )
 
     # -------------------------------------------------------------- purge
 
@@ -644,7 +667,8 @@ class RecycleBinService:
         summary = PurgeSummary()
         try:
             async with self.session.begin_nested():
-                record = await self._load_deleted(model, id)
+                # Kunci induk dulu, baru lampirannya: urutan sama dengan restore (tanpa deadlock).
+                record = await self._load_deleted(model, id, lock=True)
                 await self._purge_tree(record, cutoff, summary)
         except IntegrityError as exc:
             if getattr(exc.orig, "sqlstate", None) == FOREIGN_KEY_VIOLATION:

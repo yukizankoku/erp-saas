@@ -551,10 +551,12 @@ async def test_parent_soft_delete_hides_and_restore_brings_back(
         # Tidak dihitung kuota saat tersembunyi.
         assert await service.attachments.used_bytes(pending_ttl_seconds=3600) == 0
     async with scope(factory, tenant, user) as s:
-        await restore_for_parent(s, PARENT_MODEL, parent, uuid7())  # batch lain: tak berpengaruh
+        await restore_for_parent(
+            s, PARENT_MODEL, parent, uuid7(), pending_ttl_seconds=3600
+        )  # batch lain: tak berpengaruh
         assert await AttachmentRepository(s).get(att_id) is None
     async with scope(factory, tenant, user) as s:
-        await restore_for_parent(s, PARENT_MODEL, parent, batch)
+        await restore_for_parent(s, PARENT_MODEL, parent, batch, pending_ttl_seconds=3600)
     async with scope(factory, tenant, user) as s:
         restored = await s.get(Attachment, att_id)
         assert restored is not None and restored.deleted_at is None and restored.version == 4
@@ -578,7 +580,7 @@ async def test_parent_restore_does_not_revive_pending_uploads(
         assert await repo.pending_of(user, pending_ttl_seconds=3600) == (1, len(PDF))
         assert await repo.usage_bytes(pending_ttl_seconds=3600) == len(PDF)
     async with scope(factory, tenant, user) as s:
-        await restore_for_parent(s, PARENT_MODEL, parent, batch)
+        await restore_for_parent(s, PARENT_MODEL, parent, batch, pending_ttl_seconds=3600)
     async with scope(factory, tenant, user) as s:
         restored = await s.get(Attachment, ready)
         assert restored is not None and restored.deleted_at is None

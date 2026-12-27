@@ -2,12 +2,14 @@
 # ruff: noqa: F811
 
 import asyncio
+import json
 from collections.abc import Iterator
 from datetime import UTC, datetime, timedelta
 from uuid import UUID
 
 import pytest
 from sqlalchemy import select, text
+from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import (
     AsyncEngine,
     AsyncSession,
@@ -21,7 +23,7 @@ from app.core.tenancy.context import tenant_context
 from app.core.tenancy.scope import DataScope
 from app.framework.attachments.gc import gc_pending_attachments
 from app.framework.attachments.models import Attachment
-from app.framework.errors import InvalidInput, PurgeAttachmentsUnmapped
+from app.framework.errors import InvalidInput, PlanLimitExceeded, PurgeAttachmentsUnmapped
 from app.framework.recycle import RecycleBinService
 from app.modules.org.models import Company
 from app.modules.org.schemas import CompanyUpdate
@@ -330,3 +332,144 @@ async def test_purge_child_with_attachment_and_no_mapping_blocks_whole_tree(
         await _purge(factory, tenant, user, "rls_test_recycle_docs", doc_id)
     async with scope(factory, tenant, user) as s:
         assert (await s.scalars(select(RecycleDoc).where(RecycleDoc.id == doc_id))).first()
+
+
+async def _restore(factory: Factory, tenant: UUID, user: UUID, company: UUID) -> None:
+    async with scope(factory, tenant, user) as s:
+        await RecycleBinService.system(s).restore("companies", company)
+
+
+async def _set_byte_quota(admin: AsyncEngine, tenant: UUID, limit: int) -> None:
+    async with admin.begin() as conn:
+        await conn.execute(
+            text(
+                "INSERT INTO tenant_plans (tenant_id, plan_code, status, overrides) "
+                "VALUES (:t, 'business', 'active', CAST(:o AS jsonb)) ON CONFLICT (tenant_id) "
+                "DO UPDATE SET plan_code = 'business', overrides = excluded.overrides"
+            ),
+            {"t": tenant, "o": json.dumps({"attachment_bytes": limit})},
+        )
+
+
+async def _deleted_ids(factory: Factory, tenant: UUID, user: UUID, company: UUID) -> set[UUID]:
+    async with scope(factory, tenant, user) as s:
+        stmt = select(Attachment.id).where(
+            Attachment.parent_id == company, Attachment.deleted_at.is_not(None)
+        )
+        return set((await s.scalars(stmt)).all())
+
+
+async def test_restore_company_brings_back_only_attachments_of_its_batch(
+    factory: Factory, admin_engine: AsyncEngine, registry: object
+) -> None:
+    """#238: lampiran `ready` sebatch pulih; yang dihapus terpisah & `pending` tetap terhapus."""
+    storage = CountingStorage()
+    tenant, user = await new_tenant(admin_engine), uuid7()
+    company = await make_company(factory, tenant, user)
+    earlier = await _confirmed(factory, storage, registry, tenant, user, company)
+    async with scope(factory, tenant, user) as s:
+        row = (await s.scalars(select(Attachment).where(Attachment.id == earlier))).one()
+        await svc(s, storage, registry).attachments.soft_delete(  # type: ignore[arg-type]
+            earlier, expected_version=row.version
+        )
+    ready = await _confirmed(factory, storage, registry, tenant, user, company)
+    pending = await upload(factory, storage, registry, tenant, user, company)  # type: ignore[arg-type]
+    await _delete_company(factory, tenant, user, company)
+    assert await _deleted_ids(factory, tenant, user, company) == {earlier, ready, pending}
+
+    await _restore(factory, tenant, user, company)
+
+    assert await _deleted_ids(factory, tenant, user, company) == {earlier, pending}
+    async with scope(factory, tenant, user) as s:
+        service = svc(s, storage, registry)  # type: ignore[arg-type]
+        page = await service.list_for_parent("org.company", company)
+        assert [a.id for a in page.items] == [ready]
+        assert (await service.download_url(ready)).url.method == "GET"
+
+
+async def test_restore_company_checks_attachment_byte_quota(
+    factory: Factory, admin_engine: AsyncEngine, registry: object
+) -> None:
+    """#238/ADR 0020 §5: hapus → unggah lagi → restore tak boleh melewati batas; gagal = utuh."""
+    storage = CountingStorage()
+    tenant, user = await new_tenant(admin_engine), uuid7()
+    company = await make_company(factory, tenant, user)
+    other = await make_company_code(factory, tenant, user, "C2")
+    att = await _confirmed(factory, storage, registry, tenant, user, company)
+    await _delete_company(factory, tenant, user, company)
+    await _confirmed(factory, storage, registry, tenant, user, other)
+    size = len(PDF)
+
+    await _set_byte_quota(admin_engine, tenant, 2 * size - 1)
+    async with scope(factory, tenant, user) as s:
+        with pytest.raises(PlanLimitExceeded) as exc:
+            await RecycleBinService.system(s).restore("companies", company)
+        assert exc.value.details == {
+            "key": "attachment_bytes",
+            "limit": 2 * size - 1,
+            "current": size,
+        }
+    async with scope(factory, tenant, user) as s:  # company & lampiran tetap di Recycle Bin
+        row = (await s.scalars(select(Company).where(Company.id == company))).one()
+        assert row.deleted_at is not None and row.delete_batch_id is not None
+    assert await _deleted_ids(factory, tenant, user, company) == {att}
+
+    await _set_byte_quota(admin_engine, tenant, 2 * size)  # tepat di batas: boleh
+    await _restore(factory, tenant, user, company)
+    assert await _deleted_ids(factory, tenant, user, company) == set()
+
+
+async def test_restore_company_without_attachments_ignores_byte_quota(
+    factory: Factory, admin_engine: AsyncEngine
+) -> None:
+    tenant, user = await new_tenant(admin_engine), uuid7()
+    company = await make_company(factory, tenant, user)
+    await _delete_company(factory, tenant, user, company)
+    await _set_byte_quota(admin_engine, tenant, 0)
+    await _restore(factory, tenant, user, company)
+    async with scope(factory, tenant, user) as s:
+        assert (
+            await s.scalars(select(Company).where(Company.id == company))
+        ).one().deleted_at is None
+
+
+async def test_restore_company_keeps_uploads_expired_in_the_bin_deleted(
+    factory: Factory, admin_engine: AsyncEngine, registry: object
+) -> None:
+    """`pending` yang kedaluwarsa selama induknya di Recycle Bin (`rejected`) tidak dihidupkan."""
+    storage = CountingStorage()
+    tenant, user = await new_tenant(admin_engine), uuid7()
+    company = await make_company(factory, tenant, user)
+    expired = await upload(factory, storage, registry, tenant, user, company)  # type: ignore[arg-type]
+    await _delete_company(factory, tenant, user, company)
+    with tenant_context(tenant):
+        await gc_pending_attachments(
+            factory, storage, settings(), clock=lambda: datetime.now(UTC) + timedelta(hours=2)
+        )
+    await _restore(factory, tenant, user, company)
+    assert await _deleted_ids(factory, tenant, user, company) == {expired}
+
+
+async def test_purge_locks_the_parent_before_its_attachments(
+    factory: Factory, admin_engine: AsyncEngine, registry: object, company_delete_grant: None
+) -> None:
+    """Urutan kunci sama dengan restore: selama baris company dikunci transaksi lain, purge menunggu
+    di sana dan belum mengunci lampirannya."""
+    storage = CountingStorage()
+    tenant, user = await new_tenant(admin_engine), uuid7()
+    company = await make_company(factory, tenant, user)
+    att = await _confirmed(factory, storage, registry, tenant, user, company)
+    await _delete_company(factory, tenant, user, company)
+    async with admin_engine.connect() as holder:
+        await holder.execute(
+            text("SELECT 1 FROM companies WHERE id = :c FOR UPDATE"), {"c": company}
+        )
+        async with factory() as session:
+            with tenant_context(tenant, user_id=user):
+                await session.execute(text("SET LOCAL lock_timeout = '300ms'"))
+                with pytest.raises(DBAPIError, match="lock timeout") as exc:
+                    await RecycleBinService.system(session).purge("companies", company)
+                assert "FROM companies" in str(exc.value.statement)
+                await session.rollback()
+        await holder.rollback()
+    assert await _deleted_ids(factory, tenant, user, company) == {att}

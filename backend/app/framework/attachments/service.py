@@ -263,6 +263,27 @@ async def soft_delete_for_parent(
 
 
 async def restore_for_parent(
-    session: AsyncSession, parent_model: str, parent_id: UUID, batch_id: UUID
+    session: AsyncSession,
+    parent_model: str,
+    parent_id: UUID,
+    batch_id: UUID,
+    *,
+    pending_ttl_seconds: int,
+    entitlements: Entitlements | None = None,
 ) -> None:
-    await AttachmentRepository(session).restore_for_parent(parent_model, parent_id, batch_id)
+    """Dipanggil restore Recycle Bin (#238): lampiran batch induk itu terlihat lagi.
+
+    Restore = penambahan (ADR 0020 §5): byte `ready` yang kembali dicek terhadap kuota paket di
+    bawah kunci kuota tenant; terlampaui → 409 `plan.limit_exceeded`, pemanggil membatalkan semua.
+    """
+    attachments = AttachmentRepository(session)
+    adding = await attachments.restorable_bytes(parent_model, parent_id, batch_id)
+    if adding:
+        quota = await (entitlements or EntitlementService(session)).limit("attachment_bytes")
+        if quota is None:  # tanpa batas: tetap diserialkan (lihat `lock_quota`)
+            await attachments.lock_quota()
+        else:
+            used = await attachments.used_bytes(pending_ttl_seconds=pending_ttl_seconds)
+            if used + adding > quota:
+                raise PlanLimitExceeded("attachment_bytes", limit=quota, current=used)
+    await attachments.restore_for_parent(parent_model, parent_id, batch_id)

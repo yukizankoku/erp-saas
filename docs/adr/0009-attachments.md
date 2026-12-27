@@ -34,7 +34,7 @@ akses lintas tenant, dan penyalahgunaan penyimpanan.
 ## Konsekuensi
 - `confirm_upload` membaca seluruh objek (<= batas, default 25 MB) ke memori; port belum punya baca-rentang. Adapter
   vendor (R2/Blob) = gerbang PO; nanti tambahkan `get_range` + checksum dari storage.
-- Pending kedaluwarsa & objek yatim belum disapu (butuh job `attachments.sweep`, tindak lanjut). Restore dapat melampaui kuota.
+- Pending kedaluwarsa & objek yatim belum disapu (butuh job `attachments.sweep`, tindak lanjut). Restore induk dicek kuota (Addendum #238).
 - Pemindaian malware tidak ada (di luar P1).
 
 ## Alternatif
@@ -82,3 +82,13 @@ ditinggalkan baru bebas setelah TTL (belum ada endpoint pembatalan); rate limit 
 - Restore induk tidak memulihkan `pending`: barisnya tetap terhapus dan GC mengubahnya ke `rejected` setelah TTL.
 - Kunci kuota (`lock_quota`) memakai precheck yang sama dengan kuota paket: READ COMMITTED wajib, `lock_timeout` 3 detik
   (55P03 → 409).
+
+## Addendum (#238): restore Recycle Bin memulihkan lampiran
+- `RecycleBinService._restore_tree` memanggil `restore_for_parent` untuk model ber-`__attachment_parent__`: hanya lampiran
+  `ready` yang terhapus dalam batch induk itu. Lampiran yang dihapus terpisah, `pending`, dan `rejected` tetap terhapus.
+- Restore = penambahan (ADR 0020 §5). Byte `ready` yang kembali dicek terhadap `attachment_bytes` paket di bawah
+  `lock_quota`; terlampaui → 409 `plan.limit_exceeded` dan seluruh restore record itu batal (tetap di Recycle Bin). Tanpa cek,
+  hapus induk → unggah lagi → restore melewati batas paket. Batch tanpa lampiran `ready` tidak dicek.
+- Urutan kunci: `plan-quota:*` lalu `attachments-quota`; baris induk lalu baris lampiran (purge mengunci induk
+  `FOR UPDATE` lebih dulu, sama dengan restore).
+- Induk yang dipulihkan sebelum perbaikan ini tidak diperbaiki otomatis (lampirannya masih terhapus).
