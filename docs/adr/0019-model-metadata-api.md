@@ -122,7 +122,11 @@ params, access)` di atas `TenantRepository.select()` — scope & soft delete tet
   deterministik.
 - `filter[<field>][<op>]=<value>`; op per tipe: `eq, ne, in` (≤ 50 nilai), `gt, gte, lt, lte, between` (angka,
   tanggal), `contains` (text, ILIKE), `isnull` (`true/false`). Nilai di-parse sesuai tipe kolom (gagal → 422).
-  `filter[cf.<key>][eq|in|contains]` didelegasikan ke ADR 0014 bila tersedia.
+  `filter[cf.<key>][eq|in|contains]` didelegasikan ke ADR 0014: endpoint org (company/branch/warehouse) memisahkannya
+  dengan `split_custom_filters`; endpoint lain tetap 422. Nilai berupa teks: `in` dipisah koma, boolean `true|false`,
+  `money` = nominal saja (hanya definisi bermata uang tetap). Definisi mengikuti `company_id` kueri, lalu `X-Company-Id`.
+  Skema `Read` org membawa `custom_fields` (hanya key yang terlihat pemanggil; relasi tak terlihat → `null`) dan gudang
+  membawa `branch_id_label`. Menulis `custom_fields` lewat HTTP belum tersedia (#231).
 - `group_by=<field>` (hanya `groupable`): respons menambah `groups: [{key, label, count}]` dari `GROUP BY` atas
   kueri terfilter yang **sama** (maks. 200 grup, `groups_truncated: true` bila lebih); baris diurutkan per grup lalu
   `sort`. Cocok dengan `GroupInfo` di `datasource.ts`.

@@ -7,7 +7,7 @@ company aktif membatasi list cabang/gudang, bukan list company). Update memakai 
 punya anak aktif → 409 `org.in_use`.
 """
 
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from typing import Annotated, Any
 from uuid import UUID
 
@@ -40,7 +40,13 @@ from app.modules.org.schemas import (
     WarehouseRead,
     WarehouseUpdate,
 )
-from app.modules.org.services import BranchService, CompanyService, WarehouseService
+from app.modules.org.services import (
+    BranchService,
+    CompanyService,
+    WarehouseService,
+    branch_labels,
+    read_custom_fields,
+)
 
 router = APIRouter(prefix="/org", tags=["org"])
 
@@ -68,6 +74,30 @@ def _page(result: ListResult[Any]) -> dict[str, Any]:
     }
 
 
+async def _read[R: (CompanyRead, BranchRead, WarehouseRead)](
+    schema: type[R], records: Sequence[Any], session: AsyncSession, access: AccessContext
+) -> list[R]:
+    """Record → schema baca, termasuk field kustom yang boleh dilihat pemanggil."""
+    values = await read_custom_fields(session, records, access)
+    return [
+        schema.model_validate(record).model_copy(update={"custom_fields": custom})
+        for record, custom in zip(records, values, strict=True)
+    ]
+
+
+async def _read_warehouses(
+    records: Sequence[Any], session: AsyncSession, access: AccessContext
+) -> list[WarehouseRead]:
+    """`_read` + nama cabang (`branch_id_label`)."""
+    labels = await branch_labels(session, records)
+    return [
+        out.model_copy(update={"branch_id_label": labels.get(record.branch_id)})
+        for out, record in zip(
+            await _read(WarehouseRead, records, session, access), records, strict=True
+        )
+    ]
+
+
 # ------------------------------------------------------------------ company
 @router.get("/companies", response_model=CompanyPage)
 async def list_companies(
@@ -75,20 +105,22 @@ async def list_companies(
     session: Session,
     params: Params,
 ) -> CompanyPage:
-    result = await CompanyService(session).list(params, access.permissions)
-    return CompanyPage(**_page(result), items=[CompanyRead.model_validate(c) for c in result.items])
+    result = await CompanyService(session).list(params, access.permissions, access=access)
+    return CompanyPage(
+        **_page(result), items=await _read(CompanyRead, result.items, session, access)
+    )
 
 
 @router.post("/companies", response_model=CompanyRead, status_code=status.HTTP_201_CREATED)
 async def create_company(
     body: CompanyCreate,
-    _: Annotated[AccessContext, _perm("org.company.create")],
+    access: Annotated[AccessContext, _perm("org.company.create")],
     session: Session,
     storage: Storage,
     response: Response,
 ) -> CompanyRead:
     company = await CompanyService(session, storage).create(body)
-    out = CompanyRead.model_validate(company)
+    (out,) = await _read(CompanyRead, [company], session, access)
     await session.commit()
     set_etag(response, out.version)
     return out
@@ -97,11 +129,13 @@ async def create_company(
 @router.get("/companies/{company_id}", response_model=CompanyRead)
 async def get_company(
     company_id: UUID,
-    _: Annotated[AccessContext, _perm("org.company.view")],
+    access: Annotated[AccessContext, _perm("org.company.view")],
     session: Session,
     response: Response,
 ) -> CompanyRead:
-    out = CompanyRead.model_validate(await CompanyService(session).get(company_id))
+    (out,) = await _read(
+        CompanyRead, [await CompanyService(session).get(company_id)], session, access
+    )
     set_etag(response, out.version)
     return out
 
@@ -110,7 +144,7 @@ async def get_company(
 async def update_company(
     company_id: UUID,
     body: CompanyUpdate,
-    _: Annotated[AccessContext, _perm("org.company.edit")],
+    access: Annotated[AccessContext, _perm("org.company.edit")],
     version: IfMatch,
     session: Session,
     storage: Storage,
@@ -118,7 +152,7 @@ async def update_company(
 ) -> CompanyRead:
     service = CompanyService(session, storage)
     company = await service.update(company_id, body, expected_version=version)
-    out = CompanyRead.model_validate(company)
+    (out,) = await _read(CompanyRead, [company], session, access)
     await session.commit()
     set_etag(response, out.version)
     return out
@@ -128,14 +162,14 @@ async def update_company(
 async def update_company_settings(
     company_id: UUID,
     body: CompanySettingsPatch,
-    _: Annotated[AccessContext, _perm("org.company.configure")],
+    access: Annotated[AccessContext, _perm("org.company.configure")],
     version: IfMatch,
     session: Session,
     response: Response,
 ) -> CompanyRead:
     service = CompanyService(session)
     await service.update_settings(company_id, body.settings, expected_version=version)
-    out = CompanyRead.model_validate(await service.get(company_id))
+    (out,) = await _read(CompanyRead, [await service.get(company_id)], session, access)
     await session.commit()
     set_etag(response, out.version)
     return out
@@ -194,8 +228,10 @@ async def list_branches(
     params: Params,
     company_id: UUID | None = None,
 ) -> BranchPage:
-    result = await BranchService(session).list(params, access.permissions, company_id=company_id)
-    return BranchPage(**_page(result), items=[BranchRead.model_validate(b) for b in result.items])
+    result = await BranchService(session).list(
+        params, access.permissions, company_id=company_id, access=access
+    )
+    return BranchPage(**_page(result), items=await _read(BranchRead, result.items, session, access))
 
 
 @router.post("/branches", response_model=BranchRead, status_code=status.HTTP_201_CREATED)
@@ -206,7 +242,7 @@ async def create_branch(
     response: Response,
 ) -> BranchRead:
     match_active_company(access, body.company_id)
-    out = BranchRead.model_validate(await BranchService(session).create(body))
+    (out,) = await _read(BranchRead, [await BranchService(session).create(body)], session, access)
     await session.commit()
     set_etag(response, out.version)
     return out
@@ -215,11 +251,11 @@ async def create_branch(
 @router.get("/branches/{branch_id}", response_model=BranchRead)
 async def get_branch(
     branch_id: UUID,
-    _: Annotated[AccessContext, _perm("org.branch.view")],
+    access: Annotated[AccessContext, _perm("org.branch.view")],
     session: Session,
     response: Response,
 ) -> BranchRead:
-    out = BranchRead.model_validate(await BranchService(session).get(branch_id))
+    (out,) = await _read(BranchRead, [await BranchService(session).get(branch_id)], session, access)
     set_etag(response, out.version)
     return out
 
@@ -228,13 +264,13 @@ async def get_branch(
 async def update_branch(
     branch_id: UUID,
     body: BranchUpdate,
-    _: Annotated[AccessContext, _perm("org.branch.edit")],
+    access: Annotated[AccessContext, _perm("org.branch.edit")],
     version: IfMatch,
     session: Session,
     response: Response,
 ) -> BranchRead:
     branch = await BranchService(session).update(branch_id, body, expected_version=version)
-    out = BranchRead.model_validate(branch)
+    (out,) = await _read(BranchRead, [branch], session, access)
     await session.commit()
     set_etag(response, out.version)
     return out
@@ -262,10 +298,10 @@ async def list_warehouses(
     branch_id: UUID | None = None,
 ) -> WarehousePage:
     result = await WarehouseService(session).list(
-        params, access.permissions, company_id=company_id, branch_id=branch_id
+        params, access.permissions, company_id=company_id, branch_id=branch_id, access=access
     )
     return WarehousePage(
-        **_page(result), items=[WarehouseRead.model_validate(w) for w in result.items]
+        **_page(result), items=await _read_warehouses(result.items, session, access)
     )
 
 
@@ -277,7 +313,7 @@ async def create_warehouse(
     response: Response,
 ) -> WarehouseRead:
     match_active_company(access, body.company_id)
-    out = WarehouseRead.model_validate(await WarehouseService(session).create(body))
+    (out,) = await _read_warehouses([await WarehouseService(session).create(body)], session, access)
     await session.commit()
     set_etag(response, out.version)
     return out
@@ -286,11 +322,13 @@ async def create_warehouse(
 @router.get("/warehouses/{warehouse_id}", response_model=WarehouseRead)
 async def get_warehouse(
     warehouse_id: UUID,
-    _: Annotated[AccessContext, _perm("org.warehouse.view")],
+    access: Annotated[AccessContext, _perm("org.warehouse.view")],
     session: Session,
     response: Response,
 ) -> WarehouseRead:
-    out = WarehouseRead.model_validate(await WarehouseService(session).get(warehouse_id))
+    (out,) = await _read_warehouses(
+        [await WarehouseService(session).get(warehouse_id)], session, access
+    )
     set_etag(response, out.version)
     return out
 
@@ -299,13 +337,13 @@ async def get_warehouse(
 async def update_warehouse(
     warehouse_id: UUID,
     body: WarehouseUpdate,
-    _: Annotated[AccessContext, _perm("org.warehouse.edit")],
+    access: Annotated[AccessContext, _perm("org.warehouse.edit")],
     version: IfMatch,
     session: Session,
     response: Response,
 ) -> WarehouseRead:
     warehouse = await WarehouseService(session).update(warehouse_id, body, expected_version=version)
-    out = WarehouseRead.model_validate(warehouse)
+    (out,) = await _read_warehouses([warehouse], session, access)
     await session.commit()
     set_etag(response, out.version)
     return out

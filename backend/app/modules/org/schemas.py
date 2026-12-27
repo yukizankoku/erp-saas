@@ -250,6 +250,11 @@ class _Read(BaseModel):
     version: int
     created_at: datetime
     updated_at: datetime
+    # Hanya nilai hasil saringan visibilitas (`read_custom_fields`). Alias masuk yang tidak ada di
+    # model ORM menjamin kolom `custom_fields` mentah tidak pernah ikut terbaca di sini.
+    custom_fields: dict[str, Any] = Field(
+        default_factory=dict, validation_alias="visible_custom_fields"
+    )
 
 
 class CompanyRead(_Read):
@@ -276,6 +281,9 @@ class BranchRead(_Read):
 class WarehouseRead(_Read):
     company_id: UUID
     branch_id: UUID | None
+    # Nama cabang saja (ADR 0019 §3): bagian dari gudang yang boleh dilihat, juga tanpa izin/scope
+    # melihat cabangnya. `None` = tanpa cabang.
+    branch_id_label: str | None = None
     code: str
     name: str
 

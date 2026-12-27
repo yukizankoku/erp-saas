@@ -1471,6 +1471,10 @@ export interface components {
              * Format: date-time
              */
             created_at: string;
+            /** Custom Fields */
+            custom_fields?: {
+                [key: string]: unknown;
+            };
             /**
              * Id
              * Format: uuid
@@ -1574,6 +1578,10 @@ export interface components {
              * Format: date-time
              */
             created_at: string;
+            /** Custom Fields */
+            custom_fields?: {
+                [key: string]: unknown;
+            };
             /** Default Language */
             default_language: string;
             /** Fiscal Year Start Month */
@@ -2842,6 +2850,8 @@ export interface components {
         WarehouseRead: {
             /** Branch Id */
             branch_id: string | null;
+            /** Branch Id Label */
+            branch_id_label?: string | null;
             /** Code */
             code: string;
             /**
@@ -2854,6 +2864,10 @@ export interface components {
              * Format: date-time
              */
             created_at: string;
+            /** Custom Fields */
+            custom_fields?: {
+                [key: string]: unknown;
+            };
             /**
              * Id
              * Format: uuid
