@@ -58,7 +58,7 @@ describe("Cabang", () => {
     fireEvent.click(screen.getByRole("button", { name: "Simpan" }));
     expect(await screen.findByText("Cabang disimpan.")).toBeInTheDocument();
     expect(f.calls.find((c) => c.key === `POST ${BR}`)?.body).toEqual({ company_id: C1, code: "SBY", name: "Surabaya", address: "" });
-    expect(f.calls.filter((c) => c.key === `GET ${BR}`).length).toBe(2);
+    await waitFor(() => expect(f.calls.filter((c) => c.key === `GET ${BR}`).length).toBe(2));
   });
 
   it("ubah cabang memakai PATCH dengan If-Match", async () => {
@@ -85,7 +85,7 @@ describe("Cabang", () => {
     const del = f.seen.find((s) => s.key === `DELETE ${BR}/${B1}`);
     expect(del?.ifMatch).toBe('"3"');
     expect(del?.company).toBe(C1);
-    expect(f.seen.filter((s) => s.key === `GET ${BR}`).length).toBe(2);
+    await waitFor(() => expect(f.seen.filter((s) => s.key === `GET ${BR}`).length).toBe(2));
   });
 
   it("konflik versi saat hapus: pesan tetap di dialog, daftar dimuat ulang, coba lagi memakai versi baru", async () => {
