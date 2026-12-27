@@ -130,9 +130,13 @@ float untuk desimal/uang (ditolak: presisi); GIN `jsonb_ops` default (lebih besa
   `ProblemError.errors` + `item_message_prefix` dirender `problem_response` menurut `Accept-Language`.
 - Otorisasi tulis definisi: `permissions` (dari `AccessContext`) wajib memuat `core.fields.configure`; definisi tenant
   butuh `DataScope.all` (`scope.denied`), definisi company butuh company dalam scope (`company.access_denied`).
-- Service org: `create/update(..., custom_fields=None, access=None)`; tanpa `access` penulisan sistem tidak boleh
-  membawa `custom_fields` (`ValueError`) dan default/required tidak diterapkan. `org.company` tak punya `company_id`,
-  jadi hanya definisi tenant.
+- Service org: `create/update(data, ..., access=None)`; nilai dibawa `data.custom_fields`. Tanpa `access` penulisan sistem
+  tidak boleh membawa `custom_fields` (`ValueError`) dan default/required tidak diterapkan. `org.company` tak punya
+  `company_id`, jadi hanya definisi tenant.
+- HTTP org (#231): `POST`/`PATCH` menerima `custom_fields: {<key tanpa cf.>: nilai}` dengan semantik patch §5 dan selalu
+  meneruskan `access`, jadi `required` berlaku pada setiap tulis lewat API. Bentuk key (1–64 karakter, tanpa NUL/surrogate)
+  dicek schema (`request.invalid`), isinya oleh `prepare_write`. Versi `If-Match` dicek sebelum validasi nilai (409
+  mendahului 422) karena nilai lama digabung pada versi itu. Teks ber-NUL/surrogate → item `type`.
 - Definisi company di luar scope actor tak terlihat (get/list/update/delete → `record.not_found`; izin dicek lebih dulu).
 - Definisi company dengan `active=False` menonaktifkan key itu untuk company tersebut (override).
 

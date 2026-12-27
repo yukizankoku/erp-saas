@@ -58,8 +58,8 @@ async def _owner(
 
 async def _branch(factory: Factory, world: World, company: UUID, code: str, **cf: Any) -> UUID:
     async with scope(factory, world.tenant_id) as s:
-        data = BranchCreate(company_id=company, code=code, name=f"Cabang {code}")
-        return (await BranchService(s).create(data, custom_fields=cf, access=ADMIN)).id
+        data = BranchCreate(company_id=company, code=code, name=f"Cabang {code}", custom_fields=cf)
+        return (await BranchService(s).create(data, access=ADMIN)).id
 
 
 def _ids(r: httpx.Response) -> set[str]:
@@ -237,6 +237,158 @@ async def test_filters_and_values_do_not_cross_tenants(
     assert _ids(r) == {str(world.company_x)}
     r = await client.get(f"{API}/companies", params={"filter[cf.theirs][eq]": "x"}, headers=h)
     assert _code(r) == (422, "custom_field.not_filterable")
+
+
+EDIT = [
+    *VIEW,
+    *(f"org.{m}.{a}" for m in ("company", "branch", "warehouse") for a in ("create", "edit")),
+]
+
+
+async def _patch(
+    client: httpx.AsyncClient, url: str, headers: dict[str, str], cf: Any, **body: Any
+) -> httpx.Response:
+    """PATCH pada versi terkini."""
+    version = (await client.get(url, headers=headers)).json()["version"]
+    payload = {**body, "custom_fields": cf}
+    return await client.patch(url, json=payload, headers={**headers, "If-Match": str(version)})
+
+
+def _issues(r: httpx.Response) -> dict[str, str]:
+    assert _code(r) == (422, "custom_field.invalid"), r.text
+    assert all(e["loc"][0] == "custom_fields" for e in r.json()["errors"])
+    return {e["loc"][-1]: e["code"] for e in r.json()["errors"]}
+
+
+async def test_write_values_on_create_and_patch_for_every_model(
+    app: Any, client: httpx.AsyncClient, admin_engine: AsyncEngine, world: World, factory: Factory
+) -> None:
+    t, x = world.tenant_id, str(world.company_x)
+    bodies = {
+        "companies": ("org.company", {"code": "CF1", "legal_name": "PT CF"}),
+        "branches": ("org.branch", {"code": "CF1", "name": "CF", "company_id": x}),
+        "warehouses": ("org.warehouse", {"code": "CF1", "name": "CF", "company_id": x}),
+    }
+    for model, _ in bodies.values():
+        await define(factory, t, "note", model_key=model)
+        await define(factory, t, "rent", "money", model_key=model, config={"currency": "IDR"})
+        await define(factory, t, "level", "integer", model_key=model, default_value=1)
+    h = await _member(app, client, admin_engine, world, EDIT)
+    for path, (_, body) in bodies.items():
+        sent = {"note": " halo ", "rent": {"amount": "1500"}}
+        made = await client.post(f"{API}/{path}", json={**body, "custom_fields": sent}, headers=h)
+        assert made.status_code == 201, made.text
+        rent = {"amount": "1500.00", "currency": "IDR"}
+        assert made.json()["custom_fields"] == {"level": 1, "note": "halo", "rent": rent}
+        # Key yang tidak dikirim tidak berubah; `null` mengosongkan.
+        url = f"{API}/{path}/{made.json()['id']}"
+        done = await _patch(client, url, h, {"note": None, "level": 3})
+        assert done.status_code == 200, done.text
+        assert done.json()["custom_fields"] == {"level": 3, "rent": rent}
+        assert done.json()["version"] == made.json()["version"] + 1
+        assert (await client.get(url, headers=h)).json()["custom_fields"] == {
+            "level": 3,
+            "rent": rent,
+        }
+
+
+async def test_write_rejects_unknown_hidden_and_readonly_alike(
+    app: Any, client: httpx.AsyncClient, admin_engine: AsyncEngine, world: World, factory: Factory
+) -> None:
+    t = world.tenant_id
+    other = await build_world(admin_engine)
+    await define(factory, other.tenant_id, "theirs")
+    await define(factory, t, "note")
+    await define(factory, t, "hidden", visible_role_ids=[])
+    await define(factory, t, "locked", editable_role_ids=[])
+    await write_company(factory, t, world.company_x, {"note": "a", "hidden": "h", "locked": "l"})
+    h = await _member(app, client, admin_engine, world, EDIT)
+    owner = await _owner(app, client, admin_engine, world)
+    url = f"{API}/companies/{world.company_x}"
+    bad = ("nope", "hidden", "locked", "theirs")
+    r = await _patch(client, url, h, {**dict.fromkeys(bad, "z"), "note": "b"})
+    assert _issues(r) == dict.fromkeys(bad, "unknown")
+    assert len({e["msg"] for e in r.json()["errors"]}) == 1
+    # Mengosongkan juga ditolak, dan tidak ada yang tersimpan sebagian.
+    assert _issues(await _patch(client, url, h, {"hidden": None})) == {"hidden": "unknown"}
+    stored = (await client.get(url, headers=owner)).json()["custom_fields"]
+    assert stored == {"note": "a", "hidden": "h", "locked": "l"}
+    # Tulisan yang sah tidak menyentuh nilai yang tak terlihat/tak dapat diubah pemanggil.
+    assert (await _patch(client, url, h, {"note": "b"})).status_code == 200
+    stored = (await client.get(url, headers=owner)).json()["custom_fields"]
+    assert stored == {"note": "b", "hidden": "h", "locked": "l"}
+
+
+async def test_malformed_values_are_422_not_500(
+    app: Any, client: httpx.AsyncClient, admin_engine: AsyncEngine, world: World, factory: Factory
+) -> None:
+    await define(factory, world.tenant_id, "note", config={"max_length": 4000})
+    await define(factory, world.tenant_id, "size", "decimal")
+    h = await _member(app, client, admin_engine, world, EDIT)
+    url = f"{API}/companies/{world.company_x}"
+    for value in ("a\x00b", 5, ["a"], {"a": 1}):
+        assert _issues(await _patch(client, url, h, {"note": value})) == {"note": "type"}
+    for value in (1.5, True, "1e999999999", "NaN"):
+        assert _issues(await _patch(client, url, h, {"size": value})) == {"size": "type"}
+    assert _issues(await _patch(client, url, h, {f"k{i}": 1 for i in range(101)})) == {
+        "custom_fields": "too_large"
+    }
+    for cf in (None, [], "x", {"a\x00b": 1}, {"": 1}, {"k" * 65: 1}):
+        r = await _patch(client, url, h, cf)
+        assert _code(r) == (422, "request.invalid"), r.text
+    # Surrogate tak berpasangan hanya bisa dikirim sebagai escape JSON mentah.
+    version = (await client.get(url, headers=h)).json()["version"]
+    raw = {**h, "If-Match": str(version), "Content-Type": "application/json"}
+    for body in (r'{"custom_fields":{"note":"\ud800"}}', r'{"custom_fields":{"\ud800":1}}'):
+        r = await client.patch(url, content=body, headers=raw)
+        assert r.status_code == 422, r.text
+    assert (await client.get(url, headers=h)).json()["custom_fields"] == {}
+
+
+async def test_required_field_is_enforced_on_every_write(
+    app: Any, client: httpx.AsyncClient, admin_engine: AsyncEngine, world: World, factory: Factory
+) -> None:
+    """ADR 0014 §5: berlaku juga untuk PATCH yang tidak menyentuh field kustom (record lama)."""
+    t = world.tenant_id
+    await define(factory, t, "region", model_key="org.branch", required=True)
+    h = await _member(app, client, admin_engine, world, EDIT)
+    url = f"{API}/branches/{world.branch_a}"
+    version = (await client.get(url, headers=h)).json()["version"]
+    name = {"name": "Baru"}
+    r = await client.patch(url, json=name, headers={**h, "If-Match": str(version)})
+    assert _issues(r) == {"region": "required"}
+    body = {"company_id": str(world.company_x), "code": "R1", "name": "R"}
+    assert _issues(await client.post(f"{API}/branches", json=body, headers=h)) == {
+        "region": "required"
+    }
+    # Versi basi → 409 lebih dulu: klien memuat ulang sebelum memperbaiki isian.
+    stale = await client.patch(url, json=name, headers={**h, "If-Match": str(version + 1)})
+    assert _code(stale) == (409, "record.version_conflict")
+    done = await _patch(client, url, h, {"region": "utara"}, **name)
+    assert done.status_code == 200 and done.json()["name"] == "Baru"
+    # Field wajib yang tidak dapat diisi pemanggil tidak memblokirnya.
+    await define(factory, t, "audit", model_key="org.branch", required=True, editable_role_ids=[])
+    assert (await _patch(client, url, h, {}, name="Lagi")).status_code == 200
+
+
+async def test_write_scope_is_checked_before_field_values(
+    app: Any, client: httpx.AsyncClient, admin_engine: AsyncEngine, world: World, factory: Factory
+) -> None:
+    """Di luar scope tulis → 403/404, bukan 422 berisi aturan field."""
+    for model in ("org.company", "org.branch", "org.warehouse"):
+        await define(factory, world.tenant_id, "note", model_key=model, required=True)
+    h = await _member(
+        app, client, admin_engine, world, EDIT, [ScopeSpec(world.company_x, world.branch_a)]
+    )
+    r = await _patch(client, f"{API}/companies/{world.company_x}", h, {"nope": 1})
+    assert _code(r) == (403, "scope.denied"), r.text
+    for path in (f"branches/{world.branch_b}", f"warehouses/{world.wh_x}"):
+        r = await client.patch(
+            f"{API}/{path}", json={"custom_fields": {"nope": 1}}, headers={**h, "If-Match": "1"}
+        )
+        assert _code(r) == (404, "record.not_found"), (path, r.text)
+    ok = await _patch(client, f"{API}/warehouses/{world.wh_a}", h, {"note": "x"})
+    assert ok.status_code == 200, ok.text
 
 
 async def test_warehouse_carries_branch_label_without_branch_view(

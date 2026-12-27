@@ -119,7 +119,7 @@ async def create_company(
     storage: Storage,
     response: Response,
 ) -> CompanyRead:
-    company = await CompanyService(session, storage).create(body)
+    company = await CompanyService(session, storage).create(body, access=access)
     (out,) = await _read(CompanyRead, [company], session, access)
     await session.commit()
     set_etag(response, out.version)
@@ -151,7 +151,7 @@ async def update_company(
     response: Response,
 ) -> CompanyRead:
     service = CompanyService(session, storage)
-    company = await service.update(company_id, body, expected_version=version)
+    company = await service.update(company_id, body, expected_version=version, access=access)
     (out,) = await _read(CompanyRead, [company], session, access)
     await session.commit()
     set_etag(response, out.version)
@@ -242,7 +242,9 @@ async def create_branch(
     response: Response,
 ) -> BranchRead:
     match_active_company(access, body.company_id)
-    (out,) = await _read(BranchRead, [await BranchService(session).create(body)], session, access)
+    (out,) = await _read(
+        BranchRead, [await BranchService(session).create(body, access=access)], session, access
+    )
     await session.commit()
     set_etag(response, out.version)
     return out
@@ -269,7 +271,9 @@ async def update_branch(
     session: Session,
     response: Response,
 ) -> BranchRead:
-    branch = await BranchService(session).update(branch_id, body, expected_version=version)
+    branch = await BranchService(session).update(
+        branch_id, body, expected_version=version, access=access
+    )
     (out,) = await _read(BranchRead, [branch], session, access)
     await session.commit()
     set_etag(response, out.version)
@@ -313,7 +317,9 @@ async def create_warehouse(
     response: Response,
 ) -> WarehouseRead:
     match_active_company(access, body.company_id)
-    (out,) = await _read_warehouses([await WarehouseService(session).create(body)], session, access)
+    (out,) = await _read_warehouses(
+        [await WarehouseService(session).create(body, access=access)], session, access
+    )
     await session.commit()
     set_etag(response, out.version)
     return out
@@ -342,7 +348,9 @@ async def update_warehouse(
     session: Session,
     response: Response,
 ) -> WarehouseRead:
-    warehouse = await WarehouseService(session).update(warehouse_id, body, expected_version=version)
+    warehouse = await WarehouseService(session).update(
+        warehouse_id, body, expected_version=version, access=access
+    )
     (out,) = await _read_warehouses([warehouse], session, access)
     await session.commit()
     set_etag(response, out.version)

@@ -142,6 +142,29 @@ async def _custom_values(
     return {"custom_fields": validated}
 
 
+async def _custom_changes(
+    session: AsyncSession,
+    record: Company | Branch | Warehouse,
+    company_id: UUID | None,
+    incoming: Mapping[str, Any] | None,
+    access: FieldAudience | None,
+    expected_version: int,
+) -> dict[str, Any]:
+    """`_custom_values` untuk update. Hasilnya memuat nilai lama yang digabung, jadi nilai itu
+    wajib dibaca pada versi `expected_version` (selain itu 409, sebelum validasi)."""
+    if record.version != expected_version:
+        raise VersionConflict()
+    return await _custom_values(
+        session,
+        record.__custom_fields_model__,
+        company_id,
+        incoming,
+        record.custom_fields,
+        access,
+        record.id,
+    )
+
+
 async def _custom_filters(
     session: AsyncSession,
     model_key: str,
@@ -231,12 +254,11 @@ class CompanyService:
         self,
         data: CompanyCreate,
         *,
-        custom_fields: Mapping[str, Any] | None = None,
         access: FieldAudience | None = None,
     ) -> Company:
-        values = data.model_dump()
+        values = data.model_dump(exclude={"custom_fields"})
         values |= await _custom_values(
-            self.session, "org.company", None, custom_fields, None, access, values.get("id")
+            self.session, "org.company", None, data.custom_fields, None, access, None
         )
         try:
             company = await self.companies.create(values)
@@ -307,26 +329,19 @@ class CompanyService:
         data: CompanyUpdate,
         *,
         expected_version: int,
-        custom_fields: Mapping[str, Any] | None = None,
         access: FieldAudience | None = None,
     ) -> Company:
         await self._require_full_company(company_id)
-        values = data.model_dump(exclude_unset=True)
-        if access is not None:
-            existing = (await self.get(company_id)).custom_fields
-            values |= await _custom_values(
-                self.session, "org.company", None, custom_fields, existing, access, company_id
-            )
-        elif custom_fields:
-            raise ValueError("custom_fields requires the caller's access context")
+        values = data.model_dump(exclude_unset=True, exclude={"custom_fields"})
+        # Nilai lama (field kustom, logo) hanya sah bila dibaca pada versi `expected_version`
+        # (dicek `_custom_changes`): UPDATE ber-versi (StaleDataError → 409) lalu menjamin tak ada
+        # penulis lain di antaranya; 409 → transaksi batal dan penjadwalan GC ikut batal.
+        current = await self.get(company_id)
+        values |= await _custom_changes(
+            self.session, current, None, data.custom_fields, access, expected_version
+        )
         old_logo: str | None = None
         if "logo_key" in values:
-            # Nilai lama hanya sah bila dibaca pada versi `expected_version`: UPDATE ber-versi
-            # (StaleDataError → 409) lalu menjamin tak ada penulis lain di antaranya; 409 →
-            # transaksi batal dan penjadwalan GC ikut batal.
-            current = await self.get(company_id)
-            if current.version != expected_version:
-                raise VersionConflict()
             old_logo = current.logo_key
             if values["logo_key"] != old_logo:  # kirim ulang nilai sama tak pernah ditolak
                 await self._check_logo_key(company_id, values["logo_key"])
@@ -420,10 +435,9 @@ class BranchService:
         self,
         data: BranchCreate,
         *,
-        custom_fields: Mapping[str, Any] | None = None,
         access: FieldAudience | None = None,
     ) -> Branch:
-        values = data.model_dump()
+        values = data.model_dump(exclude={"custom_fields"})
         self.branches.check_create_scope(values)  # scope.denied sebelum cek referensi
         if await self.companies.get(data.company_id) is None:
             raise RecordReferenceInvalid()
@@ -431,10 +445,10 @@ class BranchService:
             self.session,
             "org.branch",
             data.company_id,
-            custom_fields,
+            data.custom_fields,
             None,
             access,
-            values.get("id"),
+            None,
         )
         try:
             return await self.branches.create(values)
@@ -449,23 +463,13 @@ class BranchService:
         data: BranchUpdate,
         *,
         expected_version: int,
-        custom_fields: Mapping[str, Any] | None = None,
         access: FieldAudience | None = None,
     ) -> Branch:
-        values = data.model_dump(exclude_unset=True)
-        if access is not None:
-            branch = await self.get(branch_id)
-            values |= await _custom_values(
-                self.session,
-                "org.branch",
-                branch.company_id,
-                custom_fields,
-                branch.custom_fields,
-                access,
-                branch_id,
-            )
-        elif custom_fields:
-            raise ValueError("custom_fields requires the caller's access context")
+        values = data.model_dump(exclude_unset=True, exclude={"custom_fields"})
+        branch = await self.get(branch_id)
+        values |= await _custom_changes(
+            self.session, branch, branch.company_id, data.custom_fields, access, expected_version
+        )
         try:
             return await self.branches.update(branch_id, values, expected_version=expected_version)
         except IntegrityError as exc:
@@ -552,10 +556,9 @@ class WarehouseService:
         self,
         data: WarehouseCreate,
         *,
-        custom_fields: Mapping[str, Any] | None = None,
         access: FieldAudience | None = None,
     ) -> Warehouse:
-        values = data.model_dump()
+        values = data.model_dump(exclude={"custom_fields"})
         self.warehouses.check_create_scope(values)  # scope.denied sebelum cek referensi
         if await self.companies.get(data.company_id) is None:
             raise RecordReferenceInvalid()
@@ -564,10 +567,10 @@ class WarehouseService:
             self.session,
             "org.warehouse",
             data.company_id,
-            custom_fields,
+            data.custom_fields,
             None,
             access,
-            values.get("id"),
+            None,
         )
         try:
             return await self.warehouses.create(values)
@@ -582,25 +585,19 @@ class WarehouseService:
         data: WarehouseUpdate,
         *,
         expected_version: int,
-        custom_fields: Mapping[str, Any] | None = None,
         access: FieldAudience | None = None,
     ) -> Warehouse:
-        values = data.model_dump(exclude_unset=True)
-        if access is not None:
-            current = await self.get(warehouse_id)
-            values |= await _custom_values(
-                self.session,
-                "org.warehouse",
-                current.company_id,
-                custom_fields,
-                current.custom_fields,
-                access,
-                warehouse_id,
-            )
-        elif custom_fields:
-            raise ValueError("custom_fields requires the caller's access context")
+        values = data.model_dump(exclude_unset=True, exclude={"custom_fields"})
+        warehouse = await self.get(warehouse_id)
+        values |= await _custom_changes(
+            self.session,
+            warehouse,
+            warehouse.company_id,
+            data.custom_fields,
+            access,
+            expected_version,
+        )
         if "branch_id" in values:
-            warehouse = await self.get(warehouse_id)
             self.warehouses.check_write_scope(
                 lambda attr: values[attr] if attr in values else getattr(warehouse, attr)
             )

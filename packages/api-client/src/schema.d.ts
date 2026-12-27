@@ -1428,6 +1428,10 @@ export interface components {
              * Format: uuid
              */
             company_id: string;
+            /** Custom Fields */
+            custom_fields?: {
+                [key: string]: unknown;
+            };
             /** Name */
             name: string;
             /** Timezone */
@@ -1498,6 +1502,10 @@ export interface components {
             address?: string | null;
             /** Code */
             code?: string | null;
+            /** Custom Fields */
+            custom_fields?: {
+                [key: string]: unknown;
+            } | null;
             /** Name */
             name?: string | null;
             /** Timezone */
@@ -1517,6 +1525,10 @@ export interface components {
             address: string;
             /** Code */
             code: string;
+            /** Custom Fields */
+            custom_fields?: {
+                [key: string]: unknown;
+            };
             /**
              * Default Language
              * @default id
@@ -1632,6 +1644,10 @@ export interface components {
             address?: string | null;
             /** Code */
             code?: string | null;
+            /** Custom Fields */
+            custom_fields?: {
+                [key: string]: unknown;
+            } | null;
             /** Default Language */
             default_language?: ("id" | "en") | null;
             /** Fiscal Year Start Month */
@@ -2821,6 +2837,10 @@ export interface components {
              * Format: uuid
              */
             company_id: string;
+            /** Custom Fields */
+            custom_fields?: {
+                [key: string]: unknown;
+            };
             /** Name */
             name: string;
         };
@@ -2889,6 +2909,10 @@ export interface components {
             branch_id?: string | null;
             /** Code */
             code?: string | null;
+            /** Custom Fields */
+            custom_fields?: {
+                [key: string]: unknown;
+            } | null;
             /** Name */
             name?: string | null;
         };

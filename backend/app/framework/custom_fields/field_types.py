@@ -293,11 +293,16 @@ def _check_range(value: Decimal | int | str, spec: FieldSpec) -> None:
         raise ValueIssue("max")
 
 
+def _storable(value: str) -> bool:
+    """False untuk NUL atau surrogate tak berpasangan: ditolak `jsonb`, jadi 500 bila lolos."""
+    return "\x00" not in value and not any("\ud800" <= c <= "\udfff" for c in value)
+
+
 def normalize_value(spec: FieldSpec, raw: Any, *, for_filter: bool = False) -> Any:
     """Nilai kanonik, atau `ValueIssue`. `for_filter` melewati batas/opsi."""
     t, cfg = spec.field_type, spec.config
     if t == "text":
-        if not isinstance(raw, str):
+        if not isinstance(raw, str) or not _storable(raw):
             raise ValueIssue("type")
         text = raw.strip()
         if for_filter and len(text) > MAX_TEXT_LENGTH:

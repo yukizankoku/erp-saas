@@ -4,11 +4,18 @@ import json
 import re
 from datetime import datetime
 from functools import lru_cache
-from typing import Any, ClassVar, Literal, Self
+from typing import Annotated, Any, ClassVar, Literal, Self
 from uuid import UUID
 from zoneinfo import available_timezones
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+from pydantic import (
+    AfterValidator,
+    BaseModel,
+    ConfigDict,
+    Field,
+    field_validator,
+    model_validator,
+)
 
 from app.framework.attachments.schemas import UploadTarget
 from app.framework.list_query import ListGroup
@@ -91,6 +98,22 @@ class _Validated(_Strict):
         return None if v is None else validate_currency(v)
 
 
+_CUSTOM_KEY_MAX = 64
+
+
+def _check_custom_keys(value: dict[str, Any] | None) -> dict[str, Any] | None:
+    """Hanya bentuk key (ikut dipantulkan di `errors[].loc`); isi dinilai `prepare_write`."""
+    for key in value or {}:
+        if not 1 <= len(key) <= _CUSTOM_KEY_MAX:
+            raise ValueError(f"custom_fields keys must be 1-{_CUSTOM_KEY_MAX} characters")
+        _check_text(key)
+    return value
+
+
+# Kunci tanpa prefix `cf.`; key yang tidak dikirim tidak berubah, `null` mengosongkan (ADR 0014 §5).
+CustomFieldsIn = Annotated[dict[str, Any], AfterValidator(_check_custom_keys)]
+
+
 class _Update(_Validated):
     """Field yang tidak dikirim tidak diubah; `null` hanya sah untuk field di `nullable`."""
 
@@ -114,6 +137,7 @@ class CompanyCreate(_Validated):
     timezone: str = "Asia/Jakarta"
     default_language: Literal["id", "en"] = "id"
     fiscal_year_start_month: int = Field(default=1, ge=1, le=12)
+    custom_fields: CustomFieldsIn = Field(default_factory=dict)
 
 
 class LogoUploadRequest(_Strict):
@@ -141,6 +165,7 @@ class CompanyUpdate(_Update):
     timezone: str | None = None
     default_language: Literal["id", "en"] | None = None
     fiscal_year_start_month: int | None = Field(default=None, ge=1, le=12)
+    custom_fields: CustomFieldsIn | None = None
 
     nullable = frozenset({"npwp", "logo_key"})
 
@@ -151,6 +176,7 @@ class BranchCreate(_Validated):
     name: str = Field(min_length=1, max_length=200)
     address: str = ""
     timezone: str | None = None
+    custom_fields: CustomFieldsIn = Field(default_factory=dict)
 
 
 class BranchUpdate(_Update):
@@ -160,6 +186,7 @@ class BranchUpdate(_Update):
     name: str | None = Field(default=None, min_length=1, max_length=200)
     address: str | None = None
     timezone: str | None = None
+    custom_fields: CustomFieldsIn | None = None
 
 
 class WarehouseCreate(_Validated):
@@ -167,6 +194,7 @@ class WarehouseCreate(_Validated):
     branch_id: UUID | None = None
     code: str = Field(min_length=1, max_length=32)
     name: str = Field(min_length=1, max_length=200)
+    custom_fields: CustomFieldsIn = Field(default_factory=dict)
 
 
 class WarehouseUpdate(_Update):
@@ -175,6 +203,7 @@ class WarehouseUpdate(_Update):
     branch_id: UUID | None = None
     code: str | None = Field(default=None, min_length=1, max_length=32)
     name: str | None = Field(default=None, min_length=1, max_length=200)
+    custom_fields: CustomFieldsIn | None = None
 
 
 _SETTINGS_MAX_KEYS = 50
