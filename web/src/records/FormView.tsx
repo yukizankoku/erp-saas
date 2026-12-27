@@ -3,6 +3,7 @@ import {
 } from "@erp/ui";
 import { ApiError } from "@erp/api-client";
 import { useEffect, useId, useMemo, useRef, useState } from "react";
+import type { ReactNode } from "react";
 
 import { isForbidden, useErrorMessage } from "../auth/errors";
 import { useI18n } from "../i18n-context";
@@ -52,6 +53,16 @@ export interface FormViewProps {
   forbiddenMessage?: string;
   /** Dipanggil pada setiap percobaan simpan, sebelum validasi. */
   onSubmit?: () => void;
+  /** Mode API, record yang sudah ada: isi tambahan di bawah field (mis. logo) yang menyimpan sendiri. */
+  extra?: (ctx: RecordContext) => ReactNode;
+}
+
+export interface RecordContext {
+  row: Row;
+  /** Pakai versi terbaru hasil simpanan `extra`; isian yang belum disimpan dipertahankan. */
+  replace: (row: Row) => void;
+  /** Muat ulang record (mis. versinya basi). */
+  refresh: () => void;
 }
 
 export function FormView(props: FormViewProps) {
@@ -73,13 +84,13 @@ function requestBody(fields: FieldMeta[], can: Can, values: Row, before: Row | n
     }
     const v = clean(f, values[f.key]);
     if (before) {
-      if (v !== clean(f, before[f.key])) out[f.key] = v === "" && f.type !== "text" ? null : v;
+      if (v !== clean(f, before[f.key])) out[f.key] = v === "" && (f.type !== "text" || f.nullable) ? null : v;
     } else if (!blank(v)) out[f.key] = v;
   }
   return out;
 }
 
-function ApiForm({ record, model, can, onSaved, onConflict, forbiddenMessage, ...rest }: FormViewProps & { record: NonNullable<FormViewProps["record"]> }) {
+function ApiForm({ record, model, can, onSaved, onConflict, forbiddenMessage, extra, ...rest }: FormViewProps & { record: NonNullable<FormViewProps["record"]> }) {
   const { t } = useI18n();
   const errorMessage = useErrorMessage();
   const { source, id } = record;
@@ -155,9 +166,14 @@ function ApiForm({ record, model, can, onSaved, onConflict, forbiddenMessage, ..
   };
 
   const allowed = model.actions?.[id ? "edit" : "create"] === true;
+  const refresh = () => {
+    onConflict?.();
+    source.get(id!).then(setRow, (e: unknown) => setMessage(errorMessage(e)));
+  };
   return (
     <Form {...rest} model={model} can={can} initial={row ?? undefined} companyId={record.companyId} serverErrors={serverErrors}
-      message={message} busy={busy} canSave={allowed} onSave={(v) => void save(v)} />
+      message={message} busy={busy} canSave={allowed} onSave={(v) => void save(v)}
+      extraNode={row && extra?.({ row, replace: setRow, refresh })} />
   );
 }
 
@@ -168,10 +184,11 @@ interface FormProps extends FormViewProps {
   message?: string | null;
   busy?: boolean;
   canSave?: boolean;
+  extraNode?: ReactNode;
 }
 
 function Form({
-  model, can, initial, onSave, onSubmit, onAction, onCancel, lookups, debounceMs = 500, companyId, serverErrors, message, busy, canSave = true,
+  model, can, initial, onSave, onSubmit, onAction, onCancel, lookups, debounceMs = 500, companyId, serverErrors, message, busy, canSave = true, extraNode,
 }: FormProps) {
   const api = companyId !== undefined;
   const { t, locale } = useI18n();
@@ -282,7 +299,8 @@ function Form({
     const local = shown(f.key);
     const err = local ? t(`validation.${local}`) : edited.keys.has(f.key) ? undefined : serverErrors?.[f.key];
     const hidden = isHiddenRef(f, values[f.key]);
-    const described = [err && `${id}-err`, hidden && `${id}-hint`].filter(Boolean).join(" ") || undefined;
+    const hint = hidden ? "records.ref.hidden" : f.hintKey;
+    const described = [err && `${id}-err`, hint && `${id}-hint`].filter(Boolean).join(" ") || undefined;
     const common = {
       id,
       disabled: !writable,
@@ -321,9 +339,11 @@ function Form({
       input = <MoneyInput {...special} field={f} label={labelText(f, t, locale)} />;
     } else if (f.type === "date" || f.type === "datetime") {
       input = <DateInput {...special} type={f.type} />;
-    } else if (f.type === "select") {
+    } else if (f.type === "select" || f.options) {
+      // Angka dengan pilihan tetap (mis. bulan) disimpan sebagai angka.
+      const pick = (next: string) => set(f.key, f.type === "number" && next ? Number(next) : next);
       input = (
-        <Select {...common} value={String(v ?? "")} onChange={(e) => set(f.key, e.target.value)}>
+        <Select {...common} value={String(v ?? "")} onChange={(e) => pick(e.target.value)}>
           <option value="">{t("records.choose")}</option>
           {f.options?.map((o) => <option key={o.value} value={o.value}>{labelText(o, t, locale)}</option>)}
         </Select>
@@ -335,7 +355,7 @@ function Form({
       );
     } else {
       input = (
-        <Input {...common} maxLength={f.maxLength}
+        <Input {...common} maxLength={f.maxLength} autoComplete="off" list={f.suggestions && `${id}-list`}
           inputMode={f.type === "number" || f.type === "money" ? "decimal" : undefined}
           className={f.type === "number" || f.type === "money" ? "text-right tabular-nums" : undefined}
           value={String(v ?? "")} onChange={(e) => set(f.key, e.target.value)} />
@@ -347,7 +367,8 @@ function Form({
           {labelText(f, t, locale)}{f.required && <span aria-hidden="true" className="text-danger"> *</span>}
         </label>
         {input}
-        {hidden && <p id={`${id}-hint`} className="mt-1 text-muted">{t("records.ref.hidden")}</p>}
+        {f.suggestions && <datalist id={`${id}-list`}>{f.suggestions.map((s) => <option key={s} value={s} />)}</datalist>}
+        {hint && <p id={`${id}-hint`} className="mt-1 text-muted">{t(hint)}</p>}
         {err && <p id={`${id}-err`} role="alert" className="mt-1 text-danger">{err}</p>}
       </div>
     );
@@ -387,6 +408,7 @@ function Form({
             ))}
           </Tabs>
         )}
+        {extraNode}
         {message && <p role="alert" className="text-danger">{message}</p>}
         <div className="flex flex-wrap gap-2">
           {canSave && <Button type="submit" variant="primary" disabled={busy}>{t("common.save")}</Button>}

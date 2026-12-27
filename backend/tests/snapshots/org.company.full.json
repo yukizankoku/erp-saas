@@ -67,6 +67,7 @@
       "sortable": false,
       "filterable": false,
       "groupable": false,
+      "nullable": true,
       "maxLength": 16
     },
     {
@@ -93,6 +94,7 @@
       "sortable": false,
       "filterable": true,
       "groupable": true,
+      "defaultValue": "IDR",
       "filterOps": [
         "eq",
         "ne",
@@ -113,6 +115,7 @@
       "sortable": false,
       "filterable": false,
       "groupable": false,
+      "defaultValue": "Asia/Jakarta",
       "maxLength": 64
     },
     {
@@ -126,6 +129,7 @@
       "sortable": false,
       "filterable": true,
       "groupable": true,
+      "defaultValue": "id",
       "filterOps": [
         "eq",
         "ne",
@@ -153,7 +157,8 @@
       "searchable": false,
       "sortable": false,
       "filterable": false,
-      "groupable": false
+      "groupable": false,
+      "defaultValue": 1
     }
   ],
   "actions": {

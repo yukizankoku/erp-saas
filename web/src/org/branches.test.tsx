@@ -22,6 +22,7 @@ function setup(path: string, handlers: Record<string, (r: Request) => Response> 
     [BRANCH_META_PATH]: () => jsonResponse(200, branchMeta()),
     [WAREHOUSE_META_PATH]: () => jsonResponse(200, warehouseMeta()),
     [`GET ${BR}`]: () => page([BRANCH]),
+    [`GET ${BR}/${B1}`]: () => jsonResponse(200, BRANCH),
     [`GET ${WHP}`]: () => page([WH]),
     ...handlers,
   });
@@ -53,11 +54,11 @@ describe("Cabang", () => {
     const f = setup("/org/branches", { [`POST ${BR}`]: () => jsonResponse(201, BRANCH) });
     render(<App />);
     await screen.findByText("Jakarta");
-    fireEvent.change(screen.getByLabelText("Kode cabang"), { target: { value: " SBY " } });
-    fireEvent.change(screen.getByLabelText("Nama cabang"), { target: { value: "Surabaya" } });
+    fireEvent.change(screen.getByLabelText(/^Kode cabang/), { target: { value: " SBY " } });
+    fireEvent.change(screen.getByLabelText(/^Nama cabang/), { target: { value: "Surabaya" } });
     fireEvent.click(screen.getByRole("button", { name: "Simpan" }));
     expect(await screen.findByText("Cabang disimpan.")).toBeInTheDocument();
-    expect(f.calls.find((c) => c.key === `POST ${BR}`)?.body).toEqual({ company_id: C1, code: "SBY", name: "Surabaya", address: "" });
+    expect(f.calls.find((c) => c.key === `POST ${BR}`)?.body).toEqual({ company_id: C1, code: "SBY", name: "Surabaya" });
     await waitFor(() => expect(f.calls.filter((c) => c.key === `GET ${BR}`).length).toBe(2));
   });
 
@@ -66,11 +67,25 @@ describe("Cabang", () => {
     render(<App />);
     await screen.findByText("Jakarta");
     fireEvent.click(screen.getByRole("button", { name: "Ubah JKT" }));
-    fireEvent.change(screen.getByLabelText("Nama cabang"), { target: { value: "Jakarta Pusat" } });
+    await screen.findByDisplayValue("Jakarta");
+    fireEvent.change(screen.getByLabelText(/^Nama cabang/), { target: { value: "Jakarta Pusat" } });
     fireEvent.click(screen.getByRole("button", { name: "Simpan" }));
     await screen.findByText("Cabang disimpan.");
     expect(f.seen.find((s) => s.key.startsWith("PATCH"))?.ifMatch).toBe('"3"');
-    expect(f.calls.find((c) => c.key.startsWith("PATCH"))?.body).toMatchObject({ name: "Jakarta Pusat", timezone: "Asia/Jakarta" });
+    expect(f.calls.find((c) => c.key.startsWith("PATCH"))?.body).toEqual({ name: "Jakarta Pusat" });
+  });
+
+  it("zona waktu: saran IANA, keterangan, dan dikosongkan = null", async () => {
+    const f = setup("/org/branches", { [`PATCH ${BR}/${B1}`]: () => jsonResponse(200, BRANCH) });
+    render(<App />);
+    fireEvent.click(await screen.findByRole("button", { name: "Ubah JKT" }));
+    const tz = await screen.findByDisplayValue("Asia/Jakarta");
+    expect(tz).toHaveAccessibleDescription(/Kosong = ikut perusahaan/);
+    expect((tz as HTMLInputElement).list?.querySelector('option[value="Asia/Makassar"]')).not.toBeNull();
+    fireEvent.change(tz, { target: { value: "" } });
+    fireEvent.click(screen.getByRole("button", { name: "Simpan" }));
+    await screen.findByText("Cabang disimpan.");
+    expect(f.calls.find((c) => c.key.startsWith("PATCH"))?.body).toEqual({ timezone: null });
   });
 
   it("hapus cabang: konfirmasi, DELETE dengan If-Match, lalu muat ulang", async () => {
@@ -128,8 +143,8 @@ describe("Cabang", () => {
     });
     render(<App />);
     await screen.findByText("Jakarta");
-    fireEvent.change(screen.getByLabelText("Kode cabang"), { target: { value: "X" } });
-    fireEvent.change(screen.getByLabelText("Nama cabang"), { target: { value: "Y" } });
+    fireEvent.change(screen.getByLabelText(/^Kode cabang/), { target: { value: "X" } });
+    fireEvent.change(screen.getByLabelText(/^Nama cabang/), { target: { value: "Y" } });
     fireEvent.change(screen.getByLabelText(/^Zona waktu cabang/), { target: { value: "Mars/Base" } });
     fireEvent.click(screen.getByRole("button", { name: "Simpan" }));
     expect(await screen.findByText("Nilai tidak valid.")).toBeInTheDocument();

@@ -25,6 +25,7 @@ function setup(path: string, handlers: Record<string, (r: Request) => Response |
     [BRANCH_META_PATH]: () => jsonResponse(200, branchMeta()),
     [WAREHOUSE_META_PATH]: () => jsonResponse(200, warehouseMeta()),
     [`GET ${CO}`]: () => page([COMPANY]),
+    [`GET ${CO}/${C1}`]: () => jsonResponse(200, COMPANY),
     [`GET ${BR}`]: () => page([BRANCH]),
     [`GET ${BR}/${B1}`]: () => jsonResponse(200, BRANCH),
     [`GET ${WHP}`]: () => page([WH]),
@@ -63,11 +64,12 @@ describe("Konflik versi saat menyimpan", () => {
   it("cabang: versi terbaru dimuat, pengguna diberi tahu, simpan berikutnya memakai versi baru", async () => {
     const f = setup("/org/branches", conflict(BR, BRANCH, { address: "Jl. Baru" }));
     fireEvent.click(await screen.findByRole("button", { name: "Ubah JKT" }));
-    type("Nama cabang", "Punyaku");
+    await screen.findByDisplayValue("Jakarta");
+    type(/^Nama cabang/, "Punyaku");
     save();
-    expect(await screen.findByRole("alert")).toHaveTextContent("Versi terbaru sudah dimuat");
-    expect(screen.getByLabelText("Nama cabang")).toHaveValue("Punyaku");
-    expect(screen.getByLabelText(/Alamat/, { selector: "#branch-form-address" })).toHaveValue("Jl. Baru");
+    expect(await screen.findByText(/Versi terbaru sudah dimuat/)).toBeInTheDocument();
+    expect(screen.getByLabelText(/^Nama cabang/)).toHaveValue("Punyaku");
+    expect(screen.getByLabelText(/^Alamat cabang/)).toHaveValue("Jl. Baru");
     save();
     expect(await screen.findByText("Cabang disimpan.")).toBeInTheDocument();
     expect(f.ifMatch).toEqual(['"3"', '"4"']);
@@ -91,12 +93,13 @@ describe("Konflik versi saat menyimpan", () => {
   it("company: versi terbaru dimuat dan simpan berikutnya memakai versi baru", async () => {
     const f = setup("/org/companies", conflict(CO, COMPANY, { address: "Jl. Baru" }));
     fireEvent.click(await screen.findByRole("button", { name: "Ubah PT Alfa" }));
-    type("Nama legal", "PT Punyaku", "#co-form-legal_name");
+    await screen.findByDisplayValue("PT Alfa");
+    type(/^Nama legal/, "PT Punyaku");
     save();
     expect(await screen.findByText(/Versi terbaru sudah dimuat/)).toBeInTheDocument();
     save();
     expect(await screen.findByText("Perusahaan disimpan.")).toBeInTheDocument();
-    expect(f.ifMatch).toEqual(["3", "4"]);
+    expect(f.ifMatch).toEqual(['"3"', '"4"']);
   });
 });
 
@@ -235,20 +238,28 @@ describe("Regresi QA", () => {
   it("cabang: muat ulang konflik yang terlambat tidak mengambil alih form baris lain", async () => {
     const other = { ...BRANCH, id: B2, code: "SBY", name: "Surabaya" };
     const pending = held();
+    let conflicted = false;
     const f = setup("/org/branches", {
       [`GET ${BR}`]: () => page([BRANCH, other]),
-      [`GET ${BR}/${B1}`]: () => pending.response,
-      [`PATCH ${BR}/${B1}`]: () => problem(409, "record.version_conflict"),
+      [`GET ${BR}/${B1}`]: () => (conflicted ? pending.response : jsonResponse(200, BRANCH)),
+      [`GET ${BR}/${B2}`]: () => jsonResponse(200, other),
+      [`PATCH ${BR}/${B1}`]: () => {
+        conflicted = true;
+        return problem(409, "record.version_conflict");
+      },
       [`PATCH ${BR}/${B2}`]: () => jsonResponse(200, other),
     });
     fireEvent.click(await screen.findByRole("button", { name: "Ubah JKT" }));
+    await screen.findByDisplayValue("Jakarta");
+    type(/^Nama cabang/, "Punyaku");
     save();
-    await waitFor(() => expect(f.calls.some((c) => c.key === `GET ${BR}/${B1}`)).toBe(true));
+    await waitFor(() => expect(f.calls.filter((c) => c.key === `GET ${BR}/${B1}`)).toHaveLength(2));
     fireEvent.click(screen.getByRole("button", { name: "Ubah SBY" }));
     pending.release(jsonResponse(200, { ...BRANCH, version: 4 }));
     await waitFor(() => expect(screen.getByRole("button", { name: "Simpan" })).toBeEnabled());
-    expect(screen.getByLabelText("Nama cabang")).toHaveValue("Surabaya");
+    expect(screen.getByLabelText(/^Nama cabang/)).toHaveValue("Surabaya");
     expect(screen.queryByText(/Versi terbaru sudah dimuat/)).toBeNull();
+    type(/^Nama cabang/, "Surabaya Baru");
     save();
     await screen.findByText("Cabang disimpan.");
     expect(f.calls.filter((c) => c.key.startsWith("PATCH")).map((c) => c.key)).toEqual([`PATCH ${BR}/${B1}`, `PATCH ${BR}/${B2}`]);
