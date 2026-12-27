@@ -355,6 +355,104 @@ async def test_purge_job_after_retention_and_enqueue(
     assert purge_rows == 4
 
 
+async def test_purge_job_skips_records_locked_by_others(
+    session_factory: Factory, admin_engine: AsyncEngine
+) -> None:
+    """#241: record terkunci dilewati utuh dengan anaknya, tidak membatalkan purge record lain."""
+    tenant = uuid7()
+    locked = await _doc(session_factory, tenant, "LOCKED", lines=3)
+    free = [await _doc(session_factory, tenant, f"FREE{i}", lines=0) for i in range(2)]
+    for doc in (locked, *free):
+        await _delete(session_factory, tenant, doc)
+    later = datetime.now(UTC) + timedelta(days=31)
+    async with admin_engine.connect() as holder:
+        await holder.execute(
+            text("SELECT 1 FROM rls_test_recycle_docs WHERE id = :i FOR UPDATE"), {"i": locked}
+        )
+        with tenant_context(tenant, user_id=None):
+            async with session_factory() as session:
+                await session.execute(text("SET LOCAL lock_timeout = '200ms'"))
+                summary = await RecycleBinService.system(session).purge_expired(now=later)
+                await session.commit()
+        await holder.rollback()
+    left = "SELECT count(*) FROM rls_test_recycle_docs WHERE tenant_id = :t"
+    assert await _scalar(admin_engine, left, t=tenant) == 1
+    assert {i for _, i in summary.purged_ids} == set(free) and summary.skipped == 1
+    lines = "SELECT count(*) FROM rls_test_recycle_lines WHERE tenant_id = :t"
+    assert await _scalar(admin_engine, lines, t=tenant) == 3
+
+    with tenant_context(tenant, user_id=None):
+        await run_purge_job(session_factory, {}, now=later)  # dicoba lagi setelah kunci lepas
+    assert await _scalar(admin_engine, left, t=tenant) == 0
+    assert await _scalar(admin_engine, lines, t=tenant) == 0
+
+
+async def test_purge_job_keeps_children_of_a_blocked_parent_restorable(
+    session_factory: Factory, admin_engine: AsyncEngine
+) -> None:
+    """Induk yang tak bisa di-purge tidak kehilangan anaknya; anak yang dihapus sendiri tetap."""
+    tenant = uuid7()
+    doc_id = await _doc(session_factory, tenant, "POSTED", lines=2)
+    lines = "SELECT count(*) FROM rls_test_recycle_lines WHERE tenant_id = :t"
+    async with session_factory() as session:
+        with tenant_context(tenant, user_id=uuid7()):
+            repo = RecycleLineRepository(session)
+            alone = await repo.create({"doc_id": doc_id, "label": "alone"})
+            await repo.soft_delete(alone.id, expected_version=alone.version)
+            await session.commit()
+    await _delete(session_factory, tenant, doc_id)
+    async with admin_engine.begin() as conn:
+        await conn.execute(
+            text("UPDATE rls_test_recycle_docs SET status = 'posted' WHERE id = :i"), {"i": doc_id}
+        )
+    later = datetime.now(UTC) + timedelta(days=31)
+    with tenant_context(tenant, user_id=None):
+        summary = await run_purge_job(session_factory, {}, now=later)
+    assert [i for _, i in summary.purged_ids] == [alone.id] and summary.skipped == 1
+    assert await _scalar(admin_engine, lines, t=tenant) == 2
+
+
+async def test_purge_job_stops_after_too_many_locked_records(
+    session_factory: Factory,
+    admin_engine: AsyncEngine,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Tunggu kunci berlaku per record: run berhenti lebih awal, bukan melampaui lease job."""
+    monkeypatch.setattr("app.framework.recycle.MAX_LOCK_SKIPS", 2)
+    tenant = uuid7()
+    docs = [await _doc(session_factory, tenant, f"D{i}", lines=0) for i in range(4)]
+    for doc in docs:
+        await _delete(session_factory, tenant, doc)
+    async with admin_engine.connect() as holder:
+        await holder.execute(
+            text("SELECT 1 FROM rls_test_recycle_docs WHERE id = ANY(:i) FOR UPDATE"),
+            {"i": docs[:3]},
+        )
+        with tenant_context(tenant, user_id=None):
+            async with session_factory() as session:
+                await session.execute(text("SET LOCAL lock_timeout = '100ms'"))
+                with caplog.at_level("WARNING", logger="app.framework.recycle"):
+                    summary = await RecycleBinService.system(session).purge_expired(
+                        now=datetime.now(UTC) + timedelta(days=31)
+                    )
+        await holder.rollback()
+    assert summary.skipped == 2 and summary.purged == 0
+    assert "stopped early: 2 locked records" in caplog.text
+
+
+async def test_purge_job_bounds_lock_wait_unless_caller_did(session_factory: Factory) -> None:
+    tenant, show = uuid7(), text("SELECT current_setting('lock_timeout')")
+    with tenant_context(tenant, user_id=None):
+        async with session_factory() as session:
+            await RecycleBinService.system(session).purge_expired()
+            assert await session.scalar(show) == "3s"
+        async with session_factory() as session:
+            await session.execute(text("SET LOCAL lock_timeout = '200ms'"))
+            await RecycleBinService.system(session).purge_expired()
+            assert await session.scalar(show) == "200ms"
+
+
 async def test_purge_blocked_when_child_deleted_later_than_cutoff(
     session_factory: Factory, admin_engine: AsyncEngine
 ) -> None:

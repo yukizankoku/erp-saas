@@ -30,8 +30,9 @@ from typing import Any
 from uuid import UUID
 
 import sqlalchemy as sa
-from sqlalchemy.exc import IntegrityError
+from sqlalchemy.exc import DBAPIError, IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+from sqlalchemy.orm import aliased
 from sqlalchemy.orm.exc import StaleDataError
 
 from app.core.iam.registry import registry
@@ -41,6 +42,7 @@ from app.core.tenancy.context import current_user_id, get_context, require_tenan
 from app.core.tenancy.session import ensure_tenant_bound
 from app.framework.audit.recorder import PURGE_INFO_KEY
 from app.framework.errors import (
+    TRANSIENT_LOCK_SQLSTATES,
     InvalidInput,
     PermissionDenied,
     ProblemError,
@@ -67,6 +69,12 @@ DEFAULT_PAGE_SIZE = 50
 MAX_PAGE_SIZE = 200
 MAX_WINDOW = 5000  # page * page_size maksimum (listing global menggabung di memori)
 PURGE_JOB_NAME = "recycle.purge_expired"
+# Satu baris yang lama dikunci tidak boleh menggantung job; setelan pemanggil dihormati.
+_PURGE_LOCK_TIMEOUT = sa.text(
+    "SELECT set_config('lock_timeout', '3s', true) WHERE current_setting('lock_timeout') = '0'"
+)
+# Tunggu kunci berlaku per record: tanpa batas ini run bisa melampaui lease job.
+MAX_LOCK_SKIPS = 20
 
 
 # ------------------------------------------------------------------ registri model & relasi
@@ -159,6 +167,34 @@ def _parents(model: type[BaseRecord]) -> list[tuple[type[BaseRecord], str]]:
             if element.column.name == "id" and element.parent.name != "tenant_id":
                 out.append((parent, mapper.get_property_by_column(element.parent).key))
     return out
+
+
+def _awaits_parent_purge(model: type[BaseRecord]) -> list[sa.ColumnElement[bool]]:
+    """Baris yang terhapus sebatch dengan induk yang masih di bin: hanya ikut purge induknya."""
+    out: list[sa.ColumnElement[bool]] = []
+    for parent_model, fk_attr in _parents(model):
+        if model.__tablename__ not in getattr(parent_model, "__recycle_children__", ()):  # type: ignore[attr-defined]
+            continue
+        parent = aliased(parent_model)
+        out.append(
+            sa.exists().where(
+                parent.id == getattr(model, fk_attr),
+                parent.tenant_id == model.tenant_id,
+                parent.deleted_at.is_not(None),
+                parent.delete_batch_id == model.delete_batch_id,
+            )
+        )
+    return out
+
+
+def _skip_reason(exc: Exception) -> str | None:
+    """Alasan record boleh dilewati job purge; None = galat lain, harus dilempar."""
+    if isinstance(exc, ProblemError):
+        return exc.code
+    if isinstance(exc, StaleDataError):  # anaknya berubah di antara baca dan DELETE
+        return "stale"
+    state = getattr(getattr(exc, "orig", None), "sqlstate", None)
+    return f"lock {state}" if state in TRANSIENT_LOCK_SQLSTATES else None
 
 
 def storage_key_allowed(model: type[BaseRecord], column: str, record_id: UUID, key: str) -> bool:
@@ -748,12 +784,19 @@ class RecycleBinService:
     async def purge_expired(
         self, *, now: datetime | None = None, limit_per_model: int = 200
     ) -> PurgeSummary:
-        """Purge record terhapus yang melewati retensi (untuk job). Yang tak bisa dilewati."""
+        """Purge record terhapus yang melewati retensi (untuk job). Yang tak bisa dilewati.
+
+        Record yang sedang dikunci/diubah transaksi lain ikut dilewati (dicoba lagi run berikutnya);
+        savepoint per record menjaga hasil record lain. Anak sebatch hanya di-purge lewat induknya,
+        agar induk yang dilewati tetap bisa dipulihkan utuh.
+        """
         if not self._system:
             raise PermissionDenied()  # hanya job/kode platform
         await ensure_tenant_bound(self.session)
+        await self.session.execute(_PURGE_LOCK_TIMEOUT)
         cutoff = (now or datetime.now(UTC)) - self.retention
         total = PurgeSummary()
+        lock_skips = 0
         for name, model in sorted(recyclable_models().items()):
             if getattr(model, "__purge_exempt__", False) or not await self._has_delete_privilege(
                 model
@@ -765,6 +808,7 @@ class RecycleBinService:
                     model.tenant_id == require_tenant_id(),
                     model.deleted_at.is_not(None),
                     model.deleted_at <= cutoff,
+                    *(sa.not_(waiting) for waiting in _awaits_parent_purge(model)),
                 )
                 .order_by(model.deleted_at)
                 .limit(limit_per_model)
@@ -774,12 +818,20 @@ class RecycleBinService:
                     part = await self._purge_one(model, id, cutoff=cutoff)
                 except RecordNotFound:
                     continue  # sudah ikut terhapus sebagai anak induknya
-                except ProblemError as exc:
-                    logger.info("recycle purge skipped %s %s: %s", name, id, exc.code)
+                except (ProblemError, StaleDataError, DBAPIError) as exc:
+                    if (reason := _skip_reason(exc)) is None:
+                        raise
+                    logger.info("recycle purge skipped %s %s: %s", name, id, reason)
                     total.skipped += 1
+                    lock_skips += isinstance(exc, DBAPIError)
+                    if lock_skips >= MAX_LOCK_SKIPS:
+                        logger.warning("recycle purge stopped early: %d locked records", lock_skips)
+                        return total
                     continue
                 total.purged += part.purged
                 total.purged_ids.extend(part.purged_ids)
+        if total.skipped:
+            logger.warning("recycle purge skipped %d expired records", total.skipped)
         return total
 
 
