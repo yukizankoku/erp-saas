@@ -23,9 +23,10 @@ DELETE fisik lewat ORM (`session.delete`) → baris audit `purge` (listener `aft
 """
 
 import logging
-from collections.abc import Collection, Iterable, Mapping, Sequence
+from collections.abc import AsyncIterator, Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
+from time import monotonic
 from typing import Any
 from uuid import UUID
 
@@ -79,8 +80,9 @@ PURGE_JOB_NAME = "recycle.purge_expired"
 _PURGE_LOCK_TIMEOUT = sa.text(
     "SELECT set_config('lock_timeout', '3s', true) WHERE current_setting('lock_timeout') = '0'"
 )
-# Tunggu kunci berlaku per record: tanpa batas ini run bisa melampaui lease job.
-MAX_LOCK_SKIPS = 20
+# Batas satu run, jauh di bawah lease job (15 menit): tunggu kunci dan record yang tertahan berlaku
+# per record, jadi tanpa ini run bisa melampaui lease.
+PURGE_TIME_BUDGET_SECONDS = 300.0
 
 
 # ------------------------------------------------------------------ registri model & relasi
@@ -805,6 +807,33 @@ class RecycleBinService:
         summary.purged += 1
         summary.purged_ids.append((model.__tablename__, record.id))  # type: ignore[attr-defined]
 
+    async def _expired_ids(
+        self, model: type[BaseRecord], cutoff: datetime, page_size: int
+    ) -> AsyncIterator[UUID]:
+        """Id record terhapus yang lewat retensi, tertua dulu. Keyset: record yang dilewati tidak
+        menghalangi yang lebih baru."""
+        after: tuple[datetime, UUID] | None = None
+        while True:
+            stmt = (
+                sa.select(model.deleted_at, model.id)
+                .where(
+                    model.tenant_id == require_tenant_id(),
+                    model.deleted_at.is_not(None),
+                    model.deleted_at <= cutoff,
+                    *(sa.not_(waiting) for waiting in _awaits_parent_purge(model)),
+                )
+                .order_by(model.deleted_at, model.id)
+                .limit(page_size)
+            )
+            if after is not None:
+                stmt = stmt.where(sa.tuple_(model.deleted_at, model.id) > sa.tuple_(*after))
+            rows = (await self.session.execute(stmt)).all()
+            for row in rows:
+                yield row.id
+            if len(rows) < page_size:
+                return
+            after = (rows[-1].deleted_at, rows[-1].id)
+
     async def purge_expired(
         self, *, now: datetime | None = None, limit_per_model: int = 200
     ) -> PurgeSummary:
@@ -812,32 +841,26 @@ class RecycleBinService:
 
         Record yang sedang dikunci/diubah transaksi lain ikut dilewati (dicoba lagi run berikutnya);
         savepoint per record menjaga hasil record lain. Anak sebatch hanya di-purge lewat induknya,
-        agar induk yang dilewati tetap bisa dipulihkan utuh.
+        agar induk yang dilewati tetap bisa dipulihkan utuh. `limit_per_model` membatasi record yang
+        berhasil di-purge, bukan yang dicoba.
         """
         if not self._system:
             raise PermissionDenied()  # hanya job/kode platform
         await ensure_tenant_bound(self.session)
         await self.session.execute(_PURGE_LOCK_TIMEOUT)
         cutoff = (now or datetime.now(UTC)) - self.retention
+        started = monotonic()
         total = PurgeSummary()
-        lock_skips = 0
         for name, model in sorted(recyclable_models().items()):
             if getattr(model, "__purge_exempt__", False) or not await self._has_delete_privilege(
                 model
             ):
                 continue
-            stmt = (
-                sa.select(model.id)
-                .where(
-                    model.tenant_id == require_tenant_id(),
-                    model.deleted_at.is_not(None),
-                    model.deleted_at <= cutoff,
-                    *(sa.not_(waiting) for waiting in _awaits_parent_purge(model)),
-                )
-                .order_by(model.deleted_at)
-                .limit(limit_per_model)
-            )
-            for id in (await self.session.scalars(stmt)).all():
+            done = 0
+            async for id in self._expired_ids(model, cutoff, limit_per_model):
+                if monotonic() - started >= PURGE_TIME_BUDGET_SECONDS:
+                    logger.warning("recycle purge stopped early: skipped %d", total.skipped)
+                    return total
                 try:
                     part = await self._purge_one(model, id, cutoff=cutoff)
                 except RecordNotFound:
@@ -847,13 +870,12 @@ class RecycleBinService:
                         raise
                     logger.info("recycle purge skipped %s %s: %s", name, id, reason)
                     total.skipped += 1
-                    lock_skips += isinstance(exc, DBAPIError)
-                    if lock_skips >= MAX_LOCK_SKIPS:
-                        logger.warning("recycle purge stopped early: %d locked records", lock_skips)
-                        return total
                     continue
                 total.purged += part.purged
                 total.purged_ids.extend(part.purged_ids)
+                done += 1
+                if done >= limit_per_model:
+                    break
         if total.skipped:
             logger.warning("recycle purge skipped %d expired records", total.skipped)
         return total

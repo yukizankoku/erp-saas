@@ -33,9 +33,11 @@ bentrok, dan hapus permanen hanya lewat jalur terkontrol (retensi, permission te
    aksi otomatis yang sudah ada. Lampiran yang tersembunyi/pulih bersama induknya memakai UPDATE massal, jadi dicatat
    sebagai **satu baris ringkasan** (`entity_type = attachments`, `details`: induk, batch, jumlah) (#241).
    **Job purge** membatasi tunggu kunci 3 detik dan melewati record yang sedang dikunci/diubah transaksi lain
-   (dihitung `skipped`, dicoba lagi run berikutnya), bukan membatalkan seluruh run tenant (#241). Run berhenti setelah
-   20 record terkunci agar tak melampaui lease job; jumlah yang dilewati dicatat sebagai WARNING. Anak yang terhapus
+   (dihitung `skipped`, dicoba lagi run berikutnya), bukan membatalkan seluruh run tenant (#241). Record yang
+   tertahan tidak menyumbat antrean: run berjalan berhalaman sampai 200 record per model berhasil di-purge atau 5 menit
+   terlewat (lease job 15 menit) (#248). Jumlah yang dilewati dicatat sebagai WARNING. Anak yang terhapus
    sebatch dengan induknya hanya di-purge **lewat induknya**, jadi induk yang dilewati/tertahan tetap bisa dipulihkan utuh.
+   Karena itu induk ber-`__recycle_children__` wajib recyclable dan bisa di-DELETE (atau `__purge_exempt__`); dijaga test.
 6. **Retensi & job:** `Settings.recycle_retention_days` (default 30, env `RECYCLE_RETENTION_DAYS`), dapat ditimpa per job
    (`payload.retention_days`). Handler `recycle.purge_expired` (`job_handlers`) memanggil `purge_expired` untuk tenant
    konteks job; `enqueue_purge_job(queue)` lewat port `JobQueue` (kunci idempotensi per hari UTC). Penjadwal harian
