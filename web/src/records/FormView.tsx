@@ -5,7 +5,7 @@ import { useEffect, useId, useMemo, useRef, useState } from "react";
 
 import { useI18n } from "../i18n-context";
 import { Lookup } from "./Lookup";
-import { allowedActions, canWrite, readableFields, safeGet, safeSet } from "./meta";
+import { allowedActions, canWrite, labelText, readableFields, safeGet, safeSet } from "./meta";
 import type { ActionMeta, Can, FieldMeta, LookupSource, ModelMeta, Row } from "./meta";
 
 const NUM_RE = /^-?\d+(\.\d+)?$/;
@@ -34,7 +34,7 @@ export interface FormViewProps {
 }
 
 export function FormView({ model, can, initial, onSave, onAction, onCancel, lookups, debounceMs = 500 }: FormViewProps) {
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
   const uid = useId();
   const idKey = model.idKey ?? "id";
   const draftKey = `erp.draft.${model.key}.${String(initial?.[idKey] ?? "new")}`;
@@ -147,7 +147,7 @@ export function FormView({ model, can, initial, onSave, onAction, onCancel, look
       input = (
         <Select {...common} value={String(v ?? "")} onChange={(e) => set(f.key, e.target.value)}>
           <option value="">{t("records.choose")}</option>
-          {f.options?.map((o) => <option key={o.value} value={o.value}>{t(o.labelKey)}</option>)}
+          {f.options?.map((o) => <option key={o.value} value={o.value}>{labelText(o, t, locale)}</option>)}
         </Select>
       );
     } else {
@@ -161,7 +161,7 @@ export function FormView({ model, can, initial, onSave, onAction, onCancel, look
     return (
       <div key={f.key}>
         <label htmlFor={id} className="mb-1 block">
-          {t(f.labelKey)}{f.required && <span aria-hidden="true" className="text-danger"> *</span>}
+          {labelText(f, t, locale)}{f.required && <span aria-hidden="true" className="text-danger"> *</span>}
         </label>
         {input}
         {err && <p id={`${id}-err`} role="alert" className="mt-1 text-danger">{t(`validation.${err}`)}</p>}

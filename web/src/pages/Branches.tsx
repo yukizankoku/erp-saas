@@ -1,18 +1,20 @@
-import { Button, Input, Table, Td, Th } from "@erp/ui";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Button, Input } from "@erp/ui";
+import { useCallback, useMemo, useRef, useState } from "react";
 import type { FormEvent } from "react";
 
 import { useAuth } from "../auth/AuthProvider";
 import { isForbidden, useErrorMessage } from "../auth/errors";
-import { useCompany } from "../company/CompanyContext";
 import { useI18n } from "../i18n-context";
 import { createBranchApi } from "../org/api";
 import type { Branch } from "../org/api";
-import { useDebouncedValue } from "../org/useDebouncedValue";
 import { fieldErrorMap } from "../org/fieldErrors";
+import { ListView } from "../records/ListView";
+import type { Row } from "../records/meta";
 import { DeleteDialog } from "../org/DeleteDialog";
+import { OrgListPage } from "../org/OrgListPage";
+import type { OrgListContext } from "../org/OrgListPage";
+import { allowAll, useOrgList } from "../org/useOrgList";
 
-const PAGE_SIZE = 50;
 type FieldKey = "code" | "name" | "address" | "timezone";
 const FIELDS = ["code", "name", "address", "timezone"] as const;
 const BLANK = { code: "", name: "", address: "", timezone: "" };
@@ -25,23 +27,31 @@ const zones = (): string[] => {
   }
 };
 
-/** Cabang (CORE-ORG-02): daftar + buat/ubah untuk company aktif. Backend otoritatif atas izin. */
+/** Cabang (CORE-ORG-02): daftar generik + buat/ubah untuk company aktif. Backend otoritatif atas izin. */
 export default function Branches() {
+  return (
+    <OrgListPage modelKey="org.branch" i18n="org.branch">
+      {(ctx) => <BranchPageView {...ctx} />}
+    </OrgListPage>
+  );
+}
+
+const COLUMNS = ["code", "name", "address", "timezone"];
+
+function BranchPageView({ meta, companyId }: OrgListContext) {
   const { t } = useI18n();
   const errorMessage = useErrorMessage();
   const { api: client } = useAuth();
-  const { companyId, status: companyStatus } = useCompany();
   const api = useMemo(() => createBranchApi(client), [client]);
   const [deleting, setDeleting] = useState<Branch | null>(null);
   const tzOptions = useMemo(() => zones(), []);
-  const [items, setItems] = useState<Branch[] | null>(null);
-  const [page, setPage] = useState(1);
-  const [hasMore, setHasMore] = useState(false);
-  const [state, setState] = useState<"ok" | "forbidden" | "error">("ok");
-  const seq = useRef(0);
-  const lastPage = useRef(1);
-  const [search, setSearch] = useState("");
-  const q = useDebouncedValue(search.trim());
+  const { model, dataSource } = useOrgList(client, meta, companyId, COLUMNS);
+  const [reloadKey, setReloadKey] = useState(0);
+  const reload = () => setReloadKey((n) => n + 1);
+  const rows = useRef<Row[]>([]);
+  const onRows = useCallback((next: Row[]) => {
+    rows.current = next;
+  }, []);
 
   const [form, setForm] = useState(BLANK);
   const [editing, setEditing] = useState<Branch | null>(null);
@@ -49,41 +59,6 @@ export default function Branches() {
   const [formError, setFormError] = useState<string | null>(null);
   const [saved, setSaved] = useState(false);
   const [busy, setBusy] = useState(false);
-
-  const load = useCallback(
-    async (nextPage: number) => {
-      if (!companyId) return;
-      const mine = ++seq.current;
-      lastPage.current = nextPage;
-      try {
-        const res = await api.list(companyId, nextPage, PAGE_SIZE, q);
-        if (mine !== seq.current) return;
-        setItems((prev) => (nextPage > 1 && prev ? [...prev, ...res.items] : res.items));
-        setPage(nextPage);
-        setHasMore(res.has_more);
-        setState("ok");
-      } catch (e) {
-        if (mine !== seq.current) return;
-        setState(isForbidden(e) ? "forbidden" : "error");
-        setItems((prev) => prev ?? []);
-      }
-    },
-    [api, companyId, q],
-  );
-
-  useEffect(() => {
-    // eslint-disable-next-line react-hooks/set-state-in-effect
-    setItems(null);
-    setEditing(null);
-    setForm(BLANK);
-    setSearch("");
-  }, [companyId]);
-
-  // Filter berubah (atau company ganti) → kembali ke halaman 1; daftar lama tetap tampil sampai hasil tiba.
-  useEffect(() => {
-    // eslint-disable-next-line react-hooks/set-state-in-effect
-    void load(1);
-  }, [load]);
 
   const setF = (k: FieldKey) => (e: { target: { value: string } }) => setForm((p) => ({ ...p, [k]: e.target.value }));
   const edit = (b: Branch) => {
@@ -99,9 +74,12 @@ export default function Branches() {
     setErrors({});
   };
 
+  const canCreate = meta.actions?.create === true;
+  const canEdit = meta.actions?.edit === true;
+  const canDelete = meta.actions?.delete === true;
+
   const submit = async (e: FormEvent) => {
     e.preventDefault();
-    if (!companyId) return;
     setSaved(false);
     setFormError(null);
     const next: Partial<Record<FieldKey, string>> = {};
@@ -116,7 +94,7 @@ export default function Branches() {
       else await api.create(companyId, body);
       setSaved(true);
       reset();
-      await load(1);
+      reload();
     } catch (err) {
       const byField = fieldErrorMap(err, FIELDS, t("org.branch.err.invalid_field"));
       setErrors(byField);
@@ -135,82 +113,48 @@ export default function Branches() {
     ) : null;
   const inv = (k: FieldKey) => ({ "aria-invalid": errors[k] ? true : undefined, "aria-describedby": errors[k] ? `branch-form-${k}-err` : undefined });
 
-  if (!companyId) {
+  const rowActions = (row: Row) => {
+    const item = row as unknown as Branch;
     return (
-      <div>
-        <h1 className="text-xl font-semibold">{t("org.branch.title")}</h1>
-        <p role="status" className="text-muted">
-          {companyStatus === "loading" ? t("page.loading") : t("org.no_company")}
-        </p>
-      </div>
+      <>
+        {canEdit && (
+          <Button variant="secondary" aria-label={`${t("org.edit")} ${item.code}`} onClick={() => edit(item)}>
+            {t("org.edit")}
+          </Button>
+        )}
+        {canDelete && (
+          <Button variant="ghost" className="ml-2" aria-label={`${t("org.delete")} ${item.code}`} onClick={() => setDeleting(item)}>
+            {t("org.delete")}
+          </Button>
+        )}
+      </>
     );
-  }
+  };
 
   return (
     <div>
-      <h1 className="text-xl font-semibold">{t("org.branch.title")}</h1>
       <p className="text-muted">{t("org.branch.intro")}</p>
 
-      <div className="my-3 flex max-w-xl flex-col gap-1">
-        <label htmlFor="branch-search">{t("org.branch.search")}</label>
-        <Input id="branch-search" type="search" maxLength={100} autoComplete="off" value={search} onChange={(e) => setSearch(e.target.value)} />
+      <div className="my-3">
+        <ListView
+          model={model}
+          dataSource={dataSource}
+          can={allowAll}
+          selectable={false}
+          rowActions={canEdit || canDelete ? rowActions : undefined}
+          reloadKey={reloadKey}
+          onRows={onRows}
+          messages={{
+            search: t("org.branch.search"),
+            empty: t("org.branch.empty"),
+            emptyFiltered: t("org.branch.empty_filtered"),
+            error: t("org.branch.error"),
+            forbidden: t("org.branch.forbidden"),
+          }}
+        />
       </div>
 
-      {state === "error" ? (
-        <div role="alert" className="my-2 flex items-center gap-2 text-danger">
-          {t("org.branch.error")}
-          <Button variant="secondary" onClick={() => void load(lastPage.current)}>
-            {t("org.retry")}
-          </Button>
-        </div>
-      ) : null}
-      {state === "forbidden" ? (
-        <p role="alert" className="text-danger">
-          {t("org.branch.forbidden")}
-        </p>
-      ) : items === null ? (
-        <p role="status" className="text-muted">
-          {t("page.loading")}
-        </p>
-      ) : items.length === 0 ? (
-        state === "error" ? null : <p role="status" className="text-muted">{t(q ? "org.branch.empty_filtered" : "org.branch.empty")}</p>
-      ) : (
-        <Table>
-          <thead>
-            <tr>
-              <Th>{t("org.branch.col.code")}</Th>
-              <Th>{t("org.branch.col.name")}</Th>
-              <Th>{t("org.branch.col.address")}</Th>
-              <Th>{t("org.branch.col.timezone")}</Th>
-              <Th>{t("org.col.actions")}</Th>
-            </tr>
-          </thead>
-          <tbody>
-            {items.map((b) => (
-              <tr key={b.id}>
-                <Td>{b.code}</Td>
-                <Td>{b.name}</Td>
-                <Td>{b.address}</Td>
-                <Td>{b.timezone ?? "—"}</Td>
-                <Td>
-                  <Button variant="secondary" aria-label={`${t("org.edit")} ${b.code}`} onClick={() => edit(b)}>
-                    {t("org.edit")}
-                  </Button>
-                  <Button variant="ghost" className="ml-2" aria-label={`${t("org.delete")} ${b.code}`} onClick={() => setDeleting(b)}>
-                    {t("org.delete")}
-                  </Button>
-                </Td>
-              </tr>
-            ))}
-          </tbody>
-        </Table>
-      )}
-      {hasMore && state !== "forbidden" ? (
-        <Button className="mt-3" variant="secondary" onClick={() => void load(page + 1)}>
-          {t("org.load_more")}
-        </Button>
-      ) : null}
-
+      {(editing ? canEdit : canCreate) && (
       <form className="mt-6 flex max-w-xl flex-col gap-3" onSubmit={(e) => void submit(e)} noValidate aria-labelledby="branch-form-title">
         <h2 id="branch-form-title" className="text-lg font-semibold">
           {editing ? t("org.branch.form.edit_title") : t("org.branch.form.title")}
@@ -262,17 +206,18 @@ export default function Branches() {
           ) : null}
         </div>
       </form>
+      )}
       <DeleteDialog
         label={deleting ? deleting.code : null}
         onClose={() => setDeleting(null)}
-        onStale={() => void load(1)}
+        onStale={reload}
         onConfirm={async () => {
-          if (!deleting || !companyId) return;
+          if (!deleting) return;
           // Versi terbaru dari daftar (dimuat ulang setelah konflik versi) → coba lagi tidak 409 terus.
-          const row = items?.find((x) => x.id === deleting.id) ?? deleting;
+          const row = (rows.current.find((x) => x.id === deleting.id) as unknown as Branch | undefined) ?? deleting;
           await api.remove(companyId, row);
           if (editing?.id === deleting.id) reset();
-          await load(1);
+          reload();
         }}
       />
     </div>

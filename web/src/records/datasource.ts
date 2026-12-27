@@ -21,11 +21,15 @@ export interface GroupInfo {
 export interface ListPage {
   rows: Row[];
   total: number;
+  /** `false` = `total` hanya batas bawah (server berhenti menghitung). */
+  totalExact?: boolean;
   /** Hanya bila groupBy: grup yang muncul di halaman ini, urut sesuai baris. */
   groups?: GroupInfo[];
 }
-/** Antarmuka sumber data list; implementasi API menyusul (part B). */
+/** Antarmuka sumber data list (in-memory di bawah; API di `api.ts`). */
 export interface ListDataSource {
+  /** Ukuran halaman terbesar yang diterima sumber; tak diisi = bebas. */
+  maxPageSize?: number;
   fetchPage(q: ListQuery): Promise<ListPage>;
 }
 

@@ -1,54 +1,53 @@
-import { Button, Input, Select, Table, Td, Th } from "@erp/ui";
+import { Button, Input, Select } from "@erp/ui";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { FormEvent } from "react";
 
 import { useAuth } from "../auth/AuthProvider";
 import { isForbidden, useErrorMessage } from "../auth/errors";
-import { useCompany } from "../company/CompanyContext";
 import { useI18n } from "../i18n-context";
 import { createBranchApi, createWarehouseApi, listAllBranches } from "../org/api";
 import type { Branch, Warehouse } from "../org/api";
-import { useDebouncedValue } from "../org/useDebouncedValue";
 import { fieldErrorMap } from "../org/fieldErrors";
+import { ListView } from "../records/ListView";
+import type { Row } from "../records/meta";
 import { DeleteDialog } from "../org/DeleteDialog";
+import { OrgListPage } from "../org/OrgListPage";
+import type { OrgListContext } from "../org/OrgListPage";
+import { allowAll, useOrgList } from "../org/useOrgList";
 
-const PAGE_SIZE = 50;
 type FieldKey = "code" | "name" | "branch_id";
 const FIELDS = ["code", "name", "branch_id"] as const;
 const BLANK = { code: "", name: "", branch_id: "" };
 
-/** Gudang (CORE-ORG-03): daftar + buat/ubah untuk company aktif; cabang opsional. */
+/** Gudang (CORE-ORG-03): daftar generik + buat/ubah untuk company aktif. Backend otoritatif atas izin. */
 export default function Warehouses() {
+  return (
+    <OrgListPage modelKey="org.warehouse" i18n="org.warehouse">
+      {(ctx) => <WarehousePageView {...ctx} />}
+    </OrgListPage>
+  );
+}
+
+const COLUMNS = ["code", "name", "branch_id"];
+
+function WarehousePageView({ meta, companyId }: OrgListContext) {
   const { t } = useI18n();
   const errorMessage = useErrorMessage();
   const { api: client } = useAuth();
-  const { companyId, status: companyStatus } = useCompany();
   const api = useMemo(() => createWarehouseApi(client), [client]);
   const [deleting, setDeleting] = useState<Warehouse | null>(null);
   const branchApi = useMemo(() => createBranchApi(client), [client]);
   const [branches, setBranches] = useState<Branch[]>([]);
-  const [items, setItems] = useState<Warehouse[] | null>(null);
-  const [page, setPage] = useState(1);
-  const [hasMore, setHasMore] = useState(false);
-  const [state, setState] = useState<"ok" | "forbidden" | "error">("ok");
-  const seq = useRef(0);
-  const lastPage = useRef(1);
-  const [search, setSearch] = useState("");
-  const [branchFilter, setBranchFilter] = useState("");
-  const q = useDebouncedValue(search.trim());
-
-  const [form, setForm] = useState(BLANK);
-  const [editing, setEditing] = useState<Warehouse | null>(null);
-  const [errors, setErrors] = useState<Partial<Record<FieldKey, string>>>({});
-  const [formError, setFormError] = useState<string | null>(null);
-  const [saved, setSaved] = useState(false);
-  const [busy, setBusy] = useState(false);
+  const { model, dataSource } = useOrgList(client, meta, companyId, COLUMNS);
+  const [reloadKey, setReloadKey] = useState(0);
+  const reload = () => setReloadKey((n) => n + 1);
+  const rows = useRef<Row[]>([]);
+  const onRows = useCallback((next: Row[]) => {
+    rows.current = next;
+  }, []);
 
   useEffect(() => {
-    if (!companyId) return;
     let alive = true;
-    // eslint-disable-next-line react-hooks/set-state-in-effect -- jangan tampilkan cabang company sebelumnya
-    setBranches([]);
     // Tanpa izin lihat cabang (403) dropdown kosong; gudang tetap bisa dikelola tanpa cabang.
     listAllBranches(branchApi, companyId).then(
       (b) => alive && setBranches(b),
@@ -59,47 +58,24 @@ export default function Warehouses() {
     };
   }, [branchApi, companyId]);
 
-  const load = useCallback(
-    async (nextPage: number) => {
-      if (!companyId) return;
-      const mine = ++seq.current;
-      lastPage.current = nextPage;
-      try {
-        const res = await api.list(companyId, nextPage, PAGE_SIZE, { q, branchId: branchFilter });
-        if (mine !== seq.current) return;
-        setItems((prev) => (nextPage > 1 && prev ? [...prev, ...res.items] : res.items));
-        setPage(nextPage);
-        setHasMore(res.has_more);
-        setState("ok");
-      } catch (e) {
-        if (mine !== seq.current) return;
-        setState(isForbidden(e) ? "forbidden" : "error");
-        setItems((prev) => prev ?? []);
-      }
-    },
-    [api, companyId, q, branchFilter],
+  const fieldOptions = useMemo(
+    () => ({
+      branch_id: {
+        options: branches.map((b) => ({ value: b.id, label: `${b.code} — ${b.name}` })),
+        filterLabel: t("org.warehouse.filter.branch"),
+        allLabel: t("org.warehouse.filter.all_branches"),
+      },
+    }),
+    [branches, t],
   );
 
-  useEffect(() => {
-    // eslint-disable-next-line react-hooks/set-state-in-effect
-    setItems(null);
-    setEditing(null);
-    setForm(BLANK);
-    setSearch("");
-    setBranchFilter("");
-  }, [companyId]);
+  const [form, setForm] = useState(BLANK);
+  const [editing, setEditing] = useState<Warehouse | null>(null);
+  const [errors, setErrors] = useState<Partial<Record<FieldKey, string>>>({});
+  const [formError, setFormError] = useState<string | null>(null);
+  const [saved, setSaved] = useState(false);
+  const [busy, setBusy] = useState(false);
 
-  // Filter berubah (atau company ganti) → kembali ke halaman 1; daftar lama tetap tampil sampai hasil tiba.
-  useEffect(() => {
-    // eslint-disable-next-line react-hooks/set-state-in-effect
-    void load(1);
-  }, [load]);
-
-  const branchName = (id: string | null): string => {
-    if (!id) return "—";
-    const b = branches.find((x) => x.id === id);
-    return b ? `${b.code} — ${b.name}` : id.slice(0, 8);
-  };
   const setF = (k: FieldKey) => (e: { target: { value: string } }) => setForm((p) => ({ ...p, [k]: e.target.value }));
   const edit = (w: Warehouse) => {
     setEditing(w);
@@ -114,9 +90,12 @@ export default function Warehouses() {
     setErrors({});
   };
 
+  const canCreate = meta.actions?.create === true;
+  const canEdit = meta.actions?.edit === true;
+  const canDelete = meta.actions?.delete === true;
+
   const submit = async (e: FormEvent) => {
     e.preventDefault();
-    if (!companyId) return;
     setSaved(false);
     setFormError(null);
     const next: Partial<Record<FieldKey, string>> = {};
@@ -137,7 +116,7 @@ export default function Warehouses() {
       else await api.create(companyId, body);
       setSaved(true);
       reset();
-      await load(1);
+      reload();
     } catch (err) {
       const byField = fieldErrorMap(err, FIELDS, t("org.warehouse.err.invalid_field"));
       setErrors(byField);
@@ -156,93 +135,49 @@ export default function Warehouses() {
     ) : null;
   const inv = (k: FieldKey) => ({ "aria-invalid": errors[k] ? true : undefined, "aria-describedby": errors[k] ? `wh-form-${k}-err` : undefined });
 
-  if (!companyId) {
+  const rowActions = (row: Row) => {
+    const item = row as unknown as Warehouse;
     return (
-      <div>
-        <h1 className="text-xl font-semibold">{t("org.warehouse.title")}</h1>
-        <p role="status" className="text-muted">
-          {companyStatus === "loading" ? t("page.loading") : t("org.no_company")}
-        </p>
-      </div>
+      <>
+        {canEdit && (
+          <Button variant="secondary" aria-label={`${t("org.edit")} ${item.code}`} onClick={() => edit(item)}>
+            {t("org.edit")}
+          </Button>
+        )}
+        {canDelete && (
+          <Button variant="ghost" className="ml-2" aria-label={`${t("org.delete")} ${item.code}`} onClick={() => setDeleting(item)}>
+            {t("org.delete")}
+          </Button>
+        )}
+      </>
     );
-  }
+  };
 
   return (
     <div>
-      <h1 className="text-xl font-semibold">{t("org.warehouse.title")}</h1>
       <p className="text-muted">{t("org.warehouse.intro")}</p>
 
-      <div className="my-3 flex flex-wrap items-end gap-3">
-        <div className="flex max-w-xl flex-col gap-1">
-          <label htmlFor="wh-search">{t("org.warehouse.search")}</label>
-          <Input id="wh-search" type="search" maxLength={100} autoComplete="off" value={search} onChange={(e) => setSearch(e.target.value)} />
-        </div>
-        <div className="flex flex-col gap-1">
-          <label htmlFor="wh-filter-branch">{t("org.warehouse.filter.branch")}</label>
-          <Select id="wh-filter-branch" value={branchFilter} onChange={(e) => setBranchFilter(e.target.value)}>
-            <option value="">{t("org.warehouse.filter.all_branches")}</option>
-            {branches.map((b) => (
-              <option key={b.id} value={b.id}>
-                {b.code} — {b.name}
-              </option>
-            ))}
-          </Select>
-        </div>
+      <div className="my-3">
+        <ListView
+          model={model}
+          dataSource={dataSource}
+          can={allowAll}
+          selectable={false}
+          rowActions={canEdit || canDelete ? rowActions : undefined}
+          reloadKey={reloadKey}
+          onRows={onRows}
+        fieldOptions={fieldOptions}
+          messages={{
+            search: t("org.warehouse.search"),
+            empty: t("org.warehouse.empty"),
+            emptyFiltered: t("org.warehouse.empty_filtered"),
+            error: t("org.warehouse.error"),
+            forbidden: t("org.warehouse.forbidden"),
+          }}
+        />
       </div>
 
-      {state === "error" ? (
-        <div role="alert" className="my-2 flex items-center gap-2 text-danger">
-          {t("org.warehouse.error")}
-          <Button variant="secondary" onClick={() => void load(lastPage.current)}>
-            {t("org.retry")}
-          </Button>
-        </div>
-      ) : null}
-      {state === "forbidden" ? (
-        <p role="alert" className="text-danger">
-          {t("org.warehouse.forbidden")}
-        </p>
-      ) : items === null ? (
-        <p role="status" className="text-muted">
-          {t("page.loading")}
-        </p>
-      ) : items.length === 0 ? (
-        state === "error" ? null : <p role="status" className="text-muted">{t(q || branchFilter ? "org.warehouse.empty_filtered" : "org.warehouse.empty")}</p>
-      ) : (
-        <Table>
-          <thead>
-            <tr>
-              <Th>{t("org.warehouse.col.code")}</Th>
-              <Th>{t("org.warehouse.col.name")}</Th>
-              <Th>{t("org.warehouse.col.branch")}</Th>
-              <Th>{t("org.col.actions")}</Th>
-            </tr>
-          </thead>
-          <tbody>
-            {items.map((w) => (
-              <tr key={w.id}>
-                <Td>{w.code}</Td>
-                <Td>{w.name}</Td>
-                <Td>{branchName(w.branch_id)}</Td>
-                <Td>
-                  <Button variant="secondary" aria-label={`${t("org.edit")} ${w.code}`} onClick={() => edit(w)}>
-                    {t("org.edit")}
-                  </Button>
-                  <Button variant="ghost" className="ml-2" aria-label={`${t("org.delete")} ${w.code}`} onClick={() => setDeleting(w)}>
-                    {t("org.delete")}
-                  </Button>
-                </Td>
-              </tr>
-            ))}
-          </tbody>
-        </Table>
-      )}
-      {hasMore && state !== "forbidden" ? (
-        <Button className="mt-3" variant="secondary" onClick={() => void load(page + 1)}>
-          {t("org.load_more")}
-        </Button>
-      ) : null}
-
+      {(editing ? canEdit : canCreate) && (
       <form className="mt-6 flex max-w-xl flex-col gap-3" onSubmit={(e) => void submit(e)} noValidate aria-labelledby="wh-form-title">
         <h2 id="wh-form-title" className="text-lg font-semibold">
           {editing ? t("org.warehouse.form.edit_title") : t("org.warehouse.form.title")}
@@ -293,17 +228,18 @@ export default function Warehouses() {
           ) : null}
         </div>
       </form>
+      )}
       <DeleteDialog
         label={deleting ? deleting.code : null}
         onClose={() => setDeleting(null)}
-        onStale={() => void load(1)}
+        onStale={reload}
         onConfirm={async () => {
-          if (!deleting || !companyId) return;
+          if (!deleting) return;
           // Versi terbaru dari daftar (dimuat ulang setelah konflik versi) → coba lagi tidak 409 terus.
-          const row = items?.find((x) => x.id === deleting.id) ?? deleting;
+          const row = (rows.current.find((x) => x.id === deleting.id) as unknown as Warehouse | undefined) ?? deleting;
           await api.remove(companyId, row);
           if (editing?.id === deleting.id) reset();
-          await load(1);
+          reload();
         }}
       />
     </div>
