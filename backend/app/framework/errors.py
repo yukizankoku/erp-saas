@@ -107,6 +107,16 @@ _MESSAGES: dict[str, dict[str, tuple[str, str]]] = {
         "id": ("Berkas terlalu besar", "Ukuran berkas melebihi batas per berkas."),
         "en": ("File too large", "The file exceeds the per-file size limit."),
     },
+    "attachment.pending_limit": {
+        "id": (
+            "Terlalu banyak unggahan berjalan",
+            "Selesaikan unggahan yang sedang berjalan atau coba lagi nanti.",
+        ),
+        "en": (
+            "Too many uploads in progress",
+            "Finish your uploads in progress or try again later.",
+        ),
+    },
     "attachment.type_not_allowed": {
         "id": ("Jenis berkas tidak diizinkan", "Isi berkas bukan jenis yang diizinkan."),
         "en": ("File type not allowed", "The file content is not an allowed type."),

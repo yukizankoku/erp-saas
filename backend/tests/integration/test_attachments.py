@@ -32,6 +32,7 @@ from app.framework.attachments.errors import (
     FileTooLarge,
     NotPending,
     ParentForbidden,
+    PendingLimitExceeded,
     TypeNotAllowed,
 )
 from app.framework.attachments.gc import JOB_NAME as GC_JOB
@@ -298,6 +299,75 @@ async def test_per_file_limit_and_quota(
         await svc(s, storage, registry, **limits).request_upload(
             PARENT_MODEL, other_parent, "a.pdf", 1000
         )
+
+
+async def test_pending_limit_per_user(
+    factory: Factory, admin_engine: AsyncEngine, storage: MemoryStorage, registry: Any
+) -> None:
+    """#213: satu pengguna tak bisa memesan kuota tenant lewat unggahan yang tak diselesaikan."""
+    tenant, user, colleague = await new_tenant(admin_engine), uuid7(), uuid7()
+    parent = await make_company(factory, tenant, user)
+    size = len(PDF)
+    limits: dict[str, Any] = {"attachment_max_bytes": size}  # batas pending = 2 x size
+
+    async def request(who: UUID, n: int = size) -> tuple[UUID, str]:
+        async with scope(factory, tenant, who) as s:
+            t = await svc(s, storage, registry, **limits).request_upload(
+                PARENT_MODEL, parent, "a.pdf", n
+            )
+            return t.attachment.id, t.attachment.storage_key
+
+    first, key = await request(user)
+    second, _ = await request(user)  # pas di batas
+    with pytest.raises(PendingLimitExceeded) as exc:
+        await request(user, 1)
+    assert exc.value.code == "attachment.pending_limit" and exc.value.status_code == 409
+    await request(colleague)  # batas per pengguna
+
+    with tenant_context(tenant):  # unggahan selesai membebaskan jatah
+        await storage.put(key, PDF, "application/octet-stream")
+    async with scope(factory, tenant, user) as s:
+        await svc(s, storage, registry, **limits).confirm_upload(first)
+    await request(user)
+    with pytest.raises(PendingLimitExceeded):
+        await request(user, 1)
+
+    async with admin_engine.begin() as conn:  # pending kedaluwarsa tak dihitung
+        await conn.execute(
+            text("UPDATE attachments SET created_at = now() - interval '2 hours' WHERE id = :i"),
+            {"i": second},
+        )
+    await request(user)
+
+
+async def test_pending_count_limit_per_user(
+    factory: Factory, admin_engine: AsyncEngine, storage: MemoryStorage, registry: Any
+) -> None:
+    tenant, user = await new_tenant(admin_engine), uuid7()
+    parent = await make_company(factory, tenant, user)
+    async with scope(factory, tenant, user) as s:
+        service = svc(s, storage, registry, attachment_pending_max_count_per_user=3)
+        for _ in range(3):
+            await service.request_upload(PARENT_MODEL, parent, "a.pdf", 1)
+        with pytest.raises(PendingLimitExceeded):
+            await service.request_upload(PARENT_MODEL, parent, "a.pdf", 1)
+
+
+async def test_parallel_requests_cannot_exceed_pending_limit(
+    factory: Factory, admin_engine: AsyncEngine, storage: MemoryStorage, registry: Any
+) -> None:
+    tenant, user = await new_tenant(admin_engine), uuid7()
+    parent = await make_company(factory, tenant, user)
+
+    async def request() -> None:
+        async with scope(factory, tenant, user) as s:
+            await svc(s, storage, registry, attachment_max_bytes=100).request_upload(
+                PARENT_MODEL, parent, "a.pdf", 100
+            )
+
+    results = await asyncio.gather(*(request() for _ in range(5)), return_exceptions=True)
+    assert sum(r is None for r in results) == 2
+    assert sum(isinstance(r, PendingLimitExceeded) for r in results) == 3
 
 
 async def test_quota_comes_from_the_tenant_plan(

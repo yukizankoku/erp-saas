@@ -15,6 +15,7 @@
   "errors.attachment.parent_forbidden": "You are not allowed to manage attachments on this record.",
   "errors.attachment.too_large": "The file exceeds the per-file size limit.",
   "errors.attachment.quota_exceeded": "The tenant attachment storage quota has been exceeded.",
+  "errors.attachment.pending_limit": "Finish your uploads in progress or try again later.",
   "errors.attachment.type_not_allowed": "The file content is not an allowed type.",
   "errors.attachment.rejected": "The file was rejected and removed. Upload a valid file.",
   "errors.attachment.not_pending": "The file is not in storage yet or the upload has expired.",
