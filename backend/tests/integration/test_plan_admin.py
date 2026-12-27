@@ -342,6 +342,52 @@ def test_cli_end_to_end_never_prints_credentials(
         assert "s3c" not in output.out + output.err and "ret#pw" not in output.err
 
 
+def test_cli_lifecycle_dry_run_apply_and_failure(
+    database_url: str,
+    rls_tables: None,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    async def seed() -> UUID:
+        engine = create_async_engine(database_url, **engine_options(0))
+        try:
+            tid = await _tenant(engine)
+            async with engine.begin() as conn:
+                await conn.execute(
+                    text(
+                        "INSERT INTO tenant_plans (tenant_id, plan_code, status, trial_ends_at) "
+                        "VALUES (:t, 'trial', 'trial', now() - interval '1 day')"
+                    ),
+                    {"t": tid},
+                )
+            return tid
+        finally:
+            await engine.dispose()
+
+    tid = asyncio.run(seed())
+    url = database_url.replace("+asyncpg", "")
+    monkeypatch.delenv("DATABASE_URL_DIRECT", raising=False)
+    monkeypatch.setenv("DATABASE_URL_UNPOOLED", url)
+    assert cli.main(["lifecycle"]) == 0
+    output = capsys.readouterr().out
+    assert str(tid) in output and "lifecycle dry run, nothing written" in output
+
+    async def boom(*args: Any, **kwargs: Any) -> Any:
+        raise RuntimeError("s3cretpw")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(cli.lifecycle, "advance", boom)
+        assert cli.main(["lifecycle", "--apply"]) == 1
+    failed = capsys.readouterr()
+    assert f"{tid}" in failed.err and "s3cretpw" not in failed.out + failed.err
+
+    assert cli.main(["lifecycle", "--apply"]) == 0
+    output = capsys.readouterr().out
+    assert str(tid) in output and "lifecycle done" in output
+    assert cli.main(["lifecycle", "--apply"]) == 0
+    assert str(tid) not in capsys.readouterr().out
+
+
 @pytest.mark.parametrize(("stored", "sets"), [("true", "max_users=1"), ("3.0", "max_users=3")])
 async def test_override_repairs_value_of_the_wrong_json_type(
     platform: Factory, admin_engine: AsyncEngine, stored: str, sets: str

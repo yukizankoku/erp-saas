@@ -31,6 +31,21 @@ uv run --project backend python scripts/plan.py override <tenant> --set max_user
 - `--apply` menghitung ulang dari baris saat itu (bukan dari hasil dry-run): bandingkan `before`/`after`-nya dengan
   dry-run.
 
+## Siklus trial (`lifecycle`)
+```bash
+uv run --project backend python scripts/plan.py lifecycle           # dry-run: daftar tenant yang akan berubah
+uv run --project backend python scripts/plan.py lifecycle --apply
+```
+- Trial yang lewat tenggat disimpan sebagai `read_only`; paket `trial` yang sudah 30 hari `read_only` menjadi
+  `archived`. Tenant trial H-3/H-1 mendapat pengingat (sekali per tenggat) lewat job `plans.trial_reminder`.
+- `read_only` pada paket berbayar tidak pernah diarsipkan otomatis, dan tidak ada yang di-purge: purge tetap manual.
+- Aman diulang atau dijalankan bersamaan. Satu tenant gagal tidak menghentikan yang lain; id-nya dicetak, exit 1.
+- Pengingat hanya **diantre**: baru terkirim setelah pekerja job (`get_job_runner`) dijalankan, yang belum ada.
+- Tenant `archived` kehilangan akses baca, dan rute ekspor data belum ada. Sebelum ekspor tersedia, periksa dry-run dan
+  hubungi tenant yang akan diarsipkan lebih dulu.
+- Belum terjadwal. Tanpa dijalankan, trial tetap terkunci baca-saja tepat waktu (status efektif); yang tertunda hanya
+  arsip dan pengingat. Jalankan sekali sehari supaya H-3 dan H-1 tidak terlewat.
+
 ## Jejak audit
 Tiap perubahan menulis satu baris `audit_log` tenant (`plan_change`, `details.actor = platform:<operator>`) dalam
 transaksi yang sama; bila audit gagal, paket tidak berubah. Perubahan tanpa selisih tidak menulis apa pun.

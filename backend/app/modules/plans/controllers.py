@@ -10,6 +10,7 @@ from app.core.db import get_session
 from app.core.iam.markers import allow_when_archived
 from app.core.plans.service import EntitlementService
 from app.modules.iam.access import AccessContext, require_permission
+from app.modules.plans import jobs as _jobs  # noqa: F401  (mendaftarkan job & jenis notifikasi)
 from app.modules.plans.permissions import PLAN_VIEW
 from app.modules.plans.schemas import TenantPlanRead
 from app.modules.plans.service import PlanOverviewService

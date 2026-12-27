@@ -327,3 +327,16 @@ Partisi bulanan dipakai bersama semua tenant (ADR 0010 §2), jadi retensi dipisa
 - `bulk_save_objects`/`bulk_*_mappings` melewati kedua listener, jadi dilarang di seluruh `backend/app` (termasuk
   `framework/`) oleh `scripts/check_orm_banned_apis.py`. DML Core pada `Table` sudah ditolak filter tenant (ADR 0004). Yang tersisa
   hanya SQL mentah `text()`, yang wajib memanggil `ensure_capacity` sendiri.
+
+## Catatan implementasi (tugas 7, siklus hidup)
+- `app/modules/plans/lifecycle.py`, dijalankan `scripts/plan.py lifecycle [--apply]` dengan kredensial owner. Kunci per
+  tenant dan pengecekan `version` + syarat jatuh tempo memakai jalur `assign`/`override`, jadi tidak ada kunci global:
+  dua run paralel aman dan upgrade yang terjadi di tengah run menang. Waktu acuan = jam database. Audit: `plan_change`, aktor `platform:lifecycle`.
+- 30 hari menuju arsip dihitung dari `status_changed_at` (saat `read_only` tersimpan), bukan dari `trial_ends_at`. Run
+  yang terlambat memperpanjang masa baca-saja, tidak memperpendeknya.
+- Hanya `plan_code = 'trial'` yang diarsipkan otomatis. `purge_after` **tidak** diisi job: purge menunggu konfirmasi
+  manual (Keputusan 6), sehingga tanggal otomatis akan menyesatkan.
+- Mengganti paket saat `read_only` ikut memperbarui `status_changed_at`, supaya hitungan 30 hari dimulai dari paket itu.
+- Pengingat = job tenant `plans.trial_reminder` dengan kunci idempotensi `<trial_ends_at>:<n>`; handler memeriksa ulang
+  tenggat dan H-n sebelum mengirim, dan email memakai `dedupe_key` agar ulangan job tidak mengirim dua kali. Penerima = member aktif ber-`core.plan.view` (`iam.members_with_permission`).
+- Penjadwalan harian belum ada: butuh kredensial owner di pemicu terjadwal (gerbang PO, secret baru).

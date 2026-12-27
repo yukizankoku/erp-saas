@@ -134,11 +134,14 @@ class NotificationService:
         *,
         link: str | None = None,
         lang: str = "id",
+        dedupe_key: str | None = None,
     ) -> NotifyResult:
         """Terbitkan notifikasi ke penerima sesuai preferensi masing-masing.
 
         PERINGATAN: panggil SETELAH commit aksi domain. Email di-enqueue pada transaksi terpisah
         (belum outbox transaksional): bila aksi domain di-rollback, email tetap terkirim.
+        Pemanggil yang bisa diulang (mis. handler job) WAJIB memberi `dedupe_key` stabil per
+        kejadian, agar ulangan tidak mengirim email kedua ke penerima yang sama.
 
         Jenis event tak terdaftar -> `UnknownEventType` (deny unknown). Penerima yang bukan member
         aktif tenant konteks dilewati (`skipped`).
@@ -193,7 +196,11 @@ class NotificationService:
                     },
                     run_at=run_at,
                     max_attempts=EMAIL_JOB_ATTEMPTS,
-                    idempotency_key=f"ntf-email-{uuid7()}",
+                    idempotency_key=(
+                        f"ntf-email-{uuid7()}"
+                        if dedupe_key is None
+                        else f"ntf-email-{event.key}:{dedupe_key}:{user_id}"
+                    ),
                 )
                 emailed.append(user_id)
                 if run_at is not None:

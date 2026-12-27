@@ -32,6 +32,7 @@ from app.modules.iam.models import (
 from app.modules.iam.templates import TEMPLATES
 
 MAX_LIST = 200
+_TENANTS = sa.table("tenants", sa.column("id"), sa.column("status"))
 RESERVED_TEMPLATE_KEYS = frozenset(t.key for t in TEMPLATES)
 
 
@@ -236,20 +237,9 @@ def _scope_access_clause(
     return [sa.or_(*options)]
 
 
-async def members_with_role(
-    session: AsyncSession,
-    role_id: UUID,
-    *,
-    company_id: UUID | None = None,
-    branch_id: UUID | None = None,
-    warehouse_id: UUID | None = None,
-) -> set[UUID]:
-    """`user_id` member AKTIF pemegang role `role_id` kini (opsional: punya akses `company_id`).
-
-    API publik untuk modul lain (mis. approval): role terhapus / member nonaktif tidak muncul.
-    """
-    tenant_id = await ensure_tenant_bound(session)
-    stmt = (
+def _active_role_holders(tenant_id: UUID, *criteria: sa.ColumnElement[bool]) -> sa.Select[UUID]:
+    """`user_id` member AKTIF pemegang role yang belum dihapus dan memenuhi `criteria`."""
+    return (
         sa.select(Membership.user_id)
         .join(
             MembershipRole,
@@ -268,11 +258,40 @@ async def members_with_role(
             Membership.deleted_at.is_(None),
             Membership.status == "active",
             MembershipRole.deleted_at.is_(None),
-            MembershipRole.role_id == role_id,
             Role.deleted_at.is_(None),
             User.is_active.is_(True),
-            *_scope_access_clause(company_id, branch_id, warehouse_id),
+            *criteria,
         )
+    )
+
+
+async def members_with_permission(session: AsyncSession, code: str) -> set[UUID]:
+    """`user_id` member AKTIF tenant aktif yang memegang `code` (Owner selalu), scope apa pun.
+
+    API publik untuk penerima notifikasi tingkat tenant; bukan pengganti `require_permission`.
+    """
+    tenant_id = await ensure_tenant_bound(session)
+    holds = sa.or_(Role.grants_all.is_(True), Role.permissions.contains([code]))
+    # Tenant yang ditangguhkan: tak seorang pun bisa masuk (sama dengan `access._load_grant`).
+    active = sa.exists().where(_TENANTS.c.id == Membership.tenant_id, _TENANTS.c.status == "active")
+    return set((await session.scalars(_active_role_holders(tenant_id, holds, active))).all())
+
+
+async def members_with_role(
+    session: AsyncSession,
+    role_id: UUID,
+    *,
+    company_id: UUID | None = None,
+    branch_id: UUID | None = None,
+    warehouse_id: UUID | None = None,
+) -> set[UUID]:
+    """`user_id` member AKTIF pemegang role `role_id` kini (opsional: punya akses `company_id`).
+
+    API publik untuk modul lain (mis. approval): role terhapus / member nonaktif tidak muncul.
+    """
+    tenant_id = await ensure_tenant_bound(session)
+    stmt = _active_role_holders(
+        tenant_id, Role.id == role_id, *_scope_access_clause(company_id, branch_id, warehouse_id)
     )
     return set((await session.scalars(stmt)).all())
 
