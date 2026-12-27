@@ -1,5 +1,5 @@
 import { Button } from "@erp/ui";
-import { useCallback, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { useAuth } from "../auth/AuthProvider";
 import { useI18n } from "../i18n-context";
@@ -44,7 +44,7 @@ function WarehousePageView({ meta, companyId }: OrgListContext) {
 
   // Label cabang hanya untuk baris yang dimuat; filter & form mencari ke server.
   const branches = useApiLookupSource("org.branch", companyId);
-  const branchLabels = useRefLabels(branches, rows.flatMap((r) => (r.branch_id ? [String(r.branch_id)] : [])));
+  const branchLabels = useRefLabels(branches, rows.flatMap((r) => (r.branch_id && !r.branch_id_label ? [String(r.branch_id)] : [])));
   const fieldOptions = useMemo(
     () => ({
       branch_id: {
@@ -64,6 +64,12 @@ function WarehousePageView({ meta, companyId }: OrgListContext) {
     () => ({ ...model, fields: model.fields.map((f) => ({ ...f, labelKey: FORM_LABELS[f.key] ?? f.labelKey })) }),
     [model],
   );
+  // Simpan yang selesai setelah pengguna pindah baris tak boleh menutup form baris lain.
+  const formKey = editing ?? `new-${formNo}`;
+  const openForm = useRef(formKey);
+  useEffect(() => {
+    openForm.current = formKey;
+  }, [formKey]);
   const reset = () => {
     setEditing(null);
     setFormNo((n) => n + 1);
@@ -125,15 +131,17 @@ function WarehousePageView({ meta, companyId }: OrgListContext) {
             {editing ? t("org.warehouse.form.edit_title") : t("org.warehouse.form.title")}
           </h2>
           <FormView
-            key={editing ?? `new-${formNo}`}
+            key={formKey}
             model={formModel}
             can={allowAll}
             record={{ source, companyId, id: editing ?? undefined }}
             forbiddenMessage={t("org.warehouse.forbidden_write")}
+            onSubmit={() => setSaved(false)}
             onSaved={() => {
+              reload();
+              if (openForm.current !== formKey) return;
               setSaved(true);
               reset();
-              reload();
             }}
             onConflict={reload}
             onCancel={editing ? reset : undefined}

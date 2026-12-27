@@ -66,7 +66,10 @@ function BranchPageView({ meta, companyId }: OrgListContext) {
   const [busy, setBusy] = useState(false);
 
   const setF = (k: FieldKey) => (e: { target: { value: string } }) => setForm((p) => ({ ...p, [k]: e.target.value }));
+  // Baris yang sedang dibuka; respons untuk baris lain tak boleh menyentuh form.
+  const editingId = useRef<string | null>(null);
   const edit = (b: Branch) => {
+    editingId.current = b.id;
     setEditing(b);
     setForm(toForm(b));
     setErrors({});
@@ -74,6 +77,7 @@ function BranchPageView({ meta, companyId }: OrgListContext) {
     setSaved(false);
   };
   const reset = () => {
+    editingId.current = null;
     setEditing(null);
     setForm(BLANK);
     setErrors({});
@@ -93,14 +97,17 @@ function BranchPageView({ meta, companyId }: OrgListContext) {
     setErrors(next);
     if (Object.keys(next).length > 0) return;
     const body = { code: form.code.trim(), name: form.name.trim(), address: form.address.trim(), timezone: form.timezone.trim() || null };
+    const target = editing?.id ?? null;
     setBusy(true);
     try {
       if (editing) await api.update(companyId, editing, body);
       else await api.create(companyId, body);
+      reload();
+      if (editingId.current !== target) return;
       setSaved(true);
       reset();
-      reload();
     } catch (err) {
+      if (editingId.current !== target) return;
       if (editing && err instanceof ApiError && err.code === "record.version_conflict") {
         await refresh(editing);
         return;
@@ -119,11 +126,12 @@ function BranchPageView({ meta, companyId }: OrgListContext) {
     reload();
     try {
       const row = (await createApiRecordSource({ client, meta, companyId }).get(old.id)) as unknown as Branch;
+      if (editingId.current !== row.id) return;
       setEditing(row);
       setForm((prev) => rebase(prev, toForm(old), toForm(row)));
       setFormError(t("records.form.conflict"));
     } catch (e) {
-      setFormError(errorMessage(e));
+      if (editingId.current === old.id) setFormError(errorMessage(e));
     }
   };
 

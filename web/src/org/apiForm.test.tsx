@@ -186,3 +186,114 @@ describe("FormView mode API", () => {
     expect(localStorage.getItem(`erp.draft.org.warehouse.${W1}`)).toBeNull();
   });
 });
+
+/** Respons yang ditahan sampai `release` dipanggil. */
+function held() {
+  let release: (r: Response) => void = () => {};
+  const response = new Promise<Response>((res) => { release = res; });
+  return { response, release: (r: Response) => release(r) };
+}
+const B2 = "0192a000-0000-7000-8000-0000000000b2";
+const W2 = "0192a000-0000-7000-8000-0000000000a2";
+
+describe("Regresi QA", () => {
+  it("Enter sebelum hasil teks baru tiba tidak memilih apa pun dan tidak men-submit", async () => {
+    const pending = held();
+    const f = setup("/org/warehouses", {
+      [`GET ${BR}`]: (r) => (new URL(r.url).searchParams.get("q") === "377" ? pending.response : page([BRANCH])),
+    });
+    const cb = await screen.findByRole("combobox", { name: "Cabang (opsional)" });
+    fireEvent.keyDown(cb, { key: "ArrowDown" });
+    await screen.findByRole("option", { name: "JKT — Jakarta" });
+    fireEvent.change(cb, { target: { value: "377" } });
+    // `false` = default (submit implisit) dicegah.
+    expect(fireEvent.keyDown(cb, { key: "Enter" })).toBe(false);
+    expect(cb).toHaveValue("377");
+    await waitFor(() => expect(f.calls.some((c) => c.search.includes("q=377"))).toBe(true));
+    expect(fireEvent.keyDown(cb, { key: "Enter" })).toBe(false);
+    expect(cb).toHaveValue("377");
+    pending.release(page([{ ...BRANCH, id: B2, code: "C377", name: "Cabang 377" }]));
+    await screen.findByRole("option", { name: "C377 — Cabang 377" });
+    fireEvent.keyDown(cb, { key: "Enter" });
+    expect(cb).toHaveValue("C377 — Cabang 377");
+  });
+
+  it("form gudang hanya berisi cabang, kode, nama (tanpa kolom audit)", async () => {
+    const meta = warehouseMeta();
+    meta.fields = [
+      ...(meta.fields as Record<string, unknown>[]),
+      ...["created_at", "updated_at"].map((key) => ({ key, labelKey: `field.org.warehouse.${key}`, type: "datetime", readOnly: true })),
+    ];
+    setup("/org/warehouses", { [WAREHOUSE_META_PATH]: () => jsonResponse(200, meta) });
+    const form = await screen.findByRole("region", { name: "Tambah gudang" });
+    await within(form).findByRole("combobox");
+    expect(within(form).queryByLabelText("Dibuat")).toBeNull();
+    expect(within(form).queryByLabelText("Diubah")).toBeNull();
+    expect(form.querySelectorAll("input")).toHaveLength(3);
+  });
+
+  it("cabang: muat ulang konflik yang terlambat tidak mengambil alih form baris lain", async () => {
+    const other = { ...BRANCH, id: B2, code: "SBY", name: "Surabaya" };
+    const pending = held();
+    const f = setup("/org/branches", {
+      [`GET ${BR}`]: () => page([BRANCH, other]),
+      [`GET ${BR}/${B1}`]: () => pending.response,
+      [`PATCH ${BR}/${B1}`]: () => problem(409, "record.version_conflict"),
+      [`PATCH ${BR}/${B2}`]: () => jsonResponse(200, other),
+    });
+    fireEvent.click(await screen.findByRole("button", { name: "Ubah JKT" }));
+    save();
+    await waitFor(() => expect(f.calls.some((c) => c.key === `GET ${BR}/${B1}`)).toBe(true));
+    fireEvent.click(screen.getByRole("button", { name: "Ubah SBY" }));
+    pending.release(jsonResponse(200, { ...BRANCH, version: 4 }));
+    await waitFor(() => expect(screen.getByRole("button", { name: "Simpan" })).toBeEnabled());
+    expect(screen.getByLabelText("Nama cabang")).toHaveValue("Surabaya");
+    expect(screen.queryByText(/Versi terbaru sudah dimuat/)).toBeNull();
+    save();
+    await screen.findByText("Cabang disimpan.");
+    expect(f.calls.filter((c) => c.key.startsWith("PATCH")).map((c) => c.key)).toEqual([`PATCH ${BR}/${B1}`, `PATCH ${BR}/${B2}`]);
+  });
+
+  it("gudang: simpan yang terlambat tidak menutup form baris lain", async () => {
+    const other = { ...WH, id: W2, code: "WH2", name: "Gudang Dua" };
+    const pending = held();
+    const f = setup("/org/warehouses", {
+      [`GET ${WHP}`]: () => page([WH, other]),
+      [`GET ${WHP}/${W2}`]: () => jsonResponse(200, other),
+      [`PATCH ${WHP}/${W1}`]: () => pending.response,
+    });
+    fireEvent.click(await screen.findByRole("button", { name: "Ubah WH1" }));
+    await screen.findByDisplayValue("Gudang Utama");
+    type(/^Nama gudang/, "X");
+    save();
+    await waitFor(() => expect(f.ifMatch).toHaveLength(1));
+    fireEvent.click(screen.getByRole("button", { name: "Ubah WH2" }));
+    await screen.findByDisplayValue("Gudang Dua");
+    const lists = () => f.calls.filter((c) => c.key === `GET ${WHP}`).length;
+    const before = lists();
+    pending.release(jsonResponse(200, WH));
+    await waitFor(() => expect(lists()).toBeGreaterThan(before));
+    expect(screen.getByLabelText(/^Nama gudang/)).toHaveValue("Gudang Dua");
+    expect(screen.queryByText("Gudang disimpan.")).toBeNull();
+  });
+
+  it("tanpa label: ujung id yang dipakai; branch_id_label dipakai bila ada", async () => {
+    setup("/org/warehouses", {
+      [BRANCH_META_PATH]: () => problem(404, "meta.model_unknown"),
+      [`GET ${WHP}`]: () => page([WH, { ...WH, id: W2, code: "WH2", branch_id: B2, branch_id_label: "Cabang Bandung" }]),
+    });
+    expect(await screen.findByRole("cell", { name: "Cabang Bandung" })).toBeInTheDocument();
+    expect(screen.getByRole("cell", { name: B1.slice(-8) })).toBeInTheDocument();
+  });
+
+  it("pesan sukses hilang saat submit berikutnya", async () => {
+    setup("/org/warehouses", { [`POST ${WHP}`]: () => jsonResponse(201, WH) });
+    await screen.findByRole("combobox", { name: "Cabang (opsional)" });
+    type(/^Kode gudang/, "A");
+    type(/^Nama gudang/, "B");
+    save();
+    await screen.findByText("Gudang disimpan.");
+    save();
+    expect(screen.queryByText("Gudang disimpan.")).toBeNull();
+  });
+});

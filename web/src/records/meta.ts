@@ -142,6 +142,9 @@ export function rebase<T extends object>(current: T, before: T, after: T): T {
   return out as T;
 }
 
+/** Pengganti label yang tak tersedia. Ujung id: awal UUIDv7 adalah waktu, sama untuk record berdekatan. */
+export const shortId = (id: string) => id.slice(-8);
+
 export function safeGet(key: string): string | null {
   try {
     return localStorage.getItem(key);

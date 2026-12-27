@@ -54,9 +54,11 @@ export function Lookup({ id, source, value, label, onChange, disabled, debounceM
     } else if (e.key === "ArrowUp") {
       e.preventDefault();
       if (items.length) setActive((a) => (a - 1 + items.length) % items.length);
-    } else if (e.key === "Enter" && expanded) {
+    } else if (e.key === "Enter" && open) {
+      // Juga mencegah submit form selagi teks yang diketik belum menjadi pilihan.
       e.preventDefault();
-      const it = items[active];
+      // Hasil milik teks sebelumnya tak boleh terpilih.
+      const it = loaded ? items[active] : undefined;
       if (it) choose(it);
     } else if (e.key === "Escape" && open) {
       e.preventDefault();

@@ -13,6 +13,7 @@ import { allowedActions, canWrite, labelText, readableFields, rebase, safeGet, s
 import type { ActionMeta, Can, FieldMeta, LookupSource, ModelMeta, Row } from "./meta";
 
 const NUM_RE = /^-?\d+(\.\d+)?$/;
+const AUDIT_FIELDS = new Set(["created_at", "updated_at", "created_by"]);
 const GENERAL_TAB = "records.tab.general";
 const SIDE_TABS = ["activity", "history", "attachments", "approval"] as const;
 
@@ -41,6 +42,8 @@ export interface FormViewProps {
   /** Versi basi: record terbaru sudah dimuat ke form; pemanggil bisa memuat ulang daftarnya. */
   onConflict?: () => void;
   forbiddenMessage?: string;
+  /** Dipanggil pada setiap percobaan simpan, sebelum validasi. */
+  onSubmit?: () => void;
 }
 
 export function FormView(props: FormViewProps) {
@@ -153,7 +156,7 @@ interface FormProps extends FormViewProps {
 }
 
 function Form({
-  model, can, initial, onSave, onAction, onCancel, lookups, debounceMs = 500, companyId, serverErrors, message, busy, canSave = true,
+  model, can, initial, onSave, onSubmit, onAction, onCancel, lookups, debounceMs = 500, companyId, serverErrors, message, busy, canSave = true,
 }: FormProps) {
   const api = companyId !== undefined;
   const { t, locale } = useI18n();
@@ -191,7 +194,11 @@ function Form({
     setValues((v) => rebase(v, base ?? {}, initial ?? {}));
   }
 
-  const fields = useMemo(() => readableFields(model, can), [model, can]);
+  // Form API: kolom audit yang hanya-baca bukan isian (tetap tampil di list).
+  const fields = useMemo(
+    () => readableFields(model, can).filter((f) => !(api && f.readOnly && AUDIT_FIELDS.has(f.key))),
+    [model, can, api],
+  );
   const status = wf ? String(values[wf.field] ?? "") : undefined;
   const actions = allowedActions(model, status, can);
 
@@ -232,7 +239,9 @@ function Form({
     setHasDraft(false);
   };
   const save = () => {
-    if (!canSave || busy || !valid()) return;
+    if (!canSave || busy) return;
+    onSubmit?.();
+    if (!valid()) return;
     if (draftKey) safeSet(draftKey, null);
     setHasDraft(false);
     dirty.current = false;

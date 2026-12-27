@@ -162,6 +162,7 @@ export default function Companies() {
       default_language: v.default_language,
       fiscal_year_start_month: Number(v.fiscal_year_start_month),
     };
+    const target = editing?.id ?? null;
     setBusy(true);
     try {
       if (editing) {
@@ -177,15 +178,17 @@ export default function Companies() {
       } else {
         await api.create({ ...body, npwp: v.npwp || null });
       }
-      setSaved(true);
-      startEditKeepSaved();
       reloadList();
       reload();
+      if (editingId.current !== target) return;
+      setSaved(true);
+      startEditKeepSaved();
     } catch (err) {
+      if (editingId.current !== target) return;
       if (isForbidden(err)) setFormError(t("companies.forbidden_write"));
       else if (editing && err instanceof ApiError && (err.code === "record.version_conflict" || err.status === 412)) {
-        if (await refreshEditing(editing)) setFormError(t("records.form.conflict"));
-        else setFormError(errorMessage(err));
+        const refreshed = await refreshEditing(editing);
+        if (editingId.current === target) setFormError(refreshed ? t("records.form.conflict") : errorMessage(err));
       } else if (err instanceof ApiError && err.status === 422) {
         const byField: Partial<Record<FieldKey, string>> = {};
         for (const fe of err.fieldErrors) {

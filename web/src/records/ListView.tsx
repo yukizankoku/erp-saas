@@ -7,7 +7,7 @@ import { useI18n } from "../i18n-context";
 import type { ListDataSource, ListQuery } from "./datasource";
 import { formatCell, isNumeric } from "./format";
 import { Lookup } from "./Lookup";
-import { groupableFields, isSortable, labelText, readableFields, safeGet, safeSet } from "./meta";
+import { groupableFields, isSortable, labelText, readableFields, safeGet, safeSet, shortId } from "./meta";
 import { VIEW_NAME_MAX, createLocalSavedViewStore, validateViewName } from "./savedViews";
 import type { SavedView, SavedViewStore } from "./savedViews";
 import { useListPages } from "./useListPages";
@@ -220,7 +220,7 @@ export function ListView({
     const known = fieldOptions?.[f.key];
     if (!known) return formatCell(f, r, t, locale);
     const v = r[f.key] === null || r[f.key] === undefined ? "" : String(r[f.key]);
-    return known.options.find((o) => o.value === v)?.label ?? (r[`${f.key}_label`] as string | undefined) ?? v.slice(0, 8);
+    return known.options.find((o) => o.value === v)?.label ?? (r[`${f.key}_label`] as string | undefined) ?? shortId(v);
   };
   // Mode pager: item virtual = baris + header grup; baris grup yang di-collapse dilewati.
   const items: Item[] = [];
@@ -282,7 +282,7 @@ export function ListView({
               <label htmlFor={fid} className="mb-1 block">{known?.filterLabel ?? label(f)}</label>
               {known?.lookup ? (
                 <Lookup id={fid} source={known.lookup} value={filters[f.key] ?? ""}
-                  label={filters[f.key] ? (known.options.find((o) => o.value === filters[f.key])?.label ?? picked[f.key] ?? filters[f.key]!.slice(0, 8)) : ""}
+                  label={filters[f.key] ? (known.options.find((o) => o.value === filters[f.key])?.label ?? picked[f.key] ?? shortId(filters[f.key]!)) : ""}
                   onChange={(v, text) => { setPicked((p) => ({ ...p, [f.key]: text })); change({ target: { value: v } }); }} />
               ) : known || f.type === "select" || f.type === "boolean" ? (
                 <Select id={fid} value={filters[f.key] ?? ""} onChange={change}>
