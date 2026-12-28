@@ -1,7 +1,7 @@
 # STATE — status terkini proyek
 > Diperbarui setiap checkpoint oleh PM Agent. Maks. 150 baris; ganti isi lama, jangan menumpuk riwayat.
 
-**Diperbarui:** 2026-12-28 WIB (run 2026-12-28T0011 terjadwal, mode hemat; s.d. PR #266)
+**Diperbarui:** 2026-12-28 WIB (run 2026-12-28T1626 manual; s.d. PR #270, #257)
 **Fase aktif:** 1 — Platform Inti · **Mode:** active
 **Batas pemakaian:** berhenti bila mingguan ≥ 65% Sen–Jum; Sab–Min WIB s.d. 100% (keputusan PO 25 Nov). Terakhir: mingguan 6% (30 Nov 20:42 WIB).
 
@@ -15,11 +15,10 @@
 - **Merged PO 14 Des** (Neon dibebaskan, PR #113 prune preview usang sebelum smoke/db-migrate): PR #74 (tenant di token,
   migrasi `0008`), #80 (Recycle Bin, migrasi `0012`), #97 (API org + `X-Company-Id`), #100 (API menu/konfigurasi modul),
   #96 (pemilih tenant web). Head migrasi develop = `0012`. Neon produksi kini `0021` = head (26 Des).
-- #18 kurs & mata uang (PR #101/#118/#119, ADR 0016, migrasi `0014`), #17 A notifikasi (PR #104, ADR 0017, migrasi `0015`),
-  #8 B menu web (PR #121). Detail: git log/ADR.
+- #18 kurs & mata uang (PR #101/#118/#119, ADR 0016, migrasi `0014`), #17 A notifikasi (PR #104, ADR 0017, migrasi `0015`), #8 B menu web (PR #121).
 - #65 profil + #18 bahasa server (PR #122, merged 19 Des `5670b18`): `PATCH /api/v1/auth/me` (full_name NFC tanpa Cc/Cf/Zl/Zp,
   locale id|en, timezone IANA via dep `tzdata`; null = reset), migrasi `0016` (users.locale/timezone) → **head develop = `0016`**,
-  security_event `profile_updated`, web sinkron (antrean PATCH). Security PWN 2 putaran. #65 sisa: undangan, aktif/nonaktif, foto, API role/scope.
+  security_event `profile_updated`, web sinkron (antrean PATCH). Security PWN 2 putaran. #65 sisa: undangan, foto, hapus role.
 - #16 approval bagian A (PR #123, merged 19 Des `8c63689`): ADR 0018, migrasi `0017` (6 tabel RLS FORCE, `approval_actions`
   append-only, `approval_requests` UPDATE per kolom), modul `approval/` tanpa HTTP, hook `__approval__` + `approval_status` milik
   engine (409 `record.approval_pending`). Default fail-closed: tak ada route cocok → 422 `approval.no_route` (auto-approve hanya bila
@@ -97,19 +96,20 @@
 - **Run 2041 & 2146 (27 Des, PO setuju semua):** #262 (`76a520f`, #65 sebagian) API member `/api/v1/iam/members` (daftar/detail, `PUT .../roles`,
   `PUT .../scopes`): di luar scope aktor = 404; `version` naik saat role/scope berubah. #263 (#258 ditutup) izin role tak bisa diubah bila
   pemegangnya berizin lebih luas dari aktor. #259 ditutup: suspend member boleh saat paket baca-saja. #260 = pengerasan kecil IAM (p3).
-- **Run 2026-12-28T0011 (terjadwal, mode hemat):** #266 (`c8da03c`, #265 ditutup) halaman web `/iam/roles` (`web/src/iam/`, `pages/IamRoles.tsx`): daftar, detail per menu, buat/ubah; izin tulis via probe (pola Penomoran). Belum diuji browser.
+- **Run 28 Des (0011 terjadwal, 1626 manual PO):** #266 (`c8da03c`, #265 ditutup) web `/iam/roles`; #269 (`e58bbd3`, #268 ditutup) web `/iam/members`: daftar,
+  isi role, akses data, suspend/aktifkan (dicoba di browser + backend lokal); izin tulis & paket baca-saja lewat probe `memberAccess`. #270 (`4522a55`, #260
+  butir 1 & 3): guard IAM menganggap user nonaktif tanpa izin/scope, suspend cek ulang izin (butir 2 dibiarkan: melonggarkan guard). #257 ditutup: maks. 50 galat per 422.
 ## Dalam review / menunggu
 - **#165 ADR 0020 Diterima** (PO 25 Des): Trial 30 hr (PO 26 Des, migrasi `0021`; awalnya 14)/5 user/1 co/2 cab/2 gdg/200 MB; tenant lama `business`; audit lihat 90 hr,
   simpan fisik min 1 thn; baca-saja +profil/password/MFA/paket; arsip 30 hr→purge manual; user suspend tak dihitung.
   Tugas 1–7, 8A, 10A, 10B selesai (`lifecycle` belum terjadwal: butuh secret owner → PO). 8B, 9, 11 belum ada issue. Job partisi audit (8) tak mendesak (partisi s.d. 2028-12; butuh jalur owner). Nit #171 masih terbuka.
 ## Berikutnya (urutan)
-0. Halaman iam di web: member (role = #266) (API keduanya sudah di develop; tandai role bawaan dari `template_key`, tampilkan isi role saat menugaskan).
-   Pekerja job (`get_job_runner`) belum ada di deployment: pengingat, purge, dan GC hanya mengantre (#248 butir 3, #247).
+0. Pekerja job (`get_job_runner`) belum ada di deployment: pengingat, purge, dan GC hanya mengantre (#248 butir 3, #247).
 1. ADR 0020: 9 imx `import_max_rows` (menunggu endpoint impor #13; WAJIB `ensure_capacity(adding=n)`; `bulk_*` dilarang);
    8B job `audit.prune_partitions` (jalur owner). Penulis IAM baru WAJIB `_serialize_authz_changes` pertama (ADR 0008);
    penambahan record ber-kuota hanya lewat repository/`ensure_capacity` (guard flush menolak selain itu, ADR 0020 §5 + catatan #217).
-2. #16 sisa (tautan email, HR, admin-cancel); #65 undangan (`create_membership(actor_id=...)` sudah ber-guard), foto, hapus role (aturan alur approval).
-3. Adapter storage nyata (S3-kompatibel; biaya/layanan → PO; prasyarat #247); route local-storage dev selesai (#162). Frontend: halaman nyata rute menu (iam); UI `settings` company. Pemilih cabang
+2. #16 sisa (tautan email, HR, admin-cancel); #65 undangan (`create_membership(actor_id=...)` sudah ber-guard), foto; hapus role = #271 (needs-po: aturan "tolak bila masih dipakai").
+3. Adapter storage nyata (S3-kompatibel; biaya/layanan → PO; prasyarat #247); route local-storage dev selesai (#162). Frontend: UI `settings` company. Pemilih cabang
    butuh desain konteks cabang di backend (belum ada `X-Branch-Id`) — perlu architect dulu.
 4. #21: UI-META-5 (panel samping, workflow; label kustom wajib teks — ADR 0019);
    #26 signup; #22/#23 generator (#14 kini merged).
