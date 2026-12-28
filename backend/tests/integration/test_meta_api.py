@@ -474,3 +474,24 @@ async def test_hidden_field_changes_do_not_move_the_etag(
     assert (await client.get(URL, headers={**h, "If-None-Match": etag})).status_code == 304
     body = await client.get(URL, headers=h)
     assert "Tersembunyi" not in body.text and body.headers["etag"] == etag
+
+
+async def test_audit_panel_requires_audit_view(
+    app: Any, client: httpx.AsyncClient, admin_engine: AsyncEngine, world: World
+) -> None:
+    plain = await _hdr(app, client, admin_engine, world, [VIEW])
+    r = await client.get(URL, headers=plain)
+    assert r.json()["panels"] == [] and "audit_entity_type" not in r.json()["endpoints"]
+
+    auditor = await _hdr(app, client, admin_engine, world, [VIEW, "core.audit.view"])
+    a = await client.get(URL, headers={**auditor, "If-None-Match": r.headers["etag"]})
+    assert a.status_code == 200 and a.headers["etag"] != r.headers["etag"]
+    assert a.json()["panels"] == [{"key": "audit"}]
+    assert a.json()["endpoints"]["audit_entity_type"] == "companies"
+
+    async with admin_engine.connect() as conn:
+        email = await conn.scalar(
+            text("SELECT email FROM users WHERE id = :u"), {"u": world.owner_id}
+        )
+    owner = await tenant_headers(app, client, world.owner_id, email, world.tenant_id)
+    assert (await client.get(URL, headers=owner)).json()["panels"] == [{"key": "audit"}]

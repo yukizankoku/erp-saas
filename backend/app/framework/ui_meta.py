@@ -412,6 +412,11 @@ def _build(ui: ModelUI, model: type, permissions: frozenset[str]) -> dict[str, A
     }
     if (wf := _workflow_meta(ui, model, permissions)) is not None:
         out["workflow"] = wf
+    # Panel samping (ADR 0019 §4): hanya petunjuk UI, endpoint panel tetap memeriksa izin sendiri.
+    if "core.audit.view" in permissions and not getattr(model, "__audit_disabled__", False):
+        out["panels"] = [{"key": "audit"}]
+        # = `audit_log.entity_type` (nama tabel, lihat `framework.audit.recorder`).
+        out["endpoints"]["audit_entity_type"] = model.__tablename__  # type: ignore[attr-defined]
     return out
 
 
@@ -445,7 +450,7 @@ def _all_perms(ui: ModelUI) -> frozenset[str]:
     perms = {permission_code(ui, a) for a in ("view", "create", "edit", "delete", "export")}
     if ui.workflow:
         perms |= {a.perm for a in ui.workflow.actions}
-    perms.add("core.approval.approve")
+    perms |= {"core.approval.approve", "core.audit.view"}
     perms |= {p for f in ui.fields.values() for p in (f.read_perm, f.write_perm) if p}
     return frozenset(perms)
 

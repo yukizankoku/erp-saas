@@ -245,6 +245,7 @@
   "records.side.attachments": "Attachments",
   "records.side.approval": "Approval",
   "records.side.empty": "Nothing here yet.",
+  "records.history.empty": "No history yet.",
   "demo.customer": "Sample Customer",
   "demo.customer.plural": "Sample Customers",
   "demo.role": "Role",

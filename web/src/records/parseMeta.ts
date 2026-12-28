@@ -14,6 +14,8 @@ const TYPES: readonly string[] = ["text", "number", "money", "date", "datetime",
 const TONES: readonly string[] = ["neutral", "info", "success", "warning", "danger"] satisfies BadgeToneName[];
 /** Path relatif API yang aman dipakai untuk request (tanpa `..`, `//`, query, atau origin lain). */
 const SAFE_PATH = /^(\/[A-Za-z0-9_-]+)+$/;
+/** `endpoints.audit_entity_type` bukan path, melainkan nama entitas (tanpa titik/garis miring). */
+const SAFE_NAME = /^[A-Za-z0-9_]+$/;
 
 function localized(v: unknown): LocalizedText | undefined {
   if (!isObj(v)) return undefined;
@@ -101,8 +103,12 @@ export function parseModelMeta(raw: unknown): ModelMeta {
     fields: raw.fields.flatMap(field),
     actions: Object.fromEntries(Object.entries(actions).map(([k, v]) => [k, v === true])),
     endpoints: Object.fromEntries(
-      Object.entries(endpoints).filter((e): e is [string, string] => typeof e[1] === "string" && SAFE_PATH.test(e[1])),
+      Object.entries(endpoints).filter(
+        (e): e is [string, string] => typeof e[1] === "string" && (e[0] === "audit_entity_type" ? SAFE_NAME : SAFE_PATH).test(e[1]),
+      ),
     ),
+    // Panel tak dikenal diabaikan.
+    panels: list(raw.panels).some((p) => isObj(p) && p.key === "audit") ? ["audit"] : [],
     ...(wf ? { workflow: wf } : {}),
   };
 }

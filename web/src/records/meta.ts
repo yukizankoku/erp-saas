@@ -110,6 +110,8 @@ export interface WorkflowMeta {
   actions: ActionMeta[];
 }
 
+export type PanelKey = "audit";
+
 export interface ModelMeta {
   key: string;
   labelKey: string;
@@ -122,6 +124,8 @@ export interface ModelMeta {
   /** Hak CRUD user (create/edit/delete/...); hanya petunjuk UI, server tetap otoritatif. */
   actions?: Record<string, boolean>;
   endpoints?: Record<string, string>;
+  /** Panel samping yang diizinkan server (ADR 0019 §4). */
+  panels?: PanelKey[];
 }
 
 /** Label terjemahan: label kustom sesuai locale, selain itu `t(labelKey)`. */
