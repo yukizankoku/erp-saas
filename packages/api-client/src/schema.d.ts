@@ -5807,6 +5807,7 @@ export interface operations {
     export_branches_api_v1_org_branches_export_get: {
         parameters: {
             query?: {
+                company_id?: string | null;
                 /** @description Cari (ILIKE) pada kolom searchable; 2..100 karakter. */
                 q?: string | null;
                 page?: number;
@@ -6357,6 +6358,8 @@ export interface operations {
     export_warehouses_api_v1_org_warehouses_export_get: {
         parameters: {
             query?: {
+                company_id?: string | null;
+                branch_id?: string | null;
                 /** @description Cari (ILIKE) pada kolom searchable; 2..100 karakter. */
                 q?: string | null;
                 page?: number;

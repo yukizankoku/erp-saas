@@ -286,16 +286,16 @@ Partisi bulanan dipakai bersama semua tenant (ADR 0010 §2), jadi retensi dipisa
     Konsekuensi yang diterima: member yang dinonaktifkan saat baca-saja (termasuk karena salah klik, atau admin oleh admin
     setara) baru bisa diaktifkan lagi setelah paket aktif. UI wajib meminta konfirmasi yang menyebut hal ini. Tenant tidak
     bisa terkunci total: Owner aktif terakhir tidak dapat dinonaktifkan.
-  - `allow_when_archived`: `GET /tenant/plan`.
+  - `allow_when_archived`: `GET /tenant/plan` dan ekspor daftar org (`GET /org/{companies,branches,warehouses}/export`).
 - Rute tanpa tenant (login, refresh, logout, MFA, `/auth/me`, sesi, `switch-tenant`) tidak terpengaruh. Rute export
-  belum ada; saat dibuat, tandai `allow_when_archived` dan tambahkan ke daftar putih.
+  baru: tandai `allow_when_archived` dan tambahkan ke daftar putih.
 - Izin dicek sebelum status paket: pemanggil tanpa izin tetap mendapat `permission.denied`.
 - Job/worker yang dipicu tenant hanya bisa diantre dari rute tulis, jadi ikut tertutup. Job sistem tidak dicek.
 - Meta-test juga memastikan setiap dependency bertanda `permission`/`member` memanggil `_enforce_plan_mode`, rute
   non-tenant bermetode tak aman tercantum di daftar putih bernalasan, dan setiap status katalog terklasifikasi.
-- Batasan yang diterima: handler GET dianggap tanpa efek tulis (tidak ada yang `commit`; `get_session` tidak
-  auto-commit), belum dijaga guard flush. URL unggah presigned yang terbit sebelum transisi tetap berlaku sampai TTL,
-  tetapi `confirm` diblokir dan objeknya dibersihkan GC.
+- Batasan yang diterima: handler GET dianggap tanpa efek tulis (`get_session` tidak auto-commit), belum dijaga guard
+  flush. Satu-satunya GET yang `commit` adalah ekspor, hanya untuk event auditnya. URL unggah presigned yang terbit
+  sebelum transisi tetap berlaku sampai TTL, tetapi `confirm` diblokir dan objeknya dibersihkan GC.
 
 ## Catatan implementasi (tugas 8A, #207)
 - Viewer audit (`/audit/events`, `/audit/records/...`): `retention_cutoff` membaca `limit("audit_retention_days")`

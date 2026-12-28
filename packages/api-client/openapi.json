@@ -10210,6 +10210,23 @@
         "operationId": "export_branches_api_v1_org_branches_export_get",
         "parameters": [
           {
+            "in": "query",
+            "name": "company_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Company Id"
+            }
+          },
+          {
             "description": "Cari (ILIKE) pada kolom searchable; 2..100 karakter.",
             "in": "query",
             "name": "q",
@@ -11633,6 +11650,40 @@
       "get": {
         "operationId": "export_warehouses_api_v1_org_warehouses_export_get",
         "parameters": [
+          {
+            "in": "query",
+            "name": "company_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Company Id"
+            }
+          },
+          {
+            "in": "query",
+            "name": "branch_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Branch Id"
+            }
+          },
           {
             "description": "Cari (ILIKE) pada kolom searchable; 2..100 karakter.",
             "in": "query",

@@ -281,6 +281,7 @@ export function ListView({
 
   const pages = Math.max(1, Math.ceil(total / pageSize));
   const label = (f: FieldMeta) => labelText(f, t, locale);
+  const exported = columns.filter((f) => f.exportable !== false).map((f) => f.key);
   const colSpan = columns.length + (selectable ? 1 : 0) + (rowActions ? 1 : 0);
   const filtering = filter.search !== "" || Object.keys(filter.filters).length > 0;
 
@@ -389,8 +390,9 @@ export function ListView({
         <Button disabled title={t("records.soon")}>{t("records.import")}</Button>
         {!dataSource.exportFile ? (
           <Button disabled title={t("records.soon")}>{t("records.export")}</Button>
-        ) : model.actions?.export && columns.length > 0 && (
-          <ExportMenu run={(format) => dataSource.exportFile!({ ...filter, page: 1, pageSize }, columns.map((f) => f.key), format)} />
+        ) : model.actions?.export && exported.length > 0 && (
+          <ExportMenu omitted={columns.filter((f) => f.exportable === false).map(label)}
+            run={(format) => dataSource.exportFile!({ ...filter, page: 1, pageSize }, exported, format)} />
         )}
         {onCreate && <Button variant="primary" onClick={onCreate}>{t("records.new")}</Button>}
       </div>

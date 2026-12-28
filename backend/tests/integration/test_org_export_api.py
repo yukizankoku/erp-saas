@@ -135,6 +135,27 @@ async def test_columns_the_caller_cannot_read_are_refused_alike(
     assert ["rahasia"] in _csv(r)
 
 
+@pytest.mark.parametrize("path", ["companies", "branches", "warehouses"])
+async def test_every_exportable_field_of_the_metadata_is_accepted(
+    app: Any, client: httpx.AsyncClient, admin_engine: AsyncEngine, world: World, path: str
+) -> None:
+    """Web mengirim kolom dari metadata: yang tidak bisa diekspor harus ditandai di sana."""
+    member = await _member(app, client, admin_engine, world, EXPORT)
+    key = {"companies": "org.company", "branches": "org.branch", "warehouses": "org.warehouse"}
+    meta = (await client.get(f"/api/v1/meta/models/{key[path]}", headers=member)).json()
+    allowed = [f["key"] for f in meta["fields"] if f.get("exportable", True)]
+    refused = [f["key"] for f in meta["fields"] if not f.get("exportable", True)]
+    assert refused == (["npwp"] if path == "companies" else [])
+    url = f"{API}/{path}/export"
+    r = await client.get(
+        url, params={"format": "csv", "columns": ",".join(allowed)}, headers=member
+    )
+    assert len(_csv(r)[0]) == len(allowed)
+    for column in refused:
+        r = await client.get(url, params={"columns": column}, headers=member)
+        assert _code(r) == (422, "list.field_not_allowed")
+
+
 async def test_needs_export_and_view_and_respects_scope(
     app: Any, client: httpx.AsyncClient, admin_engine: AsyncEngine, world: World, factory: Factory
 ) -> None:
@@ -150,6 +171,43 @@ async def test_needs_export_and_view_and_respects_scope(
         "Kode",
         "SC-X",
     ]
+
+
+async def test_parent_filters_of_the_list_apply(
+    app: Any, client: httpx.AsyncClient, admin_engine: AsyncEngine, world: World, factory: Factory
+) -> None:
+    await _branch(factory, world, world.company_x, "PF-X")
+    await _branch(factory, world, world.company_y, "PF-Y")
+    member = await _member(app, client, admin_engine, world, EXPORT)
+    params = {"format": "csv", "q": "PF-", "columns": "code"}
+    for company, code in ((world.company_x, "PF-X"), (world.company_y, "PF-Y")):
+        r = await client.get(
+            f"{API}/branches/export", params=params | {"company_id": str(company)}, headers=member
+        )
+        assert _csv(r) == [["Kode"], [code]]
+    r = await client.get(
+        f"{API}/warehouses/export",
+        params={"format": "csv", "branch_id": str(world.company_x)},  # bukan cabang → kosong
+        headers=member,
+    )
+    assert len(_csv(r)) == 1
+
+
+async def test_control_characters_do_not_break_the_file(
+    app: Any, client: httpx.AsyncClient, admin_engine: AsyncEngine, world: World, factory: Factory
+) -> None:
+    perms = [*EXPORT, "org.branch.create"]
+    member = await _member(app, client, admin_engine, world, perms)
+    body = {"company_id": str(world.company_x), "code": "CTRL", "name": "a\x01=b;=1+1"}
+    assert (await client.post(f"{API}/branches", json=body, headers=member)).status_code == 201
+    params = {"q": "CTRL", "columns": "name"}
+    r = await client.get(f"{API}/branches/export", params=params, headers=member)
+    assert r.status_code == 200, r.text
+    assert load_workbook(io.BytesIO(r.content)).active["A2"].value == "a=b;=1+1"
+    r = await client.get(
+        f"{API}/branches/export", params=params | {"format": "csv"}, headers=member
+    )
+    assert _csv(r)[1] == ["a=b;'=1+1"]
 
 
 async def test_too_many_rows_is_refused_not_truncated(
@@ -177,15 +235,17 @@ async def test_every_export_is_audited_without_filter_values(
     await _branch(factory, world, world.company_x, "AU-1")
     member = await _member(app, client, admin_engine, world, EXPORT)
     params = {"format": "csv", "q": "AU-1", "filter[company_id][eq]": str(world.company_x)}
-    r = await client.get(f"{API}/branches/export", params=params, headers=member)
+    active = member | {"X-Company-Id": str(world.company_x)}
+    r = await client.get(f"{API}/branches/export", params=params, headers=active)
     assert len(_csv(r)) == 2
     async with admin_engine.connect() as conn:
         sql = text(
-            "SELECT entity_type, details, actor_user_id FROM audit_log "
+            "SELECT entity_type, details, actor_user_id, company_id FROM audit_log "
             "WHERE tenant_id = :t AND action = 'export'"
         )
         (row,) = (await conn.execute(sql, {"t": world.tenant_id})).all()
     assert row.entity_type == "branches" and row.actor_user_id is not None
+    assert row.company_id == world.company_x
     assert row.details == {
         "format": "csv",
         "rows": 1,

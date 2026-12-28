@@ -12,8 +12,9 @@ import { parseModelMeta } from "./parseMeta";
 
 const C1 = "0192a000-0000-7000-8000-000000000001";
 const meta = (allowed: boolean) => {
-  const raw = branchMeta() as { actions: Record<string, boolean> };
-  return parseModelMeta({ ...raw, actions: { ...raw.actions, export: allowed } });
+  const raw = branchMeta() as { actions: Record<string, boolean>; fields: unknown[] };
+  const fields = [...raw.fields, { key: "npwp", labelKey: "field.org.company.npwp", type: "text", listDefault: true, exportable: false }];
+  return parseModelMeta({ ...raw, fields, actions: { ...raw.actions, export: allowed } });
 };
 
 function setup(allowed = true, answer: () => Response = () => new Response("isi", { headers: { "Content-Disposition": 'attachment; filename="org-branch-20261228.csv"' } })) {
@@ -63,6 +64,7 @@ describe("Ekspor daftar", () => {
     fireEvent.click(screen.getByRole("checkbox", { name: "Perusahaan" })); // tambah kolom
     fireEvent.click(screen.getByText("Ekspor"));
     expect(await seriousViolations(view.container)).toEqual([]);
+    expect(screen.getByText("Tidak ikut diekspor: NPWP.")).toBeInTheDocument();
     await waitFor(() => expect(screen.getByRole("columnheader", { name: /Kode/ })).toHaveAttribute("aria-sort", "ascending"));
     await new Promise((r) => setTimeout(r, 20)); // debounce pencarian
     fireEvent.click(screen.getByRole("button", { name: "CSV (.csv)" }));

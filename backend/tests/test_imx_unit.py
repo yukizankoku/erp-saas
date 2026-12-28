@@ -1,5 +1,6 @@
 """Unit import/export generik (CORE-IMX): tanpa DB."""
 
+import csv
 import io
 import zipfile
 from datetime import date
@@ -8,6 +9,7 @@ from decimal import Decimal
 import defusedxml
 import pytest
 from openpyxl import Workbook, load_workbook
+from openpyxl.worksheet._writer import ALL_TEMP_FILES
 
 from app.framework.errors import _MESSAGES, ImxError
 from app.framework.imx.export import (
@@ -64,6 +66,52 @@ def test_csv_escapes_formula_prefixes(value):
     spec = SheetSpec("x", (ColumnSpec("a", "A"),))
     text = _csv_text(write_rows_csv(spec, [{"a": value}], allowed=ALL_COLUMNS))
     assert "'" + value in text
+
+
+@pytest.mark.parametrize(
+    ("value", "expected"),
+    [
+        ("Cabang;=cmd|'/C calc'!A0;x", "Cabang;'=cmd|'/C calc'!A0;x"),
+        ("Jl. Melati 1\n@SUM(A1)", "Jl. Melati 1\n'@SUM(A1)"),
+        ("a\t +1", "a\t' +1"),
+        ("=1;=2", "'=1;'=2"),
+        ("a;\uff1d1", "a;'\uff1d1"),
+        ("\x01=1", "'=1"),
+        ("Jl. Melati 1; RT 2, -", "Jl. Melati 1; RT 2, -"),  # koma aman: nilainya dikutip
+    ],
+)
+def test_csv_escapes_after_separators_inside_a_value(value, expected):
+    spec = SheetSpec("x", (ColumnSpec("a", "A"),))
+    text = _csv_text(write_rows_csv(spec, [{"a": value}], allowed=ALL_COLUMNS))
+    assert list(csv.reader(io.StringIO(text, newline="")))[1] == [expected]
+    text = _csv_text(write_errors_csv([(2, "A", value)]))
+    assert list(csv.reader(io.StringIO(text, newline="")))[1] == ["2", "A", expected]
+
+
+def test_xlsx_drops_characters_xml_cannot_hold():
+    spec = SheetSpec("x", (ColumnSpec("a", "A\x02"),))
+    row = {"a": "a\x00\x0b\x1f\ufffeb\n=c"}
+    ws = load_workbook(io.BytesIO(write_rows_xlsx(spec, [row], allowed=ALL_COLUMNS))).active
+    assert (ws["A1"].value, ws["A2"].value) == ("A", "ab\n=c")
+    assert (
+        load_workbook(io.BytesIO(write_errors_xlsx([(2, "a\x01", "b\x01")]))).active["B2"].value
+        == "a"
+    )
+
+
+def test_xlsx_failure_leaves_no_temporary_file():
+    """Berkas sementara openpyxl memuat data polos."""
+    spec = SheetSpec("x", (ColumnSpec("a", "A"),))
+
+    def rows():
+        yield {"a": "rahasia"}
+        assert len(ALL_TEMP_FILES) == before + 1
+        raise RuntimeError("boom")
+
+    before = len(ALL_TEMP_FILES)
+    with pytest.raises(RuntimeError, match="boom"):
+        write_rows_xlsx(spec, rows(), allowed=ALL_COLUMNS)
+    assert len(ALL_TEMP_FILES) == before
 
 
 @pytest.mark.parametrize("value", PREFIXES)

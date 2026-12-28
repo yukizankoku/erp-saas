@@ -16,6 +16,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import Settings, get_settings
 from app.core.db import get_session
+from app.core.iam.markers import allow_when_archived
 from app.core.ports.providers import get_storage_provider
 from app.core.ports.storage import ObjectStorage
 from app.framework.attachments.schemas import UploadTarget
@@ -131,6 +132,7 @@ async def create_company(
 
 # Sebelum `/companies/{company_id}` agar "export" tidak dibaca sebagai id.
 @router.get("/companies/export", response_class=Response, responses=EXPORT_RESPONSES)
+@allow_when_archived
 async def export_companies(
     access: Annotated[AccessContext, _perm("org.company.export")],
     session: Session,
@@ -268,13 +270,15 @@ async def create_branch(
 
 # Sebelum `/branches/{branch_id}` agar "export" tidak dibaca sebagai id.
 @router.get("/branches/export", response_class=Response, responses=EXPORT_RESPONSES)
+@allow_when_archived
 async def export_branches(
     access: Annotated[AccessContext, _perm("org.branch.export")],
     session: Session,
     params: Params,
     export: Export,
+    company_id: UUID | None = None,
 ) -> Response:
-    out = await export_records(session, access, "org.branch", params, export)
+    out = await export_records(session, access, "org.branch", params, export, company_id=company_id)
     await session.commit()  # event audit `export`
     return out
 
@@ -356,13 +360,18 @@ async def create_warehouse(
 
 # Sebelum `/warehouses/{warehouse_id}` agar "export" tidak dibaca sebagai id.
 @router.get("/warehouses/export", response_class=Response, responses=EXPORT_RESPONSES)
+@allow_when_archived
 async def export_warehouses(
     access: Annotated[AccessContext, _perm("org.warehouse.export")],
     session: Session,
     params: Params,
     export: Export,
+    company_id: UUID | None = None,
+    branch_id: UUID | None = None,
 ) -> Response:
-    out = await export_records(session, access, "org.warehouse", params, export)
+    out = await export_records(
+        session, access, "org.warehouse", params, export, company_id=company_id, branch_id=branch_id
+    )
     await session.commit()  # event audit `export`
     return out
 

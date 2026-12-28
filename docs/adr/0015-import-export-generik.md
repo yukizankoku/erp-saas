@@ -36,17 +36,25 @@ dynamic fields (menunggu #82); spesifikasi isolasi tenant untuk endpoint baru; p
 
 ## Bagian B1: ekspor tampilan daftar (CORE-IMX-01)
 `GET <list>/export?format=xlsx|csv&columns=...` (`framework/list_export.py`), pertama untuk company, cabang, gudang.
-- **Baris** lewat service daftar yang sama (scope, RLS, filter, `q`, `sort`); `page`, `page_size`, `group_by` diabaikan.
+- **Baris** lewat service daftar yang sama (scope, RLS, filter, `q`, `sort`, `company_id`, `branch_id`); `page`,
+  `page_size`, `group_by` diabaikan.
   Butuh izin `export` **dan** `view`.
 - **Kolom** = field metadata yang terbaca pemanggil + `cf.<key>` yang terlihat oleh role-nya; kosong = kolom default
-  daftar. Kolom terlarang, tersembunyi, atau tak dikenal dijawab identik (422 `list.field_not_allowed`).
+  daftar. Kolom redaksi (`exportable: false`, mis. NPWP) tidak masuk berkas. Kolom terlarang, tersembunyi, atau tak dikenal dijawab identik (422 `list.field_not_allowed`).
 - **Isi:** referensi memakai nama target (aturan label ADR 0019), waktu memakai teks ISO UTC, angka field kustom memakai
-  sel angka, relasi field kustom masih berupa UUID.
+  sel angka, relasi field kustom masih berupa UUID. Pemegang `org.branch.view` + `export` tanpa `org.company.view` jadi
+  melihat nama badan hukum induknya; diterima, sama dengan aturan label `reference` ADR 0019 §3.
+- **Field kustom** memakai definisi company aktif atau `company_id`. Tanpa keduanya, field yang hanya terlihat lewat definisi
+  company tidak bisa diminta (422), walau tampil di daftar lintas company.
+- **Escape:** karakter kontrol yang tidak sah di XML dibuang. Khusus CSV, bagian setelah `;`, tab, dan baris baru di dalam
+  nilai ikut di-escape: Excel ber-locale Indonesia memisah sel dengan `;`.
+- **Paket:** rute ekspor bertanda `allow_when_archived` (ADR 0020 §6).
 - **Batas** 10.000 baris: lebih dari itu 422 `export.too_many_rows`, tidak dipotong. Penulisan berkas di thread.
 - **Audit:** satu event `export` per berkas (format, jumlah baris, kolom, nama field filter; tanpa nilai filter).
 - Judul kolom id/en di `FIELD_LABELS` per modul, disamakan dengan `packages/i18n` oleh test.
 
-Belum ada: tombol di web, ekspor besar lewat job (CORE-IMX-08), batas laju.
+Tombol Ekspor di `ListView` mengirim filter, urutan, dan kolom yang tampil. Belum ada: ekspor besar lewat job (CORE-IMX-08)
+dan batas laju/konkurensi (wajib sebelum modul bertabel besar memakainya).
 
 ## Alternatif
 Pandas (ditolak: berat, evaluasi tipe implisit); menulis `'` hanya untuk CSV (ditolak: XLSX tetap bisa

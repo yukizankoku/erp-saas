@@ -2,7 +2,8 @@
 
 Filter, pencarian, dan urutan memakai grammar list yang sama (`list_query`), jadi baris yang keluar
 sama dengan yang boleh dilihat pemanggil di daftar. Kolom yang boleh diminta = field metadata yang
-terbaca pemanggil (`read_perm`, bukan kolom redaksi) + field kustom yang terlihat oleh role-nya.
+terbaca pemanggil (`read_perm`, tanpa kolom redaksi `exportable: false`) + field kustom
+yang terlihat oleh role-nya.
 Permintaan yang melebihi `MAX_EXPORT_ROWS` ditolak, tidak dipotong diam-diam.
 """
 
@@ -32,8 +33,8 @@ from app.framework.errors import (
 )
 from app.framework.imx.export import CSV_MIME, XLSX_MIME, write_rows_csv, write_rows_xlsx
 from app.framework.imx.spec import ALL_COLUMNS, ColumnSpec, SheetSpec
-from app.framework.list_query import CUSTOM_PREFIX, ListParams
-from app.framework.ui_meta import build_meta, is_redacted, permission_code, ui_models
+from app.framework.list_query import CUSTOM_PREFIX, ListParams, ListResult
+from app.framework.ui_meta import build_meta, permission_code, ui_models
 
 MAX_EXPORT_ROWS = 10_000
 MAX_EXPORT_COLUMNS = 100
@@ -89,6 +90,7 @@ class ExportPlan:
     sheet: SheetSpec
     numeric: frozenset[str]
     export: ExportParams
+    company_id: UUID | None = None  # company aktif/tersaring, untuk audit
 
 
 async def plan_export(
@@ -98,8 +100,12 @@ async def plan_export(
     params: ListParams,
     export: ExportParams,
     labels: FieldLabels,
+    *,
+    company_id: UUID | None = None,
 ) -> ExportPlan:
-    """Izin `export` diperiksa route; di sini `view` (isi berkas = isi daftar) dan kolom."""
+    """Izin `export` diperiksa route; di sini `view` (isi berkas = isi daftar) dan kolom.
+
+    `company_id` = filter company daftar; bila ada, field kustom memakai definisi company itu."""
     ui, model = ui_models()[model_key]
     if permission_code(ui, "view") not in access.permissions:
         raise PermissionDenied()
@@ -109,7 +115,7 @@ async def plan_export(
     numeric: set[str] = set()
     for field in build_meta(model_key, access.permissions)["fields"]:
         key = field["key"]
-        if is_redacted(model, key):
+        if field.get("exportable") is False:
             continue
         columns[key] = labels[key][pick]
         if field["listDefault"]:
@@ -117,7 +123,9 @@ async def plan_export(
     if any(k.startswith(CUSTOM_PREFIX) for k in export.columns) and customizable.is_registered(
         model_key
     ):
-        specs = await CustomFieldService(session).effective_fields(model_key, access.company_id)
+        specs = await CustomFieldService(session).effective_fields(
+            model_key, company_id or access.company_id
+        )
         for spec in specs.values():
             if spec.field_type == "file" or not is_visible(spec, access):
                 continue
@@ -137,7 +145,15 @@ async def plan_export(
         sheet=SheetSpec(model_key, tuple(ColumnSpec(k, columns[k]) for k in chosen)),
         numeric=frozenset(numeric),
         export=export,
+        company_id=company_id or access.company_id,
     )
+
+
+def complete_rows[T](result: ListResult[T]) -> Sequence[T]:
+    """Baris hasil `plan.params`; 422 bila melebihi batas (ditolak, tidak dipotong diam-diam)."""
+    if result.has_more:
+        raise ExportTooManyRows()
+    return result.items
 
 
 def _cell(value: Any, *, numeric: bool) -> Any:
@@ -159,12 +175,10 @@ async def render_export(
     session: AsyncSession,
     plan: ExportPlan,
     rows: Sequence[Mapping[str, Any]],
-    *,
-    has_more: bool,
 ) -> Response:
-    """Tulis berkas & event audit `export` (tanpa nilai filter); pemanggil yang commit."""
-    if has_more:
-        raise ExportTooManyRows()
+    """Tulis berkas & event audit `export` (tanpa nilai filter); pemanggil yang commit.
+
+    `rows` berasal dari `complete_rows`."""
     keys = [c.key for c in plan.sheet.columns]
     cells = [{k: _cell(r.get(k), numeric=k in plan.numeric) for k in keys} for r in rows]
     xlsx = plan.export.format == "xlsx"
@@ -175,6 +189,7 @@ async def render_export(
         session,
         "export",
         entity_type=plan.table,
+        company_id=plan.company_id,
         details={
             "format": plan.export.format,
             "rows": len(rows),

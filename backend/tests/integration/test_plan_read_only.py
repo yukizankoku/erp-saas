@@ -85,12 +85,14 @@ async def test_read_only_tenant_can_still_revoke_access(
 
 
 @pytest.mark.parametrize("status", ["archived", "purge_pending"])
-async def test_archived_tenant_sees_only_the_plan_page(
+async def test_archived_tenant_sees_only_the_plan_page_and_exports(
     app: Any, client: httpx.AsyncClient, admin_engine: AsyncEngine, world: World, status: str
 ) -> None:
-    h = await _hdr(app, client, admin_engine, world, ORG_PERMS)
+    h = await _hdr(app, client, admin_engine, world, [*ORG_PERMS, "org.company.export"])
     await _set_plan(admin_engine, world.tenant_id, "business", status)
     await _denied(await client.get(f"{ORG}/companies", headers=h))
+    export = await client.get(f"{ORG}/companies/export", params={"format": "csv"}, headers=h)
+    assert export.status_code == 200, export.text
     await _denied(await client.get("/api/v1/modules/menu", headers=h))  # rute `member`
     await _denied(await client.post("/api/v1/notifications/read-all", headers=h))
     plan = await client.get("/api/v1/tenant/plan", headers=h)

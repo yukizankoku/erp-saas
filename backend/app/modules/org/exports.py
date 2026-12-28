@@ -8,7 +8,13 @@ from fastapi import Response
 from pydantic import BaseModel
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.framework.list_export import ExportParams, FieldLabels, plan_export, render_export
+from app.framework.list_export import (
+    ExportParams,
+    FieldLabels,
+    complete_rows,
+    plan_export,
+    render_export,
+)
 from app.framework.list_query import CUSTOM_PREFIX, ListParams
 from app.modules.iam.access import AccessContext
 from app.modules.org.schemas import BranchRead, CompanyRead, WarehouseRead
@@ -79,16 +85,28 @@ async def export_records(
     model_key: str,
     params: ListParams,
     export: ExportParams,
+    **parents: UUID | None,
 ) -> Response:
+    """`parents` = filter induk endpoint daftar (`company_id`, `branch_id`)."""
     service, schema = _SERVICES[model_key]
-    plan = await plan_export(session, access, model_key, params, export, FIELD_LABELS[model_key])
-    result = await service(session).list(plan.params, access.permissions, access=access)
-    custom = await read_custom_fields(session, result.items, access)
-    refs = await _reference_labels(session, model_key, result.items)
+    plan = await plan_export(
+        session,
+        access,
+        model_key,
+        params,
+        export,
+        FIELD_LABELS[model_key],
+        company_id=parents.get("company_id"),
+    )
+    records = complete_rows(
+        await service(session).list(plan.params, access.permissions, access=access, **parents)
+    )
+    custom = await read_custom_fields(session, records, access)
+    refs = await _reference_labels(session, model_key, records)
     rows = []
-    for record, extra in zip(result.items, custom, strict=True):
+    for record, extra in zip(records, custom, strict=True):
         row = schema.model_validate(record).model_dump()
         for field, names in refs.items():
             row[field] = names.get(row[field])
         rows.append(row | {f"{CUSTOM_PREFIX}{k}": v for k, v in extra.items()})
-    return await render_export(session, plan, rows, has_more=result.has_more)
+    return await render_export(session, plan, rows)

@@ -65,6 +65,7 @@ function field(v: unknown): FieldMeta[] {
   if (currency) out.currency = currency;
   if (v.defaultValue !== undefined && v.defaultValue !== null) out.defaultValue = v.defaultValue;
   if (v.nullable === true) out.nullable = true;
+  if (v.exportable === false) out.exportable = false;
   // `readPerm`/`writePerm` sengaja tak diambil: server sudah menyaring per user (`readOnly`).
   return [out];
 }

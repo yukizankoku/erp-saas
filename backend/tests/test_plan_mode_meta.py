@@ -35,6 +35,9 @@ READ_ONLY_EXCEPTIONS: dict[tuple[str, str], str] = {
 }
 ARCHIVED_EXCEPTIONS: dict[tuple[str, str], str] = {
     ("GET", "/api/v1/tenant/plan"): "halaman paket & tawaran upgrade",
+    ("GET", "/api/v1/org/companies/export"): "tenant arsip tetap bisa mengambil datanya",
+    ("GET", "/api/v1/org/branches/export"): "tenant arsip tetap bisa mengambil datanya",
+    ("GET", "/api/v1/org/warehouses/export"): "tenant arsip tetap bisa mengambil datanya",
 }
 # Rute tanpa konteks tenant bermetode tak aman (tidak melewati mode baca-saja). Rute baru di sini
 # wajib tidak menulis data tenant; tambahkan dengan alasan.

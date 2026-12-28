@@ -158,6 +158,7 @@
   "records.import": "Impor",
   "records.export": "Ekspor",
   "records.export.hint": "Semua baris sesuai filter, dengan kolom yang sedang tampil.",
+  "records.export.omitted": "Tidak ikut diekspor: {fields}.",
   "records.export.xlsx": "Excel (.xlsx)",
   "records.export.csv": "CSV (.csv)",
   "records.export.busy": "Menyiapkan berkas…",

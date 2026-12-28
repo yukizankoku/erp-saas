@@ -3,14 +3,16 @@
 import csv
 import io
 from collections.abc import Iterable, Mapping, Sequence
+from contextlib import suppress
 from datetime import date, datetime
 from decimal import Decimal
+from itertools import chain
 from typing import Any
 
 from openpyxl import Workbook
 from openpyxl.cell import WriteOnlyCell
 
-from app.framework.imx.escape import safe_cell
+from app.framework.imx.escape import safe_cell, safe_csv_cell
 from app.framework.imx.spec import Allowed, SheetSpec
 
 XLSX_MIME = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
@@ -24,7 +26,7 @@ def _csv_value(value: Any) -> Any:
         return "true" if value else "false"
     if isinstance(value, datetime | date):
         return value.isoformat()
-    return safe_cell(value)  # tipe lain → str() lalu escape
+    return safe_csv_cell(value)  # tipe lain → str() lalu escape
 
 
 def write_rows_csv(
@@ -38,7 +40,7 @@ def write_rows_csv(
     buf = io.StringIO(newline="")
     buf.write("﻿")
     writer = csv.writer(buf, lineterminator="\r\n")
-    writer.writerow([safe_cell(c.label) for c in sheet.columns])
+    writer.writerow([safe_csv_cell(c.label) for c in sheet.columns])
     for row in rows:
         writer.writerow([_csv_value(row.get(c.key)) for c in sheet.columns])
     return buf.getvalue().encode("utf-8")
@@ -62,6 +64,25 @@ def _xlsx_cell(ws: Any, value: Any) -> Any:
     return cell
 
 
+def _write_sheet(title: str, rows: Iterable[Sequence[Any]]) -> bytes:
+    """Satu sheet streaming. Berkas sementara openpyxl berisi data polos → dihapus bila gagal."""
+    wb = Workbook(write_only=True)
+    ws = wb.create_sheet(title=title[:31])
+    out = io.BytesIO()
+    try:
+        for row in rows:
+            ws.append([_xlsx_cell(ws, value) for value in row])
+        wb.save(out)
+    except BaseException:
+        if ws._writer is not None:
+            with suppress(Exception):
+                ws.close()
+            with suppress(OSError, ValueError):
+                ws._writer.cleanup()
+        raise
+    return out.getvalue()
+
+
 def write_rows_xlsx(
     spec: SheetSpec,
     rows: Iterable[Mapping[str, Any]],
@@ -71,14 +92,9 @@ def write_rows_xlsx(
 ) -> bytes:
     """XLSX streaming (openpyxl write_only). String selalu sel bertipe `s`."""
     sheet = spec.restrict(allowed)
-    wb = Workbook(write_only=True)
-    ws = wb.create_sheet(title=title[:31])
-    ws.append([_xlsx_cell(ws, c.label) for c in sheet.columns])
-    for row in rows:
-        ws.append([_xlsx_cell(ws, row.get(c.key)) for c in sheet.columns])
-    out = io.BytesIO()
-    wb.save(out)
-    return out.getvalue()
+    header = [c.label for c in sheet.columns]
+    body = ([row.get(c.key) for c in sheet.columns] for row in rows)
+    return _write_sheet(title, chain([header], body))
 
 
 # --- Berkas galat (CORE-IMX-07) -------------------------------------------------------------
@@ -93,16 +109,9 @@ def write_errors_csv(errors: Sequence[tuple[int, str, str]]) -> bytes:
     writer = csv.writer(buf, lineterminator="\r\n")
     writer.writerow(ERROR_HEADERS)
     for row_no, column, message in errors:
-        writer.writerow([row_no, safe_cell(column), safe_cell(message)])
+        writer.writerow([row_no, safe_csv_cell(column), safe_csv_cell(message)])
     return buf.getvalue().encode("utf-8")
 
 
 def write_errors_xlsx(errors: Sequence[tuple[int, str, str]]) -> bytes:
-    wb = Workbook(write_only=True)
-    ws = wb.create_sheet(title="Galat")
-    ws.append([_xlsx_cell(ws, h) for h in ERROR_HEADERS])
-    for row_no, column, message in errors:
-        ws.append([row_no, _xlsx_cell(ws, column), _xlsx_cell(ws, message)])
-    out = io.BytesIO()
-    wb.save(out)
-    return out.getvalue()
+    return _write_sheet("Galat", chain([ERROR_HEADERS], errors))
