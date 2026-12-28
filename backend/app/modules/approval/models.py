@@ -115,7 +115,8 @@ class ApprovalFlowRoute(BaseRecord, Base):
     version_id: Mapped[UUID] = tenant_fk_column()
     priority: Mapped[int] = mapped_column(Integer)
     name: Mapped[str] = mapped_column(String(100))
-    condition: Mapped[dict[str, Any] | None] = mapped_column(JSONB)
+    # NULL sungguhan, bukan JSON `null`: dipakai indeks unik route default.
+    condition: Mapped[dict[str, Any] | None] = mapped_column(JSONB(none_as_null=True))
 
 
 class ApprovalFlowLevel(BaseRecord, Base):

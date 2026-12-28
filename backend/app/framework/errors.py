@@ -878,6 +878,16 @@ _MESSAGES: dict[str, dict[str, tuple[str, str]]] = {
             "Position/supervisor approvers are not available yet. Use a user or a role.",
         ),
     },
+    "approval.position_taken": {
+        "id": (
+            "Urutan sudah dipakai",
+            "Prioritas atau urutan ini sudah dipakai di versi yang sama. Pakai angka lain.",
+        ),
+        "en": (
+            "Position already used",
+            "This priority or order is already used in the same version. Use another number.",
+        ),
+    },
     "approval.flow_invalid": {
         "id": (
             "Alur persetujuan tidak valid",

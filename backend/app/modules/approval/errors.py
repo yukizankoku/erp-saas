@@ -26,6 +26,7 @@ ApproverTypeUnavailable = _make(
     "ApproverTypeUnavailable", "approval.approver_type_unavailable", 422, "Tanpa resolver."
 )
 FlowInvalid = _make("FlowInvalid", "approval.flow_invalid", 422, "Definisi alur tak valid.")
+PositionTaken = _make("PositionTaken", "approval.position_taken", 409, "Urutan sudah dipakai.")
 ConditionInvalid = _make(
     "ConditionInvalid", "approval.condition_invalid", 422, "Kondisi cabang tak valid."
 )
@@ -49,6 +50,7 @@ __all__ = [
     "NotApprover",
     "NotPending",
     "NotSubmittable",
+    "PositionTaken",
     "ProblemError",
     "ReasonRequired",
     "SelfApproval",

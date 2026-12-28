@@ -9,17 +9,24 @@ membatalkan keputusan yang sudah commit (dicatat di log).
 """
 
 import logging
+from collections.abc import Sequence
 from typing import Annotated
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, Header, Query
+from fastapi import APIRouter, Depends, Header, Query, Response
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.db import get_session
 from app.core.ports.jobs import JobQueue
 from app.core.ports.providers import get_job_queue, get_realtime
 from app.core.ports.realtime import Realtime
-from app.modules.approval.models import ApprovalAction, ApprovalFlowLevel, ApprovalRequest
+from app.framework.http_version import IfMatch, set_etag
+from app.modules.approval.models import (
+    ApprovalAction,
+    ApprovalFlowLevel,
+    ApprovalFlowRoute,
+    ApprovalRequest,
+)
 from app.modules.approval.permissions import APPROVAL_APPROVE, APPROVAL_CONFIGURE, APPROVAL_VIEW
 from app.modules.approval.schemas import (
     NO_NUL,
@@ -37,11 +44,13 @@ from app.modules.approval.schemas import (
     InboxPage,
     LevelCreate,
     LevelRead,
+    LevelUpdate,
     LevelView,
     RequestDetail,
     RequestRead,
     RouteCreate,
     RouteRead,
+    RouteUpdate,
     VersionRead,
 )
 from app.modules.approval.service import ApprovalOutcome, ApprovalService, FlowTree
@@ -110,6 +119,19 @@ def _level_read(level: ApprovalFlowLevel, show_approvers: bool) -> LevelRead:
     return out
 
 
+def _route_read(
+    route: ApprovalFlowRoute, levels: Sequence[ApprovalFlowLevel], *, show_approvers: bool = True
+) -> RouteRead:
+    return RouteRead(
+        id=route.id,
+        version=route.version,
+        name=route.name,
+        priority=route.priority,
+        condition=route.condition,
+        levels=[_level_read(lv, show_approvers) for lv in levels],
+    )
+
+
 def _flow_detail(tree: FlowTree, *, show_approvers: bool) -> FlowDetail:
     base = FlowRead.model_validate(tree.flow)
     versions = [
@@ -120,14 +142,7 @@ def _flow_detail(tree: FlowTree, *, show_approvers: bool) -> FlowDetail:
             status=v.version.status,
             published_at=v.version.published_at,
             routes=[
-                RouteRead(
-                    id=r.route.id,
-                    name=r.route.name,
-                    priority=r.route.priority,
-                    condition=r.route.condition,
-                    levels=[_level_read(lv, show_approvers) for lv in r.levels],
-                )
-                for r in v.routes
+                _route_read(r.route, r.levels, show_approvers=show_approvers) for r in v.routes
             ],
         )
         for v in tree.versions
@@ -205,15 +220,35 @@ async def add_route(
     route = await service.add_route(
         version_id, name=body.name, priority=body.priority, condition=body.condition
     )
-    out = RouteRead(
-        id=route.id,
-        name=route.name,
-        priority=route.priority,
-        condition=route.condition,
-        levels=[],
-    )
+    out = _route_read(route, [])
     await service.session.commit()
     return out
+
+
+@router.patch("/routes/{route_id}", response_model=RouteRead)
+async def update_route(
+    route_id: UUID,
+    body: RouteUpdate,
+    version: IfMatch,
+    _: Configure,
+    service: Service,
+    response: Response,
+) -> RouteRead:
+    """Hanya pada versi draf."""
+    route = await service.update_route(
+        route_id, body.model_dump(exclude_unset=True), expected_version=version
+    )
+    out = _route_read(route, await service.levels.for_route(route_id))
+    await service.session.commit()
+    set_etag(response, out.version)
+    return out
+
+
+@router.delete("/routes/{route_id}", status_code=204)
+async def delete_route(route_id: UUID, version: IfMatch, _: Configure, service: Service) -> None:
+    """Hapus route draf beserta jenjangnya."""
+    await service.delete_route(route_id, expected_version=version)
+    await service.session.commit()
 
 
 @router.post("/routes/{route_id}/levels", response_model=LevelRead, status_code=201)
@@ -230,6 +265,32 @@ async def add_level(route_id: UUID, body: LevelCreate, _: Configure, service: Se
     out = LevelRead.model_validate(level)
     await service.session.commit()
     return out
+
+
+@router.patch("/levels/{level_id}", response_model=LevelRead)
+async def update_level(
+    level_id: UUID,
+    body: LevelUpdate,
+    version: IfMatch,
+    _: Configure,
+    service: Service,
+    response: Response,
+) -> LevelRead:
+    """Hanya pada versi draf. `level_no` yang sudah dipakai menukar kedua jenjang."""
+    level = await service.update_level(
+        level_id, body.model_dump(exclude_unset=True), expected_version=version
+    )
+    out = LevelRead.model_validate(level)
+    await service.session.commit()
+    set_etag(response, out.version)
+    return out
+
+
+@router.delete("/levels/{level_id}", status_code=204)
+async def delete_level(level_id: UUID, version: IfMatch, _: Configure, service: Service) -> None:
+    """Hapus jenjang draf; jenjang sesudahnya maju satu nomor."""
+    await service.delete_level(level_id, expected_version=version)
+    await service.session.commit()
 
 
 @router.post("/versions/{version_id}/publish", response_model=VersionRead)

@@ -109,6 +109,30 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/approval/levels/{level_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Delete Level
+         * @description Hapus jenjang draf; jenjang sesudahnya maju satu nomor.
+         */
+        delete: operations["delete_level_api_v1_approval_levels__level_id__delete"];
+        options?: never;
+        head?: never;
+        /**
+         * Update Level
+         * @description Hanya pada versi draf. `level_no` yang sudah dipakai menukar kedua jenjang.
+         */
+        patch: operations["update_level_api_v1_approval_levels__level_id__patch"];
+        trace?: never;
+    };
     "/api/v1/approval/requests/{request_id}": {
         parameters: {
             query?: never;
@@ -215,6 +239,30 @@ export interface paths {
         options?: never;
         head?: never;
         patch?: never;
+        trace?: never;
+    };
+    "/api/v1/approval/routes/{route_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Delete Route
+         * @description Hapus route draf beserta jenjangnya.
+         */
+        delete: operations["delete_route_api_v1_approval_routes__route_id__delete"];
+        options?: never;
+        head?: never;
+        /**
+         * Update Route
+         * @description Hanya pada versi draf.
+         */
+        patch: operations["update_route_api_v1_approval_routes__route_id__patch"];
         trace?: never;
     };
     "/api/v1/approval/routes/{route_id}/levels": {
@@ -2269,6 +2317,27 @@ export interface components {
             level_no: number;
             /** Name */
             name: string;
+            /** Version */
+            version: number;
+        };
+        /**
+         * LevelUpdate
+         * @description Approver diganti utuh: `approver_type` beserta sumbernya (`membership_id`, `role_id`, atau
+         *     `ref`).
+         */
+        LevelUpdate: {
+            /** Approver Type */
+            approver_type?: ("user" | "role" | "position" | "supervisor") | null;
+            /** Level No */
+            level_no?: number | null;
+            /** Membership Id */
+            membership_id?: string | null;
+            /** Name */
+            name?: string | null;
+            /** Ref */
+            ref?: string | null;
+            /** Role Id */
+            role_id?: string | null;
         };
         /** LevelView */
         LevelView: {
@@ -3113,6 +3182,22 @@ export interface components {
             name: string;
             /** Priority */
             priority: number;
+            /** Version */
+            version: number;
+        };
+        /**
+         * RouteUpdate
+         * @description `condition: null` menjadikannya route default.
+         */
+        RouteUpdate: {
+            /** Condition */
+            condition?: {
+                [key: string]: unknown;
+            } | null;
+            /** Name */
+            name?: string | null;
+            /** Priority */
+            priority?: number | null;
         };
         /** SeriesCreate */
         SeriesCreate: {
@@ -3685,6 +3770,76 @@ export interface operations {
             };
         };
     };
+    delete_level_api_v1_approval_levels__level_id__delete: {
+        parameters: {
+            query?: never;
+            header?: {
+                "If-Match"?: string | null;
+                "X-Company-Id"?: string | null;
+            };
+            path: {
+                level_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    update_level_api_v1_approval_levels__level_id__patch: {
+        parameters: {
+            query?: never;
+            header?: {
+                "If-Match"?: string | null;
+                "X-Company-Id"?: string | null;
+            };
+            path: {
+                level_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["LevelUpdate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LevelRead"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     get_request_api_v1_approval_requests__request_id__get: {
         parameters: {
             query?: never;
@@ -3889,6 +4044,76 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ActionResult"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    delete_route_api_v1_approval_routes__route_id__delete: {
+        parameters: {
+            query?: never;
+            header?: {
+                "If-Match"?: string | null;
+                "X-Company-Id"?: string | null;
+            };
+            path: {
+                route_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    update_route_api_v1_approval_routes__route_id__patch: {
+        parameters: {
+            query?: never;
+            header?: {
+                "If-Match"?: string | null;
+                "X-Company-Id"?: string | null;
+            };
+            path: {
+                route_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RouteUpdate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RouteRead"];
                 };
             };
             /** @description Validation Error */

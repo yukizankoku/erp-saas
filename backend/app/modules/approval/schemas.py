@@ -2,10 +2,10 @@
 /role approver dari snapshot (hanya nomor jenjang, nama, tipe approver)."""
 
 from datetime import datetime
-from typing import Annotated, Any, Literal
+from typing import Annotated, Any, ClassVar, Literal, Self
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, Field, StringConstraints
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_validator
 
 ApproverType = Literal["user", "role", "position", "supervisor"]
 NO_NUL = r"^[^\x00]*$"  # PostgreSQL menolak NUL di teks/JSONB (kalau lolos → 500, #190)
@@ -44,10 +44,57 @@ class LevelCreate(BaseModel):
     )
 
 
+class _Update(BaseModel):
+    """Hanya field yang dikirim yang berubah; `null` hanya sah untuk field di `nullable`."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    nullable: ClassVar[frozenset[str]] = frozenset()
+
+    @model_validator(mode="after")
+    def _no_null(self) -> Self:
+        if any(getattr(self, name) is None for name in self.model_fields_set - self.nullable):
+            raise ValueError("fields must not be null")
+        return self
+
+
+class RouteUpdate(_Update):
+    """`condition: null` menjadikannya route default."""
+
+    name: Name | None = None
+    priority: Annotated[int, Field(ge=0, le=10_000)] | None = None
+    condition: dict[str, Any] | None = None
+
+    nullable = frozenset({"condition"})
+
+
+class LevelUpdate(_Update):
+    """Approver diganti utuh: `approver_type` beserta sumbernya (`membership_id`, `role_id`, atau
+    `ref`)."""
+
+    level_no: Annotated[int, Field(ge=1, le=50)] | None = None
+    name: Name | None = None
+    approver_type: ApproverType | None = None
+    membership_id: UUID | None = None
+    role_id: UUID | None = None
+    ref: Annotated[str, StringConstraints(min_length=1, max_length=64, pattern=NO_NUL)] | None = (
+        None
+    )
+
+    nullable = frozenset({"membership_id", "role_id", "ref"})
+
+    @model_validator(mode="after")
+    def _whole_approver(self) -> Self:
+        if self.model_fields_set & self.nullable and self.approver_type is None:
+            raise ValueError("approver_type is required to change the approver")
+        return self
+
+
 class LevelRead(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
     id: UUID
+    version: int
     level_no: int
     name: str
     approver_type: str
@@ -58,6 +105,7 @@ class LevelRead(BaseModel):
 
 class RouteRead(BaseModel):
     id: UUID
+    version: int
     name: str
     priority: int
     condition: dict[str, Any] | None

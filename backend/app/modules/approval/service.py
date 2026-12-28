@@ -46,6 +46,7 @@ from app.modules.approval.errors import (
     NotApprover,
     NotPending,
     NotSubmittable,
+    PositionTaken,
     ReasonRequired,
     SelfApproval,
     StaleLevel,
@@ -277,11 +278,7 @@ class ApprovalService:
         condition: Mapping[str, Any] | None = None,
     ) -> ApprovalFlowRoute:
         await self._draft(version_id)
-        normalized = validate_condition(condition) if condition is not None else None
-        if normalized is None and any(
-            r.condition is None for r in await self.routes.for_version(version_id)
-        ):
-            raise FlowInvalid()  # maksimal satu route default per versi
+        normalized = await self._check_route(version_id, None, priority, condition)
         return await self._create(
             self.routes,
             {
@@ -291,6 +288,57 @@ class ApprovalService:
                 "condition": normalized,
             },
         )
+
+    async def _check_route(
+        self,
+        version_id: UUID,
+        route_id: UUID | None,
+        priority: int,
+        condition: Mapping[str, Any] | None,
+    ) -> dict[str, Any] | None:
+        """Kondisi ternormalisasi; prioritas unik dan maksimal satu route default per versi."""
+        normalized = validate_condition(condition) if condition is not None else None
+        others = [r for r in await self.routes.for_version(version_id) if r.id != route_id]
+        if any(r.priority == priority for r in others):
+            raise PositionTaken()
+        if normalized is None and any(r.condition is None for r in others):
+            raise FlowInvalid()
+        return normalized
+
+    async def _draft_route(self, route_id: UUID) -> ApprovalFlowRoute:
+        """Route pada draf yang sudah dikunci; dibaca ulang karena bisa terhapus saat menunggu."""
+        route = await self.routes.get(route_id)
+        if route is None:
+            raise RecordNotFound()
+        await self._draft(route.version_id)
+        for current in await self.routes.for_version(route.version_id):
+            if current.id == route_id:
+                return current
+        raise RecordNotFound()
+
+    async def update_route(
+        self, route_id: UUID, changes: Mapping[str, Any], *, expected_version: int
+    ) -> ApprovalFlowRoute:
+        """Ubah `name`/`priority`/`condition` (None = route default) pada draf."""
+        route = await self._draft_route(route_id)
+        condition = await self._check_route(
+            route.version_id,
+            route_id,
+            changes.get("priority", route.priority),
+            changes.get("condition", route.condition),
+        )
+        values = dict(changes)
+        if "condition" in values:
+            values["condition"] = condition
+        return await self.routes.update(route_id, values, expected_version=expected_version)
+
+    async def delete_route(self, route_id: UUID, *, expected_version: int) -> None:
+        """Hapus route draf beserta jenjangnya."""
+        await self._draft_route(route_id)
+        levels = await self.levels.for_route(route_id)
+        batch = await self.routes.soft_delete(route_id, expected_version=expected_version)
+        for level in levels:
+            await self.levels.soft_delete(level.id, expected_version=level.version, batch_id=batch)
 
     async def add_level(
         self,
@@ -303,10 +351,18 @@ class ApprovalService:
         role_id: UUID | None = None,
         ref: str | None = None,
     ) -> ApprovalFlowLevel:
-        route = await self.routes.get(route_id)
-        if route is None:
-            raise RecordNotFound()
-        await self._draft(route.version_id)
+        await self._draft_route(route_id)
+        if any(lv.level_no == level_no for lv in await self.levels.for_route(route_id)):
+            raise PositionTaken()
+        approver = await self._approver(approver_type, membership_id, role_id, ref)
+        return await self._create(
+            self.levels, {"route_id": route_id, "level_no": level_no, "name": name, **approver}
+        )
+
+    async def _approver(
+        self, approver_type: str, membership_id: UUID | None, role_id: UUID | None, ref: str | None
+    ) -> dict[str, Any]:
+        """Kolom approver tervalidasi: tepat satu sumber sesuai tipenya, role aktif & terkunci."""
         sources = {"user": membership_id, "role": role_id}
         if approver_type in sources:
             if sources[approver_type] is None or ref is not None:
@@ -320,18 +376,59 @@ class ApprovalService:
             raise FlowInvalid()
         if role_id is not None and not await lock_active_roles(self.session, {role_id}):
             raise FlowInvalid()  # FK tetap lolos untuk role yang sudah dihapus
-        return await self._create(
-            self.levels,
-            {
-                "route_id": route_id,
-                "level_no": level_no,
-                "name": name,
-                "approver_type": approver_type,
-                "approver_membership_id": membership_id,
-                "approver_role_id": role_id,
-                "approver_ref": ref,
-            },
-        )
+        return {
+            "approver_type": approver_type,
+            "approver_membership_id": membership_id,
+            "approver_role_id": role_id,
+            "approver_ref": ref,
+        }
+
+    async def _draft_level(
+        self, level_id: UUID
+    ) -> tuple[ApprovalFlowLevel, list[ApprovalFlowLevel]]:
+        """Jenjang pada draf yang sudah dikunci dan jenjang lain di route yang sama (urut)."""
+        level = await self.levels.get(level_id)
+        if level is None:
+            raise RecordNotFound()
+        await self._draft_route(level.route_id)
+        levels = await self.levels.for_route(level.route_id)
+        for current in levels:
+            if current.id == level_id:
+                return current, [lv for lv in levels if lv.id != level_id]
+        raise RecordNotFound()
+
+    async def update_level(
+        self, level_id: UUID, changes: Mapping[str, Any], *, expected_version: int
+    ) -> ApprovalFlowLevel:
+        """Ubah `name`, `level_no`, atau approver (`approver_type` + satu sumbernya) pada draf.
+        Nomor yang sudah dipakai jenjang lain berarti keduanya bertukar tempat."""
+        level, others = await self._draft_level(level_id)
+        values = {k: changes[k] for k in ("name", "level_no") if k in changes}
+        if "approver_type" in changes:
+            values |= await self._approver(
+                changes["approver_type"],
+                changes.get("membership_id"),
+                changes.get("role_id"),
+                changes.get("ref"),
+            )
+        before, after = level.level_no, values.get("level_no", level.level_no)
+        other = next((lv for lv in others if lv.level_no == after), None)
+        if other is not None:
+            await self.levels.park(other)
+        level = await self.levels.update(level_id, values, expected_version=expected_version)
+        if other is not None:
+            other.level_no = before
+            await self.session.flush()
+        return level
+
+    async def delete_level(self, level_id: UUID, *, expected_version: int) -> None:
+        """Hapus jenjang draf; jenjang sesudahnya maju satu nomor agar tetap berurutan."""
+        level, others = await self._draft_level(level_id)
+        await self.levels.soft_delete(level_id, expected_version=expected_version)
+        for follower in others:
+            if follower.level_no > level.level_no:
+                follower.level_no -= 1
+                await self.session.flush()  # satu per satu: nomor harus kosong lebih dulu
 
     async def _ensure_approver_active(self, level: ApprovalFlowLevel) -> None:
         active = True
