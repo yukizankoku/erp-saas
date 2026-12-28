@@ -215,7 +215,7 @@ Prefix `/api/v1/approval` (`controllers.py`, `schemas.py`; semua perintah lewat 
 | Endpoint | Permission |
 |---|---|
 | `GET /flows`, `GET /flows/{id}` (versi + route + level) | `core.approval.view` |
-| `POST /flows`, `POST /flows/{id}/versions`, `POST /versions/{id}/routes`, `POST /routes/{id}/levels`, `POST /versions/{id}/publish` | `core.approval.configure` |
+| `POST /flows`, `POST /flows/{id}/versions`, `POST /versions/{id}/routes`, `POST /routes/{id}/levels`, `PATCH`/`DELETE /routes/{id}` dan `/levels/{id}`, `POST /versions/{id}/publish` | `core.approval.configure` |
 | `GET /inbox`, `GET /requests/{id}`, `GET /history?document_type&document_id`, `POST /requests/{id}/comment`, `POST /requests/{id}/cancel` | `core.approval.view` |
 | `POST /requests/{id}/approve`, `/reject`, `/return` | `core.approval.approve` |
 
@@ -229,6 +229,11 @@ Prefix `/api/v1/approval` (`controllers.py`, `schemas.py`; semua perintah lewat 
   wajib `scope.all`; alur company wajib company dalam scope; selain itu 403 `company.access_denied`. Pemilihan alur
   saat submit tidak bergantung pada scope pengaju. `GET /flows*` hanya menampilkan alur terlihat; id approver
   (`approver_membership_id`/`approver_role_id`) hanya dikembalikan bagi pemegang `configure` (selain itu null).
+- **Ubah dan hapus isi draf (#277):** hanya pada versi draf (selain itu 409 `approval.version_immutable`), wajib `If-Match`, dan
+  versinya dikunci dulu seperti `publish`. Menghapus route ikut menghapus jenjangnya. Menghapus jenjang memajukan jenjang sesudahnya,
+  dan memberi jenjang nomor yang sudah dipakai menukar keduanya, jadi urutan 1..n tetap utuh. Prioritas route atau nomor jenjang baru yang
+  sudah dipakai = 409 `approval.position_taken`. Approver diganti utuh (tipe beserta sumbernya). Alur tidak masuk Recycle Bin: isi yang
+  dihapus tidak bisa dipulihkan ke versi yang sudah terbit. Setelah draf terbit, role lama bebas dihapus bila tak ada dokumen menunggu.
 - **Inbox:** request `pending` yang user boleh putuskan pada level berjalan, memakai aturan yang sama dengan aksi
   (resolver saat aksi, bukan pengaju/pembuat, empat mata); disaring di SQL (company aktif/scope, status) sebelum batas,
   dokumen dan log aksi dimuat sekali (tanpa N+1); dokumen di luar scope dilewati; paginasi `page/page_size`;

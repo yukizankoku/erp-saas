@@ -17,6 +17,8 @@ from app.modules.approval.models import (
     ApprovalRequest,
 )
 
+PARKED_LEVEL_NO = 1_000_000  # jauh di atas batas API (50)
+
 
 def _company_visible(stmt: sa.Select[Any], model: Any) -> sa.Select[Any]:
     """Visibilitas company untuk kolom `company_id` nullable (pola `RateRepository.select`).
@@ -100,6 +102,7 @@ class RouteRepository(TenantRepository[ApprovalFlowRoute]):
             self.select()
             .where(ApprovalFlowRoute.version_id == version_id)
             .order_by(ApprovalFlowRoute.priority)
+            .execution_options(populate_existing=True)
         )
         return list((await self.session.scalars(stmt)).all())
 
@@ -113,8 +116,20 @@ class LevelRepository(TenantRepository[ApprovalFlowLevel]):
             self.select()
             .where(ApprovalFlowLevel.route_id == route_id)
             .order_by(ApprovalFlowLevel.level_no)
+            .execution_options(populate_existing=True)
         )
         return list((await self.session.scalars(stmt)).all())
+
+    async def park(self, level: ApprovalFlowLevel) -> None:
+        """Lepas nomor jenjang sementara (indeks unik tak bisa ditunda) agar dua jenjang bisa
+        bertukar. Statement langsung: nilai antara ini tidak masuk audit maupun `version`, dan
+        objek di sesi tetap memuat nomor lamanya."""
+        await self.session.execute(
+            sa.update(ApprovalFlowLevel)
+            .where(ApprovalFlowLevel.id == level.id)
+            .values(level_no=PARKED_LEVEL_NO)
+            .execution_options(synchronize_session=False)
+        )
 
 
 class RequestRepository(TenantRepository[ApprovalRequest]):

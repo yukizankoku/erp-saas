@@ -90,6 +90,7 @@ class ApprovalFlowVersion(BaseRecord, Base):
 
 class ApprovalFlowRoute(BaseRecord, Base):
     __tablename__ = "approval_flow_routes"
+    __recycle_children__: ClassVar[tuple[str, ...]] = ("approval_flow_levels",)
     __table_args__ = (
         tenant_fk("approval_flow_versions", "version_id", ondelete="RESTRICT"),
         # Target FK komposit instance: route wajib milik versi yang sama (ADR 0018 §2).
@@ -115,7 +116,8 @@ class ApprovalFlowRoute(BaseRecord, Base):
     version_id: Mapped[UUID] = tenant_fk_column()
     priority: Mapped[int] = mapped_column(Integer)
     name: Mapped[str] = mapped_column(String(100))
-    condition: Mapped[dict[str, Any] | None] = mapped_column(JSONB)
+    # NULL sungguhan, bukan JSON `null`: dipakai indeks unik route default.
+    condition: Mapped[dict[str, Any] | None] = mapped_column(JSONB(none_as_null=True))
 
 
 class ApprovalFlowLevel(BaseRecord, Base):

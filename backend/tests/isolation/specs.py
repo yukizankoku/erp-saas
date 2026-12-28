@@ -1015,8 +1015,11 @@ async def _apr_count(env: SeedEnv, sql: str, **params: object) -> int:
 
 async def _apr_counts(env: SeedEnv) -> tuple[int, int, int]:
     tables = ("approval_flow_versions", "approval_flow_routes", "approval_flow_levels")
-    counts = [
-        await _apr_count(env, f"SELECT count(*) FROM {t} WHERE tenant_id = :t")  # noqa: S608
+    counts = [  # `version` naik setiap diubah: jumlahnya mendeteksi tambah, ubah, dan hapus
+        await _apr_count(
+            env,
+            f"SELECT sum(version) FROM {t} WHERE tenant_id = :t AND deleted_at IS NULL",  # noqa: S608
+        )
         for t in tables
     ]
     return counts[0], counts[1], counts[2]
@@ -1151,6 +1154,14 @@ def _apr_draft_spec(method: str, kind: str) -> IsolationSpec:
                 "membership_id": str(await _membership_of(env, env.world.owner_id)),
             }
             return Call(method, f"{_APR}/routes/{route.id}/levels", json=body)
+        if kind in ("route", "level"):
+            async with _apr_session(env) as session:
+                svc = ApprovalService(session)
+                row_id = (await svc.routes.for_version(draft_id))[0].id
+                if kind == "level":
+                    row_id = (await svc.levels.for_route(row_id))[0].id
+            patch = {"name": "Baru"} if method == "PATCH" else None
+            return Call(method, f"{_APR}/{kind}s/{row_id}", json=patch, headers=_V1)
         return Call(method, f"{_APR}/versions/{draft_id}/publish")
 
     async def intact(env: SeedEnv) -> bool:
@@ -1200,6 +1211,10 @@ SPECS.update(
         ("POST", f"{_APR}/flows/{{flow_id}}/versions"): _apr_draft_spec("POST", "versions"),
         ("POST", f"{_APR}/versions/{{version_id}}/routes"): _apr_draft_spec("POST", "routes"),
         ("POST", f"{_APR}/routes/{{route_id}}/levels"): _apr_draft_spec("POST", "levels"),
+        ("PATCH", f"{_APR}/routes/{{route_id}}"): _apr_draft_spec("PATCH", "route"),
+        ("DELETE", f"{_APR}/routes/{{route_id}}"): _apr_draft_spec("DELETE", "route"),
+        ("PATCH", f"{_APR}/levels/{{level_id}}"): _apr_draft_spec("PATCH", "level"),
+        ("DELETE", f"{_APR}/levels/{{level_id}}"): _apr_draft_spec("DELETE", "level"),
         ("POST", f"{_APR}/versions/{{version_id}}/publish"): _apr_draft_spec("POST", "publish"),
         ("GET", f"{_APR}/inbox"): IsolationSpec(seed=_apr_inbox, cross_tenant="empty"),
         ("GET", f"{_APR}/requests/{{request_id}}"): IsolationSpec(seed=_apr_request_get),
