@@ -350,4 +350,107 @@ describe("Alur approval", () => {
       expect(screen.queryByRole("button", { name: /^Ubah / })).toBeNull();
     });
   });
+
+  describe("approver berdasarkan nama (#281)", () => {
+    const ROLE = "0192a000-0000-7000-8000-0000000000a1";
+    const BUDI = "0192a000-0000-7000-8000-0000000000b1";
+    const SARI = "0192a000-0000-7000-8000-0000000000b2";
+    const GONE = "0192bbbb-0000-7000-8000-0000000000b3";
+    const member = (id: string, full_name: string, status = "active") => ({ id, user_id: id, full_name, email: `${full_name.toLowerCase()}@example.com`, status, scope_all: true, roles: [], version: 1 });
+    const page = (items: unknown[], has_more = false) => jsonResponse(200, { items, page: 1, page_size: 200, has_more });
+    const lvl = (n: number, over: object) => ({ ...level, id: `lv${n}`, level_no: n, name: `L${n}`, version: 1, approver_type: "user", approver_ref: null, ...over });
+    const levels = [
+      lvl(1, { approver_type: "role", approver_role_id: ROLE }),
+      lvl(2, { approver_membership_id: BUDI }),
+      lvl(3, { approver_membership_id: SARI }),
+      lvl(4, { approver_membership_id: GONE }),
+    ];
+    const ROLES = "GET /api/v1/iam/roles";
+    const MEMBERS = "GET /api/v1/iam/members";
+    const ADD = `POST /api/v1/approval/routes/${RID}/levels`;
+    const start = async (handlers: Record<string, (r: Request) => Response> = {}) => {
+      const f = setup(
+        {
+          [DETK]: () => jsonResponse(200, { ...FLOW, versions: [{ ...draft, routes: [{ ...route, version: 1, levels }] }] }),
+          [ROLES]: () => page([{ id: ROLE, name: "Manajer Toko" }]),
+          [MEMBERS]: (r) => page([member(BUDI, "Budi"), ...(new URL(r.url).searchParams.get("status") ? [] : [member(SARI, "Sari", "inactive")])]),
+          [ADD]: () => jsonResponse(201, level),
+          ...handlers,
+        },
+        `/settings/approval-flows?id=${FID}`,
+      );
+      render(<App />);
+      await screen.findByText("Versi 2");
+      return f;
+    };
+    const cells = () => screen.getAllByRole("button", { name: /^Ubah jenjang L/ }).map((b) => b.closest("tr")!.cells[3]!.textContent);
+    const pickType = (value: string) => fireEvent.change(screen.getByLabelText("Tipe approver", { selector: "select" }), { target: { value } });
+
+    it("tabel menampilkan nama, status nonaktif, dan yang di luar jangkauan", async () => {
+      await start();
+      await waitFor(() => expect(cells()).toEqual(["Manajer Toko", "Budi", "Sari (nonaktif)", "Tidak tersedia (0192bbbb)"]));
+    });
+
+    it("daftar anggota belum lengkap: ID tanpa klaim 'tidak tersedia'", async () => {
+      await start({ [MEMBERS]: () => page([member(BUDI, "Budi")], true) });
+      await waitFor(() => expect(cells()).toEqual(["Manajer Toko", "Budi", "0192a000", "0192bbbb"]));
+    });
+
+    it("memilih peran dari daftar dan anggota lewat pencarian", async () => {
+      const scroll = vi.fn();
+      Element.prototype.scrollIntoView = scroll; // tidak ada di jsdom
+      const f = await start();
+      type("Nama jenjang", "Kepala");
+      fireEvent.change(await screen.findByLabelText("Peran", { selector: "select" }), { target: { value: ROLE } });
+      fireEvent.click(screen.getByRole("button", { name: "Tambah jenjang" }));
+      await waitFor(() => expect(f.calls.filter((c) => c.key === ADD)).toHaveLength(1));
+      await screen.findByText("Jenjang ditambahkan.");
+      type("Nama jenjang", "Direktur");
+      pickType("user");
+      const box = screen.getByRole("combobox", { name: "Anggota" });
+      fireEvent.change(box, { target: { value: "bud" } });
+      const option = await screen.findByRole("option", { name: "Budi (budi@example.com)" });
+      expect(scroll.mock.contexts).toContain(screen.getByRole("listbox"));
+      fireEvent.keyDown(box, { key: "ArrowDown" });
+      expect(scroll.mock.contexts).toContain(option);
+      fireEvent.click(option);
+      expect(box).toHaveValue("Budi (budi@example.com)");
+      expect(await seriousViolations(document.body)).toEqual([]);
+      fireEvent.click(screen.getByRole("button", { name: "Tambah jenjang" }));
+      await waitFor(() => expect(f.calls.filter((c) => c.key === ADD)).toHaveLength(2));
+      expect(f.calls.filter((c) => c.key === ADD).map((c) => c.body)).toEqual([
+        { level_no: 1, name: "Kepala", approver_type: "role", role_id: ROLE },
+        { level_no: 2, name: "Direktur", approver_type: "user", membership_id: BUDI },
+      ]);
+      expect(f.calls.some((c) => c.key === MEMBERS && c.search.includes("q=bud") && c.search.includes("status=active"))).toBe(true);
+    });
+
+    it("mengubah jenjang menampilkan nama approver sekarang dan tidak mengirimnya bila tetap", async () => {
+      const key = "PATCH /api/v1/approval/levels/lv2";
+      const f = await start({ [key]: () => jsonResponse(200, levels[1]) });
+      await screen.findByText("Manajer Toko", { selector: "td" });
+      fireEvent.click(screen.getByRole("button", { name: "Ubah jenjang L2" }));
+      const d = within(await screen.findByRole("dialog"));
+      expect(d.getByRole("combobox", { name: "Anggota" })).toHaveValue("Budi");
+      fireEvent.click(d.getByRole("button", { name: "Simpan" }));
+      await waitFor(() => expect(f.calls.find((c) => c.key === key)?.body).toEqual({ level_no: 2, name: "L2" }));
+    });
+
+    it("tanpa izin melihat peran atau anggota: kembali ke isian ID", async () => {
+      await start({ [ROLES]: () => problem(403, "permission.denied"), [MEMBERS]: () => problem(403, "permission.denied") });
+      expect(cells()).toEqual(["0192a000", "0192a000", "0192a000", "0192bbbb"]);
+      expect(screen.getByLabelText("ID peran")).toBeInTheDocument();
+      pickType("user");
+      expect(screen.getByLabelText("ID keanggotaan pengguna")).toBeInTheDocument();
+    });
+
+    it("atasan langsung mengirim nilai yang diwajibkan server dan memberi tahu batasannya", async () => {
+      const f = await start();
+      type("Nama jenjang", "Atasan");
+      pickType("supervisor");
+      expect(screen.getByText(/belum bisa diterbitkan/)).toBeInTheDocument();
+      fireEvent.click(screen.getByRole("button", { name: "Tambah jenjang" }));
+      await waitFor(() => expect(body(f, ADD)).toEqual({ level_no: 1, name: "Atasan", approver_type: "supervisor", ref: "1" }));
+    });
+  });
 });

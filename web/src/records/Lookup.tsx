@@ -44,16 +44,24 @@ export function Lookup({ id, source, value, label, onChange, disabled, debounceM
   const expanded = open && items.length > 0;
   const loaded = open && result !== null && result.q === query;
   const close = () => { setOpen(false); setText(null); };
+  // Di dalam dialog yang bisa digulir, daftar yang melewati tepi bawah harus tetap terlihat.
+  const reveal = (elementId: string) => document.getElementById(elementId)?.scrollIntoView?.({ block: "nearest" });
+  useEffect(() => { if (expanded) reveal(listId); }, [expanded, result, listId]);
+  const move = (step: number) => {
+    const next = (active + step + items.length) % items.length;
+    setActive(next);
+    reveal(`${listId}-${next}`);
+  };
   const choose = (it: LookupItem) => { onChange(it.id, it.label); close(); };
 
   const onKey = (e: KeyboardEvent<HTMLInputElement>) => {
     if (e.key === "ArrowDown") {
       e.preventDefault();
       if (!open) setOpen(true);
-      else if (items.length) setActive((a) => (a + 1) % items.length);
+      else if (items.length) move(1);
     } else if (e.key === "ArrowUp") {
       e.preventDefault();
-      if (items.length) setActive((a) => (a - 1 + items.length) % items.length);
+      if (items.length) move(-1);
     } else if (e.key === "Enter" && open) {
       // Juga mencegah submit form selagi teks yang diketik belum menjadi pilihan.
       e.preventDefault();
