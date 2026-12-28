@@ -188,12 +188,28 @@ _MESSAGES: dict[str, dict[str, tuple[str, str]]] = {
     "export.too_many_rows": {
         "id": (
             "Data terlalu banyak",
-            "Ekspor dibatasi 10.000 baris. Persempit dengan filter atau pencarian, lalu coba lagi.",
+            "Ekspor dibatasi 10.000 baris, atau lebih sedikit bila lebih dari 30 kolom."
+            " Persempit dengan filter atau kurangi kolom, lalu coba lagi.",
         ),
         "en": (
             "Too many rows",
-            "Exports are limited to 10,000 rows. Narrow the list with filters or search and retry.",
+            "Exports are limited to 10,000 rows, or fewer with more than 30 columns."
+            " Narrow the list with filters or remove columns, then retry.",
         ),
+    },
+    "export.busy": {
+        "id": (
+            "Ekspor lain sedang diproses",
+            "Tunggu ekspor yang sedang berjalan selesai, lalu coba lagi.",
+        ),
+        "en": (
+            "Another export is in progress",
+            "Wait for the current export to finish, then retry.",
+        ),
+    },
+    "export.rate_limited": {
+        "id": ("Terlalu sering mengekspor", "Tunggu sebentar sebelum mengekspor lagi."),
+        "en": ("Too many exports", "Wait a moment before exporting again."),
     },
     "list.field_not_allowed": {
         # Sengaja satu pesan untuk field tak dikenal / tak terekspos / tak berhak / tak ber-flag.
@@ -889,6 +905,22 @@ class ExportTooManyRows(RecordError):
 
     code = "export.too_many_rows"
     status_code = 422
+
+
+class ExportBusy(RecordError):
+    """Pengguna ini masih menunggu ekspornya, atau proses server sudah penuh ekspor (429)."""
+
+    code = "export.busy"
+    status_code = 429
+    retry_after = 10
+
+
+class ExportRateLimited(RecordError):
+    """Terlalu banyak berkas ekspor diminta pengguna ini dalam semenit terakhir (429)."""
+
+    code = "export.rate_limited"
+    status_code = 429
+    retry_after = 60
 
 
 class ListFieldNotAllowed(RecordError):

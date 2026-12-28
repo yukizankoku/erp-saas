@@ -19,6 +19,7 @@ diredaksi), `__audit_disabled__ = True` (model tidak diaudit sama sekali).
 
 import logging
 from collections.abc import Callable, Mapping
+from datetime import timedelta
 from typing import Any, cast
 from uuid import UUID
 
@@ -226,4 +227,29 @@ async def record_event(
     return row["id"]  # type: ignore[no-any-return]
 
 
-__all__ = ["NOISE_COLUMNS", "collect_rows", "diff", "record_event", "snapshot"]
+async def recent_events(
+    session: AsyncSession, action: str, actor_user_id: UUID, window: timedelta
+) -> int:
+    """Jumlah event `action` pengguna itu di tenant aktif dalam `window` terakhir (batas laju)."""
+    tenant_id = await ensure_tenant_bound(session)
+    count = await session.scalar(
+        sa.select(sa.func.count())
+        .select_from(_AUDIT_TABLE)
+        .where(
+            _AUDIT_TABLE.c.tenant_id == tenant_id,
+            _AUDIT_TABLE.c.actor_user_id == actor_user_id,
+            _AUDIT_TABLE.c.action == action,
+            _AUDIT_TABLE.c.occurred_at > sa.func.now() - window,
+        )
+    )
+    return count or 0
+
+
+__all__ = [
+    "NOISE_COLUMNS",
+    "collect_rows",
+    "diff",
+    "recent_events",
+    "record_event",
+    "snapshot",
+]

@@ -49,12 +49,19 @@ dynamic fields (menunggu #82); spesifikasi isolasi tenant untuk endpoint baru; p
 - **Escape:** karakter kontrol yang tidak sah di XML dibuang. Khusus CSV, bagian setelah `;`, tab, dan baris baru di dalam
   nilai ikut di-escape: Excel ber-locale Indonesia memisah sel dengan `;`.
 - **Paket:** rute ekspor bertanda `allow_when_archived` (ADR 0020 §6).
-- **Batas** 10.000 baris: lebih dari itu 422 `export.too_many_rows`, tidak dipotong. Penulisan berkas di thread.
+- **Batas** 10.000 baris dan 300.000 sel (lebih dari 30 kolom → baris lebih sedikit): lebih dari itu 422
+  `export.too_many_rows`, tidak dipotong.
+- **Beban (#273):** seluruh ekspor berjalan di dalam `export_slot`: satu ekspor per pengguna, 2 per tenant, 3 per proses (429
+  `export.busy`), dan 10 per menit per pengguna (429 `export.rate_limited`: percobaan di memori proses, termasuk yang
+  ditolak, ditambah berkas selesai dari event audit untuk lintas instance). Penuh = ditolak, tidak diantrekan, karena
+  permintaan yang menunggu memegang koneksi DB. Transaksi baca ditutup sebelum berkas ditulis (di thread), lalu event audit
+  memakai transaksi baru. Batas bersamaan tidak berlaku lintas instance. Ukuran byte belum dibatasi: teks panjang (sampai
+  4.000 karakter per sel) bisa membuat berkas besar walau jumlah selnya di bawah batas → diselesaikan bersama ekspor job.
 - **Audit:** satu event `export` per berkas (format, jumlah baris, kolom, nama field filter; tanpa nilai filter).
 - Judul kolom id/en di `FIELD_LABELS` per modul, disamakan dengan `packages/i18n` oleh test.
 
-Tombol Ekspor di `ListView` mengirim filter, urutan, dan kolom yang tampil. Belum ada: ekspor besar lewat job (CORE-IMX-08),
-batas laju/konkurensi (#273, wajib sebelum modul bertabel besar memakainya), dan layar unduh untuk tenant arsip (#274).
+Tombol Ekspor di `ListView` mengirim filter, urutan, dan kolom yang tampil. Belum ada: ekspor besar lewat job (CORE-IMX-08)
+dan layar unduh untuk tenant arsip (#274).
 
 ## Alternatif
 Pandas (ditolak: berat, evaluasi tipe implisit); menulis `'` hanya untuk CSV (ditolak: XLSX tetap bisa

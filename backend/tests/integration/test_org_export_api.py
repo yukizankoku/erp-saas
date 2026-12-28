@@ -1,20 +1,24 @@
 # ruff: noqa: F811
 """Ekspor daftar org ke xlsx/csv (CORE-IMX-01/02): isi = isi daftar, izin, field kustom, audit."""
 
+import asyncio
 import csv
 import io
 import json
+import threading
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 from uuid import uuid4
 
 import httpx
 import pytest
 from openpyxl import load_workbook
 from sqlalchemy import text
-from sqlalchemy.ext.asyncio import AsyncEngine
+from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
 
+from app.core.tenancy.context import tenant_context
 from app.framework import list_export
+from app.framework.errors import ExportBusy
 from app.framework.ui_meta import exposed_fields, ui_models
 from app.modules.iam.services import ScopeSpec
 from app.modules.org.exports import FIELD_LABELS
@@ -259,3 +263,181 @@ async def test_every_export_is_audited_without_filter_values(
         "filters": ["company_id"],
         "search": True,
     }
+
+
+async def test_many_columns_lower_the_row_limit(
+    app: Any,
+    client: httpx.AsyncClient,
+    admin_engine: AsyncEngine,
+    world: World,
+    factory: Factory,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    for code in ("CL-1", "CL-2"):
+        await _branch(factory, world, world.company_x, code)
+    member = await _member(app, client, admin_engine, world, EXPORT)
+    monkeypatch.setattr(list_export, "MAX_EXPORT_CELLS", 3)
+    url, params = f"{API}/branches/export", {"q": "CL-", "format": "csv"}
+    r = await client.get(url, params=params | {"columns": "code,name"}, headers=member)
+    assert _code(r) == (422, "export.too_many_rows")
+    r = await client.get(url, params=params | {"columns": "code"}, headers=member)
+    assert len(_csv(r)) == 3
+
+
+async def test_rate_limit_counts_finished_exports_per_user(
+    app: Any,
+    client: httpx.AsyncClient,
+    admin_engine: AsyncEngine,
+    world: World,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    first = await _member(app, client, admin_engine, world, EXPORT)
+    second = await _member(app, client, admin_engine, world, EXPORT)
+    monkeypatch.setattr(list_export, "EXPORTS_PER_MINUTE", 2)
+    params = {"format": "csv"}
+    for path in ("companies", "branches"):  # semua daftar berbagi jatah
+        _csv(await client.get(f"{API}/{path}/export", params=params, headers=first))
+    r = await client.get(f"{API}/warehouses/export", params=params, headers=first)
+    assert _code(r) == (429, "export.rate_limited")
+    assert r.headers["retry-after"] == "60"
+    _csv(await client.get(f"{API}/warehouses/export", params=params, headers=second))
+
+
+async def test_refused_exports_count_towards_the_rate_limit(
+    app: Any,
+    client: httpx.AsyncClient,
+    admin_engine: AsyncEngine,
+    world: World,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    member = await _member(app, client, admin_engine, world, EXPORT)
+    monkeypatch.setattr(list_export, "EXPORTS_PER_MINUTE", 2)
+    url, params = f"{API}/companies/export", {"format": "csv", "columns": "npwp"}
+    for _ in range(2):
+        assert _code(await client.get(url, params=params, headers=member))[0] == 422
+    r = await client.get(url, params=params, headers=member)
+    assert _code(r) == (429, "export.rate_limited")
+    monkeypatch.setattr(list_export, "_WINDOW_SECONDS", 0.0)  # jendela lewat → bersih lagi
+    assert _code(await client.get(url, params=params, headers=member))[0] == 422
+    assert len(list_export._attempts) == 1
+
+
+async def test_slots_are_shared_fairly_between_tenants_and_users() -> None:
+    session = cast(AsyncSession, None)  # tanpa pengguna/DB tidak dipakai sebelum slot diambil
+    a, b, ann = uuid4(), uuid4(), uuid4()
+    list_export._running.update({(a, uuid4()), (a, ann)})
+    try:
+        with tenant_context(a), pytest.raises(ExportBusy):  # jatah tenant A habis
+            async with list_export.export_slot(session):
+                pass
+        with tenant_context(b, user_id=ann), pytest.raises(ExportBusy):  # akun yang sama
+            async with list_export.export_slot(session):
+                pass
+        with tenant_context(b):  # slot terakhir tersisa untuk tenant lain
+            async with list_export.export_slot(session):
+                assert len(list_export._running) == 3
+    finally:
+        list_export._running.clear()
+        list_export._attempts.clear()
+
+
+async def test_a_cancelled_request_keeps_its_slot_until_the_file_is_written(
+    app: Any,
+    client: httpx.AsyncClient,
+    admin_engine: AsyncEngine,
+    world: World,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    member = await _member(app, client, admin_engine, world, EXPORT)
+    writing, release = threading.Event(), threading.Event()
+
+    def slow(*_: Any, **__: Any) -> bytes:
+        writing.set()
+        assert release.wait(20)
+        return b""
+
+    monkeypatch.setattr(list_export, "write_rows_csv", slow)
+    task = asyncio.create_task(
+        client.get(f"{API}/branches/export", params={"format": "csv"}, headers=member)
+    )
+    try:
+        assert await asyncio.to_thread(writing.wait, 10)
+        task.cancel()
+        await asyncio.sleep(0.05)
+        assert len(list_export._running) == 1
+    finally:
+        release.set()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    assert list_export._running == set()
+
+
+async def _open_transactions(admin_engine: AsyncEngine) -> set[int]:
+    async with admin_engine.connect() as conn:
+        pids = await conn.scalars(
+            text(
+                "SELECT pid FROM pg_stat_activity WHERE datname = current_database() "
+                "AND state LIKE 'idle in transaction%'"
+            )
+        )
+        return set(pids)
+
+
+async def test_slots_are_limited_and_the_connection_is_free_while_writing(
+    app: Any,
+    client: httpx.AsyncClient,
+    admin_engine: AsyncEngine,
+    world: World,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    first, second, third = [
+        await _member(app, client, admin_engine, world, EXPORT) for _ in range(3)
+    ]
+    monkeypatch.setattr(list_export, "MAX_CONCURRENT_EXPORTS", 2)
+    writing, release = threading.Semaphore(0), threading.Event()
+    before = await _open_transactions(admin_engine)  # sisa test lain di database yang sama
+    original = list_export.write_rows_csv
+
+    def slow(*args: Any, **kwargs: Any) -> bytes:
+        writing.release()
+        assert release.wait(20)
+        return original(*args, **kwargs)
+
+    monkeypatch.setattr(list_export, "write_rows_csv", slow)
+    url, params = f"{API}/branches/export", {"format": "csv"}
+
+    def start(headers: dict[str, str]) -> asyncio.Task[httpx.Response]:
+        return asyncio.create_task(client.get(url, params=params, headers=headers))
+
+    try:
+        one = start(first)
+        assert await asyncio.to_thread(writing.acquire, timeout=10)
+        same_user = await client.get(url, params=params, headers=first)
+        assert _code(same_user) == (429, "export.busy")
+        assert same_user.headers["retry-after"] == "10"
+        two = start(second)
+        assert await asyncio.to_thread(writing.acquire, timeout=10)
+        assert _code(await client.get(url, params=params, headers=third)) == (429, "export.busy")
+        # Dua berkas sedang ditulis, tak satu pun menahan transaksi.
+        assert await _open_transactions(admin_engine) - before == set()
+    finally:
+        release.set()
+    assert len(_csv(await one)) >= 1 and len(_csv(await two)) >= 1
+    assert list_export._running == set()
+    assert (await client.get(url, params=params, headers=third)).status_code == 200
+
+
+async def test_a_failed_export_gives_its_slot_back(
+    app: Any,
+    client: httpx.AsyncClient,
+    admin_engine: AsyncEngine,
+    world: World,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    member = await _member(app, client, admin_engine, world, EXPORT)
+    monkeypatch.setattr(list_export, "MAX_EXPORT_ROWS", 1)
+    url = f"{API}/companies/export"
+    for _ in range(2):
+        r = await client.get(url, params={"format": "csv"}, headers=member)
+        assert _code(r) == (422, "export.too_many_rows")
+    assert list_export._running == set()
