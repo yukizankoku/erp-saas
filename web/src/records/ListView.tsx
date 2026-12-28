@@ -1,5 +1,5 @@
 import { Badge, Button, Input, Select } from "@erp/ui";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { ReactNode } from "react";
 
 import { isForbidden } from "../auth/errors";
@@ -15,6 +15,9 @@ import type { SavedView, SavedViewStore } from "./savedViews";
 import { useListPages } from "./useListPages";
 import type { ListFilter, PagesState } from "./useListPages";
 import type { Can, FieldMeta, ModelMeta, Row, LookupSource } from "./meta";
+
+/** Jarang dipakai: dimuat saat tombol Impor ditekan. */
+const ImportDialog = lazy(() => import("./ImportDialog"));
 
 const ROW_H = 41; // 40px isi + 1px garis
 const OVERSCAN = 5;
@@ -67,6 +70,8 @@ export interface ListViewProps {
   onRows?: (rows: Row[]) => void;
   /** Company aktif: label & filter relasi field kustom diambil lewat API model target. */
   companyId?: string;
+  /** Dipanggil setelah impor menyimpan data; daftar ini sudah memuat ulang sendiri. */
+  onImported?: () => void;
 }
 
 export interface FieldOptions {
@@ -95,9 +100,11 @@ type Item =
 
 export function ListView({
   model, dataSource, can, onOpen, onCreate, bulkActions, height = 400, pageSize: initialSize = 100, debounceMs = 300, viewStore,
-  rowActions, selectable = true, fieldOptions: pageOptions, messages, reloadKey = 0, onRows, companyId,
+  rowActions, selectable = true, fieldOptions: pageOptions, messages, reloadKey = 0, onRows, companyId, onImported,
 }: ListViewProps) {
   const { t, locale, timeZone } = useI18n();
+  const [importing, setImporting] = useState(false);
+  const [imports, setImports] = useState(0);
   const [refOptions, setRefOptions] = useState<Record<string, FieldOptions>>({});
   const onOptions = useCallback((key: string, o: FieldOptions) => setRefOptions((all) => ({ ...all, [key]: o })), []);
   const fieldOptions = useMemo<Record<string, FieldOptions>>(() => ({ ...refOptions, ...pageOptions }), [refOptions, pageOptions]);
@@ -157,7 +164,7 @@ export function ListView({
   );
   // Tanpa group by: scroll virtual kontinu atas `total`. Dengan group by: pager.
   const paged = !!groupBy;
-  const generation = useMemo(() => ({ dataSource, filter, pageSize, reloadKey }), [dataSource, filter, pageSize, reloadKey]);
+  const generation = useMemo(() => ({ dataSource, filter, pageSize, reloadKey, imports }), [dataSource, filter, pageSize, reloadKey, imports]);
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [scrollTop, setScrollTop] = useState(0);
   const scroller = useRef<HTMLDivElement>(null);
@@ -387,7 +394,9 @@ export function ListView({
             ))}
           </fieldset>
         </details>
-        <Button disabled title={t("records.soon")}>{t("records.import")}</Button>
+        {!dataSource.exportFile ? (
+          <Button disabled title={t("records.soon")}>{t("records.import")}</Button>
+        ) : dataSource.importer && <Button onClick={() => setImporting(true)}>{t("records.import")}</Button>}
         {!dataSource.exportFile ? (
           <Button disabled title={t("records.soon")}>{t("records.export")}</Button>
         ) : model.actions?.export && exported.length > 0 && (
@@ -396,6 +405,13 @@ export function ListView({
         )}
         {onCreate && <Button variant="primary" onClick={onCreate}>{t("records.new")}</Button>}
       </div>
+
+      {importing && dataSource.importer && (
+        <Suspense fallback={<p role="status">{t("page.loading")}</p>}>
+          <ImportDialog source={dataSource.importer} title={t(model.pluralLabelKey)} onClose={() => setImporting(false)}
+            onImported={() => { setImports((n) => n + 1); onImported?.(); }} />
+        </Suspense>
+      )}
 
       {selected.size > 0 && (
         <div className="flex flex-wrap items-center gap-2 rounded-md bg-surface-2 px-3 py-2" role="region" aria-label={t("records.bulk")}>
