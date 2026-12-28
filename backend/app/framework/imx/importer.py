@@ -44,6 +44,7 @@ async def run_import(
     save: Callable[[RowResult], Awaitable[list[RowIssue]]],
     *,
     max_save_failures: int,
+    max_issues: int,
     deadline: float,
 ) -> ImportOutcome:
     """`save` menyimpan satu baris valid dan mengembalikan galatnya (kosong = tersimpan; tidak
@@ -51,6 +52,9 @@ async def run_import(
     out = ImportOutcome(total=len(rows))
     save_failures = 0
     for row in rows:
+        if len(out.issues) >= max_issues:
+            out.stopped = "errors"
+            break
         if not row.ok:
             out.failed += 1
             out.issues += [RowIssue(row.row_number, key, code) for key, code in row.errors]

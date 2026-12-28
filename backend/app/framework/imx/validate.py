@@ -36,7 +36,7 @@ class RowResult:
         return not self.errors
 
 
-def _norm(text: str) -> str:
+def norm_header(text: str) -> str:
     t = text.strip().lower()
     if t.endswith("*"):
         t = t[:-1]
@@ -65,17 +65,17 @@ def map_headers(
     spec = spec.restrict(allowed)  # FLS tulis: kolom terlarang tidak pernah dipetakan
     by_norm: dict[str, str] = {}
     for col in spec.columns:
-        by_norm.setdefault(_norm(col.label), col.key)
+        by_norm.setdefault(norm_header(col.label), col.key)
     for col in spec.columns:
-        by_norm[_norm(col.key)] = col.key
-    over = {_norm(h): k for h, k in (override or {}).items()}
+        by_norm[norm_header(col.key)] = col.key
+    over = {norm_header(h): k for h, k in (override or {}).items()}
     valid_keys = {c.key for c in spec.columns}
     index: dict[str, int] = {}
     unmapped: list[str] = []
     for i, h in enumerate(header):
         if not h.strip():
             continue
-        key = over.get(_norm(h)) or by_norm.get(_norm(h))
+        key = over.get(norm_header(h)) or by_norm.get(norm_header(h))
         if key is None or key not in valid_keys or key in index:
             unmapped.append(h)
         else:

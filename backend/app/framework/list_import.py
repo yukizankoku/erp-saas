@@ -7,6 +7,8 @@ yang ditolak diakhiri ROLLBACK, jadi simulasi menemukan galat yang sama dan tida
 Kolom = field metadata yang boleh ditulis pemanggil + field kustom yang boleh ia ubah.
 """
 
+import asyncio
+import logging
 import time
 from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass, replace
@@ -44,25 +46,35 @@ from app.framework.imx.importer import ImportMode, ImportOutcome, RowIssue, Stop
 from app.framework.imx.reader import ParsedFile, ReaderLimits, cell_to_text, parse_upload
 from app.framework.imx.spec import ALL_COLUMNS, ColumnSpec, ColumnType, SheetSpec
 from app.framework.imx.template import build_template
-from app.framework.imx.validate import HeaderMapping, RowResult, map_headers, validate_rows
+from app.framework.imx.validate import (
+    HeaderMapping,
+    RowResult,
+    map_headers,
+    norm_header,
+    validate_rows,
+)
 from app.framework.list_export import ExportAccess, FieldLabels, file_slot, in_thread
 from app.framework.list_query import CUSTOM_PREFIX
+from app.framework.plan_quota import prepare_quota_lock
 from app.framework.ui_meta import build_meta, permission_code, ui_models
 
 MAX_IMPORT_BYTES = 4 * 1024 * 1024  # di bawah batas body serverless (4,5 MB)
 MAX_IMPORT_ROWS = 10_000  # batas teknis; paket bisa lebih kecil (`import_max_rows`)
 MAX_IMPORT_COLUMNS = 100
 MAX_SAVE_FAILURES = 200  # baris yang gagal di DB; setelah itu impor dihentikan
-APPLY_SECONDS = 18.0  # `maxDuration` fungsi 30 detik, termasuk membaca berkas dan COMMIT
+APPLY_SECONDS = 18.0  # `maxDuration` fungsi 30 detik, termasuk mengurai berkas dan COMMIT
+UPLOAD_SECONDS = 15.0  # slot berkas dipegang selama menerima body
 IMPORTS_PER_MINUTE = 20  # satu impor lazimnya 3-4 permintaan (simulasi, ubah pemetaan, eksekusi)
 MAX_ISSUES = 200  # temuan di JSON; selengkapnya di berkas galat
+MAX_TOTAL_ISSUES = 20_000  # setelah itu impor dihentikan
 _SAMPLE_ROWS = 5
 _SAMPLE_CHARS = 80
 _LIMITS = ReaderLimits(
     max_file_bytes=MAX_IMPORT_BYTES,
-    max_uncompressed_bytes=50 * 1024 * 1024,
+    max_uncompressed_bytes=30 * 1024 * 1024,
     max_columns=MAX_IMPORT_COLUMNS,
 )
+logger = logging.getLogger(__name__)
 
 
 class ImportAccess(ExportAccess, Protocol):
@@ -272,11 +284,12 @@ async def _plan(
             )
             if other := (names[0] if pick else names[1]):
                 aliases[other] = key
-    taken = {c.label for c in columns}
+    # Alias tidak boleh mengalahkan kunci atau label kolom lain (`map_headers`: alias lebih dulu).
+    taken = {norm_header(name) for c in columns for name in (c.label, c.key)}
     return _Plan(
         SheetSpec(adapter.model_key, tuple(columns), adapter.keys),
         custom,
-        {label: key for label, key in aliases.items() if label not in taken},
+        {label: key for label, key in aliases.items() if norm_header(label) not in taken},
     )
 
 
@@ -340,10 +353,14 @@ def _message(code: str, lang: str) -> str:
 async def _read_body(request: Request) -> bytes:
     """Body mentah (bukan multipart), dihentikan begitu melewati batas."""
     data = bytearray()
-    async for chunk in request.stream():
-        data += chunk
-        if len(data) > MAX_IMPORT_BYTES:
-            raise ImxError("imx.file_too_large", 413)
+    try:
+        async with asyncio.timeout(UPLOAD_SECONDS):
+            async for chunk in request.stream():
+                data += chunk
+                if len(data) > MAX_IMPORT_BYTES:
+                    raise ImxError("imx.file_too_large", 413)
+    except TimeoutError as exc:
+        raise ImxError("imx.upload_timeout", 408) from exc
     if not data:
         raise ImxError("imx.invalid_file")
     return bytes(data)
@@ -388,6 +405,7 @@ async def _run(
     mapping: HeaderMapping,
     deadline: float,
 ) -> ImportOutcome:
+    await prepare_quota_lock(session, "import")  # tunggu kunci baris/kuota maks. 3 detik → 409
     refs = [c.key for c in plan.sheet.columns if c.type == "ref"]
     await adapter.prepare(_texts(parsed, mapping, {*refs, *plan.sheet.import_keys}))
     rows = await in_thread(
@@ -432,7 +450,13 @@ async def _run(
         return []
 
     with audit_context(source="import"):
-        return await run_import(rows, save, max_save_failures=MAX_SAVE_FAILURES, deadline=deadline)
+        return await run_import(
+            rows,
+            save,
+            max_save_failures=MAX_SAVE_FAILURES,
+            max_issues=MAX_TOTAL_ISSUES,
+            deadline=deadline,
+        )
 
 
 async def import_file(
@@ -448,7 +472,6 @@ async def import_file(
     ui, model = ui_models()[adapter.model_key]
     if permission_code(ui, "view") not in access.permissions:
         raise PermissionDenied()
-    started = time.monotonic()
     async with file_slot(
         session,
         "import",
@@ -461,6 +484,7 @@ async def import_file(
         max_rows = MAX_IMPORT_ROWS if plan_rows is None else min(MAX_IMPORT_ROWS, plan_rows)
         await session.commit()  # hanya baca: koneksi dilepas selama berkas diterima & diurai
         data = await _read_body(request)
+        started = time.monotonic()
         parsed = await _parse(data, max_rows)
         del data
         mapping = _mapping(plan, parsed, params)
@@ -493,6 +517,13 @@ async def import_file(
                 )
             else:
                 await session.rollback()
+                logger.info(  # simulasi tidak diaudit; jumlah saja, tanpa isi berkas
+                    "import checked: model=%s rows=%d failed=%d dry_run=%s",
+                    adapter.model_key,
+                    outcome.total,
+                    outcome.failed,
+                    params.dry_run,
+                )
         labels = {c.key: c.label for c in plan.sheet.columns}
         if params.error_file:
             return await _error_file(adapter.model_key, outcome, labels, params.lang)

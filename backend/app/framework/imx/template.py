@@ -8,7 +8,7 @@ from openpyxl.styles import Font
 from openpyxl.utils import get_column_letter
 from openpyxl.worksheet.datavalidation import DataValidation
 
-from app.framework.imx.escape import escape_formula
+from app.framework.imx.escape import safe_cell
 from app.framework.imx.spec import ColumnSpec, SheetSpec
 
 DATA_SHEET = "Data"
@@ -71,13 +71,13 @@ def _describe(col: ColumnSpec, lang: str) -> str:
 
 def _s(ws: Any, cell: Any, value: Any) -> None:
     """Tulis string sebagai sel teks ter-escape (tidak pernah rumus)."""
-    cell.value = escape_formula(value) if isinstance(value, str) else value
+    cell.value = safe_cell(value)
     if isinstance(value, str):
         cell.data_type = "s"
 
 
 def _append(ws: Any, values: list[Any]) -> None:
-    ws.append([escape_formula(v) if isinstance(v, str) else v for v in values])
+    ws.append([safe_cell(v) for v in values])
     for cell in ws[ws.max_row]:
         if isinstance(cell.value, str):
             cell.data_type = "s"

@@ -68,20 +68,26 @@ dan layar unduh untuk tenant arsip (#274).
 - **Izin:** rute butuh `import`, ditambah `view` (laporan memberi tahu apakah data sudah ada), lalu `create`/`edit` per baris.
   Migrasi `0022` memberi izin `org.*.import` ke role Admin tenant lama (Keputusan PO 10, ADR 0020).
 - **Kolom** = field metadata yang boleh ditulis + field kustom yang boleh diubah role pemanggil (kecuali relasi dan file).
-  Judul dicocokkan dengan label id/en atau kunci; `map=<nomor kolom>:<kunci>` menggantikannya. Kolom terlarang dan tak dikenal
+  Judul dicocokkan dengan label id/en atau kunci (label field kustom tidak bisa mengalahkan kolom lain); `map=<nomor kolom>:<kunci>` menggantikannya. Kolom terlarang dan tak dikenal
   dijawab identik.
 - **Tambah atau perbarui:** company menurut kode; cabang/gudang menurut perusahaan + kode. Sel kosong = nilai lama tetap (jadi
   impor tidak bisa mengosongkan field). Kolom kunci tidak bisa diubah lewat impor.
 - **Rujukan** dicocokkan lewat kode, lalu nama persis, hanya di antara data dalam scope (dan company aktif). Seperti label
   `reference` (ADR 0019 §3), ini tidak menuntut izin `view` model yang dirujuk.
 - **Galat** per baris: nomor baris, kolom, kode, pesan id/en. JSON memuat 200 pertama; `result=error_file` memberi xlsx lengkap.
-- **Batas:** `min(import_max_rows paket, 10.000)` baris, 100 kolom, 50 MB terurai, 20 permintaan per menit per pengguna, dan slot
+- **Batas:** `min(import_max_rows paket, 10.000)` baris, 100 kolom, 30 MB terurai, 300.000 sel dan 50.000 elemen lain per berkas
+  (lihat di bawah), 15 detik menerima body, 20.000 galat, 20 permintaan per menit per pengguna, dan slot
   berkas yang sama dengan ekspor. Impor dihentikan tanpa menyimpan apa pun setelah 18 detik (fungsi serverless 30 detik) atau
   200 baris gagal disimpan. Terukur di lokal ±4-5 ms per baris; berkas yang lebih besar menunggu job (CORE-IMX-08).
 - **Selama impor berjalan** kunci kuota paket (`ensure_capacity`) dipegang sampai transaksi selesai: penambahan data sejenis di
-  tenant yang sama menunggu, paling lama 18 detik.
+  tenant yang sama menunggu 3 detik lalu dijawab 409. Mengubah baris yang sedang diimpor ikut menunggu, paling lama 18 detik.
+  Sebaliknya impor menunggu baris yang dikunci orang lain paling lama 3 detik (`lock_timeout`), lalu 409.
+- **Berkas berbahaya:** batas ukuran dan rasio zip tidak membatasi objek yang dibuat openpyxl (0,3 MB → 1,7 GB). Karena itu
+  semua entri dipindai dulu dengan expat tanpa membangun pohon: jumlah tiap elemen isi (`row`, `c`, `v`, `si`, ...) ≤ 300.000,
+  elemen lain ≤ 50.000, DOCTYPE ditolak, dan jumlah lembar × entri terbesar dibatasi. Nama entri dan elemen akar tidak
+  dipercaya. Teks dipangkas sekali per teks unik. Terukur: kasus terburuk yang lolos ±90 MB dan 5 detik.
 - **Audit:** perubahan baris bersumber `import`, ditambah satu event `import` (jumlah, mode, kolom; tanpa nilai). Simulasi tidak
-  dicatat.
+  diaudit; jumlah barisnya masuk log aplikasi.
 
 Belum ada: impor besar lewat job (CORE-IMX-08), memperbarui menurut external ID, impor relasi field kustom.
 

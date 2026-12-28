@@ -160,6 +160,22 @@ _MESSAGES: dict[str, dict[str, tuple[str, str]]] = {
         ),
         "en": ("File rejected", "The file structure is unsafe (uncompressed size or ratio)."),
     },
+    "imx.too_complex": {
+        "id": (
+            "Berkas terlalu rumit",
+            "Berkas berisi terlalu banyak sel, gaya, atau lembar. Salin datanya ke template, lalu "
+            "coba lagi.",
+        ),
+        "en": (
+            "File too complex",
+            "The file has too many cells, styles or sheets. Copy the data into the template, then "
+            "retry.",
+        ),
+    },
+    "imx.upload_timeout": {
+        "id": ("Unggahan terlalu lama", "Berkas tidak selesai diterima. Coba lagi."),
+        "en": ("Upload timed out", "The file was not received in time. Try again."),
+    },
     "imx.too_many_rows": {
         "id": (
             "Baris terlalu banyak",

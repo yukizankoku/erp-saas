@@ -1,10 +1,12 @@
 # ruff: noqa: F811
 """Impor daftar org dari xlsx/csv (CORE-IMX-03..06): simulasi, simpan, izin, scope, kuota, audit."""
 
+import asyncio
 import csv
 import io
 import json
 import zipfile
+from collections.abc import AsyncIterator
 from typing import Any
 
 import httpx
@@ -453,6 +455,53 @@ async def test_an_import_that_takes_too_long_saves_nothing(
     )
     assert (report["stopped"], report["applied"]) == ("time", False)
     assert "T1" not in await _codes(admin_engine, world, "companies")
+
+
+async def test_a_slow_upload_gives_up_its_slot(
+    app: Any,
+    client: httpx.AsyncClient,
+    admin_engine: AsyncEngine,
+    world: World,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    member = await _member(app, client, admin_engine, world, IMPORT)
+    monkeypatch.setattr(list_import, "UPLOAD_SECONDS", 0.05)
+
+    async def body() -> AsyncIterator[bytes]:
+        yield b"code,legal_name\n"
+        await asyncio.sleep(5)
+        yield b"S1,PT S\n"
+
+    r = await client.post(f"{API}/companies/import", content=body(), headers=member)
+    assert _code(r) == (408, "imx.upload_timeout")
+    assert list_export._running == set()
+
+
+async def test_a_locked_record_fails_the_import_instead_of_hanging(
+    app: Any, client: httpx.AsyncClient, admin_engine: AsyncEngine, world: World
+) -> None:
+    member = await _member(app, client, admin_engine, world, IMPORT)
+    rows: Rows = [["code", "legal_name"], ["L1", "PT Lama"]]
+    _report(await _post(client, "companies", member, rows, dry_run="false"))
+    async with admin_engine.connect() as other:
+        await other.execute(text("SELECT 1 FROM companies WHERE code = 'L1' FOR UPDATE"))
+        async with asyncio.timeout(10):
+            r = await _post(client, "companies", member, [rows[0], ["L1", "PT Baru"]])
+        await other.rollback()
+    assert _code(r) == (409, "record.version_conflict"), r.text
+    assert list_export._running == set()
+
+
+async def test_a_custom_label_cannot_take_over_a_system_column(
+    app: Any, client: httpx.AsyncClient, admin_engine: AsyncEngine, world: World, factory: Factory
+) -> None:
+    label = {"id": "Kode lama", "en": "CODE"}
+    await define(factory, world.tenant_id, "old_code", label=label)
+    member = await _member(app, client, admin_engine, world, IMPORT)
+    rows: Rows = [["code", "legal_name", "Kode lama"], ["A1", "PT A", "x"]]
+    report = _report(await _post(client, "companies", member, rows))
+    index = {c["key"]: c["index"] for c in report["columns"]}
+    assert (index["code"], index["cf.old_code"], report["created"]) == (0, 2, 1)
 
 
 async def test_import_is_refused_while_the_plan_is_read_only(

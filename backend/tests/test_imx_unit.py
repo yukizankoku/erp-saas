@@ -14,6 +14,7 @@ from openpyxl import Workbook, load_workbook
 from openpyxl.worksheet._writer import ALL_TEMP_FILES
 
 from app.framework.errors import _MESSAGES, ImxError
+from app.framework.imx import reader
 from app.framework.imx.export import (
     write_errors_csv,
     write_errors_xlsx,
@@ -21,7 +22,7 @@ from app.framework.imx.export import (
     write_rows_xlsx,
 )
 from app.framework.imx.importer import RowIssue, run_import
-from app.framework.imx.reader import ReaderLimits, parse_upload
+from app.framework.imx.reader import ReaderLimits, cell_to_text, parse_upload
 from app.framework.imx.spec import ALL_COLUMNS, ColumnSpec, SheetSpec
 from app.framework.imx.template import build_template
 from app.framework.imx.validate import collect_errors, map_headers, validate_rows
@@ -228,6 +229,96 @@ def test_zip_total_size_and_entry_count_rejected():
     assert _code(e) == "imx.zip_bomb"
 
 
+_MAIN = "http://schemas.openxmlformats.org/spreadsheetml/2006/main"
+_SST = "application/vnd.openxmlformats-officedocument.spreadsheetml.sharedStrings+xml"
+
+
+def _with_parts(**parts: str) -> bytes:
+    """Workbook wajar dengan beberapa entri diganti/ditambah (`__` = `/`)."""
+    named = {f"xl/{k.replace('__', '/')}.xml": v for k, v in parts.items()}
+    out = io.BytesIO()
+    with (
+        zipfile.ZipFile(io.BytesIO(_xlsx([["Kode", "Nama"], ["a", "A"]]))) as src,
+        zipfile.ZipFile(out, "w", zipfile.ZIP_STORED) as z,
+    ):
+        types = src.read("[Content_Types].xml").decode()
+        if "sharedStrings" in parts and "sharedStrings" not in types:
+            extra = f'<Override PartName="/xl/sharedStrings.xml" ContentType="{_SST}"/></Types>'
+            types = types.replace("</Types>", extra)
+        z.writestr("[Content_Types].xml", types)
+        for name in src.namelist():
+            if name != "[Content_Types].xml" and name not in named:
+                z.writestr(name, src.read(name))
+        for name, content in named.items():
+            z.writestr(name, content)
+    return out.getvalue()
+
+
+def _sheet(body: str) -> str:
+    return f'<worksheet xmlns="{_MAIN}"><sheetData>{body}</sheetData></worksheet>'
+
+
+def _workbook(sheets: int) -> str:
+    rel = "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
+    refs = "".join(f'<sheet name="s{i}" sheetId="{i + 1}" r:id="rId1"/>' for i in range(sheets))
+    return f'<workbook xmlns="{_MAIN}" xmlns:r="{rel}"><sheets>{refs}</sheets></workbook>'
+
+
+@pytest.mark.parametrize(
+    "parts",
+    [
+        # Akar elemen dan awalan namespace tidak menyembunyikan jumlahnya.
+        {"styles": "<worksheet><cellXfs>" + "<xf/>" * 101 + "</cellXfs></worksheet>"},
+        {"styles": '<x:a xmlns:x="urn:x">' + "<x:xf/>" * 101 + "</x:a>"},
+        {"worksheets__sheet1": _sheet("<row>" + "<c/>" * 301 + "</row>")},
+        {"sharedStrings": f'<sst xmlns="{_MAIN}">' + "<si/>" * 301 + "</sst>"},
+        {"media__image1": _sheet("<row/>" * 301)},  # entri yang tidak dirujuk pun dihitung
+        {"workbook": _workbook(20), "worksheets__sheet1": _sheet("<row><c/></row>" * 100)},
+    ],
+)
+def test_xlsx_with_too_many_elements_is_rejected_before_loading(parts, monkeypatch):
+    data = _with_parts(**parts)
+    monkeypatch.setattr(reader, "load_workbook", lambda *a, **k: pytest.fail("loaded"))
+    with pytest.raises(ImxError) as e:
+        parse_upload(data, limits=ReaderLimits(max_cells=300, max_other_elements=100))
+    assert _code(e) == "imx.too_complex"
+
+
+def test_xlsx_within_the_element_limits_still_loads():
+    limits = ReaderLimits(max_cells=300, max_other_elements=400)
+    data = _with_parts(worksheets__sheet1=_sheet("<row><c/></row>" * 200))
+    assert parse_upload(data, limits=limits).rows == []
+    assert parse_upload(_xlsx([["Kode"], ["a"]]), limits=limits).rows == [(2, ["a"])]
+
+
+def test_xlsx_with_a_doctype_or_damaged_entry_is_rejected():
+    dtd = '<!DOCTYPE a [<!ENTITY b "c">]>' + _sheet("")
+    damaged = bytearray(_with_parts(worksheets__sheet1=_sheet("<row/>" * 50)))
+    damaged[damaged.index(b"<row/>")] ^= 1  # CRC tidak cocok lagi
+    for data in (_with_parts(worksheets__sheet1=dtd), bytes(damaged)):
+        with pytest.raises(ImxError) as e:
+            parse_upload(data)
+        assert _code(e) == "imx.invalid_file"
+
+
+def test_xlsx_row_width_ignores_the_declared_dimension():
+    row = '<row r="{0}"><c r="A{0}"><v>{0}</v></c>{1}</row>'
+    far = '<c r="XFD2"><v>1</v></c>'
+    body = row.format(1, "") + row.format(2, far)
+    sheet = _sheet(body).replace("<sheetData>", '<dimension ref="A1:XFD2"/><sheetData>')
+    p = parse_upload(_with_parts(worksheets__sheet1=sheet))
+    assert (p.header, p.rows) == (["1"], [(2, [2])])
+
+
+def test_repeated_text_is_shared_not_copied_per_cell():
+    text = "x" * 500 + " "
+    sst = f'<sst xmlns="{_MAIN}"><si><t xml:space="preserve">{text}</t></si></sst>'
+    cells = "".join(f'<row r="{r}"><c r="A{r}" t="s"><v>0</v></c></row>' for r in (1, 2, 3))
+    p = parse_upload(_with_parts(sharedStrings=sst, worksheets__sheet1=_sheet(cells)))
+    first, second = p.rows[0][1][0], p.rows[1][1][0]
+    assert first == text.strip() and first is second and cell_to_text(first) is first
+
+
 def test_invalid_and_unsupported_files():
     with pytest.raises(ImxError) as e:
         parse_upload(b"PK\x03\x04garbage", filename="a.xlsx")
@@ -410,8 +501,19 @@ async def _import(rows, failing: dict[int, str] | None = None, **kw):
         saved.append(row.row_number)
         return []
 
-    limits = {"max_save_failures": 10, "deadline": time.monotonic() + 60} | kw
+    limits = {"max_save_failures": 10, "max_issues": 100, "deadline": time.monotonic() + 60} | kw
     return await run_import(rows, save, **limits), saved
+
+
+async def test_import_stops_when_there_are_too_many_issues():
+    out, saved = await _import(_results(True), {2: "a.b"}, max_issues=1)
+    assert (out.stopped, out.failed, saved) == ("errors", 1, [])
+
+
+def test_template_accepts_labels_with_control_characters():
+    spec = SheetSpec("x", (ColumnSpec("a", "Na\x01ma", required=True, help="b\x02c"),), ("a",))
+    ws = load_workbook(io.BytesIO(build_template(spec)))["Data"]
+    assert ws["A1"].value == "Nama *"
 
 
 async def test_import_counts_actions_and_collects_every_issue():
