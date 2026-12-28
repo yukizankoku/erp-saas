@@ -12,6 +12,7 @@ from app.framework.list_export import (
     ExportParams,
     FieldLabels,
     complete_rows,
+    export_slot,
     plan_export,
     render_export,
 )
@@ -88,25 +89,26 @@ async def export_records(
     **parents: UUID | None,
 ) -> Response:
     """`parents` = filter induk endpoint daftar (`company_id`, `branch_id`)."""
-    service, schema = _SERVICES[model_key]
-    plan = await plan_export(
-        session,
-        access,
-        model_key,
-        params,
-        export,
-        FIELD_LABELS[model_key],
-        company_id=parents.get("company_id"),
-    )
-    records = complete_rows(
-        await service(session).list(plan.params, access.permissions, access=access, **parents)
-    )
-    custom = await read_custom_fields(session, records, access)
-    refs = await _reference_labels(session, model_key, records)
-    rows = []
-    for record, extra in zip(records, custom, strict=True):
-        row = schema.model_validate(record).model_dump()
-        for field, names in refs.items():
-            row[field] = names.get(row[field])
-        rows.append(row | {f"{CUSTOM_PREFIX}{k}": v for k, v in extra.items()})
-    return await render_export(session, plan, rows)
+    async with export_slot(session):
+        service, schema = _SERVICES[model_key]
+        plan = await plan_export(
+            session,
+            access,
+            model_key,
+            params,
+            export,
+            FIELD_LABELS[model_key],
+            company_id=parents.get("company_id"),
+        )
+        records = complete_rows(
+            await service(session).list(plan.params, access.permissions, access=access, **parents)
+        )
+        custom = await read_custom_fields(session, records, access)
+        refs = await _reference_labels(session, model_key, records)
+        rows = []
+        for record, extra in zip(records, custom, strict=True):
+            row = schema.model_validate(record).model_dump()
+            for field, names in refs.items():
+                row[field] = names.get(row[field])
+            rows.append(row | {f"{CUSTOM_PREFIX}{k}": v for k, v in extra.items()})
+        return await render_export(session, plan, rows)

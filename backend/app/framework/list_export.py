@@ -4,14 +4,18 @@ Filter, pencarian, dan urutan memakai grammar list yang sama (`list_query`), jad
 sama dengan yang boleh dilihat pemanggil di daftar. Kolom yang boleh diminta = field metadata yang
 terbaca pemanggil (`read_perm`, tanpa kolom redaksi `exportable: false`) + field kustom
 yang terlihat oleh role-nya.
-Permintaan yang melebihi `MAX_EXPORT_ROWS` ditolak, tidak dipotong diam-diam.
+Permintaan yang melebihi `MAX_EXPORT_ROWS`/`MAX_EXPORT_CELLS` ditolak, tidak dipotong diam-diam.
+
+Beban (#273): ekspor berjalan di dalam `export_slot` (satu per pengguna, `MAX_CONCURRENT_EXPORTS`
+per proses, `EXPORTS_PER_MINUTE` per pengguna) dan melepas koneksi DB selama berkas ditulis.
 """
 
 import asyncio
 import re
-from collections.abc import Mapping, Sequence
+from collections.abc import AsyncIterator, Mapping, Sequence
+from contextlib import asynccontextmanager
 from dataclasses import dataclass, replace
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal, InvalidOperation
 from typing import Annotated, Any, Literal, Protocol
 from uuid import UUID
@@ -20,11 +24,14 @@ import sqlalchemy as sa
 from fastapi import Query, Request, Response
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.framework.audit.recorder import record_event
+from app.core.tenancy.context import current_user_id, require_tenant_id
+from app.framework.audit.recorder import recent_events, record_event
 from app.framework.custom_fields.registry import customizable
 from app.framework.custom_fields.service import CustomFieldService
 from app.framework.custom_fields.visibility import FieldAudience, is_visible
 from app.framework.errors import (
+    ExportBusy,
+    ExportRateLimited,
     ExportTooManyRows,
     InvalidListParam,
     ListFieldNotAllowed,
@@ -38,10 +45,36 @@ from app.framework.ui_meta import build_meta, permission_code, ui_models
 
 MAX_EXPORT_ROWS = 10_000
 MAX_EXPORT_COLUMNS = 100
+MAX_EXPORT_CELLS = 300_000  # xlsx ±10 µs/sel: paling lama beberapa detik CPU per berkas
+MAX_CONCURRENT_EXPORTS = 3  # per proses
+EXPORTS_PER_MINUTE = 10  # per pengguna per tenant, dihitung dari event audit `export`
 _COLUMN = re.compile(r"^(cf\.)?[a-z][a-z0-9_]{0,63}$")
 
 # Nama field per model: {field: (id, en)}; disamakan dengan katalog web oleh test.
 FieldLabels = Mapping[str, tuple[str, str]]
+
+
+# Ekspor yang sedang berjalan di proses ini: (tenant, pengguna).
+_running: set[tuple[UUID, UUID | None]] = set()
+
+
+@asynccontextmanager
+async def export_slot(session: AsyncSession) -> AsyncIterator[None]:
+    """Jatah satu ekspor; 429 bila penuh. Menolak, bukan mengantre: permintaan yang menunggu tetap
+    memegang koneksi DB dari pemeriksaan izinnya."""
+    user_id = current_user_id()
+    key = (require_tenant_id(), user_id)
+    if key in _running or len(_running) >= MAX_CONCURRENT_EXPORTS:
+        raise ExportBusy()
+    _running.add(key)  # tanpa `await` sejak pemeriksaan, jadi tidak ada celah di event loop
+    try:
+        if user_id is not None:
+            recent = await recent_events(session, "export", user_id, timedelta(minutes=1))
+            if recent >= EXPORTS_PER_MINUTE:
+                raise ExportRateLimited()
+        yield
+    finally:
+        _running.discard(key)
 
 
 class ExportAccess(FieldAudience, Protocol):
@@ -139,10 +172,11 @@ async def plan_export(
     if any(k not in columns for k in export.columns):
         raise ListFieldNotAllowed("columns")
     chosen = export.columns or tuple(default)
+    row_limit = min(MAX_EXPORT_ROWS, MAX_EXPORT_CELLS // max(1, len(chosen)))
     return ExportPlan(
         model_key=model_key,
         table=str(sa.inspect(model).local_table.name),
-        params=replace(params, page=1, page_size=MAX_EXPORT_ROWS, group_by=None),
+        params=replace(params, page=1, page_size=row_limit, group_by=None),
         sheet=SheetSpec(model_key, tuple(ColumnSpec(k, columns[k]) for k in chosen)),
         numeric=frozenset(numeric),
         export=export,
@@ -180,11 +214,13 @@ async def render_export(
 ) -> Response:
     """Tulis berkas & event audit `export` (tanpa nilai filter); pemanggil yang commit.
 
-    `rows` berasal dari `complete_rows`."""
+    `rows` berasal dari `complete_rows`. Transaksi baca ditutup dulu, jadi koneksi kembali ke pool
+    selama berkas ditulis; event audit memakai transaksi baru. Dipanggil di dalam `export_slot`."""
     keys = [c.key for c in plan.sheet.columns]
     cells = [{k: _cell(r.get(k), numeric=k in plan.numeric) for k in keys} for r in rows]
     xlsx = plan.export.format == "xlsx"
     writer = write_rows_xlsx if xlsx else write_rows_csv
+    await session.commit()  # hanya baca sampai di sini
     # Penulisan berkas berat CPU: di thread agar event loop tetap melayani request lain.
     content = await asyncio.to_thread(writer, plan.sheet, cells, allowed=ALL_COLUMNS)
     await record_event(
