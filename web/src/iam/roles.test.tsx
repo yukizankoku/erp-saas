@@ -40,6 +40,7 @@ function setup(handlers: Handlers = {}, path = "/iam/roles") {
     // uji izin (tidak menulis): body kosong / tanpa If-Match
     [`POST ${API}`]: () => problem(422, "request.invalid"),
     [`PATCH ${API}/${NIL}`]: () => problem(428, "request.precondition_required"),
+    [`DELETE ${API}/${NIL}`]: () => problem(428, "request.precondition_required"),
     ...handlers,
   };
   const f = mockApi(all);
@@ -194,5 +195,84 @@ describe("Peran", () => {
     await within(section).findByText("Cabang");
     expect(screen.queryByRole("button", { name: "Ubah peran" })).not.toBeInTheDocument();
     expect(screen.queryByRole("form")).not.toBeInTheDocument();
+  });
+
+  it("menghapus peran setelah konfirmasi, dengan If-Match, lalu kembali ke daftar", async () => {
+    let gone = false;
+    const f = setup(
+      {
+        [`GET ${API}`]: () => page(gone ? [OWNER] : [ROLE, OWNER]),
+        [`DELETE ${API}/${R1}`]: () => {
+          gone = true;
+          return new Response(null, { status: 204 });
+        },
+      },
+      `/iam/roles?id=${R1}`,
+    );
+    fireEvent.click(await screen.findByRole("button", { name: "Hapus peran" }));
+    const dialog = await screen.findByRole("dialog", { name: "Hapus peran Kasir Toko?" });
+    expect(dialog).toHaveTextContent("tidak bisa dipulihkan");
+    expect(f.count(`DELETE ${API}/${R1}`)).toBe(0); // belum dikonfirmasi
+    fireEvent.click(within(dialog).getByRole("button", { name: "Hapus peran" }));
+    expect(await screen.findByText("Peran Kasir Toko dihapus.")).toBeInTheDocument();
+    expect(f.writes.filter((w) => w.key === `DELETE ${API}/${R1}`).map((w) => w.ifMatch)).toEqual(['"4"']);
+    await waitFor(() => expect(screen.queryByRole("cell", { name: "Kasir Toko" })).not.toBeInTheDocument());
+    expect(screen.queryByRole("region", { name: "Detail peran" })).not.toBeInTheDocument();
+    expect(window.location.search).toBe("");
+  });
+
+  it("peran yang masih dipakai: dialog menyebut tempatnya, lolos axe", async () => {
+    const used = ["member", "approval", "custom_field", "lain"].map((code) => ({ loc: ["path", "role_id"], code, msg: `dipakai ${code}` }));
+    const f = setup(
+      { [`DELETE ${API}/${R1}`]: () => jsonResponse(409, { code: "iam.role_in_use", title: "x", errors: used }, "application/problem+json") },
+      `/iam/roles?id=${R1}`,
+    );
+    fireEvent.click(await screen.findByRole("button", { name: "Hapus peran" }));
+    const dialog = await screen.findByRole("dialog");
+    fireEvent.click(within(dialog).getByRole("button", { name: "Hapus peran" }));
+    expect(await within(dialog).findByRole("alert")).toHaveTextContent("Peran ini masih dipakai.");
+    expect(within(dialog).getAllByRole("listitem").map((li) => li.textContent)).toEqual([
+      "Anggota yang memegang peran ini, termasuk yang nonaktif",
+      "Alur persetujuan, atau dokumen yang masih menunggu persetujuan",
+      "Field kustom yang hanya bisa dilihat atau diubah peran tertentu",
+      "dipakai lain", // jenis baru dari server: pesannya sendiri
+    ]);
+    expect(await seriousViolations(f.view.baseElement)).toEqual([]);
+    fireEvent.click(within(dialog).getByRole("button", { name: "Batal" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+    expect(screen.getByRole("region", { name: "Detail peran" })).toBeInTheDocument();
+  });
+
+  it("versi basi saat menghapus: data dimuat ulang, percobaan kedua memakai versi baru", async () => {
+    let version = 4;
+    const f = setup(
+      {
+        [`GET ${API}/${R1}`]: () => jsonResponse(200, { ...ROLE, version }),
+        [`DELETE ${API}/${R1}`]: (r) => {
+          if (r.headers.get("if-match") === '"5"') return new Response(null, { status: 204 });
+          version = 5;
+          return problem(409, "record.version_conflict");
+        },
+      },
+      `/iam/roles?id=${R1}`,
+    );
+    fireEvent.click(await screen.findByRole("button", { name: "Hapus peran" }));
+    const confirm = () => within(screen.getByRole("dialog")).getByRole("button", { name: "Hapus peran" });
+    fireEvent.click(confirm());
+    await waitFor(() => expect(f.count(`GET ${API}/${R1}`)).toBe(2));
+    expect(within(screen.getByRole("dialog")).getByRole("alert")).toBeInTheDocument();
+    await waitFor(() => expect(confirm()).toBeEnabled());
+    fireEvent.click(confirm());
+    expect(await screen.findByText("Peran Kasir Toko dihapus.")).toBeInTheDocument();
+  });
+
+  it("tombol hapus tidak ada untuk Owner dan tanpa izin hapus", async () => {
+    const f = setup({}, `/iam/roles?id=${R2}`);
+    await screen.findByRole("button", { name: "Ubah peran" });
+    expect(screen.queryByRole("button", { name: "Hapus peran" })).not.toBeInTheDocument();
+    f.view.unmount();
+    setup({ [`DELETE ${API}/${NIL}`]: () => problem(403, "permission.denied") }, `/iam/roles?id=${R1}`);
+    await screen.findByRole("button", { name: "Ubah peran" });
+    expect(screen.queryByRole("button", { name: "Hapus peran" })).not.toBeInTheDocument();
   });
 });

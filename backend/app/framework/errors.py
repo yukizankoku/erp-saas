@@ -5,6 +5,7 @@ untuk klien dan pesan i18n id+en (dipilih dari `Accept-Language`, default `id`).
 ke paket i18n bersama saat P1-17 tersedia.
 """
 
+from collections.abc import Iterable
 from typing import Any
 
 from fastapi import FastAPI, Request
@@ -340,6 +341,31 @@ _MESSAGES: dict[str, dict[str, tuple[str, str]]] = {
             "Role lain sudah memakai nama ini. Gunakan nama berbeda.",
         ),
         "en": ("Role name in use", "Another role already uses this name. Use a different name."),
+    },
+    "iam.role_in_use": {
+        "id": (
+            "Role masih dipakai",
+            "Lepaskan role ini dari semua tempat yang memakainya, lalu hapus.",
+        ),
+        "en": ("Role in use", "Remove this role from everywhere it is used, then delete it."),
+    },
+    "iam.role_in_use.item.member": {
+        "id": ("Anggota", "Masih dipegang anggota, termasuk yang nonaktif."),
+        "en": ("Members", "Still held by members, including inactive ones."),
+    },
+    "iam.role_in_use.item.approval": {
+        "id": (
+            "Alur persetujuan",
+            "Masih dipakai alur persetujuan atau dokumen yang menunggu persetujuan.",
+        ),
+        "en": (
+            "Approval flows",
+            "Still used by an approval flow or a document awaiting approval.",
+        ),
+    },
+    "iam.role_in_use.item.custom_field": {
+        "id": ("Field kustom", "Masih membatasi siapa yang melihat atau mengubah field kustom."),
+        "en": ("Custom fields", "Still limits who can see or edit a custom field."),
     },
     "company.access_denied": {
         "id": ("Akses company ditolak", "Company tidak valid atau di luar akses Anda."),
@@ -1102,6 +1128,18 @@ class RoleNameConflict(ProblemError):
 
     code = "iam.role_name_conflict"
     status_code = 409
+
+
+class RoleInUse(ProblemError):
+    """Role masih dirujuk; `errors[].code` = tempat pemakaiannya (`iam.role_usage`)."""
+
+    code = "iam.role_in_use"
+    status_code = 409
+    item_message_prefix = "iam.role_in_use.item."
+
+    def __init__(self, used_by: Iterable[str]) -> None:
+        super().__init__(self.code)
+        self.errors = tuple({"loc": ("path", "role_id"), "code": kind} for kind in used_by)
 
 
 class CompanyAccessDenied(AccessError):

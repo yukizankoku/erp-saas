@@ -4,6 +4,7 @@ export interface FieldError {
   /** Lokasi field, mis. ["body", "email"]. */
   loc: string[];
   msg: string;
+  /** Jenis galat: `type` (validasi) atau `code` (temuan per item, mis. `iam.role_in_use`). */
   type: string;
 }
 
@@ -58,7 +59,7 @@ function parseFieldErrors(v: unknown): FieldError[] {
       {
         loc: Array.isArray(r.loc) ? r.loc.map(String) : [],
         msg: str(r.msg) ?? "",
-        type: str(r.type) ?? "",
+        type: str(r.type) ?? str(r.code) ?? "",
       },
     ];
   });

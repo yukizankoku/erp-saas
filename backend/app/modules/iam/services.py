@@ -23,6 +23,7 @@ from app.framework.errors import (
     PermissionDenied,
     RecordNotFound,
     RecordReferenceInvalid,
+    RoleInUse,
     RoleNameConflict,
     VersionConflict,
 )
@@ -37,12 +38,13 @@ from app.modules.iam.models import (
     MembershipScope,
     Role,
 )
+from app.modules.iam.role_usage import used_by_modules
 from app.modules.iam.templates import TEMPLATES
 from app.modules.org.services import org_units_exist
 
 MAX_LIST = 200
 _TENANTS = sa.table("tenants", sa.column("id"), sa.column("status"))
-ROLE_CREATE, ROLE_EDIT = "iam.role.create", "iam.role.edit"
+ROLE_CREATE, ROLE_EDIT, ROLE_DELETE = "iam.role.create", "iam.role.edit", "iam.role.delete"
 MEMBER_VIEW, MEMBER_EDIT = "iam.member.view", "iam.member.edit"
 RESERVED_TEMPLATE_KEYS = frozenset(t.key for t in TEMPLATES)
 
@@ -145,6 +147,7 @@ async def create_membership(
     penuh. `None` = kode sistem (provisioning/seed)."""
     role_ids = list(dict.fromkeys(role_ids))  # generator hanya bisa dibaca sekali
     await _serialize_authz_changes(session)
+    await _ensure_roles_exist(session, role_ids)
     if actor_id is not None:
         if role_ids:
             if (
@@ -324,13 +327,23 @@ async def members_with_role(
     return set((await session.scalars(stmt)).all())
 
 
-async def role_is_active(session: AsyncSession, role_id: UUID) -> bool:
-    """Role ada dan belum dihapus di tenant konteks (API publik)."""
+async def lock_active_roles(session: AsyncSession, role_ids: Iterable[UUID]) -> set[UUID]:
+    """Role di `role_ids` yang ada dan belum dihapus di tenant konteks (API publik).
+
+    Untuk modul yang akan menyimpan rujukan ke role: baris dikunci `FOR KEY SHARE`, jadi
+    `delete_role` (`FOR UPDATE`) menunggu transaksi ini lalu melihat rujukannya, dan sebaliknya
+    pemanggil yang menunggu penghapusan tidak lagi menerima role itu (#271)."""
+    ids = set(role_ids)
+    if not ids:
+        return set()
     tenant_id = await ensure_tenant_bound(session)
-    stmt = sa.select(Role.id).where(
-        Role.tenant_id == tenant_id, Role.id == role_id, Role.deleted_at.is_(None)
+    stmt = (
+        sa.select(Role.id)
+        .where(Role.tenant_id == tenant_id, Role.id.in_(ids), Role.deleted_at.is_(None))
+        .order_by(Role.id)
+        .with_for_update(read=True, key_share=True)
     )
-    return await session.scalar(stmt) is not None
+    return set((await session.scalars(stmt)).all())
 
 
 async def active_user_of_membership(
@@ -501,17 +514,19 @@ async def _serialize_authz_changes(session: AsyncSession) -> None:
 
 
 async def _lock_target(
-    session: AsyncSession, model: type[Membership] | type[Role], id: UUID
+    session: AsyncSession, model: type[Membership] | type[Role], id: UUID, *, deleting: bool = False
 ) -> None:
-    """`FOR UPDATE` baris target SEBELUM guard aktor (urutan lock: target → aktor), agar dua aktor
+    """Kunci baris target SEBELUM guard aktor (urutan lock: target → aktor), agar dua aktor
     yang mengubah target sama tidak saling menunggu setelah masing-masing memegang `FOR SHARE`.
+    `FOR NO KEY UPDATE`: tidak menunggu transaksi yang hanya merujuk baris ini (`FOR KEY SHARE`,
+    mis. pengajuan dokumen, #271); penghapusan (`deleting`, `FOR UPDATE`) harus menunggunya.
     Memuat ulang entitas di identity map (`populate_existing`): `get` sesudahnya melihat baris
     yang terkunci, bukan salinan lama yang dimuat lebih awal di transaksi yang sama."""
     await ensure_tenant_bound(session)
     await session.execute(
         sa.select(model)
         .where(model.id == id)
-        .with_for_update()
+        .with_for_update(key_share=not deleting)
         .execution_options(populate_existing=True)
     )
 
@@ -697,13 +712,26 @@ async def _member_scope_rows(session: AsyncSession, membership_id: UUID) -> list
     return [(r.company_id, r.branch_id, r.warehouse_id) for r in rows]
 
 
+async def _ensure_roles_exist(session: AsyncSession, role_ids: Iterable[UUID]) -> None:
+    """Role yang akan diberikan harus ada dan belum dihapus: FK tetap lolos untuk role terhapus.
+    Dipanggil di bawah kunci tenant, jadi tidak berlomba dengan `delete_role`."""
+    ids = set(role_ids)
+    if not ids:
+        return
+    await ensure_tenant_bound(session)
+    stmt = RoleRepository(session).select().with_only_columns(Role.id).where(Role.id.in_(ids))
+    if ids != set((await session.scalars(stmt)).all()):
+        raise RecordReferenceInvalid()
+
+
 async def _role_permissions(session: AsyncSession, role_ids: Iterable[UUID]) -> set[str]:
-    """Gabungan permission role (termasuk yang terhapus: menolak lebih aman daripada melewatkan)."""
+    """Gabungan permission role yang belum dihapus, sama dengan yang benar-benar memberi hak."""
     ids = set(role_ids)
     if not ids:
         return set()
     await ensure_tenant_bound(session)
-    rows = (await session.scalars(sa.select(Role.permissions).where(Role.id.in_(ids)))).all()
+    stmt = sa.select(Role.permissions).where(Role.id.in_(ids), Role.deleted_at.is_(None))
+    rows = (await session.scalars(stmt)).all()
     return {code for permissions in rows for code in permissions}
 
 
@@ -750,13 +778,8 @@ async def edit_role(
     is_owner, _ = await _actor_permissions(session, actor_id)
     if role.grants_all and (not is_owner or "permissions" in values):
         raise PermissionDenied()
-    # Sebelum cek versi dan no-op, agar respons tidak bergantung pada isi role di luar jangkauan.
-    # `iam.role.edit` dicek ulang: bisa dicabut selama request menunggu kunci tenant.
     current = registered_permissions(role)
-    await _guard_within_actor(session, actor_id, {ROLE_EDIT, *current})
-    await _guard_role_holders_within_actor(session, actor_id, role_id)
-    if role.template_key is not None and await _limiting_scope(session, actor_id) is not None:
-        raise PermissionDenied()
+    await _guard_role_reach(session, actor_id, role, ROLE_EDIT)
     if role.version != expected_version:
         raise VersionConflict()
     labels = {k: values[k] for k in ("name", "description") if k in values}
@@ -776,6 +799,60 @@ async def edit_role(
             session, actor_id=actor_id, role_id=role_id, permissions=values["permissions"]
         )
     return role
+
+
+async def _guard_role_reach(session: AsyncSession, actor_id: UUID, role: Role, code: str) -> None:
+    """Role yang boleh disentuh aktor non-Owner (lihat `edit_role`). Sebelum cek versi dan no-op,
+    agar respons tidak bergantung pada isi role di luar jangkauan. `code` (izin aksinya) dicek
+    ulang: bisa dicabut selama request menunggu kunci tenant."""
+    await _guard_within_actor(session, actor_id, {code, *registered_permissions(role)})
+    await _guard_role_holders_within_actor(session, actor_id, role.id)
+    if role.template_key is not None and await _limiting_scope(session, actor_id) is not None:
+        raise PermissionDenied()
+
+
+async def delete_role(
+    session: AsyncSession, *, actor_id: UUID, role_id: UUID, expected_version: int
+) -> None:
+    """Hapus role yang tidak dipakai (#271, keputusan PO 28 Des 2026): selama masih dipegang
+    anggota (juga yang nonaktif) atau dirujuk modul lain → 409 berisi tempat pemakaiannya. Role
+    Owner tidak pernah dapat dihapus. Batas aktor non-Owner sama dengan `edit_role`."""
+    await _serialize_authz_changes(session)
+    await _lock_target(session, Role, role_id, deleting=True)
+    role = await get_role(session, role_id)
+    if role.grants_all:
+        raise PermissionDenied()
+    await _guard_role_reach(session, actor_id, role, ROLE_DELETE)
+    if role.version != expected_version:
+        raise VersionConflict()
+    held = ["member"] if await _has_holders(session, role_id) else []
+    if used_by := held + await used_by_modules(session, role_id):
+        raise RoleInUse(used_by)
+    permissions = sorted(role.permissions)
+    await RoleRepository(session).soft_delete(role_id, expected_version=expected_version)
+    audit(
+        session,
+        "iam.role.deleted",
+        actor_id,
+        {"role_id": str(role_id), "name": role.name, "permissions": permissions},
+    )
+
+
+async def _has_holders(session: AsyncSession, role_id: UUID) -> bool:
+    """Dipegang member mana pun yang belum dihapus, aktif maupun nonaktif."""
+    tenant_id = await ensure_tenant_bound(session)
+    stmt = (
+        sa.select(MembershipRole.id)
+        .join(Membership, Membership.id == MembershipRole.membership_id)
+        .where(
+            Membership.tenant_id == tenant_id,
+            Membership.deleted_at.is_(None),
+            MembershipRole.role_id == role_id,
+            MembershipRole.deleted_at.is_(None),
+        )
+        .limit(1)
+    )
+    return await session.scalar(stmt) is not None
 
 
 def registered_permissions(role: Role) -> set[str]:
@@ -902,15 +979,9 @@ async def replace_member_roles(
     role_ids: Iterable[UUID],
     expected_version: int,
 ) -> None:
-    """`assign_roles` untuk API (#65): lihat `_editable_member`; role baru harus masih ada."""
-    wanted = set(role_ids)
+    """`assign_roles` untuk API (#65): lihat `_editable_member`."""
     await _editable_member(session, actor_id, membership_id, expected_version)
-    held = await MembershipRoleRepository(session).for_membership(membership_id)
-    added = wanted - {r.role_id for r in held}
-    stmt = RoleRepository(session).select().with_only_columns(Role.id).where(Role.id.in_(added))
-    if added != set((await session.scalars(stmt)).all()):
-        raise RecordReferenceInvalid()
-    await assign_roles(session, actor_id=actor_id, membership_id=membership_id, role_ids=wanted)
+    await assign_roles(session, actor_id=actor_id, membership_id=membership_id, role_ids=role_ids)
 
 
 async def replace_member_scopes(
@@ -986,6 +1057,7 @@ async def assign_roles(
     await _guard_target_within_actor(session, actor_id, membership)
     if changed:
         _guard_not_self(membership, actor_id)
+        await _ensure_roles_exist(session, wanted - current.keys())
         owner_changed = await _owner_role_ids(session, changed)
         if owner_changed:
             if actor_id is not None and not (await _actor_permissions(session, actor_id))[0]:

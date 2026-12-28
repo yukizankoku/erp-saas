@@ -61,6 +61,11 @@ export function createIamApi(client: ApiClient["client"]) {
       });
       return data!;
     },
+    async remove(role: Role): Promise<void> {
+      await client.DELETE("/api/v1/iam/roles/{role_id}", {
+        params: { path: { role_id: role.id }, header: { "If-Match": `"${role.version}"` } },
+      });
+    },
     /**
      * Web belum punya sumber izin per user (lihat `numbering/api.ts`). Uji izin memakai request yang
      * pasti ditolak validasi sehingga tidak menulis apa pun: server mengecek izin lebih dulu (403),
@@ -72,6 +77,12 @@ export function createIamApi(client: ApiClient["client"]) {
         client.PATCH("/api/v1/iam/roles/{role_id}", {
           params: { path: { role_id: NIL_ID }, header: {} as { "If-Match": string } },
           body: {},
+        }),
+      ),
+    canDelete: (): Promise<boolean> =>
+      allowed(() =>
+        client.DELETE("/api/v1/iam/roles/{role_id}", {
+          params: { path: { role_id: NIL_ID }, header: {} as { "If-Match": string } },
         }),
       ),
     /** Semua role (untuk form penugasan), maks 20 halaman × 200. */

@@ -1405,6 +1405,21 @@ def _role_patch_spec() -> IsolationSpec:
     return IsolationSpec(seed=seed, intact=intact)
 
 
+def _role_delete_spec() -> IsolationSpec:
+    ids: list[UUID] = []
+
+    async def seed(env: SeedEnv) -> Call:
+        ids.append(await _fresh_role(env))
+        return Call("DELETE", f"{_IAM}/roles/{ids[-1]}", headers=_V1)
+
+    async def intact(env: SeedEnv) -> bool:
+        sql = "SELECT version = 1 AND deleted_at IS NULL FROM iam_roles WHERE id = :i"
+        async with env.admin.connect() as conn:
+            return bool((await conn.execute(text(sql), {"i": ids[-1]})).scalar_one())
+
+    return IsolationSpec(seed=seed, intact=intact)
+
+
 SPECS.update(
     {
         ("GET", f"{_IAM}/permissions"): IsolationSpec(seed=_permissions_seed, cross_tenant="self"),
@@ -1412,6 +1427,7 @@ SPECS.update(
         ("GET", f"{_IAM}/roles/{{role_id}}"): IsolationSpec(seed=_role_get_seed),
         ("POST", f"{_IAM}/roles"): _role_post_spec(),
         ("PATCH", f"{_IAM}/roles/{{role_id}}"): _role_patch_spec(),
+        ("DELETE", f"{_IAM}/roles/{{role_id}}"): _role_delete_spec(),
     }
 )
 
