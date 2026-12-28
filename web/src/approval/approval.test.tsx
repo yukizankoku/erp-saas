@@ -25,6 +25,9 @@ const ITEM = { ...base, document_label: "SO-0001", link: "/sales/orders/1", subm
 const DETAIL = {
   ...base,
   submitted_by_name: "Budi Santoso",
+  can_decide: true,
+  can_comment: true,
+  cancel_as: null as string | null,
   actions: [{ id: "a1", request_id: RID, level_no: 1, action: "approve", actor_user_id: USER, actor_name: "Siti Aminah", comment: "Oke level 1", created_at: "2026-12-02T03:00:00Z" }],
 };
 const RESULT = { request_id: RID, request_status: "pending", current_level: 3, document_status: "pending", replayed: false };
@@ -201,5 +204,86 @@ describe("Inbox approval", () => {
     expect(await screen.findByText(/Langganan tidak aktif sehingga data hanya dapat dibaca/)).toBeInTheDocument();
     expect(screen.queryByText(/bukan approver sah/)).not.toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Setujui" })).toBeInTheDocument();
+  });
+
+  describe("pembatalan & semua yang menunggu (#16)", () => {
+    const PENDING = "GET /api/v1/approval/requests";
+    const CANCEL = act("cancel");
+    const inbox = (can_manage: boolean) => () => jsonResponse(200, { items: [], page: 1, page_size: 25, has_more: false, can_manage });
+    const manager = { ...DETAIL, can_decide: false, can_comment: false, cancel_as: "manager" };
+    const start = (handlers: Record<string, (r: Request) => Response> = {}, url = `/approvals?view=all&id=${RID}`) => {
+      const f = setup({
+        [INBOX]: inbox(true),
+        [PENDING]: () => jsonResponse(200, { items: [{ ...ITEM, has_approver: false }], page: 1, page_size: 25, has_more: false }),
+        [DET]: () => jsonResponse(200, manager),
+        [CANCEL]: () => jsonResponse(200, { ...RESULT, request_status: "cancelled", document_status: "draft" }),
+        ...handlers,
+      });
+      window.history.pushState(null, "", url);
+      render(<App />);
+      return f;
+    };
+    const dialog = async () => {
+      fireEvent.click(await screen.findByRole("button", { name: "Batalkan pengajuan" }));
+      return within(await screen.findByRole("dialog"));
+    };
+
+    it("tanpa izin kelola alur tidak ada pilihan tampilan", async () => {
+      start({ [INBOX]: inbox(false) }, "/approvals");
+      expect(await screen.findByText("Tidak ada dokumen yang menunggu persetujuan Anda.")).toBeInTheDocument();
+      expect(screen.queryByRole("button", { name: "Semua yang menunggu" })).toBeNull();
+    });
+
+    it("pengelola membuka semua yang menunggu dan melihat yang macet", async () => {
+      const f = start({}, "/approvals");
+      fireEvent.click(await screen.findByRole("button", { name: "Semua yang menunggu" }));
+      expect(await screen.findByText("Tidak ada approver")).toBeInTheDocument();
+      expect(screen.getByRole("button", { name: "Semua yang menunggu" })).toHaveAttribute("aria-pressed", "true");
+      fireEvent.click(screen.getByRole("button", { name: "Buka detail SO-0001" }));
+      expect(await screen.findByText(/Anda pengelola alur persetujuan/)).toBeInTheDocument();
+      expect(window.location.search).toBe(`?view=all&id=${RID}`);
+      for (const name of ["Setujui", "Tolak", "Kembalikan", "Kirim komentar"]) expect(screen.queryByRole("button", { name })).toBeNull();
+      expect(screen.queryByLabelText("Alasan / komentar")).toBeNull();
+      expect(count(f, PENDING)).toBe(1);
+      expect(await seriousViolations(document.body)).toEqual([]);
+    });
+
+    it("pengelola wajib memberi alasan, lalu daftar dimuat ulang", async () => {
+      const f = start();
+      const d = await dialog();
+      expect(d.getByText(/Persetujuan SO-0001 dihentikan/)).toBeInTheDocument();
+      fireEvent.click(d.getByRole("button", { name: "Batalkan pengajuan" }));
+      expect(await d.findByText("Alasan wajib diisi (minimal 3 karakter).")).toBeInTheDocument();
+      expect(count(f, CANCEL)).toBe(0);
+      expect(await seriousViolations(document.body)).toEqual([]);
+      fireEvent.change(d.getByLabelText("Alasan"), { target: { value: " Approver keluar " } });
+      fireEvent.click(d.getByRole("button", { name: "Batalkan pengajuan" }));
+      expect(await screen.findByText("Pengajuan dibatalkan. Dokumen kembali menjadi draf.")).toBeInTheDocument();
+      expect(screen.queryByRole("dialog")).toBeNull();
+      expect(f.calls.find((c) => c.key === CANCEL)?.body).toEqual({ reason: "Approver keluar" });
+      await waitFor(() => expect(count(f, PENDING)).toBe(2));
+    });
+
+    it("pengaju membatalkan tanpa alasan", async () => {
+      const f = start({ [DET]: () => jsonResponse(200, { ...manager, can_comment: true, cancel_as: "submitter" }) }, `/approvals?id=${RID}`);
+      const d = await dialog();
+      expect(d.getByLabelText("Alasan (opsional)")).toBeInTheDocument();
+      fireEvent.click(d.getByRole("button", { name: "Batalkan pengajuan" }));
+      await waitFor(() => expect(f.calls.find((c) => c.key === CANCEL)?.body).toEqual({ reason: null }));
+    });
+
+    it("sudah diputuskan orang lain: dialog tertutup dan data dimuat ulang; galat lain tetap di dialog", async () => {
+      let status = 403;
+      const f = start({ [CANCEL]: () => (status === 403 ? problem(403, "plan.read_only") : problem(409, "approval.not_pending")) });
+      const d = await dialog();
+      fireEvent.change(d.getByLabelText("Alasan"), { target: { value: "macet" } });
+      fireEvent.click(d.getByRole("button", { name: "Batalkan pengajuan" }));
+      expect(await d.findByRole("alert")).toHaveTextContent(/Langganan tidak aktif/);
+      status = 409;
+      fireEvent.click(d.getByRole("button", { name: "Batalkan pengajuan" }));
+      expect(await screen.findByText(/Permintaan sudah berubah/)).toBeInTheDocument();
+      expect(screen.queryByRole("dialog")).toBeNull();
+      await waitFor(() => expect(count(f, DET)).toBe(2));
+    });
   });
 });

@@ -3,8 +3,9 @@ import { formatDateTime } from "@erp/i18n";
 import { Badge, Button, Table, Td, Th } from "@erp/ui";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
+import { CancelRequestDialog } from "../approval/CancelRequestDialog";
 import { createApprovalApi, isReasonValid, isStatus, newIdempotencyKey } from "../approval/api";
-import type { InboxItem, RequestDetail } from "../approval/api";
+import type { InboxItem, PendingItem, RequestDetail } from "../approval/api";
 import { createFlowsApi } from "../approval/flowsApi";
 import { useAuth } from "../auth/AuthProvider";
 import { isForbidden, useErrorMessage } from "../auth/errors";
@@ -18,7 +19,10 @@ const KNOWN_STATUS = ["pending", "approved", "rejected", "returned", "cancelled"
 const KNOWN_ACTION = ["submit", "approve", "reject", "return", "comment", "cancel"];
 const shortId = (id: string) => id.slice(0, 8);
 
-/** Inbox approval (PRD §7.9): daftar menunggu aksi + detail + setujui/tolak/kembalikan/komentar. Backend otoritatif. */
+/**
+ * Inbox approval (PRD §7.9): daftar menunggu aksi + detail + setujui/tolak/kembalikan/komentar/batalkan.
+ * Pengelola alur juga bisa membuka semua yang menunggu (`?view=all`, #16). Backend otoritatif.
+ */
 export default function Approvals() {
   const { t, locale, timeZone } = useI18n();
   const fmt = (iso: string) => formatDateTime(iso, timeZone, locale);
@@ -26,9 +30,13 @@ export default function Approvals() {
   const { api: client } = useAuth();
   const api = useMemo(() => createApprovalApi(client), [client]);
   const { search, navigate } = useRouter();
-  const selectedId = new URLSearchParams(search).get("id");
+  const params = new URLSearchParams(search);
+  const selectedId = params.get("id");
+  const all = params.get("view") === "all";
 
-  const [items, setItems] = useState<InboxItem[] | null>(null);
+  const [items, setItems] = useState<(InboxItem | PendingItem)[] | null>(null);
+  const [canManage, setCanManage] = useState(false);
+  const [cancelling, setCancelling] = useState(false);
   // Item inbox yang pernah dimuat: label & tautan dokumen tetap tampil setelah item keluar dari inbox (mis. sesudah approve).
   const seen = useRef(new Map<string, InboxItem>());
   const [detailMeta, setDetailMeta] = useState<InboxItem | null>(null);
@@ -53,8 +61,9 @@ export default function Approvals() {
     async (nextPage: number) => {
       const mine = ++seq.current;
       try {
-        const res = await api.inbox(nextPage, PAGE_SIZE, docType);
+        const res = all ? await api.pending(nextPage, PAGE_SIZE, docType) : await api.inbox(nextPage, PAGE_SIZE, docType);
         if (mine !== seq.current) return;
+        setCanManage("can_manage" in res ? res.can_manage : true);
         for (const it of res.items) seen.current.set(it.id, it);
         setItems((prev) => (nextPage > 1 && prev ? [...prev, ...res.items] : res.items));
         setPage(nextPage);
@@ -66,7 +75,7 @@ export default function Approvals() {
         setItems((prev) => prev ?? []);
       }
     },
-    [api, docType],
+    [api, docType, all],
   );
 
   const inFlight = useRef(false);
@@ -117,6 +126,7 @@ export default function Approvals() {
 
   useEffect(() => {
     // eslint-disable-next-line react-hooks/set-state-in-effect
+    setItems(null);
     void loadList(1);
   }, [loadList]);
 
@@ -126,6 +136,7 @@ export default function Approvals() {
     setNoteError(null);
     setMessage(null);
     setActionForbidden(false);
+    setCancelling(false);
     if (!selectedId) {
       setDetail(null);
       return;
@@ -134,7 +145,10 @@ export default function Approvals() {
     void loadDetail(selectedId);
   }, [selectedId, loadDetail]);
 
-  const select = (id: string | null) => navigate(id ? `/approvals?id=${encodeURIComponent(id)}` : "/approvals");
+  const open = (id: string | null, everything: boolean) => {
+    const query = new URLSearchParams({ ...(everything ? { view: "all" } : {}), ...(id ? { id } : {}) }).toString();
+    navigate(query ? `/approvals?${query}` : "/approvals");
+  };
   const statusName = (s: string) => (KNOWN_STATUS.includes(s) ? t(`approvals.status.${s}`) : s);
   const actionName = (a: string) => (KNOWN_ACTION.includes(a) ? t(`approvals.action.${a}`) : a);
 
@@ -184,14 +198,36 @@ export default function Approvals() {
     }
   };
 
+  const cancelRequest = async (id: string, reason: string | null) => {
+    try {
+      await api.cancel(id, reason);
+      setMessage({ tone: "ok", text: t("approvals.done.cancel") });
+    } catch (e) {
+      if (!isStatus(e, 409)) throw e;
+      setMessage({ tone: "error", text: t("approvals.err.stale") });
+    }
+    setCancelling(false);
+    await Promise.all([loadDetail(id), loadList(1)]);
+  };
+
   const metaFor = (id: string) => items?.find((i) => i.id === id) ?? (detailMeta?.id === id ? detailMeta : null);
   const pending = detail?.status === "pending";
-  const canAct = pending && !actionForbidden;
+  const canAct = pending && detail.can_decide && !actionForbidden;
+  const canNote = canAct || (pending && detail.can_comment);
 
   return (
     <div>
       <h1 className="text-xl font-semibold">{t("approvals.title")}</h1>
-      <p className="text-muted">{t("approvals.intro")}</p>
+      <p className="text-muted">{t(all ? "approvals.intro_all" : "approvals.intro")}</p>
+      {canManage || all ? (
+        <div role="group" aria-label={t("approvals.view.label")} className="my-2 flex flex-wrap gap-2">
+          {[false, true].map((everything) => (
+            <Button key={String(everything)} variant={all === everything ? "primary" : "secondary"} aria-pressed={all === everything} onClick={() => open(null, everything)}>
+              {t(everything ? "approvals.view.all" : "approvals.view.mine")}
+            </Button>
+          ))}
+        </div>
+      ) : null}
 
       {listState !== "forbidden" && typeOptions ? (
         <div className="my-2 flex flex-wrap items-center gap-2">
@@ -261,7 +297,7 @@ export default function Approvals() {
             </Button>
           </div>
         ) : (
-          <p className="text-muted">{t("approvals.empty")}</p>
+          <p className="text-muted">{t(all ? "approvals.empty_all" : "approvals.empty")}</p>
         )
       ) : (
         <Table>
@@ -281,11 +317,20 @@ export default function Approvals() {
             {items.map((r) => (
               <tr key={r.id} aria-current={r.id === selectedId ? "true" : undefined}>
                 <Td>{r.document_label ?? `${r.document_type} ${shortId(r.document_id)}`}</Td>
-                <Td>{t("approvals.level_of", { level: r.current_level, total: r.level_count })}</Td>
+                <Td>
+                  {t("approvals.level_of", { level: r.current_level, total: r.level_count })}
+                  {"has_approver" in r && !r.has_approver ? (
+                    <div className="mt-1">
+                      <Badge tone="warning" className="whitespace-nowrap">
+                        {t("approvals.stuck")}
+                      </Badge>
+                    </div>
+                  ) : null}
+                </Td>
                 <Td title={r.submitted_by}>{r.submitted_by_name ?? shortId(r.submitted_by)}</Td>
                 <Td>{fmt(r.submitted_at)}</Td>
                 <Td>
-                  <Button variant="secondary" onClick={() => select(r.id)} aria-label={t("approvals.open_for", { doc: r.document_label ?? r.document_type })}>
+                  <Button variant="secondary" onClick={() => open(r.id, all)} aria-label={t("approvals.open_for", { doc: r.document_label ?? r.document_type })}>
                     {t("approvals.open")}
                   </Button>
                 </Td>
@@ -368,7 +413,7 @@ export default function Approvals() {
                 </p>
               ) : null}
               {!pending ? <p className="text-muted">{t("approvals.not_pending")}</p> : null}
-              {pending ? (
+              {canNote ? (
                 <div className="mt-3 flex flex-col gap-1">
                   <label htmlFor="appr-note">{t("approvals.note.label")}</label>
                   <textarea
@@ -379,11 +424,13 @@ export default function Approvals() {
                     value={note}
                     onChange={(e) => setNote(e.target.value)}
                     aria-invalid={noteError ? true : undefined}
-                    aria-describedby={noteError ? "appr-note-err" : "appr-note-hint"}
+                    aria-describedby={noteError ? "appr-note-err" : canAct ? "appr-note-hint" : undefined}
                   />
-                  <span id="appr-note-hint" className="text-muted">
-                    {t("approvals.note.hint")}
-                  </span>
+                  {canAct ? (
+                    <span id="appr-note-hint" className="text-muted">
+                      {t("approvals.note.hint")}
+                    </span>
+                  ) : null}
                   {noteError ? (
                     <span id="appr-note-err" className="text-danger">
                       {noteError}
@@ -403,11 +450,29 @@ export default function Approvals() {
                         </Button>
                       </>
                     ) : null}
-                    <Button variant="secondary" disabled={busy} onClick={() => void run("comment")}>
-                      {t("approvals.btn.comment")}
-                    </Button>
+                    {detail.can_comment ? (
+                      <Button variant="secondary" disabled={busy} onClick={() => void run("comment")}>
+                        {t("approvals.btn.comment")}
+                      </Button>
+                    ) : null}
                   </div>
                 </div>
+              ) : null}
+              {pending && detail.cancel_as ? (
+                <div className="mt-3 flex flex-col items-start gap-1 border-t border-border pt-3">
+                  <p className="text-muted">{t(`approvals.cancel.intro_${detail.cancel_as}`)}</p>
+                  <Button variant="secondary" disabled={busy} onClick={() => setCancelling(true)}>
+                    {t("approvals.btn.cancel")}
+                  </Button>
+                </div>
+              ) : null}
+              {pending && detail.cancel_as && cancelling ? (
+                <CancelRequestDialog
+                  document={metaFor(detail.id)?.document_label ?? `${detail.document_type} ${shortId(detail.document_id)}`}
+                  reasonRequired={detail.cancel_as === "manager"}
+                  onCancelRequest={(reason) => cancelRequest(detail.id, reason)}
+                  onClose={() => setCancelling(false)}
+                />
               ) : null}
             </>
           )}

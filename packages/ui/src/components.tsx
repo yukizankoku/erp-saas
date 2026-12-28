@@ -118,8 +118,9 @@ export function DialogContent({
 
 /* ---------- Table ---------- */
 export function Table({ className, ...props }: HTMLAttributes<HTMLTableElement>) {
+  // `relative`: teks `sr-only` (absolute) di dalam tabel ikut area gulir, tidak melebarkan halaman.
   return (
-    <div className="overflow-x-auto rounded-lg border border-border">
+    <div className="relative overflow-x-auto rounded-lg border border-border">
       <table className={cx("w-full border-collapse text-left", className)} {...props} />
     </div>
   );

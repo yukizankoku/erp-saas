@@ -9,7 +9,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from decimal import Decimal
-from typing import Any
+from typing import Any, Literal
 from uuid import UUID
 
 from sqlalchemy.exc import IntegrityError
@@ -97,6 +97,25 @@ class ApprovalOutcome:
     document_status: str
     notifications: list[PendingNotification] = field(default_factory=list)
     replayed: bool = False
+
+
+@dataclass(frozen=True, slots=True)
+class PendingRequest:
+    """Request `pending` dalam jangkauan pengelola alur. Tanpa approver sah = macet."""
+
+    request: ApprovalRequest
+    label: str | None
+    link: str | None
+    has_approver: bool
+
+
+@dataclass(frozen=True, slots=True)
+class RequestAbilities:
+    """Aksi yang boleh dilakukan aktor atas satu request (petunjuk UI; aksi mengecek ulang)."""
+
+    can_decide: bool = False
+    can_comment: bool = False
+    cancel_as: Literal["submitter", "manager"] | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -781,16 +800,8 @@ class ApprovalService:
         if request.status != "pending":
             raise NotPending()
         prior = await self.actions.for_request(request.id)
-        acted = {a.actor_user_id for a in prior if a.action in ("approve", "reject", "return")}
-        allowed = actor == request.submitted_by or actor in acted
-        if not allowed:
-            for level in request.route_snapshot:
-                if actor in await resolvers.resolve_approvers(
-                    self.session, level, self._doc_scope(spec, doc)
-                ):
-                    allowed = True
-                    break
-        if not allowed:
+        acted = _deciders(prior)
+        if not await self._may_comment(request, doc, spec, actor, prior):
             raise NotApprover()
         await self._log(
             request, "comment", actor, level_no=request.current_level, comment=body, key=None
@@ -803,23 +814,54 @@ class ApprovalService:
         await self._push(outcome, ev.COMMENTED, recipients, request, spec, doc, actor)
         return outcome
 
-    async def cancel(self, request_id: UUID) -> ApprovalOutcome:
+    async def _may_comment(
+        self,
+        request: ApprovalRequest,
+        doc: Any,
+        spec: ApprovalSpec,
+        actor: UUID,
+        prior: list[ApprovalAction],
+    ) -> bool:
+        if actor == request.submitted_by or actor in _deciders(prior):
+            return True
+        scope = self._doc_scope(spec, doc)
+        for level in request.route_snapshot:
+            if actor in await resolvers.resolve_approvers(self.session, level, scope):
+                return True
+        return False
+
+    async def cancel(
+        self, request_id: UUID, *, reason: str | None = None, manage: bool = False
+    ) -> ApprovalOutcome:
+        """Batalkan request `pending`; dokumen kembali `draft` (tidak pernah `approved`).
+
+        Boleh: pengaju (alasan opsional), atau pengelola alur (`manage` = pemegang
+        `core.approval.configure`, dicek pemanggil) atas dokumen dalam scope-nya. Untuk pengelola
+        alasan wajib dan pengaju diberi tahu (Keputusan PO 29 Des 2026, #16).
+        """
         actor = _actor()
         request, doc, spec = await self._open(request_id)
-        if actor != request.submitted_by:
+        own = actor == request.submitted_by
+        if not own and not manage:
             raise NotApprover()
         if request.status != "pending":
             raise NotPending()
+        text = _clean_text(reason, minimum=0 if own else MIN_REASON)
+        if text is None and not own:
+            raise ReasonRequired()
         request.status = "cancelled"
         request.decided_at = datetime.now(UTC)
         await self._set_status(doc, spec, "draft")  # kembali bisa diedit & diajukan ulang
         await self._log(
-            request, "cancel", actor, level_no=request.current_level, comment=None, key=None
+            request, "cancel", actor, level_no=request.current_level, comment=text, key=None
         )
         await self._audit(
-            request, "status_change", "cancel", actor, level_no=request.current_level, comment=None
+            request, "status_change", "cancel", actor, level_no=request.current_level, comment=text
         )
-        return ApprovalOutcome(request, "draft")
+        outcome = ApprovalOutcome(request, "draft")
+        if not own:
+            await self._notify_submitter(outcome, ev.CANCELLED, request, spec, doc, actor)
+        return outcome
 
     # =============================================================== baca (HTTP B1)
     async def flow_tree(self, flow_id: UUID) -> "FlowTree":
@@ -848,17 +890,34 @@ class ApprovalService:
             raise RecordNotFound()
         return request, await self.actions.for_request(request.id)
 
-    async def inbox(
-        self, *, page: int, page_size: int, document_type: str | None = None
-    ) -> tuple[list[tuple[ApprovalRequest, str | None, str | None]], bool]:
-        """Request `pending` yang SAAT INI boleh diputuskan aktor: (request, label, link), has_more.
-
-        Memakai aturan yang sama dengan aksi (`_authorize_actor`: resolver level berjalan,
-        bukan pengaju/pembuat, empat mata). Dokumen di luar scope aktor dilewati. Pemindaian
-        dibatasi `INBOX_SCAN_LIMIT` baris pending terlama agar biaya terbatas (fail-closed:
-        sisanya tidak ditampilkan).
-        """
+    async def abilities(
+        self, request: ApprovalRequest, prior: list[ApprovalAction], *, manage: bool
+    ) -> RequestAbilities:
+        """Aksi yang tersedia bagi aktor, dengan aturan yang sama seperti saat aksi dijalankan."""
+        model = model_for(request.document_type)
+        spec = spec_of(model)
+        if request.status != "pending" or model is None or spec is None:
+            return RequestAbilities()
+        doc = await _DocumentRepository(self.session, model).get(request.document_id)
+        if doc is None:
+            return RequestAbilities()
         actor = _actor()
+        try:
+            await self._authorize_actor(request, doc, spec, actor, prior)
+            can_decide = True
+        except (NotApprover, SelfApproval, FlowInvalid):
+            can_decide = False
+        own = actor == request.submitted_by
+        return RequestAbilities(
+            can_decide=can_decide,
+            can_comment=await self._may_comment(request, doc, spec, actor, prior),
+            cancel_as="submitter" if own else "manager" if manage else None,
+        )
+
+    async def _scan_pending(
+        self, document_type: str | None
+    ) -> list[tuple[ApprovalRequest, Any, ApprovalSpec, list[ApprovalAction]]]:
+        """Request `pending` terlama yang dokumennya terlihat aktor (maks. `INBOX_SCAN_LIMIT`)."""
         # Saring di SQL (company aktif/scope via `RequestRepository.select`, status) sebelum batas.
         stmt = (
             self.requests.select()
@@ -883,22 +942,72 @@ class ApprovalService:
         by_request: dict[UUID, list[ApprovalAction]] = {}
         for action in await self.actions.for_requests([r.id for r in candidates]):
             by_request.setdefault(action.request_id, []).append(action)
-        wanted = page * page_size + 1
-        found: list[tuple[ApprovalRequest, str | None, str | None]] = []
+        found = []
         for request in candidates:
             doc = docs.get((request.document_type, request.document_id))
             spec = spec_of(model_for(request.document_type))
-            if doc is None or spec is None:
-                continue
+            if doc is not None and spec is not None:
+                found.append((request, doc, spec, by_request.get(request.id, [])))
+        return found
+
+    async def pending(
+        self, *, page: int, page_size: int, document_type: str | None = None
+    ) -> tuple[list[PendingRequest], bool]:
+        """Semua request `pending` dalam scope aktor (pengelola alur), terlama dulu; has_more.
+
+        `has_approver=False` = tak ada lagi yang sah memutuskan jenjang berjalan (mis. approver
+        nonaktif), jadi request hanya bisa dibatalkan.
+        """
+        rows = await self._scan_pending(document_type)
+        start = (page - 1) * page_size
+        items = [
+            PendingRequest(
+                request,
+                _doc_label(doc, spec),
+                _doc_link(doc, spec),
+                bool(await self._eligible(request, doc, spec, prior)),
+            )
+            for request, doc, spec, prior in rows[start : start + page_size]
+        ]
+        return items, len(rows) > start + page_size
+
+    async def _eligible(
+        self,
+        request: ApprovalRequest,
+        doc: Any,
+        spec: ApprovalSpec,
+        prior: list[ApprovalAction],
+    ) -> set[UUID]:
+        """Approver jenjang berjalan yang lolos larangan self-approval & empat mata."""
+        try:
+            level = self._current_level(request)
+        except FlowInvalid:
+            return set()
+        approvers = await resolvers.resolve_approvers(
+            self.session, level, self._doc_scope(spec, doc)
+        )
+        approved = {a.actor_user_id for a in prior if a.action == "approve"}
+        return set(approvers) - approved - {request.submitted_by, getattr(doc, "created_by", None)}
+
+    async def inbox(
+        self, *, page: int, page_size: int, document_type: str | None = None
+    ) -> tuple[list[tuple[ApprovalRequest, str | None, str | None]], bool]:
+        """Request `pending` yang SAAT INI boleh diputuskan aktor: (request, label, link), has_more.
+
+        Memakai aturan yang sama dengan aksi (`_authorize_actor`: resolver level berjalan,
+        bukan pengaju/pembuat, empat mata). Dokumen di luar scope aktor dilewati. Pemindaian
+        dibatasi `INBOX_SCAN_LIMIT` baris pending terlama agar biaya terbatas (fail-closed:
+        sisanya tidak ditampilkan).
+        """
+        actor = _actor()
+        wanted = page * page_size + 1
+        found: list[tuple[ApprovalRequest, str | None, str | None]] = []
+        for request, doc, spec, prior in await self._scan_pending(document_type):
             try:
-                await self._authorize_actor(
-                    request, doc, spec, actor, by_request.get(request.id, [])
-                )
+                await self._authorize_actor(request, doc, spec, actor, prior)
             except (NotApprover, SelfApproval, FlowInvalid):
                 continue
-            label = getattr(doc, spec.label_column, None) if spec.label_column else None
-            link = spec.link.format(id=doc.id) if spec.link else None
-            found.append((request, str(label) if label else None, link))
+            found.append((request, _doc_label(doc, spec), _doc_link(doc, spec)))
             if len(found) >= wanted:
                 break
         start = (page - 1) * page_size
@@ -977,15 +1086,13 @@ class ApprovalService:
         self, request: ApprovalRequest, spec: ApprovalSpec, doc: Any, actor: UUID
     ) -> tuple[dict[str, Any], str | None]:
         names = await member_display_names(self.session, [actor])
-        label = getattr(doc, spec.label_column, None) if spec.label_column else None
         payload = {
             "document_type": spec.document_type,
-            "document_label": str(label) if label else str(doc.id),
+            "document_label": _doc_label(doc, spec) or str(doc.id),
             "actor_name": names.get(actor, ""),
             "request_id": str(request.id),
         }
-        link = spec.link.format(id=doc.id) if spec.link else None
-        return payload, link
+        return payload, _doc_link(doc, spec)
 
     async def _push(
         self,
@@ -1042,6 +1149,19 @@ class ApprovalService:
             raise RuntimeError("ApprovalService.dispatch requires a NotificationService")
         for n in outcome.notifications:
             await self._notifier.notify(n.event_type, n.recipients, n.payload, link=n.link)
+
+
+def _deciders(actions: list[ApprovalAction]) -> set[UUID]:
+    return {a.actor_user_id for a in actions if a.action in ("approve", "reject", "return")}
+
+
+def _doc_label(doc: Any, spec: ApprovalSpec) -> str | None:
+    label = getattr(doc, spec.label_column, None) if spec.label_column else None
+    return str(label) if label else None
+
+
+def _doc_link(doc: Any, spec: ApprovalSpec) -> str | None:
+    return spec.link.format(id=doc.id) if spec.link else None
 
 
 def request_document_status(request: ApprovalRequest) -> str:

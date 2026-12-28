@@ -133,6 +133,28 @@ export interface paths {
         patch: operations["update_level_api_v1_approval_levels__level_id__patch"];
         trace?: never;
     };
+    "/api/v1/approval/requests": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Pending
+         * @description Semua request menunggu yang dokumennya dalam scope pemanggil, terlama dulu (#16).
+         *
+         *     Untuk pengelola alur: menemukan pengajuan macet (`has_approver=false`) lalu membatalkannya.
+         */
+        get: operations["list_pending_api_v1_approval_requests_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/approval/requests/{request_id}": {
         parameters: {
             query?: never;
@@ -181,7 +203,7 @@ export interface paths {
         put?: never;
         /**
          * Cancel
-         * @description Hanya pengaju (dicek service); dokumen kembali `draft`.
+         * @description Pengaju, atau pengelola alur dengan alasan (dicek service); dokumen kembali `draft`.
          */
         post: operations["cancel_api_v1_approval_requests__request_id__cancel_post"];
         delete?: never;
@@ -1843,6 +1865,14 @@ export interface components {
             /** Timezone */
             timezone?: string | null;
         };
+        /**
+         * CancelBody
+         * @description Alasan opsional bagi pengaju, wajib (min. 3 karakter bersih) bagi pengelola alur.
+         */
+        CancelBody: {
+            /** Reason */
+            reason?: string | null;
+        };
         /** CommentBody */
         CommentBody: {
             /** Text */
@@ -2271,6 +2301,11 @@ export interface components {
         };
         /** InboxPage */
         InboxPage: {
+            /**
+             * Can Manage
+             * @default false
+             */
+            can_manage: boolean;
             /** Has More */
             has_more: boolean;
             /** Items */
@@ -2796,6 +2831,66 @@ export interface components {
             /** Email */
             email: string;
         };
+        /** PendingItem */
+        PendingItem: {
+            /** Company Id */
+            company_id: string | null;
+            /** Context Snapshot */
+            context_snapshot: {
+                [key: string]: unknown;
+            };
+            /** Current Level */
+            current_level: number;
+            /** Decided At */
+            decided_at: string | null;
+            /**
+             * Document Id
+             * Format: uuid
+             */
+            document_id: string;
+            /** Document Label */
+            document_label: string | null;
+            /** Document Type */
+            document_type: string;
+            /** Has Approver */
+            has_approver: boolean;
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Level Count */
+            level_count: number;
+            /** Levels */
+            levels: components["schemas"]["LevelView"][];
+            /** Link */
+            link: string | null;
+            /** Status */
+            status: string;
+            /**
+             * Submitted At
+             * Format: date-time
+             */
+            submitted_at: string;
+            /**
+             * Submitted By
+             * Format: uuid
+             */
+            submitted_by: string;
+            /** Submitted By Name */
+            submitted_by_name?: string | null;
+        };
+        /** PendingPage */
+        PendingPage: {
+            /** Has More */
+            has_more: boolean;
+            /** Items */
+            items: components["schemas"]["PendingItem"][];
+            /** Page */
+            page: number;
+            /** Page Size */
+            page_size: number;
+        };
         /** PermissionMenu */
         PermissionMenu: {
             /** Actions */
@@ -3023,6 +3118,18 @@ export interface components {
         RequestDetail: {
             /** Actions */
             actions: components["schemas"]["ActionRead"][];
+            /**
+             * Can Comment
+             * @default false
+             */
+            can_comment: boolean;
+            /**
+             * Can Decide
+             * @default false
+             */
+            can_decide: boolean;
+            /** Cancel As */
+            cancel_as?: ("submitter" | "manager") | null;
             /** Company Id */
             company_id: string | null;
             /** Context Snapshot */
@@ -3840,6 +3947,41 @@ export interface operations {
             };
         };
     };
+    list_pending_api_v1_approval_requests_get: {
+        parameters: {
+            query?: {
+                page?: number;
+                page_size?: number;
+                document_type?: string | null;
+            };
+            header?: {
+                "X-Company-Id"?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PendingPage"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     get_request_api_v1_approval_requests__request_id__get: {
         parameters: {
             query?: never;
@@ -3922,7 +4064,11 @@ export interface operations {
             };
             cookie?: never;
         };
-        requestBody?: never;
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["CancelBody"] | null;
+            };
+        };
         responses: {
             /** @description Successful Response */
             200: {

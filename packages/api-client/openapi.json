@@ -661,6 +661,27 @@
         "title": "BranchUpdate",
         "type": "object"
       },
+      "CancelBody": {
+        "additionalProperties": false,
+        "description": "Alasan opsional bagi pengaju, wajib (min. 3 karakter bersih) bagi pengelola alur.",
+        "properties": {
+          "reason": {
+            "anyOf": [
+              {
+                "maxLength": 2000,
+                "pattern": "^[^\\x00]*$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          }
+        },
+        "title": "CancelBody",
+        "type": "object"
+      },
       "CommentBody": {
         "additionalProperties": false,
         "properties": {
@@ -1840,6 +1861,11 @@
       },
       "InboxPage": {
         "properties": {
+          "can_manage": {
+            "default": false,
+            "title": "Can Manage",
+            "type": "boolean"
+          },
           "has_more": {
             "title": "Has More",
             "type": "boolean"
@@ -3238,6 +3264,169 @@
         "title": "PasswordResetRequest",
         "type": "object"
       },
+      "PendingItem": {
+        "properties": {
+          "company_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Company Id"
+          },
+          "context_snapshot": {
+            "additionalProperties": true,
+            "title": "Context Snapshot",
+            "type": "object"
+          },
+          "current_level": {
+            "title": "Current Level",
+            "type": "integer"
+          },
+          "decided_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Decided At"
+          },
+          "document_id": {
+            "format": "uuid",
+            "title": "Document Id",
+            "type": "string"
+          },
+          "document_label": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Document Label"
+          },
+          "document_type": {
+            "title": "Document Type",
+            "type": "string"
+          },
+          "has_approver": {
+            "title": "Has Approver",
+            "type": "boolean"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "level_count": {
+            "title": "Level Count",
+            "type": "integer"
+          },
+          "levels": {
+            "items": {
+              "$ref": "#/components/schemas/LevelView"
+            },
+            "title": "Levels",
+            "type": "array"
+          },
+          "link": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Link"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          },
+          "submitted_at": {
+            "format": "date-time",
+            "title": "Submitted At",
+            "type": "string"
+          },
+          "submitted_by": {
+            "format": "uuid",
+            "title": "Submitted By",
+            "type": "string"
+          },
+          "submitted_by_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Submitted By Name"
+          }
+        },
+        "required": [
+          "id",
+          "document_type",
+          "document_id",
+          "company_id",
+          "status",
+          "current_level",
+          "level_count",
+          "submitted_by",
+          "submitted_at",
+          "decided_at",
+          "context_snapshot",
+          "levels",
+          "document_label",
+          "link",
+          "has_approver"
+        ],
+        "title": "PendingItem",
+        "type": "object"
+      },
+      "PendingPage": {
+        "properties": {
+          "has_more": {
+            "title": "Has More",
+            "type": "boolean"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/PendingItem"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "page": {
+            "title": "Page",
+            "type": "integer"
+          },
+          "page_size": {
+            "title": "Page Size",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "items",
+          "page",
+          "page_size",
+          "has_more"
+        ],
+        "title": "PendingPage",
+        "type": "object"
+      },
       "PermissionMenu": {
         "properties": {
           "actions": {
@@ -3857,6 +4046,31 @@
             },
             "title": "Actions",
             "type": "array"
+          },
+          "can_comment": {
+            "default": false,
+            "title": "Can Comment",
+            "type": "boolean"
+          },
+          "can_decide": {
+            "default": false,
+            "title": "Can Decide",
+            "type": "boolean"
+          },
+          "cancel_as": {
+            "anyOf": [
+              {
+                "enum": [
+                  "submitter",
+                  "manager"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cancel As"
           },
           "company_id": {
             "anyOf": [
@@ -5888,6 +6102,104 @@
         ]
       }
     },
+    "/api/v1/approval/requests": {
+      "get": {
+        "description": "Semua request menunggu yang dokumennya dalam scope pemanggil, terlama dulu (#16).\n\nUntuk pengelola alur: menemukan pengajuan macet (`has_approver=false`) lalu membatalkannya.",
+        "operationId": "list_pending_api_v1_approval_requests_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "page",
+            "required": false,
+            "schema": {
+              "default": 1,
+              "maximum": 10000,
+              "minimum": 1,
+              "title": "Page",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "page_size",
+            "required": false,
+            "schema": {
+              "default": 25,
+              "maximum": 100,
+              "minimum": 1,
+              "title": "Page Size",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "document_type",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 100,
+                  "minLength": 1,
+                  "pattern": "^[^\\x00]*$",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Document Type"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Company-Id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Company-Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PendingPage"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "List Pending",
+        "tags": [
+          "approval"
+        ]
+      }
+    },
     "/api/v1/approval/requests/{request_id}": {
       "get": {
         "description": "Detail + log aksi. Syarat: permission view dan dokumen induk terlihat (tenant/scope).",
@@ -6046,7 +6358,7 @@
     },
     "/api/v1/approval/requests/{request_id}/cancel": {
       "post": {
-        "description": "Hanya pengaju (dicek service); dokumen kembali `draft`.",
+        "description": "Pengaju, atau pengelola alur dengan alasan (dicek service); dokumen kembali `draft`.",
         "operationId": "cancel_api_v1_approval_requests__request_id__cancel_post",
         "parameters": [
           {
@@ -6076,6 +6388,23 @@
             }
           }
         ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/CancelBody"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Body"
+              }
+            }
+          }
+        },
         "responses": {
           "200": {
             "content": {
