@@ -319,7 +319,11 @@ dengan tenant / `switch-tenant` (#3B, §4).
 - `iam.role.create`/`iam.role.edit` dicek ulang setelah kunci tenant didapat (`add_role`, `edit_role`).
 - Nama role dinormalkan NFKC dan karakter tak terlihat ditolak, sehingga nama tiruan bentrok dengan aslinya. Huruf serupa
   dari aksara lain (mis. "О" Kiril) tidak dideteksi: UI wajib menampilkan penanda role bawaan dari `template_key`.
-- Kode permission usang tidak dikirim di respons dan tidak dihitung guard.
+- Kode permission usang tidak dikirim di respons dan tidak dihitung guard role. Guard member (`_role_permissions`)
+  masih menghitungnya: menugaskan role berisi kode usang ditolak untuk non-Owner, karena kode itu memberi hak lagi bila
+  menunya kelak didaftarkan ulang (#260).
+- User yang dinonaktifkan platform (`users.is_active`) dianggap tanpa izin oleh guard, walau request-nya sudah lolos
+  autentikasi sebelum menunggu kunci tenant (#260).
 - Role Owner: label hanya oleh Owner, daftar permission tidak pernah dapat diubah (403). `template_key`/`grants_all` tidak
   diterima di body (422). Kode permission tak terdaftar → 422; nama kembar (tanpa beda huruf besar/kecil) → 409
   `iam.role_name_conflict`.
@@ -338,7 +342,7 @@ dengan tenant / `switch-tenant` (#3B, §4).
   keduanya tetap sama.
 - `PUT` memakai guard §9 (`assign_roles`, `set_scopes`) ditambah: diri sendiri selalu 403; aktor non-Owner tidak dapat
   mengubah **role** member yang izinnya lebih luas dari miliknya, sama dengan aturan status dan scope (#128);
-  `iam.member.edit` dicek ulang setelah kunci tenant didapat.
+  `iam.member.edit` dicek ulang setelah kunci tenant didapat (sejak #260 juga di `suspend`/`reactivate`).
 - `version` membership kini naik juga saat role atau scope-nya berubah. Tanpa ini, form lama milik admin A dapat
   mengembalikan akses yang baru dicabut admin B (409 `record.version_conflict`).
 - Role dan unit yang **ditambahkan** harus masih ada (422 `record.reference_invalid`; FK saja menerima yang di Recycle Bin).

@@ -440,14 +440,17 @@ async def _actor_permissions(session: AsyncSession, actor_id: UUID) -> tuple[boo
 
     Baris membership, penugasan role & role aktor dikunci `FOR SHARE` (sampai transaksi berakhir):
     pencabutan bersamaan (UPDATE) menunggu transaksi ini, sehingga permission yang dihitung tidak
-    basi saat dipakai memberi hak (TOCTOU, ADR 0008 §9)."""
+    basi saat dipakai memberi hak (TOCTOU, ADR 0008 §9). User yang dinonaktifkan platform selama
+    request menunggu kunci tenant tidak memegang izin apa pun (#260); barisnya tidak dikunci."""
     await ensure_tenant_bound(session)
     stmt = (
         sa.select(Role.permissions, Role.grants_all)
         .join(MembershipRole, MembershipRole.role_id == Role.id)
         .join(Membership, Membership.id == MembershipRole.membership_id)
+        .join(User, User.id == Membership.user_id)
         .where(
             Membership.user_id == actor_id,
+            User.is_active,
             Membership.status == "active",
             Membership.deleted_at.is_(None),
             MembershipRole.deleted_at.is_(None),
@@ -531,20 +534,22 @@ ScopeRow = tuple[UUID, UUID | None, UUID | None]  # (company_id, branch_id, ware
 
 async def _actor_scope(session: AsyncSession, actor_id: UUID) -> DataScope:
     """Scope data membership AKTIF aktor di tenant konteks. Aktor non-Owner tanpa membership aktif
-    ditolak (bukan dianggap scope kosong; temuan review security #194).
+    atau yang usernya dinonaktifkan ditolak (bukan dianggap scope kosong; #194, #260).
 
     Baris membership & scope dikunci `FOR SHARE` seperti `_actor_permissions` (TOCTOU, §9)."""
     tenant_id = await ensure_tenant_bound(session)
     member = (
         await session.execute(
             sa.select(Membership.id, Membership.scope_all)
+            .join(User, User.id == Membership.user_id)
             .where(
                 Membership.tenant_id == tenant_id,  # eksplisit, tidak hanya bergantung RLS
                 Membership.user_id == actor_id,
+                User.is_active,
                 Membership.status == "active",
                 Membership.deleted_at.is_(None),
             )
-            .with_for_update(read=True)
+            .with_for_update(read=True, of=Membership)
         )
     ).one_or_none()
     if member is None:
@@ -1090,6 +1095,8 @@ async def set_member_status(
     await _serialize_authz_changes(session)
     await _lock_target(session, Membership, membership_id)  # urutan lock: target → aktor
     membership = await repo.get(membership_id)
+    # Bisa dicabut selama request menunggu kunci tenant (#260).
+    await _guard_within_actor(session, actor_id, {MEMBER_EDIT})
     if membership is None:
         raise RecordNotFound()
     _guard_not_self(membership, actor_id)

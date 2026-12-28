@@ -388,3 +388,40 @@ async def test_edit_permission_is_checked_again_under_the_lock(
                 scopes=[],
                 expected_version=1,
             )
+        for status in ("inactive", "active"):
+            with pytest.raises(PermissionDenied):
+                await services.set_member_status(
+                    session, actor_id=user_id, membership_id=target, status=status
+                )
+
+
+async def test_user_deactivated_while_waiting_holds_no_permission(
+    world: World, admin_engine: AsyncEngine
+) -> None:
+    """`users.is_active` dimatikan saat request menunggu kunci tenant (#260): juga Owner."""
+    tid = world.tenant_id
+    admin, *_ = await add_member(admin_engine, tid, permissions=ADMIN, scope_all=True)
+    _, _, target, _ = await add_member(admin_engine, tid)
+    for actor in (admin, world.owner_id):
+        async with tenant_session(admin_engine, tid) as session:
+            sql = text("UPDATE users SET is_active = false WHERE id = :u")
+            await session.execute(sql, {"u": actor})
+            with pytest.raises(PermissionDenied):
+                await services.set_member_status(
+                    session, actor_id=actor, membership_id=target, status="inactive"
+                )
+            with pytest.raises(PermissionDenied):
+                await services.replace_member_scopes(
+                    session,
+                    actor_id=actor,
+                    membership_id=target,
+                    scope_all=False,
+                    scopes=[],
+                    expected_version=1,
+                )
+            with pytest.raises(PermissionDenied):
+                await services.add_role(session, actor_id=actor, name="Baru")
+            with pytest.raises(PermissionDenied):  # tanpa kode izin: hanya guard scope yang menahan
+                await services.set_scopes(
+                    session, actor_id=actor, membership_id=target, scopes=[], scope_all=True
+                )
