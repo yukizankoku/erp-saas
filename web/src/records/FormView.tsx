@@ -10,6 +10,7 @@ import { useI18n } from "../i18n-context";
 import type { RecordSource } from "./api";
 import { ApiLookup } from "./ApiLookup";
 import { asMoney, customChange, isHiddenRef } from "./custom";
+import { HistoryPanel } from "./HistoryPanel";
 import { DateInput, INCOMPLETE, MoneyInput, MultiChoice } from "./CustomInputs";
 import { Lookup } from "./Lookup";
 import { allowedActions, canWrite, labelText, readableFields, rebase, safeGet, safeSet } from "./meta";
@@ -166,14 +167,23 @@ function ApiForm({ record, model, can, onSaved, onConflict, forbiddenMessage, ex
   };
 
   const allowed = model.actions?.[id ? "edit" : "create"] === true;
+  const entityType = model.panels?.includes("audit") ? model.endpoints?.audit_entity_type : undefined;
   const refresh = () => {
     onConflict?.();
     source.get(id!).then(setRow, (e: unknown) => setMessage(errorMessage(e)));
   };
-  return (
+  const form = (
     <Form {...rest} model={model} can={can} initial={row ?? undefined} companyId={record.companyId} serverErrors={serverErrors}
       message={message} busy={busy} canSave={allowed} onSave={(v) => void save(v)}
       extraNode={row && extra?.({ row, replace: setRow, refresh })} />
+  );
+  if (!id || !row || !entityType) return form;
+  return (
+    <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_20rem]">
+      {form}
+      {/* Versi baru = riwayat dimuat ulang. */}
+      <HistoryPanel key={`${id}:${String(row.version)}`} model={model} can={can} entityType={entityType} id={id} />
+    </div>
   );
 }
 

@@ -47,7 +47,7 @@ export function OrgRecordForm({ model, source, companyId, text, editing, onClose
   return (
     <>
       {model.actions?.[editing ? "edit" : "create"] === true && (
-        <section className="mt-6 flex max-w-xl flex-col gap-3" aria-labelledby={titleId}>
+        <section className={`mt-6 flex flex-col gap-3 ${editing && model.panels?.includes("audit") ? "max-w-5xl" : "max-w-xl"}`} aria-labelledby={titleId}>
           <h2 id={titleId} className="text-lg font-semibold">{t(editing ? text.edit : text.create)}</h2>
           <FormView
             key={formKey}

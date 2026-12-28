@@ -13,7 +13,13 @@ export interface AuditQuery {
   limit?: number;
 }
 
-/** Klien tipis `GET /api/v1/audit/events` (read-only); non-2xx dilempar sebagai `ApiError`. */
+/** Aksi audit yang punya nama terjemahan (`audit.action.*`). */
+export const AUDIT_ACTIONS = [
+  "create", "update", "delete", "restore", "purge", "status_change", "approve", "reject", "print", "export", "import",
+  "login", "logout", "login_failed", "plan_change",
+];
+
+/** Klien tipis `/api/v1/audit` (read-only); non-2xx dilempar sebagai `ApiError`. */
 export function createAuditApi(client: ApiClient["client"]) {
   return {
     async events(q: AuditQuery): Promise<AuditPage> {
@@ -28,6 +34,12 @@ export function createAuditApi(client: ApiClient["client"]) {
             limit: q.limit,
           },
         },
+      });
+      return data ?? { items: [], next_cursor: null };
+    },
+    async history(entityType: string, id: string, cursor?: string): Promise<AuditPage> {
+      const { data } = await client.GET("/api/v1/audit/records/{entity_type}/{entity_id}", {
+        params: { path: { entity_type: entityType, entity_id: id }, query: { cursor, limit: 20 } },
       });
       return data ?? { items: [], next_cursor: null };
     },

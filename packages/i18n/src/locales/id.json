@@ -245,6 +245,7 @@
   "records.side.attachments": "Lampiran",
   "records.side.approval": "Approval",
   "records.side.empty": "Belum ada isi.",
+  "records.history.empty": "Belum ada riwayat.",
   "demo.customer": "Contoh Pelanggan",
   "demo.customer.plural": "Contoh Pelanggan",
   "demo.role": "Peran",

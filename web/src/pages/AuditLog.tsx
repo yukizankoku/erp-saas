@@ -2,7 +2,7 @@ import { formatDateTime, startOfDay } from "@erp/i18n";
 import { Button, Input, Select, Table, Td, Th } from "@erp/ui";
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "react";
 
-import { changeRows, createAuditApi } from "../audit/api";
+import { AUDIT_ACTIONS, changeRows, createAuditApi } from "../audit/api";
 import type { AuditEvent, Shown } from "../audit/api";
 import { useAuth } from "../auth/AuthProvider";
 import { isForbidden } from "../auth/errors";
@@ -10,10 +10,6 @@ import { useCompany } from "../company/CompanyContext";
 import { useI18n } from "../i18n-context";
 
 const PAGE_SIZE = 50;
-const ACTIONS = [
-  "create", "update", "delete", "restore", "purge", "status_change", "approve", "reject", "print", "export", "import",
-  "login", "logout", "login_failed", "plan_change",
-];
 /** Jenis yang punya nama terjemahan; jenis lain tetap tampil dengan nama teknisnya. */
 const ENTITIES = [
   "companies", "branches", "warehouses", "attachments", "iam_memberships", "iam_roles", "approval_flows", "approval_requests",
@@ -86,7 +82,7 @@ export default function AuditLog() {
 
   const set = (k: keyof typeof NO_FILTER) => (e: { target: { value: string } }) => setFilter((p) => ({ ...p, [k]: e.target.value }));
   const filtered = Object.values(filter).some(Boolean);
-  const actionName = (a: string): string => (ACTIONS.includes(a) ? t(`audit.action.${a}`) : a);
+  const actionName = (a: string): string => (AUDIT_ACTIONS.includes(a) ? t(`audit.action.${a}`) : a);
   const entityName = (e: string): string => (ENTITIES.includes(e) ? t(`audit.entity.${e}`) : e);
   const value = (v: Shown) =>
     v.kind === "text" ? v.text : <span className="text-muted">{t(v.kind === "redacted" ? "audit.redacted" : "audit.empty_value")}</span>;
@@ -147,7 +143,7 @@ export default function AuditLog() {
           <label htmlFor="audit-action">{t("audit.filter.action")}</label>
           <Select id="audit-action" value={filter.action} onChange={set("action")}>
             <option value="">{t("audit.filter.all")}</option>
-            {ACTIONS.map((a) => (
+            {AUDIT_ACTIONS.map((a) => (
               <option key={a} value={a}>
                 {actionName(a)}
               </option>
