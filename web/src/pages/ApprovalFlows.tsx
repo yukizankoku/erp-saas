@@ -5,6 +5,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { FormEvent, ReactNode } from "react";
 
 import { ConditionEditor } from "../approval/ConditionEditor";
+import { ApproverChoicesProvider, approverLabel, useApproverChoices } from "../approval/approvers";
 import { ConditionChoicesProvider, useConditionChoices } from "../approval/choices";
 import { describe, draftOf, emptyDraft, parseCondition, parseText, serialize, validate } from "../approval/condition";
 import type { RowErrors } from "../approval/condition";
@@ -13,10 +14,10 @@ import type { ApproverType, FlowDetail, Flow, FlowsApi, LevelRead, LevelUpdate, 
 import { useAuth } from "../auth/AuthProvider";
 import { isForbidden, useErrorMessage } from "../auth/errors";
 import { useI18n } from "../i18n-context";
+import { Lookup } from "../records/Lookup";
 import { useRouter } from "../router";
 
 type Errors = Record<string, string>;
-const shortId = (id: string) => id.slice(0, 8);
 
 /**
  * Penanganan kirim form: guard useRef (anti klik ganda), 403 -> `onForbidden`, 422 -> galat per field
@@ -89,7 +90,9 @@ const FormError = ({ msg }: { msg: string | null }) =>
 export default function ApprovalFlows() {
   return (
     <ConditionChoicesProvider>
-      <ApprovalFlowsPage />
+      <ApproverChoicesProvider>
+        <ApprovalFlowsPage />
+      </ApproverChoicesProvider>
     </ConditionChoicesProvider>
   );
 }
@@ -525,12 +528,7 @@ function RouteBlock({ r, typeName, onChange }: { r: RouteRead; typeName: (s: str
   const { names } = useConditionChoices();
   const model = r.condition === null ? null : parseCondition(r.condition);
   const levels = [...r.levels].sort((a, b) => a.level_no - b.level_no);
-  const approver = (l: LevelRead): string => {
-    if (l.approver_type === "position") return l.approver_ref ?? "—";
-    if (l.approver_type === "user") return l.approver_membership_id ? shortId(l.approver_membership_id) : "—";
-    if (l.approver_type === "role") return l.approver_role_id ? shortId(l.approver_role_id) : "—";
-    return "—";
-  };
+  const { nameOf } = useApproverChoices();
   return (
     <div className="mt-3">
       <div className="flex flex-wrap items-center gap-3">
@@ -562,7 +560,7 @@ function RouteBlock({ r, typeName, onChange }: { r: RouteRead; typeName: (s: str
                 <Td>{l.level_no}</Td>
                 <Td>{l.name}</Td>
                 <Td>{typeName(l.approver_type)}</Td>
-                <Td>{approver(l)}</Td>
+                <Td>{approverLabel(l, nameOf)}</Td>
                 {onChange ? (
                   <Td>
                     <RowActions kind="level" name={l.name} onPick={(action) => onChange({ action, route: r, level: l })} />
@@ -676,6 +674,9 @@ function LevelForm({ api, versionId, routes, level, onForbidden, onStale, onDone
     approver_type: (level?.approver_type ?? "role") as ApproverType,
     value: level ? approverValue(level) : "",
   });
+  const { roles, members, nameOf } = useApproverChoices();
+  // Label anggota yang baru dipilih; kosong → nama dari daftar yang sudah dimuat.
+  const [picked, setPicked] = useState("");
   const s = useSubmitter(["route_id", "level_no", "name", "approver_type", "membership_id", "role_id", "ref"], onForbidden, t, onStale);
   const valueField = form.approver_type === "user" ? "membership_id" : form.approver_type === "role" ? "role_id" : form.approver_type === "position" ? "ref" : null;
   const submit = async (e: FormEvent) => {
@@ -689,8 +690,9 @@ function LevelForm({ api, versionId, routes, level, onForbidden, onStale, onDone
     if (Object.keys(next).length > 0) return;
     const body: Parameters<typeof api.addLevel>[1] = { level_no: no, name: form.name.trim(), approver_type: form.approver_type };
     if (valueField) body[valueField] = form.value.trim();
+    if (form.approver_type === "supervisor") body.ref = "1"; // satu tingkat di atas pengaju
     if (level) {
-      const same = form.approver_type === level.approver_type && form.value.trim() === approverValue(level);
+      const same = form.approver_type === level.approver_type && (!valueField || form.value.trim() === approverValue(level));
       const changes: LevelUpdate = same ? { level_no: no, name: body.name } : body;
       if (await s.run(() => api.updateLevel(level, changes))) onDone();
       return;
@@ -699,6 +701,7 @@ function LevelForm({ api, versionId, routes, level, onForbidden, onStale, onDone
     const ok = await s.run(() => api.addLevel(routeId, body));
     if (ok) {
       setForm((f) => ({ ...f, level_no: String(no + 1), name: "", value: "" }));
+      setPicked("");
       onDone();
     }
   };
@@ -731,7 +734,14 @@ function LevelForm({ api, versionId, routes, level, onForbidden, onStale, onDone
       </Field>
       <Field id={id("approver_type")} label={t("approval_flows.level.approver_type")} error={s.errors.approver_type}>
         {(p) => (
-          <Select {...p} value={form.approver_type} onChange={(e) => setForm((f) => ({ ...f, approver_type: e.target.value as ApproverType, value: "" }))}>
+          <Select
+            {...p}
+            value={form.approver_type}
+            onChange={(e) => {
+              setForm((f) => ({ ...f, approver_type: e.target.value as ApproverType, value: "" }));
+              setPicked("");
+            }}
+          >
             {APPROVER_TYPES.map((ty) => (
               <option key={ty} value={ty}>
                 {t(`approval_flows.type.${ty}`)}
@@ -741,12 +751,43 @@ function LevelForm({ api, versionId, routes, level, onForbidden, onStale, onDone
         )}
       </Field>
       {valueField ? (
-        <Field id={id("value")} label={t(`approval_flows.level.value.${valueField}`)} error={s.errors[valueField]}>
-          {(p) => <Input {...p} autoComplete="off" value={form.value} onChange={set("value")} />}
+        <Field
+          id={id("value")}
+          label={t(`approval_flows.level.${(valueField === "role_id" && roles) || (valueField === "membership_id" && members) ? "pick" : "value"}.${valueField}`)}
+          error={s.errors[valueField]}
+        >
+          {(p) =>
+            valueField === "role_id" && roles ? (
+              <Select {...p} value={form.value} onChange={set("value")}>
+                <option value="">{t("approval_flows.level.pick.placeholder")}</option>
+                {form.value && !roles.some((r) => r.id === form.value) ? <option value={form.value}>{nameOf("role", form.value)}</option> : null}
+                {roles.map((r) => (
+                  <option key={r.id} value={r.id}>
+                    {r.label}
+                  </option>
+                ))}
+              </Select>
+            ) : valueField === "membership_id" && members ? (
+              <Lookup
+                {...p}
+                id={id("value")}
+                source={members}
+                value={form.value}
+                label={form.value ? picked || nameOf("user", form.value) : ""}
+                onChange={(value, label) => {
+                  setForm((f) => ({ ...f, value }));
+                  setPicked(label);
+                }}
+              />
+            ) : (
+              <Input {...p} autoComplete="off" value={form.value} onChange={set("value")} />
+            )
+          }
         </Field>
       ) : (
         <p className="text-muted">{t("approval_flows.level.supervisor_hint")}</p>
       )}
+      {form.approver_type === "position" || form.approver_type === "supervisor" ? <p className="text-muted">{t("approval_flows.level.type_unavailable")}</p> : null}
       <FormError msg={s.formError} />
       <div>
         <Button type="submit" disabled={s.busy}>
