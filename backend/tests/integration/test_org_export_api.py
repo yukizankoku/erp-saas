@@ -372,6 +372,17 @@ async def test_a_cancelled_request_keeps_its_slot_until_the_file_is_written(
     assert list_export._running == set()
 
 
+async def _open_transactions(admin_engine: AsyncEngine) -> set[int]:
+    async with admin_engine.connect() as conn:
+        pids = await conn.scalars(
+            text(
+                "SELECT pid FROM pg_stat_activity WHERE datname = current_database() "
+                "AND state LIKE 'idle in transaction%'"
+            )
+        )
+        return set(pids)
+
+
 async def test_slots_are_limited_and_the_connection_is_free_while_writing(
     app: Any,
     client: httpx.AsyncClient,
@@ -384,6 +395,7 @@ async def test_slots_are_limited_and_the_connection_is_free_while_writing(
     ]
     monkeypatch.setattr(list_export, "MAX_CONCURRENT_EXPORTS", 2)
     writing, release = threading.Semaphore(0), threading.Event()
+    before = await _open_transactions(admin_engine)  # sisa test lain di database yang sama
     original = list_export.write_rows_csv
 
     def slow(*args: Any, **kwargs: Any) -> bytes:
@@ -406,14 +418,8 @@ async def test_slots_are_limited_and_the_connection_is_free_while_writing(
         two = start(second)
         assert await asyncio.to_thread(writing.acquire, timeout=10)
         assert _code(await client.get(url, params=params, headers=third)) == (429, "export.busy")
-        async with admin_engine.connect() as conn:
-            held = await conn.scalar(
-                text(
-                    "SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() "
-                    "AND state LIKE 'idle in transaction%'"
-                )
-            )
-        assert held == 0  # dua berkas sedang ditulis, tak satu pun menahan transaksi
+        # Dua berkas sedang ditulis, tak satu pun menahan transaksi.
+        assert await _open_transactions(admin_engine) - before == set()
     finally:
         release.set()
     assert len(_csv(await one)) >= 1 and len(_csv(await two)) >= 1
