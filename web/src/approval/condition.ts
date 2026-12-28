@@ -236,6 +236,12 @@ export interface Draft {
 }
 export const emptyDraft = (): Draft => ({ mode: "editor", model: emptyModel(), text: "", generated: null });
 
+/** Isian awal untuk mengubah kondisi tersimpan; yang tak terwakili editor dibuka di mode JSON. */
+export function draftOf(condition: Record<string, unknown> | null): Draft {
+  const model = parseCondition(condition);
+  return model ? { ...emptyDraft(), model } : { ...emptyDraft(), mode: "json", text: JSON.stringify(condition, null, 2) };
+}
+
 export function toJsonMode(draft: Draft): Draft {
   const value = serialize(draft.model);
   const text = value ? JSON.stringify(value) : "";

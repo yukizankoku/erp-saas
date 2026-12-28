@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { seriousViolations } from "../axe";
@@ -248,5 +248,106 @@ describe("Alur approval", () => {
     click("Tambah route");
     await waitFor(() => expect(screen.getByLabelText("Kondisi (JSON, kosongkan untuk route default)")).toHaveAttribute("aria-invalid", "true"));
     expect(body(f, ROUTEK)).toEqual({ name: "Besar", priority: 0, condition: JSON.parse(text) });
+  });
+
+  describe("ubah dan hapus isi draf", () => {
+    const LVL = "0192a000-0000-7000-8000-000000000004";
+    const row = { ...level, id: LVL, version: 3 };
+    const big = { ...route, id: "0192a000-0000-7000-8000-000000000005", version: 2, name: "Besar", priority: 5, condition: { not: { field: "amount", op: "is_empty" } }, levels: [] };
+    const versions = [pub, { ...draft, routes: [{ ...route, version: 4, levels: [row] }, big] }];
+    const start = async (handlers: Record<string, (r: Request) => Response> = {}) => {
+      const f = setup({ [DETK]: () => jsonResponse(200, { ...FLOW, versions }), ...handlers }, URL_DETAIL);
+      render(<App />);
+      await screen.findByText("Versi 2");
+      return f;
+    };
+    const call = (f: ReturnType<typeof mockApi>, key: string) => f.calls.filter((c) => c.key === key);
+    const noContent = () => new Response(null, { status: 204 });
+    const dialog = async (button: string) => {
+      click(button);
+      return within(await screen.findByRole("dialog"));
+    };
+    const LEVELK = `/api/v1/approval/levels/${LVL}`;
+
+    it("versi terbit tidak punya tombol ubah atau hapus", async () => {
+      await start();
+      expect(screen.getAllByRole("button", { name: /^(Ubah|Hapus) (route|jenjang) / })).toHaveLength(6);
+      expect(screen.queryByRole("button", { name: "Ubah route <b>Terbit</b>" })).toBeNull();
+      expect(await seriousViolations(document.body)).toEqual([]);
+    });
+
+    it("jenjang: mengirim If-Match, dan approver hanya bila berubah", async () => {
+      const f = await start({ [`PATCH ${LEVELK}`]: () => jsonResponse(200, row) });
+      let d = await dialog("Ubah jenjang Manajer");
+      expect(d.getByLabelText("Kode jabatan")).toHaveValue("MGR");
+      expect(await seriousViolations(document.body)).toEqual([]);
+      fireEvent.change(d.getByLabelText("Nama jenjang"), { target: { value: "Kepala" } });
+      fireEvent.click(d.getByRole("button", { name: "Simpan" }));
+      expect(await screen.findByText("Jenjang diubah.")).toBeInTheDocument();
+      expect(screen.queryByRole("dialog")).toBeNull();
+      d = await dialog("Ubah jenjang Manajer");
+      fireEvent.change(d.getByLabelText("Tipe approver"), { target: { value: "role" } });
+      fireEvent.click(d.getByRole("button", { name: "Simpan" }));
+      expect(await d.findByText("Wajib diisi.")).toBeInTheDocument();
+      fireEvent.change(d.getByLabelText("ID peran"), { target: { value: RID } });
+      fireEvent.click(d.getByRole("button", { name: "Simpan" }));
+      await waitFor(() => expect(call(f, `PATCH ${LEVELK}`)).toHaveLength(2));
+      const [first, second] = call(f, `PATCH ${LEVELK}`);
+      expect(first!.body).toEqual({ level_no: 1, name: "Kepala" });
+      expect(first!.ifMatch).toBe('"3"');
+      expect(second!.body).toEqual({ level_no: 1, name: "Manajer", approver_type: "role", role_id: RID });
+    });
+
+    it("route: kondisi yang tidak disentuh tidak dikirim, yang tak terwakili dibuka sebagai JSON", async () => {
+      const key = `PATCH /api/v1/approval/routes/${big.id}`;
+      const f = await start({ [key]: () => jsonResponse(200, big) });
+      let d = await dialog("Ubah route Besar");
+      expect((d.getByRole("textbox", { name: /JSON/ }) as HTMLTextAreaElement).value).toContain("is_empty");
+      fireEvent.change(d.getByLabelText("Nama route"), { target: { value: "Sedang" } });
+      fireEvent.click(d.getByRole("button", { name: "Simpan" }));
+      expect(await screen.findByText("Route diubah.")).toBeInTheDocument();
+      d = await dialog("Ubah route Besar");
+      fireEvent.change(d.getByRole("textbox", { name: /JSON/ }), { target: { value: "" } });
+      fireEvent.click(d.getByRole("button", { name: "Simpan" }));
+      await waitFor(() => expect(call(f, key)).toHaveLength(2));
+      expect(call(f, key).map((c) => c.body)).toEqual([
+        { name: "Sedang", priority: 5 },
+        { name: "Besar", priority: 5, condition: null },
+      ]);
+    });
+
+    it("hapus hanya setelah konfirmasi", async () => {
+      const key = `DELETE /api/v1/approval/routes/${big.id}`;
+      const f = await start({ [key]: noContent, [`DELETE ${LEVELK}`]: noContent });
+      let d = await dialog("Hapus route Besar");
+      expect(d.getByText(/beserta seluruh jenjangnya/)).toBeInTheDocument();
+      fireEvent.click(d.getByRole("button", { name: "Batal" }));
+      expect(call(f, key)).toHaveLength(0);
+      d = await dialog("Hapus route Besar");
+      fireEvent.click(d.getByRole("button", { name: "Hapus route" }));
+      expect(await screen.findByText("Route dihapus.")).toBeInTheDocument();
+      expect(call(f, key)[0]!.ifMatch).toBe('"2"');
+      d = await dialog("Hapus jenjang Manajer");
+      fireEvent.click(d.getByRole("button", { name: "Hapus jenjang" }));
+      expect(await screen.findByText("Jenjang dihapus.")).toBeInTheDocument();
+    });
+
+    it("409: pesan tampil di dialog dan detail dimuat ulang", async () => {
+      const f = await start({ [`PATCH ${LEVELK}`]: () => problem(409, "record.version_conflict") });
+      const before = call(f, DETK).length;
+      const d = await dialog("Ubah jenjang Manajer");
+      fireEvent.click(d.getByRole("button", { name: "Simpan" }));
+      expect(await d.findByRole("alert")).toHaveTextContent(/diubah oleh pengguna lain/);
+      await waitFor(() => expect(call(f, DETK).length).toBe(before + 1));
+    });
+
+    it("403 menutup dialog dan menyembunyikan aksi", async () => {
+      await start({ [`DELETE ${LEVELK}`]: () => problem(403, "permission.denied") });
+      const d = await dialog("Hapus jenjang Manajer");
+      fireEvent.click(d.getByRole("button", { name: "Hapus jenjang" }));
+      expect(await screen.findByText("Anda tidak memiliki izin untuk mengubah alur persetujuan.")).toBeInTheDocument();
+      expect(screen.queryByRole("dialog")).toBeNull();
+      expect(screen.queryByRole("button", { name: /^Ubah / })).toBeNull();
+    });
   });
 });
