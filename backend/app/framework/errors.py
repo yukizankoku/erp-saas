@@ -212,6 +212,37 @@ _MESSAGES: dict[str, dict[str, tuple[str, str]]] = {
         "id": ("Terlalu sering mengekspor", "Tunggu sebentar sebelum mengekspor lagi."),
         "en": ("Too many exports", "Wait a moment before exporting again."),
     },
+    "import.busy": {
+        "id": (
+            "Berkas lain sedang diproses",
+            "Tunggu impor atau ekspor yang sedang berjalan selesai, lalu coba lagi.",
+        ),
+        "en": (
+            "Another file is in progress",
+            "Wait for the current import or export to finish, then retry.",
+        ),
+    },
+    "import.rate_limited": {
+        "id": ("Terlalu sering mengimpor", "Tunggu sebentar sebelum mengimpor lagi."),
+        "en": ("Too many imports", "Wait a moment before importing again."),
+    },
+    # Temuan per baris (`ImportReport.issues[].code`), selain kode `custom_field.item.*`.
+    "import.item.duplicate": {
+        "id": ("Kunci ganda", "Data yang sama sudah ada di baris sebelumnya dalam berkas ini."),
+        "en": ("Duplicate key", "The same record already appears in an earlier row of this file."),
+    },
+    "import.item.not_found": {
+        "id": ("Tidak ditemukan", "Kode atau nama ini tidak ditemukan atau tidak dapat diakses."),
+        "en": ("Not found", "This code or name does not exist or is not accessible."),
+    },
+    "import.item.ambiguous": {
+        "id": ("Ambigu", "Nama ini cocok dengan lebih dari satu data. Pakai kodenya."),
+        "en": ("Ambiguous", "This name matches more than one record. Use its code."),
+    },
+    "import.item.invalid": {
+        "id": ("Nilai tidak valid", "Nilai atau formatnya tidak valid untuk kolom ini."),
+        "en": ("Invalid value", "The value or its format is not valid for this column."),
+    },
     "list.field_not_allowed": {
         # Sengaja satu pesan untuk field tak dikenal / tak terekspos / tak berhak / tak ber-flag.
         "id": (
@@ -949,6 +980,22 @@ class ExportRateLimited(RecordError):
     retry_after = 60
 
 
+class ImportBusy(RecordError):
+    """Slot berkas (ekspor/impor) pengguna, tenant, atau proses ini sedang penuh (429)."""
+
+    code = "import.busy"
+    status_code = 429
+    retry_after = 10
+
+
+class ImportRateLimited(RecordError):
+    """Terlalu banyak berkas impor dikirim pengguna ini dalam semenit terakhir (429)."""
+
+    code = "import.rate_limited"
+    status_code = 429
+    retry_after = 60
+
+
 class ListFieldNotAllowed(RecordError):
     """Field query list (sort/filter/group_by) tak dikenal, tak terekspos, atau tak ber-flag.
 
@@ -1177,6 +1224,11 @@ def preferred_language(accept_language: str | None) -> str:
         if lang in _SUPPORTED_LANGUAGES and q > 0:
             candidates.append((q, -position, lang))
     return max(candidates)[2] if candidates else DEFAULT_LANGUAGE
+
+
+def error_message(code: str, lang: str) -> str:
+    """Pesan rinci untuk `code` (untuk laporan yang memuat banyak galat, mis. impor)."""
+    return _MESSAGES[code][lang][1]
 
 
 def problem_response(exc: ProblemError, request: Request) -> JSONResponse:

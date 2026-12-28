@@ -1522,6 +1522,195 @@
         "title": "HistoryRead",
         "type": "object"
       },
+      "ImportColumn": {
+        "properties": {
+          "index": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Index"
+          },
+          "key": {
+            "title": "Key",
+            "type": "string"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "required": {
+            "title": "Required",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "key",
+          "label",
+          "required",
+          "index"
+        ],
+        "title": "ImportColumn",
+        "type": "object"
+      },
+      "ImportIssue": {
+        "properties": {
+          "code": {
+            "title": "Code",
+            "type": "string"
+          },
+          "column": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Column"
+          },
+          "msg": {
+            "title": "Msg",
+            "type": "string"
+          },
+          "row": {
+            "title": "Row",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "row",
+          "column",
+          "code",
+          "msg"
+        ],
+        "title": "ImportIssue",
+        "type": "object"
+      },
+      "ImportReport": {
+        "description": "`created`/`updated` pada simulasi = yang akan dibuat/diperbarui. `applied` = tersimpan.",
+        "properties": {
+          "applied": {
+            "title": "Applied",
+            "type": "boolean"
+          },
+          "columns": {
+            "items": {
+              "$ref": "#/components/schemas/ImportColumn"
+            },
+            "title": "Columns",
+            "type": "array"
+          },
+          "created": {
+            "title": "Created",
+            "type": "integer"
+          },
+          "dry_run": {
+            "title": "Dry Run",
+            "type": "boolean"
+          },
+          "failed": {
+            "title": "Failed",
+            "type": "integer"
+          },
+          "header": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Header",
+            "type": "array"
+          },
+          "issues": {
+            "items": {
+              "$ref": "#/components/schemas/ImportIssue"
+            },
+            "title": "Issues",
+            "type": "array"
+          },
+          "issues_truncated": {
+            "title": "Issues Truncated",
+            "type": "boolean"
+          },
+          "missing": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Missing",
+            "type": "array"
+          },
+          "mode": {
+            "enum": [
+              "all_or_nothing",
+              "skip_errors"
+            ],
+            "title": "Mode",
+            "type": "string"
+          },
+          "sample": {
+            "items": {
+              "items": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "type": "array"
+            },
+            "title": "Sample",
+            "type": "array"
+          },
+          "stopped": {
+            "anyOf": [
+              {
+                "enum": [
+                  "errors",
+                  "time"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Stopped"
+          },
+          "total": {
+            "title": "Total",
+            "type": "integer"
+          },
+          "updated": {
+            "title": "Updated",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "dry_run",
+          "mode",
+          "applied",
+          "total",
+          "created",
+          "updated",
+          "failed",
+          "stopped",
+          "header",
+          "columns",
+          "missing",
+          "sample",
+          "issues",
+          "issues_truncated"
+        ],
+        "title": "ImportReport",
+        "type": "object"
+      },
       "InboxItem": {
         "properties": {
           "company_id": {
@@ -10457,6 +10646,186 @@
         ]
       }
     },
+    "/api/v1/org/branches/import": {
+      "post": {
+        "operationId": "import_branches_api_v1_org_branches_import_post",
+        "parameters": [
+          {
+            "description": "Simulasi: periksa tanpa menyimpan.",
+            "in": "query",
+            "name": "dry_run",
+            "required": false,
+            "schema": {
+              "default": true,
+              "description": "Simulasi: periksa tanpa menyimpan.",
+              "title": "Dry Run",
+              "type": "boolean"
+            }
+          },
+          {
+            "in": "query",
+            "name": "mode",
+            "required": false,
+            "schema": {
+              "default": "all_or_nothing",
+              "enum": [
+                "all_or_nothing",
+                "skip_errors"
+              ],
+              "title": "Mode",
+              "type": "string"
+            }
+          },
+          {
+            "description": "`<nomor kolom>:<kunci>`, mis. `0:code`; bawaan: cocokkan judul.",
+            "in": "query",
+            "name": "map",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "items": {
+                    "type": "string"
+                  },
+                  "maxItems": 100,
+                  "type": "array"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "`<nomor kolom>:<kunci>`, mis. `0:code`; bawaan: cocokkan judul.",
+              "title": "Map"
+            }
+          },
+          {
+            "description": "`error_file` = berkas xlsx berisi semua galat (hanya simulasi).",
+            "in": "query",
+            "name": "result",
+            "required": false,
+            "schema": {
+              "default": "report",
+              "description": "`error_file` = berkas xlsx berisi semua galat (hanya simulasi).",
+              "enum": [
+                "report",
+                "error_file"
+              ],
+              "title": "Result",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Company-Id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Company-Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/octet-stream": {
+              "schema": {
+                "format": "binary",
+                "type": "string"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ImportReport"
+                }
+              },
+              "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet": {}
+            },
+            "description": "Laporan impor, atau berkas galat"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Import Branches",
+        "tags": [
+          "org"
+        ]
+      }
+    },
+    "/api/v1/org/branches/import/template": {
+      "get": {
+        "operationId": "branch_import_template_api_v1_org_branches_import_template_get",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "X-Company-Id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Company-Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet": {}
+            },
+            "description": "Template xlsx"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Branch Import Template",
+        "tags": [
+          "org"
+        ]
+      }
+    },
     "/api/v1/org/branches/{branch_id}": {
       "delete": {
         "operationId": "delete_branch_api_v1_org_branches__branch_id__delete",
@@ -11033,6 +11402,186 @@
           }
         ],
         "summary": "Export Companies",
+        "tags": [
+          "org"
+        ]
+      }
+    },
+    "/api/v1/org/companies/import": {
+      "post": {
+        "operationId": "import_companies_api_v1_org_companies_import_post",
+        "parameters": [
+          {
+            "description": "Simulasi: periksa tanpa menyimpan.",
+            "in": "query",
+            "name": "dry_run",
+            "required": false,
+            "schema": {
+              "default": true,
+              "description": "Simulasi: periksa tanpa menyimpan.",
+              "title": "Dry Run",
+              "type": "boolean"
+            }
+          },
+          {
+            "in": "query",
+            "name": "mode",
+            "required": false,
+            "schema": {
+              "default": "all_or_nothing",
+              "enum": [
+                "all_or_nothing",
+                "skip_errors"
+              ],
+              "title": "Mode",
+              "type": "string"
+            }
+          },
+          {
+            "description": "`<nomor kolom>:<kunci>`, mis. `0:code`; bawaan: cocokkan judul.",
+            "in": "query",
+            "name": "map",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "items": {
+                    "type": "string"
+                  },
+                  "maxItems": 100,
+                  "type": "array"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "`<nomor kolom>:<kunci>`, mis. `0:code`; bawaan: cocokkan judul.",
+              "title": "Map"
+            }
+          },
+          {
+            "description": "`error_file` = berkas xlsx berisi semua galat (hanya simulasi).",
+            "in": "query",
+            "name": "result",
+            "required": false,
+            "schema": {
+              "default": "report",
+              "description": "`error_file` = berkas xlsx berisi semua galat (hanya simulasi).",
+              "enum": [
+                "report",
+                "error_file"
+              ],
+              "title": "Result",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Company-Id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Company-Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/octet-stream": {
+              "schema": {
+                "format": "binary",
+                "type": "string"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ImportReport"
+                }
+              },
+              "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet": {}
+            },
+            "description": "Laporan impor, atau berkas galat"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Import Companies",
+        "tags": [
+          "org"
+        ]
+      }
+    },
+    "/api/v1/org/companies/import/template": {
+      "get": {
+        "operationId": "company_import_template_api_v1_org_companies_import_template_get",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "X-Company-Id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Company-Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet": {}
+            },
+            "description": "Template xlsx"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Company Import Template",
         "tags": [
           "org"
         ]
@@ -11910,6 +12459,186 @@
           }
         ],
         "summary": "Export Warehouses",
+        "tags": [
+          "org"
+        ]
+      }
+    },
+    "/api/v1/org/warehouses/import": {
+      "post": {
+        "operationId": "import_warehouses_api_v1_org_warehouses_import_post",
+        "parameters": [
+          {
+            "description": "Simulasi: periksa tanpa menyimpan.",
+            "in": "query",
+            "name": "dry_run",
+            "required": false,
+            "schema": {
+              "default": true,
+              "description": "Simulasi: periksa tanpa menyimpan.",
+              "title": "Dry Run",
+              "type": "boolean"
+            }
+          },
+          {
+            "in": "query",
+            "name": "mode",
+            "required": false,
+            "schema": {
+              "default": "all_or_nothing",
+              "enum": [
+                "all_or_nothing",
+                "skip_errors"
+              ],
+              "title": "Mode",
+              "type": "string"
+            }
+          },
+          {
+            "description": "`<nomor kolom>:<kunci>`, mis. `0:code`; bawaan: cocokkan judul.",
+            "in": "query",
+            "name": "map",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "items": {
+                    "type": "string"
+                  },
+                  "maxItems": 100,
+                  "type": "array"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "`<nomor kolom>:<kunci>`, mis. `0:code`; bawaan: cocokkan judul.",
+              "title": "Map"
+            }
+          },
+          {
+            "description": "`error_file` = berkas xlsx berisi semua galat (hanya simulasi).",
+            "in": "query",
+            "name": "result",
+            "required": false,
+            "schema": {
+              "default": "report",
+              "description": "`error_file` = berkas xlsx berisi semua galat (hanya simulasi).",
+              "enum": [
+                "report",
+                "error_file"
+              ],
+              "title": "Result",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Company-Id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Company-Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/octet-stream": {
+              "schema": {
+                "format": "binary",
+                "type": "string"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ImportReport"
+                }
+              },
+              "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet": {}
+            },
+            "description": "Laporan impor, atau berkas galat"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Import Warehouses",
+        "tags": [
+          "org"
+        ]
+      }
+    },
+    "/api/v1/org/warehouses/import/template": {
+      "get": {
+        "operationId": "warehouse_import_template_api_v1_org_warehouses_import_template_get",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "X-Company-Id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Company-Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet": {}
+            },
+            "description": "Template xlsx"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Warehouse Import Template",
         "tags": [
           "org"
         ]

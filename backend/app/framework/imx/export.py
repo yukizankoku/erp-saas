@@ -99,19 +99,20 @@ def write_rows_xlsx(
 
 # --- Berkas galat (CORE-IMX-07) -------------------------------------------------------------
 
-ERROR_HEADERS = ("Baris", "Kolom", "Pesan")
+ERROR_HEADERS = {"id": ("Baris", "Kolom", "Pesan"), "en": ("Row", "Column", "Message")}
 
 
-def write_errors_csv(errors: Sequence[tuple[int, str, str]]) -> bytes:
+def write_errors_csv(errors: Sequence[tuple[int, str, str]], lang: str = "id") -> bytes:
     """`errors` = (nomor baris, kolom, pesan). Semua sel di-escape."""
     buf = io.StringIO(newline="")
     buf.write("﻿")
     writer = csv.writer(buf, lineterminator="\r\n")
-    writer.writerow(ERROR_HEADERS)
+    writer.writerow(ERROR_HEADERS[lang])
     for row_no, column, message in errors:
         writer.writerow([row_no, safe_csv_cell(column), safe_csv_cell(message)])
     return buf.getvalue().encode("utf-8")
 
 
-def write_errors_xlsx(errors: Sequence[tuple[int, str, str]]) -> bytes:
-    return _write_sheet("Galat", chain([ERROR_HEADERS], errors))
+def write_errors_xlsx(errors: Sequence[tuple[int, str, str]], lang: str = "id") -> bytes:
+    title = "Errors" if lang == "en" else "Galat"
+    return _write_sheet(title, chain([ERROR_HEADERS[lang]], errors))

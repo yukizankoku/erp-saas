@@ -10,8 +10,9 @@ from typing import Any, Literal
 from app.framework.imx.reader import ParsedFile, cell_to_text
 from app.framework.imx.spec import ALL_COLUMNS, Allowed, ColumnSpec, SheetSpec
 
-# Resolver ref: (kolom, nilai teks) → daftar id yang cocok. 0 = tidak ditemukan, >1 = ambigu.
-RefResolver = Callable[[ColumnSpec, str], Sequence[Any]]
+# Resolver ref: (kolom, nilai teks, nilai kolom sebelumnya di baris itu) → daftar id yang cocok.
+# 0 = tidak ditemukan, >1 = ambigu.
+RefResolver = Callable[[ColumnSpec, str, Mapping[str, Any]], Sequence[Any]]
 # Lookup create-vs-update: nilai kolom kunci → True bila record sudah ada.
 ExistsLookup = Callable[[Mapping[str, Any]], bool]
 
@@ -26,7 +27,8 @@ _DMY = re.compile(r"^(\d{1,2})/(\d{1,2})/(\d{4})$")
 class RowResult:
     row_number: int  # nomor baris spreadsheet (header = 1)
     values: dict[str, Any] | None  # None bila ada galat
-    errors: list[tuple[str, str]] = field(default_factory=list)  # (kunci kolom, pesan)
+    # (kunci kolom, kode): `required`, `type`, `choice`, `duplicate`, `not_found`, `ambiguous`.
+    errors: list[tuple[str, str]] = field(default_factory=list)
     action: Action | None = None
 
     @property
@@ -100,20 +102,21 @@ def _parse_number(text: str) -> Decimal | None:
     return d
 
 
-def _convert(col: ColumnSpec, text: str, resolver: RefResolver | None) -> tuple[Any, str | None]:
+def _convert(
+    col: ColumnSpec, text: str, resolver: RefResolver | None, values: Mapping[str, Any]
+) -> tuple[Any, str | None]:
+    """(nilai, None) atau (None, kode galat)."""
     t = col.type
     if t == "text":
         return text, None
     if t == "int":
         d = _parse_number(text)
         if d is None or d != d.to_integral_value():
-            return None, f"'{text}' bukan bilangan bulat."
+            return None, "type"
         return int(d), None
     if t == "decimal":
         d = _parse_number(text)
-        if d is None:
-            return None, f"'{text}' bukan angka desimal yang valid."
-        return d, None
+        return (None, "type") if d is None else (d, None)
     if t == "date":
         try:
             m = _DMY.match(text)
@@ -121,28 +124,24 @@ def _convert(col: ColumnSpec, text: str, resolver: RefResolver | None) -> tuple[
                 return date(int(m[3]), int(m[2]), int(m[1])), None
             return date.fromisoformat(text), None
         except ValueError:
-            return None, f"'{text}' bukan tanggal valid (gunakan YYYY-MM-DD atau dd/mm/yyyy)."
+            return None, "type"
     if t == "bool":
         low = text.lower()
         if low in _TRUE:
             return True, None
         if low in _FALSE:
             return False, None
-        return None, f"'{text}' bukan nilai Ya/Tidak."
+        return None, "type"
     if t == "choice":
         for c in col.choices:
             if c.lower() == text.lower():
                 return c, None
-        return None, f"'{text}' bukan pilihan yang valid ({', '.join(col.choices)})."
+        return None, "choice"
     # ref
-    if resolver is None:
-        return None, "Referensi tidak dapat diperiksa."
-    found = list(resolver(col, text))
-    if not found:
-        return None, f"'{text}' tidak ditemukan."
-    if len(found) > 1:
-        return None, f"'{text}' ambigu (cocok dengan lebih dari satu data)."
-    return found[0], None
+    found = [] if resolver is None else list(resolver(col, text, values))
+    if len(found) == 1:
+        return found[0], None
+    return None, "ambiguous" if found else "not_found"
 
 
 def validate_rows(
@@ -152,11 +151,17 @@ def validate_rows(
     *,
     resolver: RefResolver | None = None,
     exists: ExistsLookup | None = None,
+    defaults: Mapping[str, Any] | None = None,
 ) -> list[RowResult]:
     """Validasi baris. `exists` WAJIB terscope tenant dan hanya mencakup record yang boleh dibaca
-    user; jika tidak, "update vs create" menjadi oracle keberadaan data."""
+    user; jika tidak, "update vs create" menjadi oracle keberadaan data.
+
+    Sel kosong atau kolom yang tidak dipetakan tidak masuk `values`: record baru memakai `defaults`
+    lalu bawaan server, record lama tidak berubah. Kolom `required` hanya wajib untuk record baru;
+    kolom kunci selalu wajib."""
     results: list[RowResult] = []
-    seen_keys: dict[tuple[Any, ...], int] = {}
+    seen_keys: set[tuple[Any, ...]] = set()
+    order = {col.key: i for i, col in enumerate(spec.columns)}
     for row_no, raw in parsed.rows:
         values: dict[str, Any] = {}
         errors: list[tuple[str, str]] = []
@@ -164,33 +169,30 @@ def validate_rows(
             idx = mapping.index_by_key.get(col.key)
             text = cell_to_text(raw[idx]) if idx is not None and idx < len(raw) else None
             if text is None:
-                if col.required:
-                    errors.append((col.key, f"{col.label} wajib diisi."))
-                else:
-                    values[col.key] = None
+                if defaults is not None and col.key in defaults:
+                    values[col.key] = defaults[col.key]
                 continue
-            value, err = _convert(col, text, resolver)
-            if err:
-                errors.append((col.key, err))
+            value, code = _convert(col, text, resolver, values)
+            if code:
+                errors.append((col.key, code))
             else:
                 values[col.key] = value
-        action: Action | None = None
-        if not errors:
-            action = "create"
-            if spec.import_keys and all(values.get(k) is not None for k in spec.import_keys):
-                key_tuple = tuple(values[k] for k in spec.import_keys)
-                if key_tuple in seen_keys:
-                    errors.append(
-                        (
-                            spec.import_keys[0],
-                            f"Kunci duplikat dengan baris {seen_keys[key_tuple]}.",
-                        )
-                    )
-                else:
-                    seen_keys[key_tuple] = row_no
-                    if exists is not None and exists({k: values[k] for k in spec.import_keys}):
-                        action = "update"
+        failed = {key for key, _ in errors}
+        action: Action = "create"
+        if spec.import_keys and all(k in values for k in spec.import_keys):
+            key_tuple = tuple(values[k] for k in spec.import_keys)
+            if key_tuple in seen_keys:
+                errors.append((spec.import_keys[-1], "duplicate"))
+            seen_keys.add(key_tuple)
+            if exists is not None and exists({k: values[k] for k in spec.import_keys}):
+                action = "update"
+        is_new = action == "create" and failed.isdisjoint(spec.import_keys)  # kunci salah: tak tahu
+        for col in spec.columns:
+            needed = col.key in spec.import_keys or (col.required and is_new)
+            if needed and col.key not in values and col.key not in failed:
+                errors.append((col.key, "required"))
         if errors:
+            errors.sort(key=lambda e: order[e[0]])  # urutan kolom, seperti dibaca di lembar
             results.append(RowResult(row_no, None, errors, None))
         else:
             results.append(RowResult(row_no, values, [], action))
@@ -198,5 +200,5 @@ def validate_rows(
 
 
 def collect_errors(results: Sequence[RowResult]) -> list[tuple[int, str, str]]:
-    """Daftar (baris, kolom, pesan) untuk berkas galat."""
-    return [(r.row_number, key, msg) for r in results for key, msg in r.errors]
+    """Daftar (baris, kunci kolom, kode)."""
+    return [(r.row_number, key, code) for r in results for key, code in r.errors]

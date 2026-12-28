@@ -3,6 +3,7 @@
 import csv
 import io
 import itertools
+import time
 import zipfile
 from datetime import date
 from decimal import Decimal
@@ -19,7 +20,7 @@ from app.framework.imx.export import (
     write_rows_csv,
     write_rows_xlsx,
 )
-from app.framework.imx.importer import run_import
+from app.framework.imx.importer import RowIssue, run_import
 from app.framework.imx.reader import ReaderLimits, parse_upload
 from app.framework.imx.spec import ALL_COLUMNS, ColumnSpec, SheetSpec
 from app.framework.imx.template import build_template
@@ -334,7 +335,6 @@ def test_validation_success_and_types():
         "since": date(2026, 12, 25),
         "active": True,
         "kind": "jasa",
-        "cat": None,
     }
     _, res = _validate([["A1", "N", None, None, "2026-01-02", "0", None, None]])
     assert res[0].values["since"] == date(2026, 1, 2) and res[0].values["active"] is False
@@ -352,13 +352,21 @@ def test_validation_errors_with_row_numbers():
     assert bad.row_number == 3 and bad.values is None
     cols = [c for c, _ in bad.errors]
     assert cols == ["code", "qty", "price", "since", "active", "kind"]
-    assert collect_errors(res)[0] == (3, "code", "Kode wajib diisi.")
+    assert collect_errors(res) == [
+        (3, "code", "required"),
+        (3, "qty", "type"),
+        (3, "price", "type"),
+        (3, "since", "type"),
+        (3, "active", "type"),
+        (3, "kind", "choice"),
+    ]
 
 
 def test_ref_not_found_and_ambiguous():
     table = {"ELEK": [1], "DUP": [2, 3]}
 
-    def resolver(col, text):
+    def resolver(col, text, values):
+        assert values["code"]  # nilai kolom sebelumnya di baris yang sama
         return table.get(text, [])
 
     _, res = _validate(
@@ -370,8 +378,7 @@ def test_ref_not_found_and_ambiguous():
         resolver=resolver,
     )
     assert res[0].values["cat"] == 1
-    assert "tidak ditemukan" in res[1].errors[0][1]
-    assert "ambigu" in res[2].errors[0][1]
+    assert res[1].errors == [("cat", "not_found")] and res[2].errors == [("cat", "ambiguous")]
 
 
 def test_action_update_and_duplicate_key():
@@ -380,7 +387,7 @@ def test_action_update_and_duplicate_key():
         exists=lambda k: k["code"] == "B",
     )
     assert [r.action for r in res[:2]] == ["create", "update"]
-    assert not res[2].ok and "baris 2" in res[2].errors[0][1]
+    assert res[2].errors == [("code", "duplicate")]
 
 
 # --- importer -------------------------------------------------------------------------------
@@ -394,31 +401,63 @@ def _results(bad: bool):
     return res
 
 
-def test_dry_run_never_applies():
-    calls = []
-    rep = run_import(_results(False), dry_run=True, apply=calls.append)
-    assert calls == [] and rep.dry_run and rep.applied == 0
-    assert (rep.created, rep.updated, rep.error, rep.total) == (1, 1, 0, 2)
+async def _import(rows, failing: dict[int, str] | None = None, **kw):
+    saved: list[int] = []
+
+    async def save(row):
+        if failing and row.row_number in failing:
+            return [RowIssue(row.row_number, None, failing[row.row_number])]
+        saved.append(row.row_number)
+        return []
+
+    limits = {"max_save_failures": 10, "deadline": time.monotonic() + 60} | kw
+    return await run_import(rows, save, **limits), saved
 
 
-def test_all_or_nothing_blocks_on_error():
-    calls = []
-    rep = run_import(_results(True), mode="all_or_nothing", apply=calls.append)
-    assert calls == []
-    assert (rep.created, rep.updated, rep.skipped, rep.error) == (0, 0, 2, 1)
+async def test_import_counts_actions_and_collects_every_issue():
+    out, saved = await _import(_results(True), {3: "record.conflict"})
+    assert saved == [2]
+    assert (out.total, out.created, out.updated, out.failed) == (3, 1, 0, 2)
+    assert out.issues == [RowIssue(3, None, "record.conflict"), RowIssue(4, "code", "required")]
+    assert not out.accepted("all_or_nothing") and out.accepted("skip_errors")
+    clean, _ = await _import(_results(False))
+    assert (clean.created, clean.updated, clean.failed) == (1, 1, 0)
+    assert clean.accepted("all_or_nothing") and clean.accepted("skip_errors")
 
 
-def test_skip_errors_applies_valid_only():
-    calls = []
-    rep = run_import(_results(True), mode="skip_errors", apply=calls.append)
-    assert [c.row_number for c in calls] == [2, 3]
-    assert (rep.created, rep.updated, rep.skipped, rep.error, rep.applied) == (1, 1, 0, 1, 2)
+async def test_import_without_a_saved_row_is_never_accepted():
+    out, _ = await _import(_results(False), {2: "x", 3: "x"})
+    assert not out.accepted("skip_errors")
+    empty, _ = await _import([])
+    assert not empty.accepted("all_or_nothing") and not empty.accepted("skip_errors")
 
 
-def test_all_or_nothing_applies_all_when_clean():
-    calls = []
-    rep = run_import(_results(False), apply=calls.append)
-    assert len(calls) == 2 and rep.applied == 2
+async def test_import_stops_on_too_many_failures_or_too_much_time():
+    out, saved = await _import(_results(False), {2: "x"}, max_save_failures=1)
+    assert (out.stopped, saved) == ("errors", []) and not out.accepted("skip_errors")
+    out, saved = await _import(_results(False), deadline=time.monotonic() - 1)
+    assert (out.stopped, saved) == ("time", []) and not out.accepted("skip_errors")
+
+
+def test_required_columns_only_matter_for_new_records():
+    header = ["Kode", "Jumlah"]
+    _, res = _validate([["A", "1"], ["B", "2"]], header, exists=lambda k: k["code"] == "B")
+    assert res[0].errors == [("name", "required")]
+    assert res[1].ok and res[1].values == {"code": "B", "qty": 2}
+
+
+def test_defaults_fill_empty_cells_and_unmapped_columns():
+    _, res = _validate([["n"]], ["Nama Produk"], defaults={"code": "X"})
+    assert res[0].ok and res[0].values == {"code": "X", "name": "n"}
+
+
+def test_template_and_error_file_in_english():
+    wb = load_workbook(io.BytesIO(build_template(SPEC, "en")))
+    assert wb.sheetnames == ["Data", "_meta", "Instructions"]
+    text = " ".join(str(c.value) for row in wb["Instructions"].iter_rows() for c in row)
+    assert "Whole number" in text and "Yes" in text and "wajib" not in text
+    ws = load_workbook(io.BytesIO(write_errors_xlsx([(2, "Code", "Required")], "en"))).active
+    assert [c.value for c in ws[1]] == ["Row", "Column", "Message"]
 
 
 # --- security round 1 -----------------------------------------------------------------------

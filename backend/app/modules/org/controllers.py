@@ -11,7 +11,7 @@ from collections.abc import Callable, Sequence
 from typing import Annotated, Any
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, Response, status
+from fastapi import APIRouter, Depends, Request, Response, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import Settings, get_settings
@@ -22,9 +22,20 @@ from app.core.ports.storage import ObjectStorage
 from app.framework.attachments.schemas import UploadTarget
 from app.framework.http_version import IfMatch, set_etag
 from app.framework.list_export import EXPORT_RESPONSES, ExportParams, export_params
+from app.framework.list_import import (
+    IMPORT_BODY,
+    IMPORT_RESPONSES,
+    TEMPLATE_RESPONSES,
+    ImportParams,
+    ImportReport,
+    import_file,
+    import_params,
+    import_template,
+)
 from app.framework.list_query import ListParams, ListResult, list_params_dependency
 from app.modules.iam.access import AccessContext, match_active_company, require_permission
 from app.modules.org.exports import export_records
+from app.modules.org.imports import OrgImport
 from app.modules.org.schemas import (
     BranchCreate,
     BranchPage,
@@ -59,6 +70,7 @@ AppSettings = Annotated[Settings, Depends(get_settings)]
 # `q` org sudah dipakai sejak sebelum grammar baku (1..100 karakter) → min 1 demi kompatibilitas.
 Params = Annotated[ListParams, Depends(list_params_dependency(q_min_length=1))]
 Export = Annotated[ExportParams, Depends(export_params)]
+Import = Annotated[ImportParams, Depends(import_params)]
 
 
 def _perm(code: str) -> object:
@@ -127,6 +139,35 @@ async def create_company(
     (out,) = await _read(CompanyRead, [company], session, access)
     await session.commit()
     set_etag(response, out.version)
+    return out
+
+
+@router.get("/companies/import/template", response_class=Response, responses=TEMPLATE_RESPONSES)
+async def company_import_template(
+    access: Annotated[AccessContext, _perm("org.company.import")],
+    session: Session,
+    request: Request,
+) -> Response:
+    return await import_template(
+        session, access, OrgImport(session, access, "org.company"), request
+    )
+
+
+@router.post(
+    "/companies/import",
+    response_model=ImportReport,
+    responses=IMPORT_RESPONSES,
+    openapi_extra=IMPORT_BODY,
+)
+async def import_companies(
+    access: Annotated[AccessContext, _perm("org.company.import")],
+    session: Session,
+    request: Request,
+    params: Import,
+) -> ImportReport | Response:
+    adapter = OrgImport(session, access, "org.company")
+    out = await import_file(session, access, adapter, request, params)
+    await session.commit()
     return out
 
 
@@ -268,6 +309,33 @@ async def create_branch(
     return out
 
 
+@router.get("/branches/import/template", response_class=Response, responses=TEMPLATE_RESPONSES)
+async def branch_import_template(
+    access: Annotated[AccessContext, _perm("org.branch.import")],
+    session: Session,
+    request: Request,
+) -> Response:
+    return await import_template(session, access, OrgImport(session, access, "org.branch"), request)
+
+
+@router.post(
+    "/branches/import",
+    response_model=ImportReport,
+    responses=IMPORT_RESPONSES,
+    openapi_extra=IMPORT_BODY,
+)
+async def import_branches(
+    access: Annotated[AccessContext, _perm("org.branch.import")],
+    session: Session,
+    request: Request,
+    params: Import,
+) -> ImportReport | Response:
+    adapter = OrgImport(session, access, "org.branch")
+    out = await import_file(session, access, adapter, request, params)
+    await session.commit()
+    return out
+
+
 # Sebelum `/branches/{branch_id}` agar "export" tidak dibaca sebagai id.
 @router.get("/branches/export", response_class=Response, responses=EXPORT_RESPONSES)
 @allow_when_archived
@@ -355,6 +423,35 @@ async def create_warehouse(
     )
     await session.commit()
     set_etag(response, out.version)
+    return out
+
+
+@router.get("/warehouses/import/template", response_class=Response, responses=TEMPLATE_RESPONSES)
+async def warehouse_import_template(
+    access: Annotated[AccessContext, _perm("org.warehouse.import")],
+    session: Session,
+    request: Request,
+) -> Response:
+    return await import_template(
+        session, access, OrgImport(session, access, "org.warehouse"), request
+    )
+
+
+@router.post(
+    "/warehouses/import",
+    response_model=ImportReport,
+    responses=IMPORT_RESPONSES,
+    openapi_extra=IMPORT_BODY,
+)
+async def import_warehouses(
+    access: Annotated[AccessContext, _perm("org.warehouse.import")],
+    session: Session,
+    request: Request,
+    params: Import,
+) -> ImportReport | Response:
+    adapter = OrgImport(session, access, "org.warehouse")
+    out = await import_file(session, access, adapter, request, params)
+    await session.commit()
     return out
 
 

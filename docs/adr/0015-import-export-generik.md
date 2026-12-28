@@ -1,4 +1,4 @@
-# ADR 0015 — Import & export Excel generik (bagian A: pustaka)
+# ADR 0015 — Import & export Excel generik
 
 **Status:** Diusulkan · **Kebutuhan:** CORE-IMX-01..07 (PRD §7.0) · **Issue:** #13
 
@@ -23,16 +23,10 @@ menghormati keamanan level field.
 4. **FLS gagal tertutup:** pemanggil memberi himpunan kunci field yang boleh dibaca/ditulis; kolom di luar
    himpunan (termasuk kunci tak dikenal, atau himpunan kosong) dibuang. Pada impor, header kolom terlarang
    diabaikan. Bila kolom kunci pencocok terbuang, `import_keys` dikosongkan (hanya create).
-5. **Dry-run:** `run_import(dry_run=True)` memvalidasi dan menghitung (akan dibuat/diperbarui) tanpa pernah memanggil
-   `apply`. Mode `all_or_nothing` tidak menerapkan apa pun bila ada satu galat; `skip_errors` menerapkan baris valid
-   saja. Transaksi/savepoint DB adalah tanggung jawab pemanggil (rollback bila `apply` melempar).
+5. **Dry-run** memakai jalan yang sama dengan eksekusi, lalu di-ROLLBACK (diubah di bagian B2; semula hanya validasi).
+   Mode `all_or_nothing` tidak menyimpan apa pun bila ada satu galat; `skip_errors` menyimpan baris yang berhasil saja.
 6. Nomor baris pada galat = nomor baris spreadsheet (header = 1). Kunci duplikat dalam satu berkas dilaporkan
    sebagai galat baris. Referensi (`ref`) diselesaikan lewat resolver pemanggil; tak ditemukan/ambigu = galat.
-
-## Ditunda (bagian B, impor)
-Rute HTTP (unduh template, unggah, dry-run, unduh galat) dengan permission & `require_module`; antrean job impor
-besar (`JobQueue`) beserta tabel job/riwayat; unggah via lampiran (`ObjectStorage`) dan pemindaian; integrasi
-dynamic fields (menunggu #82); spesifikasi isolasi tenant untuk endpoint baru; pencatatan audit per paket impor.
 
 ## Bagian B1: ekspor tampilan daftar (CORE-IMX-01)
 `GET <list>/export?format=xlsx|csv&columns=...` (`framework/list_export.py`), pertama untuk company, cabang, gudang.
@@ -62,6 +56,34 @@ dynamic fields (menunggu #82); spesifikasi isolasi tenant untuk endpoint baru; p
 
 Tombol Ekspor di `ListView` mengirim filter, urutan, dan kolom yang tampil. Belum ada: ekspor besar lewat job (CORE-IMX-08)
 dan layar unduh untuk tenant arsip (#274).
+
+## Bagian B2: impor daftar (CORE-IMX-03..07)
+`GET <list>/import/template` dan `POST <list>/import` (`framework/list_import.py`), pertama untuk company, cabang, gudang
+(`modules/org/imports.py`). Modul lain cukup menulis `ImportAdapter`: pencarian rujukan/record lama, `create`, `update`.
+- **Tanpa simpanan:** klien mengirim berkas yang sama (body mentah, maks. 4 MB karena batas body serverless; tanpa dependensi
+  multipart) untuk tiap langkah: `dry_run=true` (bawaan) lalu `dry_run=false`. Tidak ada berkas pelanggan yang tersimpan.
+- **Simulasi = eksekusi + ROLLBACK:** setiap baris ditulis lewat service modul di savepoint-nya sendiri, jadi kode bentrok,
+  kuota, scope, dan aturan field kustom ditemukan sejak simulasi. Data bisa berubah di antara simulasi dan eksekusi: eksekusi
+  selalu memeriksa ulang dan mengembalikan laporan yang sama bentuknya.
+- **Izin:** rute butuh `import`, ditambah `view` (laporan memberi tahu apakah data sudah ada), lalu `create`/`edit` per baris.
+  Migrasi `0022` memberi izin `org.*.import` ke role Admin tenant lama (Keputusan PO 10, ADR 0020).
+- **Kolom** = field metadata yang boleh ditulis + field kustom yang boleh diubah role pemanggil (kecuali relasi dan file).
+  Judul dicocokkan dengan label id/en atau kunci; `map=<nomor kolom>:<kunci>` menggantikannya. Kolom terlarang dan tak dikenal
+  dijawab identik.
+- **Tambah atau perbarui:** company menurut kode; cabang/gudang menurut perusahaan + kode. Sel kosong = nilai lama tetap (jadi
+  impor tidak bisa mengosongkan field). Kolom kunci tidak bisa diubah lewat impor.
+- **Rujukan** dicocokkan lewat kode, lalu nama persis, hanya di antara data dalam scope (dan company aktif). Seperti label
+  `reference` (ADR 0019 §3), ini tidak menuntut izin `view` model yang dirujuk.
+- **Galat** per baris: nomor baris, kolom, kode, pesan id/en. JSON memuat 200 pertama; `result=error_file` memberi xlsx lengkap.
+- **Batas:** `min(import_max_rows paket, 10.000)` baris, 100 kolom, 50 MB terurai, 20 permintaan per menit per pengguna, dan slot
+  berkas yang sama dengan ekspor. Impor dihentikan tanpa menyimpan apa pun setelah 18 detik (fungsi serverless 30 detik) atau
+  200 baris gagal disimpan. Terukur di lokal ±4-5 ms per baris; berkas yang lebih besar menunggu job (CORE-IMX-08).
+- **Selama impor berjalan** kunci kuota paket (`ensure_capacity`) dipegang sampai transaksi selesai: penambahan data sejenis di
+  tenant yang sama menunggu, paling lama 18 detik.
+- **Audit:** perubahan baris bersumber `import`, ditambah satu event `import` (jumlah, mode, kolom; tanpa nilai). Simulasi tidak
+  dicatat.
+
+Belum ada: impor besar lewat job (CORE-IMX-08), memperbarui menurut external ID, impor relasi field kustom.
 
 ## Alternatif
 Pandas (ditolak: berat, evaluasi tipe implisit); menulis `'` hanya untuk CSV (ditolak: XLSX tetap bisa

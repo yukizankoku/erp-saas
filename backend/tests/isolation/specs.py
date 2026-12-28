@@ -362,6 +362,49 @@ def _export_spec(
     return IsolationSpec(seed=seed, cross_tenant="file", extra_permissions=(f"org.{menu}.view",))
 
 
+def _template_spec(path: str) -> IsolationSpec:
+    async def seed(env: SeedEnv) -> Call:
+        return Call("GET", f"{_ORG}/{path}/import/template")
+
+    return IsolationSpec(seed=seed, cross_tenant="self")
+
+
+def _import_spec(
+    path: str, menu: str, table: str, fresh: Callable[[SeedEnv], Awaitable[UUID]]
+) -> IsolationSpec:
+    """Berkas menyebut kode data A: B tidak menemukannya (paling jauh membuat datanya sendiri)."""
+    ids: list[UUID] = []
+
+    async def seed(env: SeedEnv) -> Call:
+        ids.append(await fresh(env))
+        sql = f"SELECT code FROM {table} WHERE id = :i"  # noqa: S608
+        async with env.admin.connect() as conn:
+            code = await conn.scalar(text(sql), {"i": ids[-1]})
+            company = await conn.scalar(
+                text("SELECT code FROM companies WHERE id = :i"), {"i": env.world.company_x}
+            )
+        body = f"code,legal_name\n{code},Diubah\n"
+        if menu != "company":
+            body = f"company_id,code,name\n{company},{code},Diubah\n"
+        return Call(
+            "POST",
+            f"{_ORG}/{path}/import",
+            params={"dry_run": "false"},
+            content=body.encode(),
+            ids=(str(ids[-1]),),
+        )
+
+    async def intact(env: SeedEnv) -> bool:
+        return await _version(env, table, "id", ids[-1]) == 1
+
+    return IsolationSpec(
+        seed=seed,
+        cross_tenant="self",
+        intact=intact,
+        extra_permissions=tuple(f"org.{menu}.{a}" for a in ("view", "create", "edit")),
+    )
+
+
 def _post_spec(
     path: str,
     table: str,
@@ -383,6 +426,19 @@ def _post_spec(
 
 SPECS.update(
     {
+        **{
+            ("GET", f"{_ORG}/{path}/import/template"): _template_spec(path)
+            for path in ("companies", "branches", "warehouses")
+        },
+        ("POST", f"{_ORG}/companies/import"): _import_spec(
+            "companies", "company", "companies", _fresh_company
+        ),
+        ("POST", f"{_ORG}/branches/import"): _import_spec(
+            "branches", "branch", "branches", _fresh_branch
+        ),
+        ("POST", f"{_ORG}/warehouses/import"): _import_spec(
+            "warehouses", "warehouse", "warehouses", _fresh_warehouse
+        ),
         ("GET", f"{_ORG}/companies/export"): _export_spec(
             "companies", "company", "companies", _fresh_company
         ),
