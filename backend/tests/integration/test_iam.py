@@ -66,6 +66,7 @@ Factory = async_sessionmaker[AsyncSession]
 IAM_TABLES = ("iam_memberships", "iam_roles", "iam_membership_roles", "iam_membership_scopes")
 EXPORT = "org.company.export"
 VIEW = "org.company.view"
+MEMBER_EDIT = "iam.member.edit"  # dicek ulang service di bawah kunci tenant (#260)
 WH_VIEW, WH_CREATE = "org.warehouse.view", "org.warehouse.create"
 
 
@@ -1280,16 +1281,17 @@ async def test_non_owner_changes_only_members_within_own_scope(
         assert role is not None
         return membership, role
 
-    on_x = (await add_member(admin_engine, tenant, permissions=[VIEW], scopes=[ScopeSpec(x)]))[0]
+    actor = [VIEW, MEMBER_EDIT]
+    on_x = (await add_member(admin_engine, tenant, permissions=actor, scopes=[ScopeSpec(x)]))[0]
     on_branch_a = (
         await add_member(
             admin_engine,
             tenant,
-            permissions=[VIEW],
+            permissions=actor,
             scopes=[ScopeSpec(x, branch_id=world.branch_a)],
         )
     )[0]
-    on_all = (await add_member(admin_engine, tenant, permissions=[VIEW], scope_all=True))[0]
+    on_all = (await add_member(admin_engine, tenant, permissions=actor, scope_all=True))[0]
     t_x, r_x = await member(scopes=[ScopeSpec(x)])
     t_y, r_y = await member(scopes=[ScopeSpec(y)])
     t_mixed, _ = await member(scopes=[ScopeSpec(x), ScopeSpec(y)])
@@ -1359,7 +1361,12 @@ async def test_scope_guard_covers_reactivation_role_edits_and_new_members(
         return membership, role
 
     on_x = (
-        await add_member(admin_engine, tenant, permissions=[VIEW, EXPORT], scopes=[ScopeSpec(x)])
+        await add_member(
+            admin_engine,
+            tenant,
+            permissions=[VIEW, EXPORT, MEMBER_EDIT],
+            scopes=[ScopeSpec(x)],
+        )
     )[0]
     on_wh_a = (
         await add_member(
