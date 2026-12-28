@@ -1,0 +1,195 @@
+# ruff: noqa: F811
+"""Ekspor daftar org ke xlsx/csv (CORE-IMX-01/02): isi = isi daftar, izin, field kustom, audit."""
+
+import csv
+import io
+import json
+from pathlib import Path
+from typing import Any
+
+import httpx
+import pytest
+from openpyxl import load_workbook
+from sqlalchemy import text
+from sqlalchemy.ext.asyncio import AsyncEngine
+
+from app.framework import list_export
+from app.framework.ui_meta import exposed_fields, ui_models
+from app.modules.iam.services import ScopeSpec
+from app.modules.org.exports import FIELD_LABELS
+from tests.integration.iam_helpers import World
+from tests.integration.test_auth import Factory, auth_tables  # noqa: F401
+from tests.integration.test_custom_fields import cf_tables, define, write_company  # noqa: F401
+from tests.integration.test_iam import app, client, iam_tables, world  # noqa: F401
+from tests.integration.test_org import org_tables  # noqa: F401
+from tests.integration.test_org_custom_fields_api import (  # noqa: F401
+    API,
+    VIEW,
+    _branch,
+    _code,
+    _member,
+    _owner,
+    factory,
+)
+
+EXPORT = [*VIEW, "org.company.export", "org.branch.export", "org.warehouse.export"]
+ROOT = Path(__file__).resolve().parents[3]
+
+
+def _csv(r: httpx.Response) -> list[list[str]]:
+    assert r.status_code == 200, r.text
+    assert r.headers["content-type"].startswith("text/csv")
+    assert r.content.startswith("\ufeff".encode())
+    return list(csv.reader(io.StringIO(r.content.decode("utf-8-sig"))))
+
+
+@pytest.mark.parametrize("lang", ["id", "en"])
+def test_labels_match_the_web_catalog(lang: str) -> None:
+    raw = (ROOT / f"packages/i18n/src/locales/{lang}.json").read_text("utf-8")
+    catalog = json.loads(raw)
+    for key, labels in FIELD_LABELS.items():
+        assert set(labels) == set(exposed_fields(*ui_models()[key]))
+        for field, pair in labels.items():
+            assert pair[lang == "en"] == catalog[f"field.{key}.{field}"]
+
+
+async def test_csv_follows_filters_columns_sort_and_language(
+    app: Any, client: httpx.AsyncClient, admin_engine: AsyncEngine, world: World, factory: Factory
+) -> None:
+    await _branch(factory, world, world.company_x, "ZZ-2")
+    await _branch(factory, world, world.company_x, "ZZ-1")
+    await _branch(factory, world, world.company_y, "ZZ-3")
+    member = await _member(app, client, admin_engine, world, EXPORT)
+    params = {
+        "format": "csv",
+        "columns": "name,company_id,code",
+        "q": "ZZ-",
+        "sort": "-code",
+        "filter[company_id][eq]": str(world.company_x),
+        "page": "3",  # halaman daftar diabaikan: ekspor memuat semua baris
+        "page_size": "1",
+    }
+    r = await client.get(f"{API}/branches/export", params=params, headers=member)
+    company = await client.get(f"{API}/companies/{world.company_x}", headers=member)
+    name = company.json()["legal_name"]
+    assert _csv(r) == [
+        ["Nama", "Perusahaan", "Kode"],
+        ["Cabang ZZ-2", name, "ZZ-2"],
+        ["Cabang ZZ-1", name, "ZZ-1"],
+    ]
+    disposition = r.headers["content-disposition"]
+    assert disposition.startswith('attachment; filename="org-branch-') and ".csv" in disposition
+    assert r.headers["cache-control"] == "no-store"
+    english = await client.get(
+        f"{API}/branches/export",
+        params={"format": "csv"},
+        headers=member | {"Accept-Language": "en"},
+    )
+    assert _csv(english)[0] == ["Company", "Code", "Name"]  # urutan kolom di layar
+
+
+async def test_xlsx_is_the_default_and_formulas_stay_text(
+    app: Any, client: httpx.AsyncClient, admin_engine: AsyncEngine, world: World, factory: Factory
+) -> None:
+    await define(factory, world.tenant_id, "note")
+    await define(factory, world.tenant_id, "score", "decimal", config={"scale": 2})
+    await write_company(
+        factory, world.tenant_id, world.company_x, {"note": "=1+1", "score": "-2.50"}
+    )
+    member = await _member(app, client, admin_engine, world, EXPORT)
+    r = await client.get(
+        f"{API}/companies/export",
+        params={"columns": "code,cf.note,cf.score,created_at"},
+        headers=member,
+    )
+    assert r.status_code == 200, r.text
+    sheet = load_workbook(io.BytesIO(r.content)).active
+    rows = list(sheet.iter_rows())
+    assert [c.value for c in rows[0]] == ["Kode", "NOTE", "SCORE", "Dibuat"]
+    noted = next(row for row in rows[1:] if row[1].value)
+    assert (noted[1].value, noted[1].data_type) == ("'=1+1", "s")
+    assert noted[2].value == -2.5
+    assert str(noted[3].value).endswith("+00:00")
+
+
+async def test_columns_the_caller_cannot_read_are_refused_alike(
+    app: Any, client: httpx.AsyncClient, admin_engine: AsyncEngine, world: World, factory: Factory
+) -> None:
+    await define(factory, world.tenant_id, "secret", visible_role_ids=[])
+    await write_company(factory, world.tenant_id, world.company_x, {"secret": "rahasia"})
+    member = await _member(app, client, admin_engine, world, EXPORT)
+    url = f"{API}/companies/export"
+    bodies = []
+    # Terlihat Owner saja, tak ada, disembunyikan di metadata, dan kolom sistem: jawaban identik.
+    for column in ("cf.secret", "cf.nothing", "logo_key", "tenant_id"):
+        r = await client.get(url, params={"format": "csv", "columns": column}, headers=member)
+        assert _code(r) == (422, "list.field_not_allowed")
+        bodies.append(r.json())
+    assert all(b == bodies[0] for b in bodies)
+    for bad in ("code,code", "code,", "Code", "code;name", "cf.", ",".join(["code"] * 200)):
+        r = await client.get(url, params={"columns": bad}, headers=member)
+        assert _code(r) == (422, "request.invalid"), bad
+    assert (await client.get(url, params={"format": "pdf"}, headers=member)).status_code == 422
+    owner = await _owner(app, client, admin_engine, world)
+    r = await client.get(url, params={"format": "csv", "columns": "cf.secret"}, headers=owner)
+    assert ["rahasia"] in _csv(r)
+
+
+async def test_needs_export_and_view_and_respects_scope(
+    app: Any, client: httpx.AsyncClient, admin_engine: AsyncEngine, world: World, factory: Factory
+) -> None:
+    await _branch(factory, world, world.company_x, "SC-X")
+    await _branch(factory, world, world.company_y, "SC-Y")
+    url, params = f"{API}/branches/export", {"format": "csv", "q": "SC-"}
+    for perms in (["org.branch.view"], ["org.branch.export"]):
+        h = await _member(app, client, admin_engine, world, perms)
+        r = await client.get(url, params=params, headers=h)
+        assert _code(r) == (403, "permission.denied")
+    h = await _member(app, client, admin_engine, world, EXPORT, scopes=[ScopeSpec(world.company_x)])
+    assert [row[1] for row in _csv(await client.get(url, params=params, headers=h))] == [
+        "Kode",
+        "SC-X",
+    ]
+
+
+async def test_too_many_rows_is_refused_not_truncated(
+    app: Any,
+    client: httpx.AsyncClient,
+    admin_engine: AsyncEngine,
+    world: World,
+    factory: Factory,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    for code in ("LM-1", "LM-2"):
+        await _branch(factory, world, world.company_x, code)
+    member = await _member(app, client, admin_engine, world, EXPORT)
+    monkeypatch.setattr(list_export, "MAX_EXPORT_ROWS", 1)
+    url, h = f"{API}/branches/export", member
+    r = await client.get(url, params={"q": "LM-", "format": "csv"}, headers=h)
+    assert _code(r) == (422, "export.too_many_rows")
+    r = await client.get(url, params={"q": "LM-1", "format": "csv"}, headers=h)
+    assert len(_csv(r)) == 2
+
+
+async def test_every_export_is_audited_without_filter_values(
+    app: Any, client: httpx.AsyncClient, admin_engine: AsyncEngine, world: World, factory: Factory
+) -> None:
+    await _branch(factory, world, world.company_x, "AU-1")
+    member = await _member(app, client, admin_engine, world, EXPORT)
+    params = {"format": "csv", "q": "AU-1", "filter[company_id][eq]": str(world.company_x)}
+    r = await client.get(f"{API}/branches/export", params=params, headers=member)
+    assert len(_csv(r)) == 2
+    async with admin_engine.connect() as conn:
+        sql = text(
+            "SELECT entity_type, details, actor_user_id FROM audit_log "
+            "WHERE tenant_id = :t AND action = 'export'"
+        )
+        (row,) = (await conn.execute(sql, {"t": world.tenant_id})).all()
+    assert row.entity_type == "branches" and row.actor_user_id is not None
+    assert row.details == {
+        "format": "csv",
+        "rows": 1,
+        "columns": ["company_id", "code", "name"],
+        "filters": ["company_id"],
+        "search": True,
+    }

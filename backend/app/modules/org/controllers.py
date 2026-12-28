@@ -20,8 +20,10 @@ from app.core.ports.providers import get_storage_provider
 from app.core.ports.storage import ObjectStorage
 from app.framework.attachments.schemas import UploadTarget
 from app.framework.http_version import IfMatch, set_etag
+from app.framework.list_export import EXPORT_RESPONSES, ExportParams, export_params
 from app.framework.list_query import ListParams, ListResult, list_params_dependency
 from app.modules.iam.access import AccessContext, match_active_company, require_permission
+from app.modules.org.exports import export_records
 from app.modules.org.schemas import (
     BranchCreate,
     BranchPage,
@@ -55,6 +57,7 @@ Storage = Annotated[Callable[[], ObjectStorage], Depends(get_storage_provider)]
 AppSettings = Annotated[Settings, Depends(get_settings)]
 # `q` org sudah dipakai sejak sebelum grammar baku (1..100 karakter) → min 1 demi kompatibilitas.
 Params = Annotated[ListParams, Depends(list_params_dependency(q_min_length=1))]
+Export = Annotated[ExportParams, Depends(export_params)]
 
 
 def _perm(code: str) -> object:
@@ -123,6 +126,19 @@ async def create_company(
     (out,) = await _read(CompanyRead, [company], session, access)
     await session.commit()
     set_etag(response, out.version)
+    return out
+
+
+# Sebelum `/companies/{company_id}` agar "export" tidak dibaca sebagai id.
+@router.get("/companies/export", response_class=Response, responses=EXPORT_RESPONSES)
+async def export_companies(
+    access: Annotated[AccessContext, _perm("org.company.export")],
+    session: Session,
+    params: Params,
+    export: Export,
+) -> Response:
+    out = await export_records(session, access, "org.company", params, export)
+    await session.commit()  # event audit `export`
     return out
 
 
@@ -250,6 +266,19 @@ async def create_branch(
     return out
 
 
+# Sebelum `/branches/{branch_id}` agar "export" tidak dibaca sebagai id.
+@router.get("/branches/export", response_class=Response, responses=EXPORT_RESPONSES)
+async def export_branches(
+    access: Annotated[AccessContext, _perm("org.branch.export")],
+    session: Session,
+    params: Params,
+    export: Export,
+) -> Response:
+    out = await export_records(session, access, "org.branch", params, export)
+    await session.commit()  # event audit `export`
+    return out
+
+
 @router.get("/branches/{branch_id}", response_model=BranchRead)
 async def get_branch(
     branch_id: UUID,
@@ -322,6 +351,19 @@ async def create_warehouse(
     )
     await session.commit()
     set_etag(response, out.version)
+    return out
+
+
+# Sebelum `/warehouses/{warehouse_id}` agar "export" tidak dibaca sebagai id.
+@router.get("/warehouses/export", response_class=Response, responses=EXPORT_RESPONSES)
+async def export_warehouses(
+    access: Annotated[AccessContext, _perm("org.warehouse.export")],
+    session: Session,
+    params: Params,
+    export: Export,
+) -> Response:
+    out = await export_records(session, access, "org.warehouse", params, export)
+    await session.commit()  # event audit `export`
     return out
 
 

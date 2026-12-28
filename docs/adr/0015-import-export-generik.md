@@ -29,10 +29,24 @@ menghormati keamanan level field.
 6. Nomor baris pada galat = nomor baris spreadsheet (header = 1). Kunci duplikat dalam satu berkas dilaporkan
    sebagai galat baris. Referensi (`ref`) diselesaikan lewat resolver pemanggil; tak ditemukan/ambigu = galat.
 
-## Ditunda (bagian B)
+## Ditunda (bagian B, impor)
 Rute HTTP (unduh template, unggah, dry-run, unduh galat) dengan permission & `require_module`; antrean job impor
 besar (`JobQueue`) beserta tabel job/riwayat; unggah via lampiran (`ObjectStorage`) dan pemindaian; integrasi
 dynamic fields (menunggu #82); spesifikasi isolasi tenant untuk endpoint baru; pencatatan audit per paket impor.
+
+## Bagian B1: ekspor tampilan daftar (CORE-IMX-01)
+`GET <list>/export?format=xlsx|csv&columns=...` (`framework/list_export.py`), pertama untuk company, cabang, gudang.
+- **Baris** lewat service daftar yang sama (scope, RLS, filter, `q`, `sort`); `page`, `page_size`, `group_by` diabaikan.
+  Butuh izin `export` **dan** `view`.
+- **Kolom** = field metadata yang terbaca pemanggil + `cf.<key>` yang terlihat oleh role-nya; kosong = kolom default
+  daftar. Kolom terlarang, tersembunyi, atau tak dikenal dijawab identik (422 `list.field_not_allowed`).
+- **Isi:** referensi memakai nama target (aturan label ADR 0019), waktu memakai teks ISO UTC, angka field kustom memakai
+  sel angka, relasi field kustom masih berupa UUID.
+- **Batas** 10.000 baris: lebih dari itu 422 `export.too_many_rows`, tidak dipotong. Penulisan berkas di thread.
+- **Audit:** satu event `export` per berkas (format, jumlah baris, kolom, nama field filter; tanpa nilai filter).
+- Judul kolom id/en di `FIELD_LABELS` per modul, disamakan dengan `packages/i18n` oleh test.
+
+Belum ada: tombol di web, ekspor besar lewat job (CORE-IMX-08), batas laju.
 
 ## Alternatif
 Pandas (ditolak: berat, evaluasi tipe implisit); menulis `'` hanya untuk CSV (ditolak: XLSX tetap bisa

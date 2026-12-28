@@ -1175,6 +1175,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/org/branches/export": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Export Branches */
+        get: operations["export_branches_api_v1_org_branches_export_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/org/branches/{branch_id}": {
         parameters: {
             query?: never;
@@ -1206,6 +1223,23 @@ export interface paths {
         put?: never;
         /** Create Company */
         post: operations["create_company_api_v1_org_companies_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/org/companies/export": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Export Companies */
+        get: operations["export_companies_api_v1_org_companies_export_get"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -1294,6 +1328,23 @@ export interface paths {
         put?: never;
         /** Create Warehouse */
         post: operations["create_warehouse_api_v1_org_warehouses_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/org/warehouses/export": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Export Warehouses */
+        get: operations["export_warehouses_api_v1_org_warehouses_export_get"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -5753,6 +5804,49 @@ export interface operations {
             };
         };
     };
+    export_branches_api_v1_org_branches_export_get: {
+        parameters: {
+            query?: {
+                /** @description Cari (ILIKE) pada kolom searchable; 2..100 karakter. */
+                q?: string | null;
+                page?: number;
+                page_size?: number;
+                /** @description Mis. `-created_at,code` (maks. 3 kunci). */
+                sort?: string | null;
+                group_by?: string | null;
+                format?: "xlsx" | "csv";
+                /** @description Mis. `code,legal_name,cf.region`; urutan dipakai. */
+                columns?: string | null;
+            };
+            header?: {
+                "X-Company-Id"?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Berkas ekspor */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet": unknown;
+                    "text/csv": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     get_branch_api_v1_org_branches__branch_id__get: {
         parameters: {
             query?: never;
@@ -5917,6 +6011,49 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["CompanyRead"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    export_companies_api_v1_org_companies_export_get: {
+        parameters: {
+            query?: {
+                /** @description Cari (ILIKE) pada kolom searchable; 2..100 karakter. */
+                q?: string | null;
+                page?: number;
+                page_size?: number;
+                /** @description Mis. `-created_at,code` (maks. 3 kunci). */
+                sort?: string | null;
+                group_by?: string | null;
+                format?: "xlsx" | "csv";
+                /** @description Mis. `code,legal_name,cf.region`; urutan dipakai. */
+                columns?: string | null;
+            };
+            header?: {
+                "X-Company-Id"?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Berkas ekspor */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet": unknown;
+                    "text/csv": unknown;
                 };
             };
             /** @description Validation Error */
@@ -6204,6 +6341,49 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["WarehouseRead"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    export_warehouses_api_v1_org_warehouses_export_get: {
+        parameters: {
+            query?: {
+                /** @description Cari (ILIKE) pada kolom searchable; 2..100 karakter. */
+                q?: string | null;
+                page?: number;
+                page_size?: number;
+                /** @description Mis. `-created_at,code` (maks. 3 kunci). */
+                sort?: string | null;
+                group_by?: string | null;
+                format?: "xlsx" | "csv";
+                /** @description Mis. `code,legal_name,cf.region`; urutan dipakai. */
+                columns?: string | null;
+            };
+            header?: {
+                "X-Company-Id"?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Berkas ekspor */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet": unknown;
+                    "text/csv": unknown;
                 };
             };
             /** @description Validation Error */
