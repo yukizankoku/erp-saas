@@ -53,8 +53,8 @@ dynamic fields (menunggu #82); spesifikasi isolasi tenant untuk endpoint baru; p
 - **Audit:** satu event `export` per berkas (format, jumlah baris, kolom, nama field filter; tanpa nilai filter).
 - Judul kolom id/en di `FIELD_LABELS` per modul, disamakan dengan `packages/i18n` oleh test.
 
-Tombol Ekspor di `ListView` mengirim filter, urutan, dan kolom yang tampil. Belum ada: ekspor besar lewat job (CORE-IMX-08)
-dan batas laju/konkurensi (wajib sebelum modul bertabel besar memakainya).
+Tombol Ekspor di `ListView` mengirim filter, urutan, dan kolom yang tampil. Belum ada: ekspor besar lewat job (CORE-IMX-08),
+batas laju/konkurensi (#273, wajib sebelum modul bertabel besar memakainya), dan layar unduh untuk tenant arsip (#274).
 
 ## Alternatif
 Pandas (ditolak: berat, evaluasi tipe implisit); menulis `'` hanya untuk CSV (ditolak: XLSX tetap bisa
