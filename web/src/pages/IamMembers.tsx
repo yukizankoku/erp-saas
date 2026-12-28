@@ -6,6 +6,7 @@ import { useAuth } from "../auth/AuthProvider";
 import { isForbidden, useErrorMessage } from "../auth/errors";
 import { createIamApi } from "../iam/api";
 import type { IamApi, Member, MemberAccess, MemberListItem, MemberStatus } from "../iam/api";
+import { InvitationsPanel } from "../iam/InvitationsPanel";
 import { MemberRolesForm } from "../iam/MemberRolesForm";
 import { isWholeCompany, scopeKey, useCompanyUnits, useScopeLabel } from "../iam/memberScopes";
 import { MemberScopesForm } from "../iam/MemberScopesForm";
@@ -403,7 +404,14 @@ export default function IamMembers() {
     <div>
       <h1 className="text-xl font-semibold">{t("iam.members.title")}</h1>
       <p className="text-muted">{t("iam.members.intro")}</p>
-      {id ? <MemberDetail key={id} api={api} id={id} /> : <MemberList api={api} filter={filter} onFilter={setFilter} />}
+      {id ? (
+        <MemberDetail key={id} api={api} id={id} />
+      ) : (
+        <>
+          <InvitationsPanel api={api} />
+          <MemberList api={api} filter={filter} onFilter={setFilter} />
+        </>
+      )}
     </div>
   );
 }

@@ -1,15 +1,7 @@
 import * as DialogPrimitive from "@radix-ui/react-dialog";
 import * as TabsPrimitive from "@radix-ui/react-tabs";
 import * as ToastPrimitive from "@radix-ui/react-toast";
-import type {
-  ButtonHTMLAttributes,
-  HTMLAttributes,
-  InputHTMLAttributes,
-  ReactNode,
-  SelectHTMLAttributes,
-  TdHTMLAttributes,
-  ThHTMLAttributes,
-} from "react";
+import type { ButtonHTMLAttributes, HTMLAttributes, InputHTMLAttributes, ReactNode, Ref, SelectHTMLAttributes, TdHTMLAttributes, ThHTMLAttributes } from "react";
 
 import { cx } from "./cx";
 
@@ -43,7 +35,7 @@ export function Button({
 /* ---------- Input & Select (native, ringan & aksesibel) ---------- */
 const fieldCls =
   "h-ctl w-full rounded-md border border-border bg-surface px-3 text-fg placeholder:text-muted disabled:opacity-50 aria-[invalid=true]:border-danger";
-export function Input({ className, ...props }: InputHTMLAttributes<HTMLInputElement>) {
+export function Input({ className, ...props }: InputHTMLAttributes<HTMLInputElement> & { ref?: Ref<HTMLInputElement> }) {
   return <input className={cx(fieldCls, className)} {...props} />;
 }
 export function Select({ className, ...props }: SelectHTMLAttributes<HTMLSelectElement>) {

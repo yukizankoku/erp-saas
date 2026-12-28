@@ -1,10 +1,13 @@
+import { INVITE_PATH } from "./inviteToken";
+
 /** Halaman auth publik (tanpa shell). */
-export const AUTH_PATHS = ["/login", "/mfa", "/forgot-password", "/reset-password"] as const;
+export const AUTH_PATHS = ["/login", "/mfa", "/forgot-password", "/reset-password", INVITE_PATH] as const;
 export const isAuthPath = (path: string): boolean => (AUTH_PATHS as readonly string[]).includes(path);
 
 /**
  * Penjaga open-redirect: hanya path same-origin yang diterima (diawali satu "/", bukan "//" atau
  * "/\\", tanpa karakter kontrol). Selain itu, atau halaman auth sendiri (cegah loop), → `fallback`.
+ * Halaman undangan boleh menjadi tujuan: penerima yang sudah punya akun masuk dulu, lalu kembali ke sana.
  */
 export function safeNext(raw: string | null | undefined, fallback = "/"): string {
   if (!raw || !raw.startsWith("/") || raw.startsWith("//") || raw.includes("\\")) return fallback;
@@ -13,7 +16,7 @@ export function safeNext(raw: string | null | undefined, fallback = "/"): string
   try {
     const origin = window.location.origin;
     const u = new URL(raw, origin);
-    if (u.origin !== origin || isAuthPath(u.pathname) || u.pathname === "/select-tenant") return fallback;
+    if (u.origin !== origin || (isAuthPath(u.pathname) && u.pathname !== INVITE_PATH) || u.pathname === "/select-tenant") return fallback;
     const out = u.pathname + u.search + u.hash;
     // Segmen titik (`/.//x`, `/%2e//x`, `/a/..//x`) dinormalisasi URL menjadi `//x` (protocol-relative):
     // periksa ulang hasil akhir, bukan hanya input mentah.

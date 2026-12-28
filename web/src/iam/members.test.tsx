@@ -45,6 +45,8 @@ function setup(handlers: Handlers = {}, path = `/iam/members?id=${M1}`) {
     "GET /api/v1/iam/roles": () => page([ADMIN, CASHIER].map((r) => ({ ...r, description: "", updated_at: "2026-12-01T00:00:00Z", version: 1 }))),
     [`GET ${API}`]: () => page([listItem(MEMBER)]),
     [`GET ${API}/${M1}`]: () => jsonResponse(200, MEMBER),
+    "GET /api/v1/iam/invitations": () => page([]),
+    "POST /api/v1/iam/invitations": () => problem(403, "permission.denied"), // uji izin; lihat invitations.test.tsx
     [PROBE]: () => problem(428, "request.precondition_required"), // uji izin, tidak menulis
     ...handlers,
   });

@@ -2,11 +2,15 @@ import { Button } from "@erp/ui";
 import { Suspense, useEffect } from "react";
 
 import { AuthProvider, useAuth } from "./auth/AuthProvider";
+import { INVITE_PATH } from "./auth/inviteToken";
 import { isAuthPath, loginUrl, safeNext } from "./auth/safeNext";
 import { I18nProvider, useI18n } from "./i18n-context";
 import { isOpenDevRoute, renderRoute } from "./routes";
 import { RouterProvider, useRouter } from "./router";
 import { AppShell } from "./shell/AppShell";
+
+/** Halaman dari tautan email: tetap dibuka walau sudah masuk atau belum memilih tenant. */
+const STAY_PATHS: readonly string[] = ["/reset-password", "/forgot-password", INVITE_PATH];
 
 function Routes() {
   const { path } = useRouter();
@@ -30,10 +34,10 @@ function Gate() {
   const next = safeNext(new URLSearchParams(search).get("next"));
   const pickerPage = path === "/select-tenant";
   const mustPick = status === "authenticated" && tenantSelectionRequired;
-  const redirectToPicker = mustPick && !pickerPage && path !== "/reset-password" && path !== "/forgot-password";
+  const redirectToPicker = mustPick && !pickerPage && !STAY_PATHS.includes(path);
   // Pemilih hanya bermakna saat memang perlu memilih; selain itu kembali ke tujuan.
   const leavePicker = pickerPage && status === "authenticated" && tenantResolved && !tenantSelectionRequired;
-  const redirectHome = authPage && status === "authenticated" && !mustPick && path !== "/reset-password" && path !== "/forgot-password";
+  const redirectHome = authPage && status === "authenticated" && !mustPick && !STAY_PATHS.includes(path);
 
   useEffect(() => {
     if (redirectToLogin) navigate(loginUrl(path + search), { replace: true });

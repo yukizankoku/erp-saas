@@ -3,11 +3,13 @@ import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 
 import { App } from "./App";
+import { captureInviteToken } from "./auth/inviteToken";
 import { captureResetToken } from "./auth/resetToken";
 import { initialLocale } from "./i18n-context";
 import "./index.css";
 
 captureResetToken();
+captureInviteToken();
 
 const root = document.getElementById("root");
 if (!root) throw new Error("Elemen #root tidak ditemukan");

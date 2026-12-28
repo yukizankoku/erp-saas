@@ -19,6 +19,7 @@ const authPages: Record<string, LazyExoticComponent<ComponentType>> = {
   "/mfa": lazy(() => import("./pages/auth/Mfa")),
   "/forgot-password": lazy(() => import("./pages/auth/ForgotPassword")),
   "/reset-password": lazy(() => import("./pages/auth/ResetPassword")),
+  "/accept-invite": lazy(() => import("./pages/auth/AcceptInvite")),
 };
 const SelectTenant = lazy(() => import("./pages/auth/SelectTenant"));
 const Sessions = lazy(() => import("./pages/auth/Sessions"));
