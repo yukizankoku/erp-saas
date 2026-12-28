@@ -59,7 +59,16 @@ def test_global_registry_has_part_a_permissions() -> None:
     org = {
         f"org.{m}.{a}"
         for m in ("company", "branch", "warehouse")
-        for a in ("view", "create", "edit", "delete", "restore", "export", "configure")
+        for a in (
+            "view",
+            "create",
+            "edit",
+            "delete",
+            "restore",
+            "import",
+            "export",
+            "configure",
+        )
     }
     iam = {
         f"iam.{m}.{a}"

@@ -174,7 +174,7 @@ Partisi bulanan dipakai bersama semua tenant (ADR 0010 §2), jadi retensi dipisa
 6. [backend, M] Mode baca-saja di `require_permission` + penanda `allow_when_read_only` + meta-test rute.
 7. [backend, M] Job `plans.lifecycle` (transisi, pengingat H-3/H-1) + CLI `scripts/plan.py` (assign/override, ter-audit).
 8. [dba, M] Job `audit.prune_partitions` (+ buat partisi bulan depan) + filter retensi di viewer audit + runbook.
-9. [backend, S] imx: `import_max_rows` (saat modul import dibangun).
+9. [backend, S] imx: `import_max_rows` ✅ (#13 bagian B2a; ADR 0015 bagian B2: `min(batas paket, 10.000)` baris).
 10. [frontend, M] Halaman "Paket & pemakaian", banner trial/baca-saja, penanganan galat paket.
 11. [backend, S] Signup (#26) memanggil `platform_start_trial` dan memasang template dalam batas trial.
 

@@ -1,4 +1,4 @@
-"""Migrasi 0020: role Admin template tenant lama disamakan dengan template (ADR 0020 Kep. PO 10)."""
+"""Migrasi 0020 & 0022: role Admin tenant lama disamakan dengan template (ADR 0020 Kep. PO 10)."""
 
 import importlib.util
 from types import ModuleType
@@ -18,27 +18,27 @@ from tests.integration.test_audit_migration import ROLE, _config, clean_db  # no
 PREVIOUS = "0013"
 
 
-def _migration() -> ModuleType:
-    path = BACKEND_DIR / "migrations/versions/20261226_0020_sync_admin_template_permissions.py"
-    spec = importlib.util.spec_from_file_location("migration_0020", path)
+def _migration(name: str) -> ModuleType:
+    path = BACKEND_DIR / f"migrations/versions/{name}.py"
+    spec = importlib.util.spec_from_file_location(f"migration_{name}", path)
     assert spec is not None and spec.loader is not None
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module
 
 
-MIGRATION = _migration()
+MIGRATION = _migration("20261226_0020_sync_admin_template_permissions")
+IMPORT = _migration("20261228_0022_admin_import_permissions")
 CODES: tuple[str, ...] = MIGRATION.ADMIN_PERMISSIONS
 
 
-def test_frozen_list_is_subset_of_admin_template() -> None:
+def test_frozen_lists_cover_the_admin_template() -> None:
+    """Izin yang terdaftar sesudahnya butuh migrasi sinkronisasi baru (lihat docstring 0020)."""
     admin = next(t for t in TEMPLATES if t.key == "admin")
-    expanded = set(admin.expand(registry))
-    assert CODES, "daftar izin kosong"
-    assert list(CODES) == sorted(set(CODES))
-    assert set(CODES) <= expanded, sorted(set(CODES) - expanded)
-    assert not any(code.endswith(".purge") for code in CODES)
-    assert "core.plan.view" in CODES
+    for codes in (CODES, IMPORT.ADMIN_PERMISSIONS):
+        assert list(codes) == sorted(set(codes))
+        assert not any(code.endswith(".purge") for code in codes)
+    assert {*CODES, *IMPORT.ADMIN_PERMISSIONS} == set(admin.expand(registry))
 
 
 def _run(connection: Connection, fn: Any, *args: Any) -> None:
@@ -167,3 +167,31 @@ async def test_sync_respects_rls_for_non_bypass_role(clean_db: AsyncEngine) -> N
         perms, version = await _role(conn, ids["admin"])
         assert version == 2 and set(CODES) <= set(perms)
         await tx.rollback()
+
+
+async def test_import_permissions_reach_existing_admin_roles(
+    clean_db: AsyncEngine,  # noqa: F811
+) -> None:
+    new = set(IMPORT.ADMIN_PERMISSIONS)
+    async with clean_db.begin() as conn:
+        await conn.run_sync(_run, command.upgrade, "0021")
+        ids = await _seed(conn)
+    for _ in range(2):  # upgrade ulang idempoten
+        async with clean_db.begin() as conn:
+            await conn.run_sync(_run, command.upgrade, "0022")
+        async with clean_db.connect() as conn:
+            perms, version = await _role(conn, ids["admin"])
+            assert (set(perms), version) == ({"org.company.view", "zz.legacy.view", *new}, 2)
+            assert await _role(conn, ids["full"]) == (sorted({*CODES, *new}), 2)
+            for untouched in ("admin_deleted", "custom"):
+                assert await _role(conn, ids[untouched]) == (["org.company.view"], 1)
+            assert await _role(conn, ids["owner"]) == ([], 1)
+            added = await conn.scalars(
+                text(
+                    "SELECT details->'added' FROM security_events "
+                    "WHERE details->>'source' = 'migration:0022'"
+                )
+            )
+            assert [set(a) for a in added] == [new, new]
+        async with clean_db.begin() as conn:
+            await conn.run_sync(_run, command.downgrade, "0021")

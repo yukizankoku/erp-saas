@@ -1196,6 +1196,40 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/org/branches/import": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Import Branches */
+        post: operations["import_branches_api_v1_org_branches_import_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/org/branches/import/template": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Branch Import Template */
+        get: operations["branch_import_template_api_v1_org_branches_import_template_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/org/branches/{branch_id}": {
         parameters: {
             query?: never;
@@ -1242,6 +1276,40 @@ export interface paths {
         };
         /** Export Companies */
         get: operations["export_companies_api_v1_org_companies_export_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/org/companies/import": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Import Companies */
+        post: operations["import_companies_api_v1_org_companies_import_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/org/companies/import/template": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Company Import Template */
+        get: operations["company_import_template_api_v1_org_companies_import_template_get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -1347,6 +1415,40 @@ export interface paths {
         };
         /** Export Warehouses */
         get: operations["export_warehouses_api_v1_org_warehouses_export_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/org/warehouses/import": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Import Warehouses */
+        post: operations["import_warehouses_api_v1_org_warehouses_import_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/org/warehouses/import/template": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Warehouse Import Template */
+        get: operations["warehouse_import_template_api_v1_org_warehouses_import_template_get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -2012,6 +2114,65 @@ export interface components {
             document_id: string;
             /** Document Type */
             document_type: string;
+        };
+        /** ImportColumn */
+        ImportColumn: {
+            /** Index */
+            index: number | null;
+            /** Key */
+            key: string;
+            /** Label */
+            label: string;
+            /** Required */
+            required: boolean;
+        };
+        /** ImportIssue */
+        ImportIssue: {
+            /** Code */
+            code: string;
+            /** Column */
+            column: string | null;
+            /** Msg */
+            msg: string;
+            /** Row */
+            row: number;
+        };
+        /**
+         * ImportReport
+         * @description `created`/`updated` pada simulasi = yang akan dibuat/diperbarui. `applied` = tersimpan.
+         */
+        ImportReport: {
+            /** Applied */
+            applied: boolean;
+            /** Columns */
+            columns: components["schemas"]["ImportColumn"][];
+            /** Created */
+            created: number;
+            /** Dry Run */
+            dry_run: boolean;
+            /** Failed */
+            failed: number;
+            /** Header */
+            header: string[];
+            /** Issues */
+            issues: components["schemas"]["ImportIssue"][];
+            /** Issues Truncated */
+            issues_truncated: boolean;
+            /** Missing */
+            missing: string[];
+            /**
+             * Mode
+             * @enum {string}
+             */
+            mode: "all_or_nothing" | "skip_errors";
+            /** Sample */
+            sample: (string | null)[][];
+            /** Stopped */
+            stopped: ("errors" | "time") | null;
+            /** Total */
+            total: number;
+            /** Updated */
+            updated: number;
         };
         /** InboxItem */
         InboxItem: {
@@ -5884,6 +6045,81 @@ export interface operations {
             };
         };
     };
+    import_branches_api_v1_org_branches_import_post: {
+        parameters: {
+            query?: {
+                /** @description Simulasi: periksa tanpa menyimpan. */
+                dry_run?: boolean;
+                mode?: "all_or_nothing" | "skip_errors";
+                /** @description `<nomor kolom>:<kunci>`, mis. `0:code`; bawaan: cocokkan judul. */
+                map?: string[] | null;
+                /** @description `error_file` = berkas xlsx berisi semua galat (hanya simulasi). */
+                result?: "report" | "error_file";
+            };
+            header?: {
+                "X-Company-Id"?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/octet-stream": string;
+            };
+        };
+        responses: {
+            /** @description Laporan impor, atau berkas galat */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ImportReport"];
+                    "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    branch_import_template_api_v1_org_branches_import_template_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                "X-Company-Id"?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Template xlsx */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     get_branch_api_v1_org_branches__branch_id__get: {
         parameters: {
             query?: never;
@@ -6091,6 +6327,81 @@ export interface operations {
                 content: {
                     "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet": unknown;
                     "text/csv": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    import_companies_api_v1_org_companies_import_post: {
+        parameters: {
+            query?: {
+                /** @description Simulasi: periksa tanpa menyimpan. */
+                dry_run?: boolean;
+                mode?: "all_or_nothing" | "skip_errors";
+                /** @description `<nomor kolom>:<kunci>`, mis. `0:code`; bawaan: cocokkan judul. */
+                map?: string[] | null;
+                /** @description `error_file` = berkas xlsx berisi semua galat (hanya simulasi). */
+                result?: "report" | "error_file";
+            };
+            header?: {
+                "X-Company-Id"?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/octet-stream": string;
+            };
+        };
+        responses: {
+            /** @description Laporan impor, atau berkas galat */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ImportReport"];
+                    "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    company_import_template_api_v1_org_companies_import_template_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                "X-Company-Id"?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Template xlsx */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet": unknown;
                 };
             };
             /** @description Validation Error */
@@ -6423,6 +6734,81 @@ export interface operations {
                 content: {
                     "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet": unknown;
                     "text/csv": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    import_warehouses_api_v1_org_warehouses_import_post: {
+        parameters: {
+            query?: {
+                /** @description Simulasi: periksa tanpa menyimpan. */
+                dry_run?: boolean;
+                mode?: "all_or_nothing" | "skip_errors";
+                /** @description `<nomor kolom>:<kunci>`, mis. `0:code`; bawaan: cocokkan judul. */
+                map?: string[] | null;
+                /** @description `error_file` = berkas xlsx berisi semua galat (hanya simulasi). */
+                result?: "report" | "error_file";
+            };
+            header?: {
+                "X-Company-Id"?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/octet-stream": string;
+            };
+        };
+        responses: {
+            /** @description Laporan impor, atau berkas galat */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ImportReport"];
+                    "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    warehouse_import_template_api_v1_org_warehouses_import_template_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                "X-Company-Id"?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Template xlsx */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet": unknown;
                 };
             };
             /** @description Validation Error */

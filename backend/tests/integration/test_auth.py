@@ -362,7 +362,8 @@ async def test_account_change_during_verification_issues_no_session(
 async def test_login_rate_limited_per_ip(
     app: Any, ip: str, factory: Factory, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setattr(services, "LOGIN_PER_IP", (3, 300))
+    # Jendela tetap: 300 detik bisa berganti di tengah test dan mengulang hitungan.
+    monkeypatch.setattr(services, "LOGIN_PER_IP", (3, 10**9))
     email = await _new_user(factory)
     async with _client(app, ip) as c:
         codes = [(await _login(c, email)).status_code for _ in range(4)]

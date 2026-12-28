@@ -3,13 +3,15 @@
 import csv
 import io
 import itertools
+import time
 import zipfile
-from datetime import date
+from datetime import date, datetime, timedelta
+from datetime import time as dtime
 from decimal import Decimal
 
-import defusedxml
 import pytest
 from openpyxl import Workbook, load_workbook
+from openpyxl.utils.datetime import CALENDAR_MAC_1904
 from openpyxl.worksheet._writer import ALL_TEMP_FILES
 
 from app.framework.errors import _MESSAGES, ImxError
@@ -19,11 +21,12 @@ from app.framework.imx.export import (
     write_rows_csv,
     write_rows_xlsx,
 )
-from app.framework.imx.importer import run_import
-from app.framework.imx.reader import ReaderLimits, parse_upload
+from app.framework.imx.importer import RowIssue, run_import
+from app.framework.imx.reader import ReaderLimits, cell_to_text, parse_upload
 from app.framework.imx.spec import ALL_COLUMNS, ColumnSpec, SheetSpec
 from app.framework.imx.template import build_template
 from app.framework.imx.validate import collect_errors, map_headers, validate_rows
+from app.framework.imx.xlsx import UNCALCULATED, date_kind
 
 SPEC = SheetSpec(
     entity="Produk",
@@ -190,10 +193,6 @@ def _code(exc_info) -> str:
     return exc_info.value.code
 
 
-def test_defusedxml_installed():
-    assert defusedxml.__version__
-
-
 def test_file_size_limit_first():
     with pytest.raises(ImxError) as e:
         parse_upload(b"x" * 11, filename="a.csv", limits=ReaderLimits(max_file_bytes=10))
@@ -227,6 +226,249 @@ def test_zip_total_size_and_entry_count_rejected():
     assert _code(e) == "imx.zip_bomb"
 
 
+_MAIN = "http://schemas.openxmlformats.org/spreadsheetml/2006/main"
+_REL = "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
+_FAST = ReaderLimits(max_elements=5_000, max_compression_ratio=1e9)
+
+
+def _with_parts(**parts: str) -> bytes:
+    """Workbook wajar dengan beberapa bagian diganti/ditambah (`__` = `/`)."""
+    named = {f"xl/{k.replace('__', '/')}.xml": v for k, v in parts.items()}
+    if "rels" in parts:
+        named["xl/_rels/workbook.xml.rels"] = named.pop("xl/rels.xml")
+    out = io.BytesIO()
+    with (
+        zipfile.ZipFile(io.BytesIO(_xlsx([["Kode", "Nama"], ["a", "A"]]))) as src,
+        zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as z,
+    ):
+        for name in src.namelist():
+            if name not in named:
+                z.writestr(name, src.read(name))
+        for name, content in named.items():
+            z.writestr(name, content)
+    return out.getvalue()
+
+
+def _sheet(body: str, attrs: str = "") -> str:
+    return f'<worksheet xmlns="{_MAIN}"{attrs}><sheetData>{body}</sheetData></worksheet>'
+
+
+def _rels(*items: tuple[str, str]) -> str:
+    rows = "".join(
+        f'<Relationship Id="r{i}" Type="{_REL}/{kind}" Target="{target}"/>'
+        for i, (kind, target) in enumerate(items, start=1)
+    )
+    return f"<Relationships>{rows}</Relationships>"
+
+
+def _workbook(*names: str, tag: str = "sheet") -> str:
+    refs = "".join(
+        f'<{tag} name="{n}" sheetId="{i}" r:id="r{i}"/>' for i, n in enumerate(names, start=1)
+    )
+    return f'<workbook xmlns="{_MAIN}" xmlns:r="{_REL}"><sheets>{refs}</sheets></workbook>'
+
+
+_ONE_ROW = '<row r="1"><c r="A1"><v>1</v></c></row>'
+_BOTH = _rels(("worksheet", "worksheets/sheet1.xml"), ("sharedStrings", "sharedStrings.xml"))
+
+
+@pytest.mark.parametrize(
+    ("parts", "code"),
+    [
+        # Elemen kosong berjumlah banyak: gaya, sel, teks bersama, dan elemen tak dikenal.
+        ({"styles": "<styleSheet><cellXfs>" + "<xf/>" * 6_000 + "</cellXfs></styleSheet>"}, "c"),
+        ({"styles": "<styleSheet><fonts>" + "<c/><v/>" * 3_000 + "</fonts></styleSheet>"}, "c"),
+        ({"worksheets__sheet1": _sheet("<row>" + "<c/>" * 6_000 + "</row>")}, "c"),
+        (
+            {"rels": _BOTH, "workbook": _workbook("a"), "sharedStrings": "<sst>" + "<si/>" * 6_000},
+            "c",
+        ),
+        # Komentar besar di depan tidak menunda penghitungan (expat >= 2.6).
+        ({"styles": "<a><!--" + "x" * 200_000 + "-->" + "<xf/>" * 6_000 + "</a>"}, "c"),
+        # Atribut: banyak dalam satu tag, satu yang sangat panjang, atau nama yang selalu baru.
+        ({"styles": "<a " + " ".join(f'b{i}=""' for i in range(90_000)) + "/>"}, "c"),
+        ({"styles": '<a b="' + "x" * 600_000 + '"/>'}, "c"),
+        ({"styles": "<a>" + "".join(f'<b c{i}=""/>' for i in range(1_100)) + "</a>"}, "c"),
+        ({"styles": "<a>" * 60 + "</a>" * 60}, "c"),
+        # Entitas dan satu bagian untuk dua peran.
+        ({"worksheets__sheet1": '<!DOCTYPE a [<!ENTITY b "c">]>' + _sheet(_ONE_ROW)}, "i"),
+        ({"rels": _BOTH.replace("sharedStrings.xml", "worksheets/sheet1.xml")}, "i"),
+        # Rusak atau tidak masuk akal.
+        ({"worksheets__sheet1": _sheet(_ONE_ROW)[:-5]}, "i"),
+        ({"worksheets__sheet1": _sheet(_ONE_ROW * 2)}, "i"),
+        ({"worksheets__sheet1": _sheet('<row><c t="s"><v>-1</v></c></row>')}, "i"),
+        ({"worksheets__sheet1": _sheet("<row><c><v>1_0</v></c></row>")}, "i"),
+        ({"worksheets__sheet1": _sheet(f"<row><c><v>{'9' * 5_000}</v></c></row>")}, "i"),
+        ({"worksheets__sheet1": _sheet('<row><c r="ABCD1"><v>1</v></c></row>')}, "i"),
+        ({"workbook": _workbook("a").replace("r1", "zzz")}, "i"),
+    ],
+)
+def test_crafted_xlsx_is_rejected(parts, code):
+    started = time.perf_counter()
+    with pytest.raises(ImxError) as e:
+        parse_upload(_with_parts(**parts), limits=_FAST)
+    assert _code(e) == {"c": "imx.too_complex", "i": "imx.invalid_file"}[code]
+    assert time.perf_counter() - started < 5
+
+
+def test_xlsx_parts_that_are_not_needed_are_never_opened():
+    """Lembar lain, gambar, nama terdefinisi, dan relasi bersarang tidak ikut dibaca."""
+    bomb = "<a>" + "<b/>" * 50_000 + "</a>"
+    names = [f"s{i}" for i in range(900)]
+    many = _rels(*[("worksheet", "worksheets/sheet1.xml")] * 900, ("theme", "theme/theme1.xml"))
+    data = _with_parts(
+        workbook=_workbook(*names), rels=many, theme__theme1=bomb, worksheets__sheet2=bomb,
+        charts__chart1=bomb, worksheets__sheet1=_sheet(_ONE_ROW),
+    )  # fmt: skip
+    assert parse_upload(data, limits=_FAST).header == ["1"]
+
+
+def test_damaged_zip_entry_is_rejected():
+    out = io.BytesIO()
+    with (
+        zipfile.ZipFile(io.BytesIO(_xlsx([["Kode"], ["a"]]))) as src,
+        zipfile.ZipFile(out, "w", zipfile.ZIP_STORED) as z,
+    ):
+        for name in src.namelist():
+            z.writestr(name, src.read(name))
+    data = bytearray(out.getvalue())
+    data[data.index(b"<sheetData>") - 3] ^= 1  # CRC tidak cocok lagi
+    with pytest.raises(ImxError) as e:
+        parse_upload(bytes(data))
+    assert _code(e) == "imx.invalid_file"
+
+
+def _raises_text_limit(data: bytes) -> None:
+    with pytest.raises(ImxError) as e:
+        parse_upload(data, limits=ReaderLimits(max_field_chars=10))
+    assert _code(e) == "imx.field_too_large"
+
+
+def test_xlsx_text_limit_applies_to_cells_that_are_used():
+    long = "x" * 11
+    _raises_text_limit(_xlsx([["Kode"], [long]]))
+    sst = f"<sst><si><t>{long}</t></si><si><t>ok</t></si></sst>"
+    cell = '<row r="{0}"><c r="A{0}" t="s"><v>{1}</v></c></row>'
+    base = {"rels": _BOTH, "workbook": _workbook("a"), "sharedStrings": sst}
+    _raises_text_limit(_with_parts(**base, worksheets__sheet1=_sheet(cell.format(1, 0))))
+    unused = _with_parts(**base, worksheets__sheet1=_sheet(cell.format(1, 1)))
+    assert parse_upload(unused, limits=ReaderLimits(max_field_chars=10)).header == ["ok"]
+
+
+def test_repeated_text_is_shared_not_copied_per_cell():
+    sst = f'<sst><si><t xml:space="preserve">{"x" * 500} </t></si></sst>'
+    cells = "".join(f'<row r="{r}"><c r="A{r}" t="s"><v>0</v></c></row>' for r in (1, 2, 3))
+    p = parse_upload(
+        _with_parts(
+            rels=_BOTH, workbook=_workbook("a"), sharedStrings=sst, worksheets__sheet1=_sheet(cells)
+        )
+    )
+    first, second = p.rows[0][1][0], p.rows[1][1][0]
+    assert first == "x" * 500 and first is second and cell_to_text(first) is first
+
+
+def test_xlsx_values_match_openpyxl():
+    wb = Workbook()
+    ws = wb.active
+    rows: list[list[object]] = [
+        ["teks", "  spasi  ", "Á & <b>", "0012", None, "baris\nbaru"],
+        [1, -2.5, 1e-7, 12345678901234, True, False, 0],
+        [datetime(2026, 12, 28), datetime(2026, 12, 28, 9, 30), date(2024, 2, 29), dtime(9, 15)],
+        [timedelta(hours=30, minutes=5), None, None, "akhir"],
+        [None, None],
+        ["#N/A", 3],
+    ]
+    for row in rows:
+        ws.append(row)
+    for column, code in enumerate(["dd/mm/yyyy", "[h]:mm", '0 "hari"', "0.00%", "[Red]0;[Blue]0"]):
+        cell = ws.cell(row=7, column=column + 1, value=45.5)
+        cell.number_format = code
+    for epoch in (None, CALENDAR_MAC_1904):
+        if epoch is not None:
+            wb.epoch = epoch
+        out = io.BytesIO()
+        wb.save(out)
+        expected = load_workbook(out, data_only=True).active
+        assert expected is not None
+        parsed = parse_upload(out.getvalue())
+        got = {1: parsed.header, **dict(parsed.rows)}
+        for number, row in enumerate(expected.iter_rows(values_only=True), start=1):
+            want = [v.strip() if isinstance(v, str) else v for v in row]
+            while want and want[-1] is None:
+                want.pop()
+            have = got.get(number, [])
+            assert [v if v != "" else None for v in have] == want, number
+
+
+def test_xlsx_from_other_programs():
+    """Awalan namespace, relasi absolut dan "strict", sel tanpa alamat, teks kaya, fonetik."""
+    x = 'xmlns:x="http://purl.oclc.org/ooxml/spreadsheetml/main"'
+    sst = (
+        f"<x:sst {x}><x:si><x:r><x:t>Ko</x:t></x:r><x:r><x:t>de</x:t></x:r>"
+        "<x:rPh><x:t>abaikan</x:t></x:rPh></x:si>"
+        "<x:si><x:t>a_x000D_b_x005F_x0041_ _x0000_</x:t></x:si></x:sst>"
+    )
+    body = (
+        '<x:row><x:c t="s"><x:v>0</x:v></x:c><x:c t="inlineStr"><x:is><x:t>Nama</x:t></x:is></x:c>'
+        '</x:row><x:row r="5"><x:c t="s"><x:v>1</x:v></x:c><x:c/><x:c t="str"><x:f>A1</x:f>'
+        '<x:v>hasil</x:v></x:c><x:c r="XFD5"><x:v>9</x:v></x:c></x:row>'
+    )
+    sheet = f"<x:worksheet {x}><x:sheetData>{body}</x:sheetData></x:worksheet>"
+    data = _with_parts(
+        rels=_rels(("worksheet", "/xl/lembar/satu"), ("sharedStrings", "../xl/sharedStrings.xml")),
+        workbook=_workbook("Bebas"),
+        sharedStrings=sst,
+        worksheets__sheet1=sheet,
+    )
+    out = io.BytesIO()
+    with zipfile.ZipFile(io.BytesIO(data)) as src, zipfile.ZipFile(out, "w") as z:
+        for name in src.namelist():
+            z.writestr(
+                {"xl/worksheets/sheet1.xml": "xl/lembar/satu"}.get(name, name), src.read(name)
+            )
+    p = parse_upload(out.getvalue())
+    assert p.header == ["Kode", "Nama"]
+    assert p.rows == [(5, ["a\rb_x0041_ _x0000_", None, "hasil"])]
+
+
+def test_xlsx_prefers_the_data_sheet():
+    wb = Workbook()
+    wb.active.append(["Bukan"])
+    wb.create_chartsheet("Grafik", 0)
+    wb.create_sheet("Data").append(["Kode"])
+    out = io.BytesIO()
+    wb.save(out)
+    assert parse_upload(out.getvalue()).header == ["Kode"]
+    wb["Data"].title = "Lain"
+    out = io.BytesIO()
+    wb.save(out)
+    assert parse_upload(out.getvalue()).header == ["Bukan"]
+
+
+def test_xlsx_columns_beyond_the_limit():
+    limits = ReaderLimits(max_columns=2)
+    p = parse_upload(_xlsx([["a", "b"], [1, 2, 3]]), limits=limits)
+    assert p.rows == [(2, [1, 2])]  # tanpa judul: tidak bisa dipetakan
+    with pytest.raises(ImxError) as e:
+        parse_upload(_xlsx([["a", "b", "c"]]), limits=limits)
+    assert _code(e) == "imx.invalid_file"
+
+
+@pytest.mark.parametrize(
+    ("code", "kind"),
+    [
+        ("General", None), ("0.00E+00", None), ("@", None), ('0 "hari"', None), ("0\\d", None),
+        ("[Red]0;yyyy", None), ("[$-409]d-mmm", "date"), ("dd/mm/yyyy", "date"),
+        ("h:mm AM/PM", "date"),
+        ("[h]:mm", "elapsed"), ("[ss]", "elapsed"), ("[" * 200_000, None), ('"' * 199_999, None),
+    ],
+)  # fmt: skip
+def test_date_formats(code, kind):
+    started = time.perf_counter()
+    assert date_kind(code) == kind
+    assert time.perf_counter() - started < 1
+
+
 def test_invalid_and_unsupported_files():
     with pytest.raises(ImxError) as e:
         parse_upload(b"PK\x03\x04garbage", filename="a.xlsx")
@@ -251,6 +493,72 @@ def test_xlsx_row_numbers_blank_skipped_and_row_limit():
     assert len(parse_upload(big, limits=ReaderLimits(max_rows=6)).rows) == 6
 
 
+@pytest.mark.parametrize(
+    ("raw", "text"),
+    [
+        ("1001.0", "1001"), ("1.23456789012345E14", "123456789012345"), ("1E+3", "1000"),
+        ("0.30000000000000004", "0.3"), ("1.1000000000000001", "1.1"), ("1E-7", "0.0000001"),
+        ("-0.0", "0"), ("-2.5", "-2.5"), ("12", "12"),
+    ],
+)  # fmt: skip
+def test_xlsx_numbers_read_as_excel_shows_them(raw, text):
+    body = _ONE_ROW + f'<row r="2"><c r="A2"><v>{raw}</v></c></row>'
+    p = parse_upload(_with_parts(worksheets__sheet1=_sheet(body)))
+    assert cell_to_text(p.rows[0][1][0]) == text
+
+
+def test_xlsx_formats_of_conditional_styles_do_not_change_cells():
+    styles = (
+        '<styleSheet><numFmts><numFmt numFmtId="164" formatCode="0"/></numFmts><cellXfs>'
+        '<xf numFmtId="14"/><xf numFmtId="164"/></cellXfs><dxfs><dxf><numFmt numFmtId="14" '
+        'formatCode="0.00%"/><numFmt numFmtId="164" formatCode="dd/mm/yyyy"/></dxf></dxfs>'
+        "</styleSheet>"
+    )
+    body = _ONE_ROW + '<row r="2"><c s="0"><v>46384</v></c><c s="1"><v>1001</v></c></row>'
+    p = parse_upload(_with_parts(styles=styles, worksheets__sheet1=_sheet(body)))
+    assert p.rows == [(2, [datetime(2026, 12, 28), 1001])]
+
+
+def test_xlsx_missing_part_is_an_error_not_a_different_value():
+    """Tanpa gaya, tanggal akan terbaca sebagai angka."""
+    rels = _rels(("worksheet", "worksheets/sheet1.xml"), ("styles", "Styles.xml"))
+    with pytest.raises(ImxError) as e:
+        parse_upload(_with_parts(rels=rels, workbook=_workbook("a")))
+    assert _code(e) == "imx.invalid_file"
+
+
+def test_xlsx_hidden_sheets_are_skipped():
+    wb = Workbook()
+    wb.active.append(["Tersembunyi"])
+    wb.create_sheet("Terlihat").append(["Kode"])
+    wb.worksheets[0].sheet_state = "hidden"
+    out = io.BytesIO()
+    wb.active = 1
+    wb.save(out)
+    assert parse_upload(out.getvalue()).header == ["Kode"]
+
+
+def test_formula_without_a_saved_result_is_reported():
+    formula = '<c r="{0}2"><f>1+1</f>{1}</c>'
+    body = (
+        '<row r="1"><c r="A1" t="str"><v>Kode</v></c><c r="B1" t="str"><v>Nama Produk</v></c>'
+        '<c r="C1" t="str"><v>Jumlah</v></c></row><row r="2"><c r="A2" t="str"><v>A</v></c>'
+        + formula.format("B", "") + formula.format("C", "<v>2</v>") + "</row>"
+    )  # fmt: skip
+    p = parse_upload(_with_parts(worksheets__sheet1=_sheet(body)))
+    row = validate_rows(SPEC, p, map_headers(SPEC, p.header))[0]
+    assert row.errors == [("name", "formula")]
+    empty = body.replace('"B2"><f>1+1</f>', '"B2" t="str"><f>1+1</f><v></v>')  # hasil teks kosong
+    p = parse_upload(_with_parts(worksheets__sheet1=_sheet(empty)))
+    assert validate_rows(SPEC, p, map_headers(SPEC, p.header))[0].errors == [("name", "required")]
+
+
+def test_template_text_columns_keep_leading_zeros():
+    ws = load_workbook(io.BytesIO(build_template(SPEC)))["Data"]
+    assert ws.column_dimensions["A"].number_format == "@" and ws["A2"].number_format == "@"
+    assert ws.column_dimensions["C"].number_format == "General"
+
+
 def test_xlsx_formula_not_evaluated():
     wb = Workbook()
     ws = wb.active
@@ -259,7 +567,7 @@ def test_xlsx_formula_not_evaluated():
     out = io.BytesIO()
     wb.save(out)
     p = parse_upload(out.getvalue())
-    assert p.rows[0][1][0] is None  # data_only: tanpa nilai cache → None, bukan 2
+    assert p.rows[0][1][0] is UNCALCULATED and cell_to_text(p.rows[0][1][0]) is None
 
 
 def test_csv_bom_delimiter_and_limits():
@@ -334,7 +642,6 @@ def test_validation_success_and_types():
         "since": date(2026, 12, 25),
         "active": True,
         "kind": "jasa",
-        "cat": None,
     }
     _, res = _validate([["A1", "N", None, None, "2026-01-02", "0", None, None]])
     assert res[0].values["since"] == date(2026, 1, 2) and res[0].values["active"] is False
@@ -352,13 +659,21 @@ def test_validation_errors_with_row_numbers():
     assert bad.row_number == 3 and bad.values is None
     cols = [c for c, _ in bad.errors]
     assert cols == ["code", "qty", "price", "since", "active", "kind"]
-    assert collect_errors(res)[0] == (3, "code", "Kode wajib diisi.")
+    assert collect_errors(res) == [
+        (3, "code", "required"),
+        (3, "qty", "type"),
+        (3, "price", "type"),
+        (3, "since", "type"),
+        (3, "active", "type"),
+        (3, "kind", "choice"),
+    ]
 
 
 def test_ref_not_found_and_ambiguous():
     table = {"ELEK": [1], "DUP": [2, 3]}
 
-    def resolver(col, text):
+    def resolver(col, text, values):
+        assert values["code"]  # nilai kolom sebelumnya di baris yang sama
         return table.get(text, [])
 
     _, res = _validate(
@@ -370,8 +685,7 @@ def test_ref_not_found_and_ambiguous():
         resolver=resolver,
     )
     assert res[0].values["cat"] == 1
-    assert "tidak ditemukan" in res[1].errors[0][1]
-    assert "ambigu" in res[2].errors[0][1]
+    assert res[1].errors == [("cat", "not_found")] and res[2].errors == [("cat", "ambiguous")]
 
 
 def test_action_update_and_duplicate_key():
@@ -380,7 +694,7 @@ def test_action_update_and_duplicate_key():
         exists=lambda k: k["code"] == "B",
     )
     assert [r.action for r in res[:2]] == ["create", "update"]
-    assert not res[2].ok and "baris 2" in res[2].errors[0][1]
+    assert res[2].errors == [("code", "duplicate")]
 
 
 # --- importer -------------------------------------------------------------------------------
@@ -394,31 +708,74 @@ def _results(bad: bool):
     return res
 
 
-def test_dry_run_never_applies():
-    calls = []
-    rep = run_import(_results(False), dry_run=True, apply=calls.append)
-    assert calls == [] and rep.dry_run and rep.applied == 0
-    assert (rep.created, rep.updated, rep.error, rep.total) == (1, 1, 0, 2)
+async def _import(rows, failing: dict[int, str] | None = None, **kw):
+    saved: list[int] = []
+
+    async def save(row):
+        if failing and row.row_number in failing:
+            return [RowIssue(row.row_number, None, failing[row.row_number])]
+        saved.append(row.row_number)
+        return []
+
+    limits = {"max_save_failures": 10, "max_issues": 100, "deadline": time.monotonic() + 60} | kw
+    return await run_import(rows, save, **limits), saved
 
 
-def test_all_or_nothing_blocks_on_error():
-    calls = []
-    rep = run_import(_results(True), mode="all_or_nothing", apply=calls.append)
-    assert calls == []
-    assert (rep.created, rep.updated, rep.skipped, rep.error) == (0, 0, 2, 1)
+async def test_import_stops_when_there_are_too_many_issues():
+    out, saved = await _import(_results(True), {2: "a.b"}, max_issues=1)
+    assert (out.stopped, out.failed, saved) == ("errors", 1, [])
 
 
-def test_skip_errors_applies_valid_only():
-    calls = []
-    rep = run_import(_results(True), mode="skip_errors", apply=calls.append)
-    assert [c.row_number for c in calls] == [2, 3]
-    assert (rep.created, rep.updated, rep.skipped, rep.error, rep.applied) == (1, 1, 0, 1, 2)
+def test_template_accepts_labels_with_control_characters():
+    spec = SheetSpec("x", (ColumnSpec("a", "Na\x01ma", required=True, help="b\x02c"),), ("a",))
+    ws = load_workbook(io.BytesIO(build_template(spec)))["Data"]
+    assert ws["A1"].value == "Nama *"
 
 
-def test_all_or_nothing_applies_all_when_clean():
-    calls = []
-    rep = run_import(_results(False), apply=calls.append)
-    assert len(calls) == 2 and rep.applied == 2
+async def test_import_counts_actions_and_collects_every_issue():
+    out, saved = await _import(_results(True), {3: "record.conflict"})
+    assert saved == [2]
+    assert (out.total, out.created, out.updated, out.failed) == (3, 1, 0, 2)
+    assert out.issues == [RowIssue(3, None, "record.conflict"), RowIssue(4, "code", "required")]
+    assert not out.accepted("all_or_nothing") and out.accepted("skip_errors")
+    clean, _ = await _import(_results(False))
+    assert (clean.created, clean.updated, clean.failed) == (1, 1, 0)
+    assert clean.accepted("all_or_nothing") and clean.accepted("skip_errors")
+
+
+async def test_import_without_a_saved_row_is_never_accepted():
+    out, _ = await _import(_results(False), {2: "x", 3: "x"})
+    assert not out.accepted("skip_errors")
+    empty, _ = await _import([])
+    assert not empty.accepted("all_or_nothing") and not empty.accepted("skip_errors")
+
+
+async def test_import_stops_on_too_many_failures_or_too_much_time():
+    out, saved = await _import(_results(False), {2: "x"}, max_save_failures=1)
+    assert (out.stopped, saved) == ("errors", []) and not out.accepted("skip_errors")
+    out, saved = await _import(_results(False), deadline=time.monotonic() - 1)
+    assert (out.stopped, saved) == ("time", []) and not out.accepted("skip_errors")
+
+
+def test_required_columns_only_matter_for_new_records():
+    header = ["Kode", "Jumlah"]
+    _, res = _validate([["A", "1"], ["B", "2"]], header, exists=lambda k: k["code"] == "B")
+    assert res[0].errors == [("name", "required")]
+    assert res[1].ok and res[1].values == {"code": "B", "qty": 2}
+
+
+def test_defaults_fill_empty_cells_and_unmapped_columns():
+    _, res = _validate([["n"]], ["Nama Produk"], defaults={"code": "X"})
+    assert res[0].ok and res[0].values == {"code": "X", "name": "n"}
+
+
+def test_template_and_error_file_in_english():
+    wb = load_workbook(io.BytesIO(build_template(SPEC, "en")))
+    assert wb.sheetnames == ["Data", "_meta", "Instructions"]
+    text = " ".join(str(c.value) for row in wb["Instructions"].iter_rows() for c in row)
+    assert "Whole number" in text and "Yes" in text and "wajib" not in text
+    ws = load_workbook(io.BytesIO(write_errors_xlsx([(2, "Code", "Required")], "en"))).active
+    assert [c.value for c in ws[1]] == ["Row", "Column", "Message"]
 
 
 # --- security round 1 -----------------------------------------------------------------------

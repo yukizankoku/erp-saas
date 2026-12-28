@@ -50,6 +50,7 @@ class Call:
     method: str
     url: str
     json: Any = None
+    content: bytes | None = None  # body mentah (mis. berkas impor)
     params: dict[str, Any] | None = None
     headers: dict[str, str] = field(default_factory=dict)  # mis. X-Company-Id
     # Id data tenant A pada respons (mode "empty": kontrol A wajib memuatnya, B tidak boleh).
@@ -213,6 +214,7 @@ async def _send(env: IsoEnv, call: Call, headers: dict[str, str]) -> httpx.Respo
         call.method,
         call.url,
         json=call.json,
+        content=call.content,
         params=call.params,
         headers={**call.headers, **headers},
     )

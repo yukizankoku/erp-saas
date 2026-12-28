@@ -1,27 +1,20 @@
 """Pembaca berkas impor xlsx/csv dengan perlindungan (CORE-IMX-04/05).
 
-Urutan: ukuran berkas → deteksi format → (xlsx) inspeksi zip SEBELUM openpyxl memuat →
-`read_only=True, data_only=True` (rumus tidak pernah dievaluasi) → batas baris/ukuran sel.
+Urutan: ukuran berkas → deteksi format → (xlsx) inspeksi zip → baca satu lembar lewat `xlsx.py`
+(bukan openpyxl; rumus tidak pernah dievaluasi) → batas baris/ukuran sel.
 Nomor baris pada hasil = nomor baris spreadsheet (header = 1).
 """
 
 import csv
 import io
 import zipfile
-from collections.abc import Iterator
 from dataclasses import dataclass
 from datetime import date, datetime
 from decimal import Decimal
 from typing import Any
 
-import openpyxl
-from openpyxl import load_workbook
-
 from app.framework.errors import ImxError
-
-# openpyxl memakai defusedxml otomatis bila terpasang (anti XXE/billion laughs): wajib aktif.
-if not openpyxl.DEFUSEDXML:  # pragma: no cover
-    raise RuntimeError("defusedxml must be installed and active for openpyxl")
+from app.framework.imx.xlsx import UNCALCULATED, read_sheet
 
 # Set-once; batas panjang sel ditegakkan sendiri setelah membaca (tidak diubah per panggilan).
 _CSV_FIELD_HARD_LIMIT = 1_048_576
@@ -37,6 +30,7 @@ class ReaderLimits:
     max_rows: int = 5000
     max_columns: int = 200
     max_field_chars: int = 32_767  # batas sel Excel
+    max_elements: int = 2_500_000  # elemen XML yang dibaca (satu sel berisi = 2, teksnya 2 lagi)
 
 
 DEFAULT_LIMITS = ReaderLimits()
@@ -76,12 +70,6 @@ def _inspect_zip(data: bytes, limits: ReaderLimits) -> None:
             raise ImxError("imx.invalid_file")
 
 
-def _norm_cell(value: Any, limits: ReaderLimits) -> Any:
-    if isinstance(value, str) and len(value) > limits.max_field_chars:
-        raise ImxError("imx.field_too_large")
-    return value
-
-
 def _is_blank(values: list[Any]) -> bool:
     return all(v is None or (isinstance(v, str) and not v.strip()) for v in values)
 
@@ -89,39 +77,22 @@ def _is_blank(values: list[Any]) -> bool:
 def _read_xlsx(data: bytes, limits: ReaderLimits) -> ParsedFile:
     _inspect_zip(data, limits)
     try:
-        wb = load_workbook(io.BytesIO(data), read_only=True, data_only=True, keep_links=False)
-    except Exception as exc:
-        raise ImxError("imx.invalid_file") from exc
-    try:
-        ws = wb["Data"] if "Data" in wb.sheetnames else wb[wb.sheetnames[0]]
-        declared = ws.max_row
-        if declared is not None and declared > limits.max_rows + 1:
-            raise ImxError("imx.too_many_rows")
-        it: Iterator[tuple[Any, ...]] = ws.iter_rows(max_row=limits.max_rows + 2, values_only=True)
-        header: list[str] = []
-        rows: list[tuple[int, list[Any]]] = []
-        for row_no, raw in enumerate(it, start=1):
-            if row_no > limits.max_rows + 1:
-                # baris di luar batas hanya ditolak bila ada isinya (sisa baris kosong format)
-                if not _is_blank(list(raw)):
-                    raise ImxError("imx.too_many_rows")
-                continue
-            values = [_norm_cell(v, limits) for v in raw[: limits.max_columns + 1]]
-            if len(values) > limits.max_columns:
-                raise ImxError("imx.invalid_file")
-            if row_no == 1:
-                header = ["" if v is None else str(v).strip() for v in values]
-                continue
-            if _is_blank(values):
-                continue
-            rows.append((row_no, values))
+        with zipfile.ZipFile(io.BytesIO(data)) as zf:
+            rows = read_sheet(
+                zf,
+                preferred="Data",  # lembar isian template
+                max_rows=limits.max_rows,
+                max_columns=limits.max_columns,
+                max_chars=limits.max_field_chars,
+                max_elements=limits.max_elements,
+            )
     except ImxError:
         raise
-    except Exception as exc:
+    except Exception as exc:  # XML rusak, bagian hilang, CRC salah, nilai sel tidak sah
         raise ImxError("imx.invalid_file") from exc
-    finally:
-        wb.close()
-    return ParsedFile(header=header, rows=rows)
+    has_header = bool(rows) and rows[0][0] == 1
+    header = [cell_to_text(v) or "" for v in rows[0][1]] if has_header else []
+    return ParsedFile(header=header, rows=rows[1:] if has_header else rows)
 
 
 def _read_csv(data: bytes, limits: ReaderLimits) -> ParsedFile:
@@ -172,7 +143,7 @@ def parse_upload(
 
 def cell_to_text(value: Any) -> str | None:
     """Sel mentah → string kanonik untuk validasi (None bila kosong)."""
-    if value is None:
+    if value is None or value is UNCALCULATED:
         return None
     if isinstance(value, bool):
         return "true" if value else "false"
@@ -183,6 +154,7 @@ def cell_to_text(value: Any) -> str | None:
     if isinstance(value, date):
         return value.isoformat()
     if isinstance(value, float):
-        return format(Decimal(repr(value)), "f")
+        # 15 digit seperti yang ditampilkan Excel: 1001.0 → 1001, 0.30000000000000004 → 0.3.
+        return format(Decimal(format(value, ".15g")).normalize(), "f") if value else "0"
     s = str(value).strip()
     return s or None

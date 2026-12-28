@@ -14,11 +14,12 @@ import asyncio
 import re
 import time
 from collections import deque
-from collections.abc import AsyncIterator, Mapping, Sequence
-from contextlib import asynccontextmanager
+from collections.abc import AsyncIterator, Callable, Mapping, Sequence
+from contextlib import AbstractAsyncContextManager, asynccontextmanager
 from dataclasses import dataclass, replace
 from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal, InvalidOperation
+from functools import partial
 from typing import Annotated, Any, Literal, Protocol
 from uuid import UUID
 
@@ -38,6 +39,7 @@ from app.framework.errors import (
     InvalidListParam,
     ListFieldNotAllowed,
     PermissionDenied,
+    ProblemError,
     preferred_language,
 )
 from app.framework.imx.export import CSV_MIME, XLSX_MIME, write_rows_csv, write_rows_xlsx
@@ -58,48 +60,76 @@ _COLUMN = re.compile(r"^(cf\.)?[a-z][a-z0-9_]{0,63}$")
 FieldLabels = Mapping[str, tuple[str, str]]
 
 
-# Keadaan proses ini. Ekspor yang sedang berjalan: (tenant, pengguna); percobaan: waktu monotonic.
+# Keadaan proses ini. Ekspor/impor yang berjalan: (tenant, pengguna); percobaan: waktu monotonic.
 _running: set[tuple[UUID, UUID | None]] = set()
-_attempts: dict[UUID, deque[float]] = {}
+_attempts: dict[tuple[str, UUID], deque[float]] = {}
 
 
-def _count_attempt(user_id: UUID) -> None:
+def _count_attempt(action: str, user_id: UUID, per_minute: int) -> bool:
     """Batas laju di memori: ikut menghitung permintaan yang akhirnya ditolak (mis. 422)."""
     now = time.monotonic()
     for key in [k for k, times in _attempts.items() if now - times[-1] >= _WINDOW_SECONDS]:
         del _attempts[key]
-    times = _attempts.setdefault(user_id, deque())
+    times = _attempts.setdefault((action, user_id), deque())
     while times and now - times[0] >= _WINDOW_SECONDS:
         times.popleft()
-    if len(times) >= EXPORTS_PER_MINUTE:
-        raise ExportRateLimited()
+    if len(times) >= per_minute:
+        return False
     times.append(now)
+    return True
 
 
 @asynccontextmanager
-async def export_slot(session: AsyncSession) -> AsyncIterator[None]:
-    """Jatah satu ekspor; 429 bila penuh. Menolak, bukan mengantre: permintaan yang menunggu tetap
-    memegang koneksi DB dari pemeriksaan izinnya."""
+async def file_slot(
+    session: AsyncSession,
+    action: Literal["export", "import"],
+    *,
+    per_minute: int,
+    busy: type[ProblemError],
+    limited: type[ProblemError],
+) -> AsyncIterator[None]:
+    """Jatah satu pekerjaan berkas (ekspor dan impor berbagi slot); 429 bila penuh. Menolak, bukan
+    mengantre: permintaan yang menunggu tetap memegang koneksi DB dari pemeriksaan izinnya."""
     tenant_id, user_id = require_tenant_id(), current_user_id()
-    if user_id is not None:
-        _count_attempt(user_id)
+    if user_id is not None and not _count_attempt(action, user_id, per_minute):
+        raise limited()
     own = sum(tenant == tenant_id for tenant, _ in _running)
     if (
         len(_running) >= MAX_CONCURRENT_EXPORTS
         or own >= MAX_CONCURRENT_EXPORTS_PER_TENANT
         or any(user == user_id for _, user in _running)  # satu akun, tenant mana pun
     ):
-        raise ExportBusy()
+        raise busy()
     key = (tenant_id, user_id)
     _running.add(key)  # tanpa `await` sejak pemeriksaan, jadi tidak ada celah di event loop
     try:
         if user_id is not None:  # lintas instance: berkas yang selesai, dari audit
-            recent = await recent_events(session, "export", user_id, timedelta(minutes=1))
-            if recent >= EXPORTS_PER_MINUTE:
-                raise ExportRateLimited()
+            recent = await recent_events(session, action, user_id, timedelta(minutes=1))
+            if recent >= per_minute:
+                raise limited()
         yield
     finally:
         _running.discard(key)
+
+
+async def in_thread[T](work: Callable[[], T]) -> T:
+    """Kerja berkas yang berat CPU: di thread agar event loop tetap melayani request lain."""
+    task = asyncio.create_task(asyncio.to_thread(work))
+    try:
+        return await asyncio.shield(task)
+    except asyncio.CancelledError:
+        await asyncio.wait({task})  # thread tak bisa dihentikan: slot ditahan sampai selesai
+        raise
+
+
+def export_slot(session: AsyncSession) -> AbstractAsyncContextManager[None]:
+    return file_slot(
+        session,
+        "export",
+        per_minute=EXPORTS_PER_MINUTE,
+        busy=ExportBusy,
+        limited=ExportRateLimited,
+    )
 
 
 class ExportAccess(FieldAudience, Protocol):
@@ -222,6 +252,8 @@ def _cell(value: Any, *, numeric: bool) -> Any:
         return (value.astimezone(UTC) if value.tzinfo else value).isoformat(timespec="seconds")
     if isinstance(value, list | tuple | set | frozenset):
         return ", ".join(str(v) for v in value)
+    if isinstance(value, Mapping):  # uang field kustom: {"amount": "10.00", "currency": "IDR"}
+        return f"{value.get('currency', '')} {value.get('amount', '')}".strip()
     if numeric and isinstance(value, str):  # desimal field kustom tersimpan sebagai teks
         try:
             return Decimal(value)
@@ -246,13 +278,7 @@ async def render_export(
     xlsx = plan.export.format == "xlsx"
     writer = write_rows_xlsx if xlsx else write_rows_csv
     await session.commit()  # hanya baca sampai di sini
-    # Penulisan berkas berat CPU: di thread agar event loop tetap melayani request lain.
-    writing = asyncio.create_task(asyncio.to_thread(writer, plan.sheet, cells, allowed=ALL_COLUMNS))
-    try:
-        content = await asyncio.shield(writing)
-    except asyncio.CancelledError:
-        await asyncio.wait({writing})  # thread tak bisa dihentikan: slot ditahan sampai selesai
-        raise
+    content = await in_thread(partial(writer, plan.sheet, cells, allowed=ALL_COLUMNS))
     await record_event(
         session,
         "export",
