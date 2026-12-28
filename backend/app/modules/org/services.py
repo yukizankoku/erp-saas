@@ -232,6 +232,22 @@ async def read_custom_fields(
     )
 
 
+async def company_labels(
+    session: AsyncSession, children: Sequence[Branch] | Sequence[Warehouse]
+) -> dict[UUID, str]:
+    """id perusahaan → nama untuk cabang/gudang yang sudah lolos akses (aturan `branch_labels`)."""
+    ids = {c.company_id for c in children}
+    if not ids:
+        return {}
+    tenant_id = await ensure_tenant_bound(session)
+    rows = await session.execute(
+        sa.select(Company.id, Company.legal_name).where(
+            Company.tenant_id == tenant_id, Company.id.in_(ids)
+        )
+    )
+    return {row.id: row.legal_name for row in rows}
+
+
 async def branch_labels(session: AsyncSession, warehouses: Sequence[Warehouse]) -> dict[UUID, str]:
     """id cabang → nama, untuk cabang yang dirujuk `warehouses` (label referensi, ADR 0019 §3).
 

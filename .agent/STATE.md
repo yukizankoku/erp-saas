@@ -1,7 +1,7 @@
 # STATE — status terkini proyek
 > Diperbarui setiap checkpoint oleh PM Agent. Maks. 150 baris; ganti isi lama, jangan menumpuk riwayat.
 
-**Diperbarui:** 2026-12-28 WIB (run 2026-12-28T1626 manual; s.d. PR #270, #257)
+**Diperbarui:** 2026-12-28 WIB (run 2026-12-28T1626 manual; s.d. PR #275)
 **Fase aktif:** 1 — Platform Inti · **Mode:** active
 **Batas pemakaian:** berhenti bila mingguan ≥ 65% Sen–Jum; Sab–Min WIB s.d. 100% (keputusan PO 25 Nov). Terakhir: mingguan 6% (30 Nov 20:42 WIB).
 
@@ -98,29 +98,29 @@
   pemegangnya berizin lebih luas dari aktor. #259 ditutup: suspend member boleh saat paket baca-saja. #260 = pengerasan kecil IAM (p3).
 - **Run 28 Des (0011 terjadwal, 1626 manual PO):** #266 (`c8da03c`, #265 ditutup) web `/iam/roles`; #269 (`e58bbd3`, #268 ditutup) web `/iam/members`: daftar,
   isi role, akses data, suspend/aktifkan (dicoba di browser + backend lokal); izin tulis & paket baca-saja lewat probe `memberAccess`. #270 (`4522a55`, #260
-  butir 1 & 3): guard IAM menganggap user nonaktif tanpa izin/scope, suspend cek ulang izin (butir 2 dibiarkan: melonggarkan guard). #257 ditutup: maks. 50 galat per 422.
+  butir 1 & 3): guard IAM menganggap user nonaktif tanpa izin/scope, suspend cek ulang izin (butir 2 dibiarkan: melonggarkan guard). #272 (#257 ditutup): maks. 50 galat per 422.
+  #275 (#13 bagian B1): ekspor xlsx/csv daftar org + tombol di `ListView` (`framework/list_export.py`, `org/exports.py`); daftar baru: tiru `org/exports.py`,
+  tandai `allow_when_archived`; kolom redaksi = `exportable: false`. Sebelum modul bertabel besar memakainya: #273 (batas konkurensi/laju).
 ## Dalam review / menunggu
 - **#165 ADR 0020 Diterima** (PO 25 Des): Trial 30 hr (PO 26 Des, migrasi `0021`; awalnya 14)/5 user/1 co/2 cab/2 gdg/200 MB; tenant lama `business`; audit lihat 90 hr,
   simpan fisik min 1 thn; baca-saja +profil/password/MFA/paket; arsip 30 hr→purge manual; user suspend tak dihitung.
   Tugas 1–7, 8A, 10A, 10B selesai (`lifecycle` belum terjadwal: butuh secret owner → PO). 8B, 9, 11 belum ada issue. Job partisi audit (8) tak mendesak (partisi s.d. 2028-12; butuh jalur owner). Nit #171 masih terbuka.
 ## Berikutnya (urutan)
 0. Pekerja job (`get_job_runner`) belum ada di deployment: pengingat, purge, dan GC hanya mengantre (#248 butir 3, #247).
-1. ADR 0020: 9 imx `import_max_rows` (menunggu endpoint impor #13; WAJIB `ensure_capacity(adding=n)`; `bulk_*` dilarang);
+1. #13 bagian B2: endpoint + layar impor (library bagian A sudah ada) sekaligus ADR 0020 tugas 9 `import_max_rows` (WAJIB `ensure_capacity(adding=n)`; `bulk_*` dilarang);
    8B job `audit.prune_partitions` (jalur owner). Penulis IAM baru WAJIB `_serialize_authz_changes` pertama (ADR 0008);
    penambahan record ber-kuota hanya lewat repository/`ensure_capacity` (guard flush menolak selain itu, ADR 0020 §5 + catatan #217).
 2. #16 sisa (tautan email, HR, admin-cancel); #65 undangan (`create_membership(actor_id=...)` sudah ber-guard), foto; hapus role = #271 (needs-po: aturan "tolak bila masih dipakai").
 3. Adapter storage nyata (S3-kompatibel; biaya/layanan → PO; prasyarat #247); route local-storage dev selesai (#162). Frontend: UI `settings` company. Pemilih cabang
    butuh desain konteks cabang di backend (belum ada `X-Branch-Id`) — perlu architect dulu.
-4. #21: UI-META-5 (panel samping, workflow; label kustom wajib teks — ADR 0019);
-   #26 signup; #22/#23 generator (#14 kini merged).
+4. #21: UI-META-5 (panel samping, workflow; label kustom wajib teks — ADR 0019); #26 signup; #22/#23 generator (#14 kini merged).
 ## Keputusan PO (26 Des 2026, chat)
 - Merge PR #82, #94, #98, #128 (perilaku Owner/last-owner/anti-eskalasi disetujui) & #151 (fingerprint `.gitleaksignore`).
 - #72 (4): scope target saat memberi role/scope ⊆ scope aktor (Opsi A). Perubahan member di luar scope aktor juga dibatasi → #194.
 - Tenant baru dari provisioning: Trial 14 hari; pilot buatan platform → Business lewat `scripts/plan.py`.
 - Role Admin template tenant lama disamakan ke template (tambah saja, tanpa purge; risiko izin yang sengaja dicabut kembali diterima).
 - Angka Starter (10 user/1 co/5 cab/5 gdg/2 GB/audit 180 hr/import 5.000) & Business (50/5/20/20/10 GB/365 hr/10.000) disetujui.
-- Trial 30 hari (bukan 14): katalog + migrasi `0021` (`platform_start_trial` diganti, baris trial lama tidak diperpanjang).
-- Migrasi Neon produksi ke head: disetujui PO; `0012 → 0020` (run 51932135871) & `0020 → 0021` (run 51937002970) sukses 26 Des.
+- Trial 30 hari (bukan 14): katalog + migrasi `0021` (baris trial lama tidak diperpanjang). Migrasi Neon produksi `0012 → 0021` disetujui & sukses 26 Des.
 ## Keputusan PO (4 Des 2026, chat)
 - #64: **larangan eskalasi — ya** (aktor non-Owner hanya memberi permission yang ia pegang).
 - Email production (Resend, #59 setup, penjadwal outbox): **HOLD** — jangan diminta/diingatkan sampai PO membuka lagi.

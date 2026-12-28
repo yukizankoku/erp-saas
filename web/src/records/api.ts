@@ -3,7 +3,7 @@ import { ApiError } from "@erp/api-client";
 import type { ApiClient } from "@erp/api-client";
 
 import { flattenCustom, nestCustom } from "./custom";
-import type { ListDataSource, ListQuery } from "./datasource";
+import type { ExportFile, ListDataSource, ListQuery } from "./datasource";
 import { groupableFields, isSortable } from "./meta";
 import type { FieldMeta, LookupItem, LookupSource, ModelMeta, Row } from "./meta";
 import { metaCacheEpoch, metaCacheKey, readMetaCache, writeMetaCache } from "./metaCache";
@@ -122,6 +122,18 @@ export function createApiListDataSource({ client, meta, companyId, minQ = 2 }: A
         totalExact: data?.total_exact !== false,
         ...(data?.groups ? { groups: data.groups.map((g) => ({ key: g.key ?? "", label: g.label, count: g.count })) } : {}),
       };
+    },
+    async exportFile(q, columns, format): Promise<ExportFile> {
+      if (!base) throw new Error("model has no list endpoint");
+      const paging = ["page", "page_size", "group_by"];
+      const query = Object.fromEntries(Object.entries(listQueryParams(meta, q, minQ)).filter(([k]) => !paging.includes(k)));
+      const { data, response } = await client.GET(`/api/v1${base}/export` as "/api/v1/org/branches/export", {
+        params: { query: { ...query, format, columns: columns.join(",") } },
+        headers: companyHeaders(companyId),
+        parseAs: "blob",
+      });
+      const named = /filename="([\w.-]+)"/.exec(response.headers.get("content-disposition") ?? "");
+      return { blob: data as Blob, filename: named?.[1] ?? `export.${format}` };
     },
   };
 }

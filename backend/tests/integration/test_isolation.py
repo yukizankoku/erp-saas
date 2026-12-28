@@ -7,7 +7,7 @@
 """
 
 from collections.abc import AsyncIterator
-from typing import Annotated, Any
+from typing import Annotated, Any, Literal
 from uuid import UUID
 
 import pytest
@@ -274,6 +274,17 @@ def _list_router() -> APIRouter:
             rows = (await conn.execute(text("SELECT id FROM warehouses"))).all()
         return {"items": [str(r[0]) for r in rows], "total": len(rows)}
 
+    @router.get("/file")
+    async def file(_: View, session: Session) -> PlainTextResponse:
+        page = await WarehouseRepository(session).list(page_size=200)
+        return PlainTextResponse("\n".join(str(w.id) for w in page.items))
+
+    @router.get("/leaky-file")
+    async def leaky_file(_: View, request: Request) -> PlainTextResponse:
+        async with request.app.state.iso_admin.connect() as conn:
+            rows = (await conn.execute(text("SELECT id FROM warehouses"))).all()
+        return PlainTextResponse("\n".join(str(r[0]) for r in rows))
+
     @router.get("/not-json")
     async def not_json(_: View) -> PlainTextResponse:
         return PlainTextResponse("bukan json")
@@ -281,12 +292,12 @@ def _list_router() -> APIRouter:
     return router
 
 
-def _list_spec(path: str) -> IsolationSpec:
+def _list_spec(path: str, mode: Literal["empty", "file"] = "empty") -> IsolationSpec:
     async def seed(env: SeedEnv) -> Call:
         wh = await _fresh_wh(env)
         return Call("GET", path, ids=(str(wh),))
 
-    return IsolationSpec(seed=seed, cross_tenant="empty")
+    return IsolationSpec(seed=seed, cross_tenant=mode)
 
 
 async def test_harness_empty_mode_passes_scoped_list(
@@ -311,3 +322,15 @@ async def test_harness_empty_mode_non_json_is_controlled_failure(
     env.app.include_router(_list_router())
     failures = await run_isolation(env, _list_spec("/_iso5/not-json"), WH_VIEW, *worlds)
     assert any("kontrol A tidak memuat id seed" in f for f in failures), failures
+
+
+async def test_harness_file_mode_catches_leaks_and_empty_files(
+    env: IsoEnv, worlds: tuple[World, World]
+) -> None:
+    env.app.include_router(_list_router())
+    env.app.state.iso_admin = env.admin
+    assert await run_isolation(env, _list_spec("/_iso5/file", "file"), WH_VIEW, *worlds) == []
+    failures = await run_isolation(env, _list_spec("/_iso5/leaky-file", "file"), WH_VIEW, *worlds)
+    assert any("berkas B memuat data tenant A" in f for f in failures), failures
+    failures = await run_isolation(env, _list_spec("/_iso5/not-json", "file"), WH_VIEW, *worlds)
+    assert any("kontrol A tidak memuat teks seed" in f for f in failures), failures

@@ -185,6 +185,16 @@ _MESSAGES: dict[str, dict[str, tuple[str, str]]] = {
         "id": ("Jenis notifikasi tidak dikenal", "Jenis event notifikasi tidak terdaftar."),
         "en": ("Unknown notification type", "The notification event type is not registered."),
     },
+    "export.too_many_rows": {
+        "id": (
+            "Data terlalu banyak",
+            "Ekspor dibatasi 10.000 baris. Persempit dengan filter atau pencarian, lalu coba lagi.",
+        ),
+        "en": (
+            "Too many rows",
+            "Exports are limited to 10,000 rows. Narrow the list with filters or search and retry.",
+        ),
+    },
     "list.field_not_allowed": {
         # Sengaja satu pesan untuk field tak dikenal / tak terekspos / tak berhak / tak ber-flag.
         "id": (
@@ -871,6 +881,13 @@ class InvalidInput(RecordError):
     """Input tak valid yang baru terdeteksi di lapis service/controller (422 `request.invalid`)."""
 
     code = "request.invalid"
+    status_code = 422
+
+
+class ExportTooManyRows(RecordError):
+    """Hasil ekspor melebihi batas baris (422); pengguna menyaring data, bukan menerima potongan."""
+
+    code = "export.too_many_rows"
     status_code = 422
 
 

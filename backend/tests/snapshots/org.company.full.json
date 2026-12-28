@@ -68,7 +68,8 @@
       "filterable": false,
       "groupable": false,
       "nullable": true,
-      "maxLength": 16
+      "maxLength": 16,
+      "exportable": false
     },
     {
       "key": "address",

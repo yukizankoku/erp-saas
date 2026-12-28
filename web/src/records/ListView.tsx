@@ -6,6 +6,7 @@ import { isForbidden } from "../auth/errors";
 import { useI18n } from "../i18n-context";
 import { useApiLookupSource, useRefLabels } from "./ApiLookup";
 import type { ListDataSource, ListQuery } from "./datasource";
+import { ExportMenu } from "./ExportMenu";
 import { formatCell, isNumeric } from "./format";
 import { Lookup } from "./Lookup";
 import { groupableFields, isSortable, labelText, readableFields, safeGet, safeSet, shortId } from "./meta";
@@ -280,6 +281,7 @@ export function ListView({
 
   const pages = Math.max(1, Math.ceil(total / pageSize));
   const label = (f: FieldMeta) => labelText(f, t, locale);
+  const exported = columns.filter((f) => f.exportable !== false).map((f) => f.key);
   const colSpan = columns.length + (selectable ? 1 : 0) + (rowActions ? 1 : 0);
   const filtering = filter.search !== "" || Object.keys(filter.filters).length > 0;
 
@@ -386,7 +388,12 @@ export function ListView({
           </fieldset>
         </details>
         <Button disabled title={t("records.soon")}>{t("records.import")}</Button>
-        <Button disabled title={t("records.soon")}>{t("records.export")}</Button>
+        {!dataSource.exportFile ? (
+          <Button disabled title={t("records.soon")}>{t("records.export")}</Button>
+        ) : model.actions?.export && exported.length > 0 && (
+          <ExportMenu omitted={columns.filter((f) => f.exportable === false).map(label)}
+            run={(format) => dataSource.exportFile!({ ...filter, page: 1, pageSize }, exported, format)} />
+        )}
         {onCreate && <Button variant="primary" onClick={onCreate}>{t("records.new")}</Button>}
       </div>
 

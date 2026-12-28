@@ -349,6 +349,19 @@ def _list_spec(path: str, fresh: Callable[[SeedEnv], Awaitable[UUID]]) -> Isolat
     return IsolationSpec(seed=seed, cross_tenant="empty")
 
 
+def _export_spec(
+    path: str, menu: str, table: str, fresh: Callable[[SeedEnv], Awaitable[UUID]]
+) -> IsolationSpec:
+    async def seed(env: SeedEnv) -> Call:
+        sql = f"SELECT code FROM {table} WHERE tenant_id = :t AND id = :v"  # noqa: S608
+        new_id = await fresh(env)
+        async with env.admin.connect() as conn:
+            code = await conn.scalar(text(sql), {"t": env.tenant_id, "v": new_id})
+        return Call("GET", f"{_ORG}/{path}/export?format=csv", ids=(str(code),))
+
+    return IsolationSpec(seed=seed, cross_tenant="file", extra_permissions=(f"org.{menu}.view",))
+
+
 def _post_spec(
     path: str,
     table: str,
@@ -370,6 +383,15 @@ def _post_spec(
 
 SPECS.update(
     {
+        ("GET", f"{_ORG}/companies/export"): _export_spec(
+            "companies", "company", "companies", _fresh_company
+        ),
+        ("GET", f"{_ORG}/branches/export"): _export_spec(
+            "branches", "branch", "branches", _fresh_branch
+        ),
+        ("GET", f"{_ORG}/warehouses/export"): _export_spec(
+            "warehouses", "warehouse", "warehouses", _fresh_warehouse
+        ),
         ("GET", f"{_ORG}/companies"): _list_spec("companies", _fresh_company),
         ("GET", f"{_ORG}/companies/{{company_id}}"): _get_spec("companies", _fresh_company),
         ("DELETE", f"{_ORG}/companies/{{company_id}}"): _delete_spec(

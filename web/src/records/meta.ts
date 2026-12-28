@@ -48,6 +48,8 @@ export interface FieldMeta {
   sortable?: boolean;
   searchable?: boolean;
   readOnly?: boolean;
+  /** `false` = tampil di layar, tetapi tidak masuk berkas ekspor. */
+  exportable?: boolean;
   /** Hanya bisa diisi saat buat. */
   immutable?: boolean;
   /** Operator filter yang diterima server. */

@@ -1,0 +1,221 @@
+"""Ekspor tampilan list ke xlsx/csv (CORE-IMX-01/02, ADR 0015 bagian B).
+
+Filter, pencarian, dan urutan memakai grammar list yang sama (`list_query`), jadi baris yang keluar
+sama dengan yang boleh dilihat pemanggil di daftar. Kolom yang boleh diminta = field metadata yang
+terbaca pemanggil (`read_perm`, tanpa kolom redaksi `exportable: false`) + field kustom
+yang terlihat oleh role-nya.
+Permintaan yang melebihi `MAX_EXPORT_ROWS` ditolak, tidak dipotong diam-diam.
+"""
+
+import asyncio
+import re
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass, replace
+from datetime import UTC, date, datetime
+from decimal import Decimal, InvalidOperation
+from typing import Annotated, Any, Literal, Protocol
+from uuid import UUID
+
+import sqlalchemy as sa
+from fastapi import Query, Request, Response
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.framework.audit.recorder import record_event
+from app.framework.custom_fields.registry import customizable
+from app.framework.custom_fields.service import CustomFieldService
+from app.framework.custom_fields.visibility import FieldAudience, is_visible
+from app.framework.errors import (
+    ExportTooManyRows,
+    InvalidListParam,
+    ListFieldNotAllowed,
+    PermissionDenied,
+    preferred_language,
+)
+from app.framework.imx.export import CSV_MIME, XLSX_MIME, write_rows_csv, write_rows_xlsx
+from app.framework.imx.spec import ALL_COLUMNS, ColumnSpec, SheetSpec
+from app.framework.list_query import CUSTOM_PREFIX, ListParams, ListResult
+from app.framework.ui_meta import build_meta, permission_code, ui_models
+
+MAX_EXPORT_ROWS = 10_000
+MAX_EXPORT_COLUMNS = 100
+_COLUMN = re.compile(r"^(cf\.)?[a-z][a-z0-9_]{0,63}$")
+
+# Nama field per model: {field: (id, en)}; disamakan dengan katalog web oleh test.
+FieldLabels = Mapping[str, tuple[str, str]]
+
+
+class ExportAccess(FieldAudience, Protocol):
+    """Subset `AccessContext` yang dibutuhkan ekspor."""
+
+    @property
+    def permissions(self) -> frozenset[str]: ...
+
+    @property
+    def company_id(self) -> UUID | None: ...
+
+
+@dataclass(frozen=True, slots=True)
+class ExportParams:
+    format: Literal["xlsx", "csv"] = "xlsx"
+    columns: tuple[str, ...] = ()  # kosong = kolom default daftar
+    lang: str = "id"
+
+
+def export_params(
+    request: Request,
+    format: Annotated[Literal["xlsx", "csv"], Query()] = "xlsx",
+    columns: Annotated[
+        str | None,
+        Query(max_length=4000, description="Mis. `code,legal_name,cf.region`; urutan dipakai."),
+    ] = None,
+) -> ExportParams:
+    keys: tuple[str, ...] = ()
+    if columns is not None and columns.strip():
+        keys = tuple(k.strip() for k in columns.split(","))
+        if len(keys) > MAX_EXPORT_COLUMNS or len(set(keys)) != len(keys):
+            raise InvalidListParam("columns")
+        if any(_COLUMN.fullmatch(k) is None for k in keys):
+            raise InvalidListParam("columns")
+    lang = preferred_language(request.headers.get("accept-language"))
+    return ExportParams(format=format, columns=keys, lang=lang)
+
+
+@dataclass(frozen=True, slots=True)
+class ExportPlan:
+    """Hasil pemeriksaan izin & kolom; `params` dipakai pemanggil untuk memuat baris."""
+
+    model_key: str
+    table: str
+    params: ListParams
+    sheet: SheetSpec
+    numeric: frozenset[str]
+    export: ExportParams
+    active_company: UUID | None = None  # `X-Company-Id`
+    filter_company: UUID | None = None  # dari query: belum tentu ada atau dalam scope
+
+
+async def plan_export(
+    session: AsyncSession,
+    access: ExportAccess,
+    model_key: str,
+    params: ListParams,
+    export: ExportParams,
+    labels: FieldLabels,
+    *,
+    company_id: UUID | None = None,
+) -> ExportPlan:
+    """Izin `export` diperiksa route; di sini `view` (isi berkas = isi daftar) dan kolom.
+
+    `company_id` = filter company daftar; bila ada, field kustom memakai definisi company itu."""
+    ui, model = ui_models()[model_key]
+    if permission_code(ui, "view") not in access.permissions:
+        raise PermissionDenied()
+    pick = 1 if export.lang == "en" else 0
+    columns: dict[str, str] = {}
+    default: list[str] = []
+    numeric: set[str] = set()
+    for field in build_meta(model_key, access.permissions)["fields"]:
+        key = field["key"]
+        if field.get("exportable") is False:
+            continue
+        columns[key] = labels[key][pick]
+        if field["listDefault"]:
+            default.append(key)
+    if any(k.startswith(CUSTOM_PREFIX) for k in export.columns) and customizable.is_registered(
+        model_key
+    ):
+        specs = await CustomFieldService(session).effective_fields(
+            model_key, company_id or access.company_id
+        )
+        for spec in specs.values():
+            if spec.field_type == "file" or not is_visible(spec, access):
+                continue
+            key = f"{CUSTOM_PREFIX}{spec.key}"
+            label_id = spec.label.get("id", spec.key)
+            columns[key] = (spec.label.get("en") or label_id) if pick else label_id
+            if spec.field_type in ("integer", "decimal", "money"):
+                numeric.add(key)
+    # Kolom terlarang dan tak dikenal sengaja identik (422), seperti sort/filter.
+    if any(k not in columns for k in export.columns):
+        raise ListFieldNotAllowed("columns")
+    chosen = export.columns or tuple(default)
+    return ExportPlan(
+        model_key=model_key,
+        table=str(sa.inspect(model).local_table.name),
+        params=replace(params, page=1, page_size=MAX_EXPORT_ROWS, group_by=None),
+        sheet=SheetSpec(model_key, tuple(ColumnSpec(k, columns[k]) for k in chosen)),
+        numeric=frozenset(numeric),
+        export=export,
+        active_company=access.company_id,
+        filter_company=company_id,
+    )
+
+
+def complete_rows[T](result: ListResult[T]) -> Sequence[T]:
+    """Baris hasil `plan.params`; 422 bila melebihi batas (ditolak, tidak dipotong diam-diam)."""
+    if result.has_more:
+        raise ExportTooManyRows()
+    return result.items
+
+
+def _cell(value: Any, *, numeric: bool) -> Any:
+    if isinstance(value, datetime):  # Excel tak mengenal zona waktu → teks ISO UTC, tak ambigu
+        return (value.astimezone(UTC) if value.tzinfo else value).isoformat(timespec="seconds")
+    if isinstance(value, list | tuple | set | frozenset):
+        return ", ".join(str(v) for v in value)
+    if numeric and isinstance(value, str):  # desimal field kustom tersimpan sebagai teks
+        try:
+            return Decimal(value)
+        except InvalidOperation:
+            return value
+    if value is None or isinstance(value, bool | int | Decimal | date | str):
+        return value
+    return str(value)
+
+
+async def render_export(
+    session: AsyncSession,
+    plan: ExportPlan,
+    rows: Sequence[Mapping[str, Any]],
+) -> Response:
+    """Tulis berkas & event audit `export` (tanpa nilai filter); pemanggil yang commit.
+
+    `rows` berasal dari `complete_rows`."""
+    keys = [c.key for c in plan.sheet.columns]
+    cells = [{k: _cell(r.get(k), numeric=k in plan.numeric) for k in keys} for r in rows]
+    xlsx = plan.export.format == "xlsx"
+    writer = write_rows_xlsx if xlsx else write_rows_csv
+    # Penulisan berkas berat CPU: di thread agar event loop tetap melayani request lain.
+    content = await asyncio.to_thread(writer, plan.sheet, cells, allowed=ALL_COLUMNS)
+    await record_event(
+        session,
+        "export",
+        entity_type=plan.table,
+        # Filter query baru terbukti sah bila ada barisnya; jangan mencatat id sembarang.
+        company_id=plan.active_company or (plan.filter_company if rows else None),
+        details={
+            "format": plan.export.format,
+            "rows": len(rows),
+            "columns": keys,
+            "filters": sorted({t.field for t in plan.params.filters}),
+            "search": plan.params.q is not None,
+        },
+    )
+    name = f"{plan.model_key.replace('.', '-')}-{datetime.now(UTC):%Y%m%d}.{plan.export.format}"
+    return Response(
+        content,
+        media_type=XLSX_MIME if xlsx else CSV_MIME,
+        headers={
+            "Content-Disposition": f'attachment; filename="{name}"',
+            "Cache-Control": "no-store",
+            "X-Content-Type-Options": "nosniff",
+        },
+    )
+
+
+EXPORT_RESPONSES: dict[int | str, dict[str, Any]] = {
+    200: {
+        "description": "Berkas ekspor",
+        "content": {XLSX_MIME: {}, "text/csv": {}},
+    }
+}

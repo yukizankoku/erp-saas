@@ -82,6 +82,7 @@ class IsolationSpec:
     seed: Callable[[SeedEnv], Awaitable[Call]] | None = None
     mode: Mode = Mode.TENANT
     # Perilaku tenant B pada data A: "not_found" = 404; "empty" = 200 tanpa data A (id/total);
+    # "file" = seperti "empty" untuk respons berkas teks (CSV): `Call.ids` berisi teks unik data A;
     # "denied" = 403/404 (mis. header company milik A ditolak sebelum lookup).
     # "reference_invalid" = 422 (POST yang merujuk id milik A; sama dengan id tak ada, tanpa
     # oracle); "own_tenant" = 2xx tetapi tertulis di tenant B (POST tanpa referensi) — pasangkan
@@ -89,7 +90,7 @@ class IsolationSpec:
     # "self" = 2xx karena rute hanya bekerja atas data milik pemanggil sendiri (tanpa id data A);
     # isolasi dibuktikan oleh `intact` (data A tak berubah), jadi `intact` wajib untuk rute non-GET.
     cross_tenant: Literal[
-        "not_found", "empty", "denied", "reference_invalid", "own_tenant", "self"
+        "not_found", "empty", "file", "denied", "reference_invalid", "own_tenant", "self"
     ] = "not_found"
     extra_permissions: tuple[str, ...] = ()  # permission lain yang dibutuhkan handler
     # Status member tenant A tanpa permission. Rute `require_permission`: 403. Rute `member` yang
@@ -249,6 +250,17 @@ def _check_empty(
     return None
 
 
+def _check_file(cross: httpx.Response, control: httpx.Response, call: Call, own: Call) -> list[str]:
+    """Mode "file": berkas kontrol A memuat teks unik seed; berkas B tidak memuat data A."""
+    if not own.ids or any(i not in control.text for i in own.ids):
+        return [f"kontrol A tidak memuat teks seed: {control.text[:120]}"]
+    if cross.status_code != 200:
+        return [f"{cross.status_code} {cross.text[:120]} (wajib 200)"]
+    if any(i in cross.text for i in (*call.ids, *own.ids)):
+        return ["berkas B memuat data tenant A"]
+    return []
+
+
 async def _check_own_tenant(
     env: IsoEnv, spec: IsolationSpec, cross: httpx.Response, world_b: World
 ) -> list[str]:
@@ -330,6 +342,8 @@ async def run_isolation(
         failures.append(f"tenant B → data A: {cross.status_code} (wajib 403/404)")
     elif spec.cross_tenant == "reference_invalid" and cross.status_code != 422:
         failures.append(f"tenant B → data A: {cross.status_code} (wajib 422)")
+    elif spec.cross_tenant == "file":
+        failures.extend(_check_file(cross, control, call, control_call))
     elif spec.cross_tenant == "own_tenant" and cross.status_code not in (200, 201):
         failures.append(f"tenant B → tenant sendiri: {cross.status_code} (wajib 2xx)")
     elif spec.cross_tenant == "own_tenant":

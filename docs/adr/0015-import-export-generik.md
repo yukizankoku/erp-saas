@@ -29,10 +29,32 @@ menghormati keamanan level field.
 6. Nomor baris pada galat = nomor baris spreadsheet (header = 1). Kunci duplikat dalam satu berkas dilaporkan
    sebagai galat baris. Referensi (`ref`) diselesaikan lewat resolver pemanggil; tak ditemukan/ambigu = galat.
 
-## Ditunda (bagian B)
+## Ditunda (bagian B, impor)
 Rute HTTP (unduh template, unggah, dry-run, unduh galat) dengan permission & `require_module`; antrean job impor
 besar (`JobQueue`) beserta tabel job/riwayat; unggah via lampiran (`ObjectStorage`) dan pemindaian; integrasi
 dynamic fields (menunggu #82); spesifikasi isolasi tenant untuk endpoint baru; pencatatan audit per paket impor.
+
+## Bagian B1: ekspor tampilan daftar (CORE-IMX-01)
+`GET <list>/export?format=xlsx|csv&columns=...` (`framework/list_export.py`), pertama untuk company, cabang, gudang.
+- **Baris** lewat service daftar yang sama (scope, RLS, filter, `q`, `sort`, `company_id`, `branch_id`); `page`,
+  `page_size`, `group_by` diabaikan.
+  Butuh izin `export` **dan** `view`.
+- **Kolom** = field metadata yang terbaca pemanggil + `cf.<key>` yang terlihat oleh role-nya; kosong = kolom default
+  daftar. Kolom redaksi (`exportable: false`, mis. NPWP) tidak masuk berkas. Kolom terlarang, tersembunyi, atau tak dikenal dijawab identik (422 `list.field_not_allowed`).
+- **Isi:** referensi memakai nama target (aturan label ADR 0019), waktu memakai teks ISO UTC, angka field kustom memakai
+  sel angka, relasi field kustom masih berupa UUID. Pemegang `org.branch.view` + `export` tanpa `org.company.view` jadi
+  melihat nama badan hukum induknya; diterima, sama dengan aturan label `reference` ADR 0019 §3.
+- **Field kustom** memakai definisi company aktif atau `company_id`. Tanpa keduanya, field yang hanya terlihat lewat definisi
+  company tidak bisa diminta (422), walau tampil di daftar lintas company.
+- **Escape:** karakter kontrol yang tidak sah di XML dibuang. Khusus CSV, bagian setelah `;`, tab, dan baris baru di dalam
+  nilai ikut di-escape: Excel ber-locale Indonesia memisah sel dengan `;`.
+- **Paket:** rute ekspor bertanda `allow_when_archived` (ADR 0020 §6).
+- **Batas** 10.000 baris: lebih dari itu 422 `export.too_many_rows`, tidak dipotong. Penulisan berkas di thread.
+- **Audit:** satu event `export` per berkas (format, jumlah baris, kolom, nama field filter; tanpa nilai filter).
+- Judul kolom id/en di `FIELD_LABELS` per modul, disamakan dengan `packages/i18n` oleh test.
+
+Tombol Ekspor di `ListView` mengirim filter, urutan, dan kolom yang tampil. Belum ada: ekspor besar lewat job (CORE-IMX-08),
+batas laju/konkurensi (#273, wajib sebelum modul bertabel besar memakainya), dan layar unduh untuk tenant arsip (#274).
 
 ## Alternatif
 Pandas (ditolak: berat, evaluasi tipe implisit); menulis `'` hanya untuk CSV (ditolak: XLSX tetap bisa

@@ -99,8 +99,8 @@ def test_unknown_key_raises() -> None:
 
 _FIELD_KEYS = {
     "key", "labelKey", "type", "required", "readOnly", "listDefault", "searchable", "sortable",
-    "filterable", "groupable", "immutable", "filterOps", "maxLength", "options", "ref", "widget",
-    "tab", "readPerm", "writePerm", "defaultValue", "nullable",
+    "filterable", "groupable", "exportable", "immutable", "filterOps", "maxLength", "options",
+    "ref", "widget", "tab", "readPerm", "writePerm", "defaultValue", "nullable",
 }  # fmt: skip
 
 
