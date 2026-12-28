@@ -100,7 +100,7 @@
   isi role, akses data, suspend/aktifkan (dicoba di browser + backend lokal); izin tulis & paket baca-saja lewat probe `memberAccess`. #270 (`4522a55`, #260
   butir 1 & 3): guard IAM menganggap user nonaktif tanpa izin/scope, suspend cek ulang izin (butir 2 dibiarkan: melonggarkan guard). #272 (#257 ditutup): maks. 50 galat per 422.
   #275 (#13 bagian B1): ekspor xlsx/csv daftar org + tombol di `ListView` (`framework/list_export.py`, `org/exports.py`); daftar baru: tiru `org/exports.py`,
-  tandai `allow_when_archived`; kolom redaksi = `exportable: false`. #276 (#273 ditutup): `export_slot` = 1 ekspor/pengguna, 3/proses, 10/menit; koneksi DB dilepas saat menulis.
+  tandai `allow_when_archived`; kolom redaksi = `exportable: false`. #276 (#273 ditutup): `export_slot` = 1 ekspor/pengguna, 2/tenant, 3/proses, 10/menit; koneksi DB dilepas saat menulis.
 ## Dalam review / menunggu
 - **#165 ADR 0020 Diterima** (PO 25 Des): Trial 30 hr (PO 26 Des, migrasi `0021`; awalnya 14)/5 user/1 co/2 cab/2 gdg/200 MB; tenant lama `business`; audit lihat 90 hr,
   simpan fisik min 1 thn; baca-saja +profil/password/MFA/paket; arsip 30 hr→purge manual; user suspend tak dihitung.

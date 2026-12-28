@@ -7,16 +7,18 @@ import io
 import json
 import threading
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 from uuid import uuid4
 
 import httpx
 import pytest
 from openpyxl import load_workbook
 from sqlalchemy import text
-from sqlalchemy.ext.asyncio import AsyncEngine
+from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
 
+from app.core.tenancy.context import tenant_context
 from app.framework import list_export
+from app.framework.errors import ExportBusy
 from app.framework.ui_meta import exposed_fields, ui_models
 from app.modules.iam.services import ScopeSpec
 from app.modules.org.exports import FIELD_LABELS
@@ -299,6 +301,75 @@ async def test_rate_limit_counts_finished_exports_per_user(
     assert _code(r) == (429, "export.rate_limited")
     assert r.headers["retry-after"] == "60"
     _csv(await client.get(f"{API}/warehouses/export", params=params, headers=second))
+
+
+async def test_refused_exports_count_towards_the_rate_limit(
+    app: Any,
+    client: httpx.AsyncClient,
+    admin_engine: AsyncEngine,
+    world: World,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    member = await _member(app, client, admin_engine, world, EXPORT)
+    monkeypatch.setattr(list_export, "EXPORTS_PER_MINUTE", 2)
+    url, params = f"{API}/companies/export", {"format": "csv", "columns": "npwp"}
+    for _ in range(2):
+        assert _code(await client.get(url, params=params, headers=member))[0] == 422
+    r = await client.get(url, params=params, headers=member)
+    assert _code(r) == (429, "export.rate_limited")
+    monkeypatch.setattr(list_export, "_WINDOW_SECONDS", 0.0)  # jendela lewat → bersih lagi
+    assert _code(await client.get(url, params=params, headers=member))[0] == 422
+    assert len(list_export._attempts) == 1
+
+
+async def test_slots_are_shared_fairly_between_tenants_and_users() -> None:
+    session = cast(AsyncSession, None)  # tanpa pengguna/DB tidak dipakai sebelum slot diambil
+    a, b, ann = uuid4(), uuid4(), uuid4()
+    list_export._running.update({(a, uuid4()), (a, ann)})
+    try:
+        with tenant_context(a), pytest.raises(ExportBusy):  # jatah tenant A habis
+            async with list_export.export_slot(session):
+                pass
+        with tenant_context(b, user_id=ann), pytest.raises(ExportBusy):  # akun yang sama
+            async with list_export.export_slot(session):
+                pass
+        with tenant_context(b):  # slot terakhir tersisa untuk tenant lain
+            async with list_export.export_slot(session):
+                assert len(list_export._running) == 3
+    finally:
+        list_export._running.clear()
+        list_export._attempts.clear()
+
+
+async def test_a_cancelled_request_keeps_its_slot_until_the_file_is_written(
+    app: Any,
+    client: httpx.AsyncClient,
+    admin_engine: AsyncEngine,
+    world: World,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    member = await _member(app, client, admin_engine, world, EXPORT)
+    writing, release = threading.Event(), threading.Event()
+
+    def slow(*_: Any, **__: Any) -> bytes:
+        writing.set()
+        assert release.wait(20)
+        return b""
+
+    monkeypatch.setattr(list_export, "write_rows_csv", slow)
+    task = asyncio.create_task(
+        client.get(f"{API}/branches/export", params={"format": "csv"}, headers=member)
+    )
+    try:
+        assert await asyncio.to_thread(writing.wait, 10)
+        task.cancel()
+        await asyncio.sleep(0.05)
+        assert len(list_export._running) == 1
+    finally:
+        release.set()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    assert list_export._running == set()
 
 
 async def test_slots_are_limited_and_the_connection_is_free_while_writing(

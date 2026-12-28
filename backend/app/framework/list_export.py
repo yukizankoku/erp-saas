@@ -6,12 +6,14 @@ terbaca pemanggil (`read_perm`, tanpa kolom redaksi `exportable: false`) + field
 yang terlihat oleh role-nya.
 Permintaan yang melebihi `MAX_EXPORT_ROWS`/`MAX_EXPORT_CELLS` ditolak, tidak dipotong diam-diam.
 
-Beban (#273): ekspor berjalan di dalam `export_slot` (satu per pengguna, `MAX_CONCURRENT_EXPORTS`
-per proses, `EXPORTS_PER_MINUTE` per pengguna) dan melepas koneksi DB selama berkas ditulis.
+Beban (#273): ekspor berjalan di dalam `export_slot` (batas per pengguna, tenant, dan proses) dan
+melepas koneksi DB selama berkas ditulis.
 """
 
 import asyncio
 import re
+import time
+from collections import deque
 from collections.abc import AsyncIterator, Mapping, Sequence
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, replace
@@ -47,28 +49,51 @@ MAX_EXPORT_ROWS = 10_000
 MAX_EXPORT_COLUMNS = 100
 MAX_EXPORT_CELLS = 300_000  # xlsx ±10 µs/sel: paling lama beberapa detik CPU per berkas
 MAX_CONCURRENT_EXPORTS = 3  # per proses
-EXPORTS_PER_MINUTE = 10  # per pengguna per tenant, dihitung dari event audit `export`
+MAX_CONCURRENT_EXPORTS_PER_TENANT = 2  # selalu tersisa slot untuk tenant lain
+EXPORTS_PER_MINUTE = 10  # per pengguna: percobaan di proses ini, dan berkas selesai dari audit
+_WINDOW_SECONDS = 60.0
 _COLUMN = re.compile(r"^(cf\.)?[a-z][a-z0-9_]{0,63}$")
 
 # Nama field per model: {field: (id, en)}; disamakan dengan katalog web oleh test.
 FieldLabels = Mapping[str, tuple[str, str]]
 
 
-# Ekspor yang sedang berjalan di proses ini: (tenant, pengguna).
+# Keadaan proses ini. Ekspor yang sedang berjalan: (tenant, pengguna); percobaan: waktu monotonic.
 _running: set[tuple[UUID, UUID | None]] = set()
+_attempts: dict[UUID, deque[float]] = {}
+
+
+def _count_attempt(user_id: UUID) -> None:
+    """Batas laju di memori: ikut menghitung permintaan yang akhirnya ditolak (mis. 422)."""
+    now = time.monotonic()
+    for key in [k for k, times in _attempts.items() if now - times[-1] >= _WINDOW_SECONDS]:
+        del _attempts[key]
+    times = _attempts.setdefault(user_id, deque())
+    while times and now - times[0] >= _WINDOW_SECONDS:
+        times.popleft()
+    if len(times) >= EXPORTS_PER_MINUTE:
+        raise ExportRateLimited()
+    times.append(now)
 
 
 @asynccontextmanager
 async def export_slot(session: AsyncSession) -> AsyncIterator[None]:
     """Jatah satu ekspor; 429 bila penuh. Menolak, bukan mengantre: permintaan yang menunggu tetap
     memegang koneksi DB dari pemeriksaan izinnya."""
-    user_id = current_user_id()
-    key = (require_tenant_id(), user_id)
-    if key in _running or len(_running) >= MAX_CONCURRENT_EXPORTS:
+    tenant_id, user_id = require_tenant_id(), current_user_id()
+    if user_id is not None:
+        _count_attempt(user_id)
+    own = sum(tenant == tenant_id for tenant, _ in _running)
+    if (
+        len(_running) >= MAX_CONCURRENT_EXPORTS
+        or own >= MAX_CONCURRENT_EXPORTS_PER_TENANT
+        or any(user == user_id for _, user in _running)  # satu akun, tenant mana pun
+    ):
         raise ExportBusy()
+    key = (tenant_id, user_id)
     _running.add(key)  # tanpa `await` sejak pemeriksaan, jadi tidak ada celah di event loop
     try:
-        if user_id is not None:
+        if user_id is not None:  # lintas instance: berkas yang selesai, dari audit
             recent = await recent_events(session, "export", user_id, timedelta(minutes=1))
             if recent >= EXPORTS_PER_MINUTE:
                 raise ExportRateLimited()
@@ -222,7 +247,12 @@ async def render_export(
     writer = write_rows_xlsx if xlsx else write_rows_csv
     await session.commit()  # hanya baca sampai di sini
     # Penulisan berkas berat CPU: di thread agar event loop tetap melayani request lain.
-    content = await asyncio.to_thread(writer, plan.sheet, cells, allowed=ALL_COLUMNS)
+    writing = asyncio.create_task(asyncio.to_thread(writer, plan.sheet, cells, allowed=ALL_COLUMNS))
+    try:
+        content = await asyncio.shield(writing)
+    except asyncio.CancelledError:
+        await asyncio.wait({writing})  # thread tak bisa dihentikan: slot ditahan sampai selesai
+        raise
     await record_event(
         session,
         "export",
