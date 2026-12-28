@@ -90,7 +90,8 @@ class ExportPlan:
     sheet: SheetSpec
     numeric: frozenset[str]
     export: ExportParams
-    company_id: UUID | None = None  # company aktif/tersaring, untuk audit
+    active_company: UUID | None = None  # `X-Company-Id`
+    filter_company: UUID | None = None  # dari query: belum tentu ada atau dalam scope
 
 
 async def plan_export(
@@ -145,7 +146,8 @@ async def plan_export(
         sheet=SheetSpec(model_key, tuple(ColumnSpec(k, columns[k]) for k in chosen)),
         numeric=frozenset(numeric),
         export=export,
-        company_id=company_id or access.company_id,
+        active_company=access.company_id,
+        filter_company=company_id,
     )
 
 
@@ -189,7 +191,8 @@ async def render_export(
         session,
         "export",
         entity_type=plan.table,
-        company_id=plan.company_id,
+        # Filter query baru terbukti sah bila ada barisnya; jangan mencatat id sembarang.
+        company_id=plan.active_company or (plan.filter_company if rows else None),
         details={
             "format": plan.export.format,
             "rows": len(rows),

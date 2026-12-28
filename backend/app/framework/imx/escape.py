@@ -45,4 +45,10 @@ def safe_csv_cell(value: Any) -> Any:
     if not isinstance(cell, str) or _CSV_BREAK.search(cell) is None:
         return cell
     first, *rest = _CSV_BREAK.split(cell)
-    return first + "".join(p if i % 2 == 0 else escape_formula(p) for i, p in enumerate(rest))
+    return first + "".join(p if i % 2 == 0 else _escape_segment(p) for i, p in enumerate(rest))
+
+
+def _escape_segment(value: str) -> str:
+    """Kutip di depan tidak melindungi: `"=1` ditulis `""=1`, dibaca sel kosong lalu rumus."""
+    bare = value.lstrip('"')
+    return "'" + value if escape_formula(bare) != bare else value

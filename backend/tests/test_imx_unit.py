@@ -2,6 +2,7 @@
 
 import csv
 import io
+import itertools
 import zipfile
 from datetime import date
 from decimal import Decimal
@@ -77,6 +78,8 @@ def test_csv_escapes_formula_prefixes(value):
         ("=1;=2", "'=1;'=2"),
         ("a;\uff1d1", "a;'\uff1d1"),
         ("\x01=1", "'=1"),
+        ('Cabang;"=1+1;x', "Cabang;'\"=1+1;x"),
+        ('a\n""=1+1;z', 'a\n\'""=1+1;z'),
         ("Jl. Melati 1; RT 2, -", "Jl. Melati 1; RT 2, -"),  # koma aman: nilainya dikutip
     ],
 )
@@ -554,3 +557,16 @@ def test_parse_number_rejects_underscore_separator() -> None:
 
     assert _parse_number("1_0") is None
     assert _parse_number("10") == Decimal("10")
+
+
+def test_csv_never_starts_a_formula_cell_in_either_separator():
+    """Semua string pendek dari alfabet berbahaya, dibaca ulang dengan `,` maupun `;`."""
+    spec = SheetSpec("x", tuple(ColumnSpec(k, k.upper()) for k in "abc"))
+    for n in range(1, 5):
+        for chars in itertools.product('=";,\na ', repeat=n):
+            row = {"a": "Z", "b": "".join(chars) + "+1", "c": "akhir"}
+            text = _csv_text(write_rows_csv(spec, [row], allowed=ALL_COLUMNS))
+            for sep in ",;":
+                for cells in csv.reader(io.StringIO(text, newline=""), delimiter=sep):
+                    bad = [c for c in cells if c.lstrip(" \n")[:1] in ("=", "+")]
+                    assert not bad, (row["b"], sep, bad)

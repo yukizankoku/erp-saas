@@ -6,6 +6,7 @@ import io
 import json
 from pathlib import Path
 from typing import Any
+from uuid import uuid4
 
 import httpx
 import pytest
@@ -238,12 +239,17 @@ async def test_every_export_is_audited_without_filter_values(
     active = member | {"X-Company-Id": str(world.company_x)}
     r = await client.get(f"{API}/branches/export", params=params, headers=active)
     assert len(_csv(r)) == 2
+    foreign = {"format": "csv", "company_id": str(uuid4())}
+    r = await client.get(f"{API}/branches/export", params=foreign, headers=member)
+    assert len(_csv(r)) == 1
     async with admin_engine.connect() as conn:
         sql = text(
             "SELECT entity_type, details, actor_user_id, company_id FROM audit_log "
             "WHERE tenant_id = :t AND action = 'export'"
         )
-        (row,) = (await conn.execute(sql, {"t": world.tenant_id})).all()
+        rows = (await conn.execute(sql, {"t": world.tenant_id})).all()
+    row, empty = sorted(rows, key=lambda r: -r.details["rows"])
+    assert empty.company_id is None  # id dari query yang tidak cocok baris mana pun tak dicatat
     assert row.entity_type == "branches" and row.actor_user_id is not None
     assert row.company_id == world.company_x
     assert row.details == {
