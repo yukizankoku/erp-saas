@@ -110,7 +110,7 @@
 0. Pekerja job (`get_job_runner`) belum ada di deployment: pengingat, purge, dan GC hanya mengantre (#248 butir 3, #247).
 1. 8B job `audit.prune_partitions` (jalur owner). Penulis IAM baru WAJIB `_serialize_authz_changes` pertama (ADR 0008);
    penambahan record ber-kuota hanya lewat repository/`ensure_capacity` (guard flush menolak selain itu, ADR 0020 §5 + catatan #217).
-2. #16 sisa: tautan email, HR. #65 sisa: foto profil. #291 header keamanan web (CSP/HSTS). Detail undangan: ADR 0008 addendum.
+2. #16 sisa: tautan email, HR. #65 sisa: foto profil. #291 header keamanan web (CSP/HSTS). #292 bagi suite backend CI (p2; batas job kini 25 mnt). Detail undangan: ADR 0008 addendum.
 3. Adapter storage nyata (S3-kompatibel; biaya/layanan → PO; prasyarat #247); route local-storage dev selesai (#162). Frontend: UI `settings` company. Pemilih cabang
    butuh desain konteks cabang di backend (belum ada `X-Branch-Id`) — perlu architect dulu.
 4. #21: UI-META-5 (panel samping, workflow; label kustom wajib teks — ADR 0019); #26 signup; #22/#23 generator (#14 kini merged).
