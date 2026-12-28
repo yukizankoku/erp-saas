@@ -8,6 +8,16 @@ export type RolePage = components["schemas"]["RolePage"];
 export type RoleCreate = components["schemas"]["RoleCreate"];
 export type RoleUpdate = components["schemas"]["RoleUpdate"];
 export type PermissionMenu = components["schemas"]["PermissionMenu"];
+export type Member = components["schemas"]["MemberRead"];
+export type MemberListItem = components["schemas"]["MemberListItem"];
+export type MemberPage = components["schemas"]["MemberPage"];
+export type MemberScope = components["schemas"]["MemberScope"];
+export type MemberStatus = "active" | "inactive";
+/** `readOnly`: paket baca-saja, hanya menonaktifkan anggota yang masih boleh (ADR 0020 §6). */
+export interface MemberAccess {
+  edit: boolean;
+  readOnly: boolean;
+}
 
 const NIL_ID = "00000000-0000-0000-0000-000000000000";
 
@@ -23,7 +33,9 @@ async function allowed(probe: () => Promise<unknown>): Promise<boolean> {
   }
 }
 
-/** Klien tipis role `/api/v1/iam`; non-2xx dilempar sebagai `ApiError`. */
+const versioned = (m: Member) => ({ path: { membership_id: m.id }, header: { "If-Match": `"${m.version}"` } });
+
+/** Klien tipis role & anggota `/api/v1/iam`; non-2xx dilempar sebagai `ApiError`. */
 export function createIamApi(client: ApiClient["client"]) {
   return {
     async permissions(): Promise<PermissionMenu[]> {
@@ -62,6 +74,60 @@ export function createIamApi(client: ApiClient["client"]) {
           body: {},
         }),
       ),
+    /** Semua role (untuk form penugasan), maks 20 halaman × 200. */
+    async allRoles(): Promise<Role[]> {
+      const all: Role[] = [];
+      for (let p = 1; p <= 20; p++) {
+        const res = await this.list(p, 200);
+        all.push(...res.items);
+        if (!res.has_more) break;
+      }
+      return all;
+    },
+    async members(page: number, pageSize: number, filter: { q: string; status: MemberStatus | "" }): Promise<MemberPage> {
+      const q = filter.q.trim();
+      const { data } = await client.GET("/api/v1/iam/members", {
+        params: { query: { page, page_size: pageSize, ...(q ? { q } : {}), ...(filter.status ? { status: filter.status } : {}) } },
+      });
+      return data!;
+    },
+    async member(id: string): Promise<Member> {
+      const { data } = await client.GET("/api/v1/iam/members/{membership_id}", { params: { path: { membership_id: id } } });
+      return data!;
+    },
+    async setMemberRoles(member: Member, roleIds: string[]): Promise<Member> {
+      const { data } = await client.PUT("/api/v1/iam/members/{membership_id}/roles", { params: versioned(member), body: { role_ids: roleIds } });
+      return data!;
+    },
+    async setMemberScopes(member: Member, scopeAll: boolean, scopes: MemberScope[]): Promise<Member> {
+      const { data } = await client.PUT("/api/v1/iam/members/{membership_id}/scopes", {
+        params: versioned(member),
+        body: { scope_all: scopeAll, scopes: scopeAll ? [] : scopes },
+      });
+      return data!;
+    },
+    async suspend(id: string): Promise<void> {
+      await client.POST("/api/v1/iam/members/{membership_id}/suspend", { params: { path: { membership_id: id } } });
+    },
+    async reactivate(id: string): Promise<void> {
+      await client.POST("/api/v1/iam/members/{membership_id}/reactivate", { params: { path: { membership_id: id } } });
+    },
+    /** Uji izin seperti `canEdit` (tanpa `If-Match` = tidak menulis); izin dicek server sebelum status paket. */
+    async memberAccess(): Promise<MemberAccess> {
+      let readOnly = false;
+      const edit = await allowed(async () => {
+        try {
+          await client.PUT("/api/v1/iam/members/{membership_id}/roles", {
+            params: { path: { membership_id: NIL_ID }, header: {} as { "If-Match": string } },
+            body: { role_ids: [] },
+          });
+        } catch (e) {
+          readOnly = e instanceof ApiError && e.code === "plan.read_only";
+          throw e;
+        }
+      });
+      return { edit, readOnly };
+    },
   };
 }
 export type IamApi = ReturnType<typeof createIamApi>;
