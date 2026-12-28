@@ -268,6 +268,15 @@ async def test_delete_and_a_new_reference_wait_for_each_other(
         assert await services.lock_active_roles(writer, {role}) == {role}
         async with app_session(factory, world.tenant_id) as s:
             await s.execute(text("SET LOCAL lock_timeout = '300ms'"))
+            await services.edit_role(  # mengubah role tidak ikut menunggu
+                s,
+                actor_id=world.owner_id,
+                role_id=role,
+                values={"name": "Baru", "permissions": [VIEW]},
+                expected_version=1,
+            )
+            await s.rollback()
+            await s.execute(text("SET LOCAL lock_timeout = '300ms'"))
             with pytest.raises(DBAPIError, match="lock timeout"):
                 await delete(s)
             await s.rollback()

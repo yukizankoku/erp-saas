@@ -340,15 +340,19 @@ ditolak, karena akses anggota dan jalur persetujuan berubah tanpa disadari.
   `custom_field` (definisi aktif yang membatasi role). Pemeriksaan melihat seluruh tenant, bukan scope aktor.
 - **Hook, bukan impor:** `iam` tidak mengenal modul pemakai. Modul yang menyimpan `role_id` mendaftarkan pemeriksa lewat
   `iam.role_usage.register_role_usage` di `app/main.py` dan menambah pesan `iam.role_in_use.item.<jenis>`.
-- **Lomba dengan rujukan baru:** `delete_role` mengunci baris role `FOR UPDATE` lalu memeriksa. Penugasan ke anggota sudah
+  `tests/test_role_usage_meta.py` gagal bila ada kolom baru yang merujuk role tanpa pemeriksa; rujukan di dalam JSONB
+  (mis. `route_snapshot`) tidak terdeteksi otomatis.
+- **Lomba dengan rujukan baru:** `delete_role` mengunci baris role `FOR UPDATE` lalu memeriksa. Perubahan role dan member
+  memakai `FOR NO KEY UPDATE`, sehingga tidak menunggu transaksi yang hanya merujuk baris itu. Penugasan ke anggota sudah
   berurutan lewat kunci tenant (#201). Modul lain wajib memakai `services.lock_active_roles` (`FOR KEY SHARE`) sebelum
   menyimpan rujukan; approval memakainya saat menambah level, menerbitkan versi, dan mengajukan dokumen. Endpoint
-  definisi field kustom belum ada; saat dibuat, ia wajib memakai fungsi yang sama.
+  definisi field kustom belum ada; saat dibuat, ia wajib memakai fungsi yang sama untuk membuat, mengubah, dan
+  mengaktifkan ulang definisi (definisi nonaktif boleh merujuk role yang sudah dihapus).
 - FK menerima role yang sudah dihapus, jadi `assign_roles` dan `create_membership` menolaknya sendiri (422
   `record.reference_invalid`). Guard `_role_permissions` kini mengabaikan role terhapus, sama dengan hak yang sebenarnya
   berlaku dan dengan `_guard_role_holders_not_stronger` (#260).
 - Keterbatasan: level alur approval belum bisa diubah atau dihapus, dan draf baru menyalin versi terbit. Role yang pernah
-  dipakai suatu alur karena itu belum bisa dilepas dari alur tersebut.
+  dipakai suatu alur karena itu belum bisa dilepas dari alur tersebut (#277).
 
 ## Addendum (#65): API member
 - `GET /iam/members` (cari nama/email, filter status) dan `GET /iam/members/{id}` butuh `iam.member.view`;

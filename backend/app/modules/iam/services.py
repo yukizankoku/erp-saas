@@ -514,17 +514,19 @@ async def _serialize_authz_changes(session: AsyncSession) -> None:
 
 
 async def _lock_target(
-    session: AsyncSession, model: type[Membership] | type[Role], id: UUID
+    session: AsyncSession, model: type[Membership] | type[Role], id: UUID, *, deleting: bool = False
 ) -> None:
-    """`FOR UPDATE` baris target SEBELUM guard aktor (urutan lock: target → aktor), agar dua aktor
+    """Kunci baris target SEBELUM guard aktor (urutan lock: target → aktor), agar dua aktor
     yang mengubah target sama tidak saling menunggu setelah masing-masing memegang `FOR SHARE`.
+    `FOR NO KEY UPDATE`: tidak menunggu transaksi yang hanya merujuk baris ini (`FOR KEY SHARE`,
+    mis. pengajuan dokumen, #271); penghapusan (`deleting`, `FOR UPDATE`) harus menunggunya.
     Memuat ulang entitas di identity map (`populate_existing`): `get` sesudahnya melihat baris
     yang terkunci, bukan salinan lama yang dimuat lebih awal di transaksi yang sama."""
     await ensure_tenant_bound(session)
     await session.execute(
         sa.select(model)
         .where(model.id == id)
-        .with_for_update()
+        .with_for_update(key_share=not deleting)
         .execution_options(populate_existing=True)
     )
 
@@ -816,7 +818,7 @@ async def delete_role(
     anggota (juga yang nonaktif) atau dirujuk modul lain → 409 berisi tempat pemakaiannya. Role
     Owner tidak pernah dapat dihapus. Batas aktor non-Owner sama dengan `edit_role`."""
     await _serialize_authz_changes(session)
-    await _lock_target(session, Role, role_id)
+    await _lock_target(session, Role, role_id, deleting=True)
     role = await get_role(session, role_id)
     if role.grants_all:
         raise PermissionDenied()

@@ -20,5 +20,9 @@ def register_role_usage(kind: str, check: RoleUsageCheck) -> None:
     _CHECKS[kind] = check
 
 
+def registered_role_usages() -> frozenset[str]:
+    return frozenset(_CHECKS)
+
+
 async def used_by_modules(session: AsyncSession, role_id: UUID) -> list[str]:
     return [kind for kind, check in sorted(_CHECKS.items()) if await check(session, role_id)]
