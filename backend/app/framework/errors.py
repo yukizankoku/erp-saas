@@ -400,6 +400,48 @@ _MESSAGES: dict[str, dict[str, tuple[str, str]]] = {
         ),
         "en": ("Role name in use", "Another role already uses this name. Use a different name."),
     },
+    "iam.invitation_invalid": {
+        "id": (
+            "Undangan tidak berlaku",
+            "Tautan undangan salah, sudah dipakai, dicabut, atau kedaluwarsa. "
+            "Minta undangan baru ke admin.",
+        ),
+        "en": (
+            "Invitation not valid",
+            "The invitation link is wrong, already used, revoked, or expired. "
+            "Ask an administrator for a new one.",
+        ),
+    },
+    "iam.invitation_account_exists": {
+        "id": (
+            "Sudah punya akun",
+            "Email ini sudah punya akun. Masuk dengan akun itu, lalu terima undangannya.",
+        ),
+        "en": (
+            "Account already exists",
+            "This email already has an account. Sign in with it, then accept the invitation.",
+        ),
+    },
+    "iam.invitation_other_account": {
+        "id": (
+            "Undangan untuk akun lain",
+            "Undangan ini untuk alamat email lain. Masuk dengan akun yang diundang.",
+        ),
+        "en": (
+            "Invitation for another account",
+            "This invitation is for a different email address. Sign in with the invited account.",
+        ),
+    },
+    "iam.already_member": {
+        "id": (
+            "Sudah terdaftar",
+            "Email ini sudah menjadi anggota atau sudah punya undangan yang belum diterima.",
+        ),
+        "en": (
+            "Already listed",
+            "This email is already a member or already has a pending invitation.",
+        ),
+    },
     "iam.role_in_use": {
         "id": (
             "Role masih dipakai",
@@ -408,8 +450,8 @@ _MESSAGES: dict[str, dict[str, tuple[str, str]]] = {
         "en": ("Role in use", "Remove this role from everywhere it is used, then delete it."),
     },
     "iam.role_in_use.item.member": {
-        "id": ("Anggota", "Masih dipegang anggota, termasuk yang nonaktif."),
-        "en": ("Members", "Still held by members, including inactive ones."),
+        "id": ("Anggota", "Masih dipegang anggota, termasuk yang nonaktif atau baru diundang."),
+        "en": ("Members", "Still held by members, including inactive or invited ones."),
     },
     "iam.role_in_use.item.approval": {
         "id": (
@@ -1204,6 +1246,28 @@ class LastOwnerRequired(ProblemError):
     """Perubahan akan membuat tenant tanpa Owner aktif (ADR 0008 §9)."""
 
     code = "iam.last_owner"
+    status_code = 409
+
+
+class InvitationInvalid(ProblemError):
+    """Token undangan salah/terpakai/dicabut/kedaluwarsa, atau tenant nonaktif (identik)."""
+
+    code = "iam.invitation_invalid"
+    status_code = 400
+
+
+class InvitationAccountExists(ProblemError):
+    code = "iam.invitation_account_exists"
+    status_code = 409
+
+
+class InvitationOtherAccount(ProblemError):
+    code = "iam.invitation_other_account"
+    status_code = 403
+
+
+class AlreadyMember(ProblemError):
+    code = "iam.already_member"
     status_code = 409
 
 

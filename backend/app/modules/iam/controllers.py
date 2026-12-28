@@ -19,6 +19,7 @@ from app.framework.errors import InvalidInput
 from app.framework.http_version import IfMatch, set_etag
 from app.modules.iam import members, services
 from app.modules.iam.access import AccessContext, require_permission
+from app.modules.iam.invitation_controllers import router as invitation_router
 from app.modules.iam.schemas import (
     MemberListItem,
     MemberPage,
@@ -37,6 +38,7 @@ from app.modules.iam.schemas import (
 from app.modules.iam.services import ScopeSpec
 
 router = APIRouter(prefix="/iam", tags=["iam"])
+router.include_router(invitation_router)
 
 Session = Annotated[AsyncSession, Depends(get_session)]
 MemberViewer = Annotated[AccessContext, Depends(require_permission("iam.member.view"))]
@@ -69,20 +71,15 @@ async def _set_status(
     return out
 
 
-def _viewer(access: AccessContext) -> members.Viewer:
-    unlimited = access.grants_all or access.scope.all
-    return members.Viewer(access.user_id, None if unlimited else access.scope)
-
-
 async def _member_read(
     session: AsyncSession, access: AccessContext, membership_id: UUID, response: Response
 ) -> MemberRead:
-    member, scopes = await members.get_member(session, _viewer(access), membership_id)
+    member, scopes = await members.get_member(session, members.Viewer.of(access), membership_id)
     m = member.membership
     set_etag(response, m.version)
     return MemberRead(
         id=m.id,
-        user_id=m.user_id,
+        user_id=member.user_id,
         full_name=member.full_name,
         email=member.email,
         status=m.status,
@@ -108,13 +105,13 @@ async def list_members(
     if q and "\x00" in q:  # ditolak PostgreSQL → 500 bila lolos
         raise InvalidInput()
     result = await members.list_members(
-        session, _viewer(access), page=page, page_size=page_size, q=q, status=status
+        session, members.Viewer.of(access), page=page, page_size=page_size, q=q, status=status
     )
     return MemberPage(
         items=[
             MemberListItem(
                 id=item.membership.id,
-                user_id=item.membership.user_id,
+                user_id=item.user_id,
                 full_name=item.full_name,
                 email=item.email,
                 status=item.membership.status,

@@ -180,11 +180,30 @@ def _seconds_until(moment: datetime, now: datetime) -> int:
     return max(1, math.ceil((moment - now).total_seconds()))
 
 
+async def hash_new_password(password: str) -> str:
+    """Cek kebijakan lalu hash (Argon2 di thread, slot terbatas). Untuk pembuatan akun; panggil di
+    luar transaksi agar koneksi tidak tertahan selama hashing."""
+    try:
+        check_password_policy(password)
+    except PasswordPolicyError:
+        raise PasswordPolicyViolation() from None
+    try:
+        with hashing_slot():
+            return await run_in_hasher(hash_password, password)
+    except HasherBusy:
+        raise TooManyAttempts(1) from None
+
+
 async def create_user(
-    session: AsyncSession, *, email: str, password: str | None, full_name: str = ""
+    session: AsyncSession,
+    *,
+    email: str,
+    password: str | None = None,
+    full_name: str = "",
+    password_hash: str | None = None,
+    locale: str | None = None,
 ) -> User:
-    """Buat user (seed/test; undangan menyusul di CORE-IAM-01). Tidak meng-commit."""
-    password_hash = None
+    """Buat user (seed/test, atau undangan dengan `password_hash` jadi). Tidak meng-commit."""
     if password is not None:
         try:
             password_hash = await run_in_hasher(hash_password, password)
@@ -193,6 +212,7 @@ async def create_user(
     user = User(
         email=normalize_email(email),
         full_name=full_name,
+        locale=locale,
         password_hash=password_hash,
         password_changed_at=_now() if password_hash else None,
     )
@@ -964,6 +984,12 @@ class AuthService:
         if count > limit:
             return window_start + timedelta(seconds=window)
         return None
+
+    async def enforce_rate(self, namespace: str, value: str, rule: tuple[int, int]) -> None:
+        """Batas laju untuk modul lain (mis. undangan): hit dicatat dan di-commit lebih dulu, jadi
+        percobaan yang gagal pun dihitung. Jendela `rule` ≤ `FAILURE_MEMORY` (pemangkasan)."""
+        await self._enforce_rate(namespace, value, rule, _now())
+        await self.session.commit()
 
     async def _enforce_rate(
         self, namespace: str, value: str, rule: tuple[int, int], now: datetime

@@ -31,6 +31,7 @@ from app.framework.plan_quota import ensure_capacity
 from app.framework.repository import Page, TenantRepository
 from app.modules.auth.models import SecurityEvent, User
 from app.modules.iam.models import (
+    INVITED,
     MEMBERSHIP_STATUSES,
     SEAT_STATUSES,
     Membership,
@@ -46,6 +47,7 @@ MAX_LIST = 200
 _TENANTS = sa.table("tenants", sa.column("id"), sa.column("status"))
 ROLE_CREATE, ROLE_EDIT, ROLE_DELETE = "iam.role.create", "iam.role.edit", "iam.role.delete"
 MEMBER_VIEW, MEMBER_EDIT = "iam.member.view", "iam.member.edit"
+MEMBER_CREATE = "iam.member.create"
 RESERVED_TEMPLATE_KEYS = frozenset(t.key for t in TEMPLATES)
 
 
@@ -135,12 +137,13 @@ def _ids(values: Iterable[UUID]) -> list[str]:
 async def create_membership(
     session: AsyncSession,
     *,
-    user_id: UUID,
+    user_id: UUID | None,
     scope_all: bool = False,
     role_ids: Iterable[UUID] = (),
     actor_id: UUID | None = None,
 ) -> Membership:
-    """Keanggotaan aktif (audit oleh pemanggil: provisioning / undangan bagian B).
+    """Keanggotaan aktif, atau `invited` bila `user_id` kosong (`invitations.py`). Audit oleh
+    pemanggil.
 
     `actor_id` (jalur undangan, #65) menjalankan guard §9 yang sama dengan `assign_roles`: role
     Owner hanya oleh Owner, permission ⊆ milik aktor, dan `scope_all` hanya oleh aktor ber-scope
@@ -159,7 +162,11 @@ async def create_membership(
         await _guard_scope_within_actor(session, actor_id, scope_all=scope_all, rows=())
     await _ensure_seat(session)
     membership = await MembershipRepository(session).create(
-        {"user_id": user_id, "status": "active", "scope_all": scope_all}
+        {
+            "user_id": user_id,
+            "status": INVITED if user_id is None else "active",
+            "scope_all": scope_all,
+        }
     )
     for role_id in role_ids:
         await MembershipRoleRepository(session).create(
@@ -179,7 +186,7 @@ async def count_active_members(session: AsyncSession) -> int:
     """Kursi terpakai tenant konteks (ADR 0020 §5). Publik.
 
     Dihitung: membership belum dihapus berstatus `active` atau `invited` (`SEAT_STATUSES`).
-    `invited` belum bisa tersimpan (CHECK constraint) sampai alur undangan ada. `inactive`
+    Undangan memegang kursinya sampai diterima atau dicabut, juga setelah kedaluwarsa. `inactive`
     (suspend) tidak dihitung (Keputusan PO 7).
     """
     tenant_id = await ensure_tenant_bound(session)
@@ -271,7 +278,8 @@ def _scope_access_clause(
 def _active_role_holders(tenant_id: UUID, *criteria: sa.ColumnElement[bool]) -> sa.Select[UUID]:
     """`user_id` member AKTIF pemegang role yang belum dihapus dan memenuhi `criteria`."""
     return (
-        sa.select(Membership.user_id)
+        sa.select(User.id)
+        .select_from(Membership)
         .join(
             MembershipRole,
             sa.and_(
@@ -1025,7 +1033,7 @@ async def _editable_member(
     await _lock_target(session, Membership, membership_id)
     membership = await MembershipRepository(session).get(membership_id)
     await _guard_within_actor(session, actor_id, {MEMBER_VIEW, MEMBER_EDIT})
-    if membership is None:
+    if membership is None or membership.status == INVITED:  # undangan: cabut lalu undang lagi
         raise RecordNotFound()
     _guard_not_self(membership, actor_id)
     try:
@@ -1169,7 +1177,7 @@ async def set_member_status(
     membership = await repo.get(membership_id)
     # Bisa dicabut selama request menunggu kunci tenant (#260).
     await _guard_within_actor(session, actor_id, {MEMBER_EDIT})
-    if membership is None:
+    if membership is None or membership.status == INVITED:
         raise RecordNotFound()
     _guard_not_self(membership, actor_id)
     await _guard_owner_target(session, actor_id, membership_id)

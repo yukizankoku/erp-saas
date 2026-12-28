@@ -8,13 +8,16 @@ from uuid import UUID
 from pydantic import (
     AfterValidator,
     BaseModel,
+    BeforeValidator,
     ConfigDict,
     Field,
+    SecretStr,
     StringConstraints,
     model_validator,
 )
 
 from app.core.iam.registry import registry
+from app.modules.auth.schemas import clean_full_name
 from app.modules.iam.models import MAX_ROLE_PERMISSIONS
 
 MAX_DESCRIPTION = 500
@@ -212,9 +215,7 @@ class MemberRolesUpdate(BaseModel):
     role_ids: list[UUID] = Field(max_length=MAX_MEMBER_ROLES)
 
 
-class MemberScopesUpdate(BaseModel):
-    """Mengganti seluruh scope member; kosong tanpa `scope_all` = tidak melihat data apa pun."""
-
+class _ScopeChoice(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     scope_all: bool
@@ -225,3 +226,80 @@ class MemberScopesUpdate(BaseModel):
         if self.scope_all and self.scopes:
             raise ValueError("scopes must be empty when scope_all is true")
         return self
+
+
+class MemberScopesUpdate(_ScopeChoice):
+    """Mengganti seluruh scope member; kosong tanpa `scope_all` = tidak melihat data apa pun."""
+
+
+# ------------------------------------------------------------------------------ undangan (#65)
+InviteEmail = Annotated[
+    str,
+    StringConstraints(
+        strip_whitespace=True,
+        to_lower=True,
+        min_length=3,
+        max_length=254,
+        # Satu alamat ASCII polos: tanpa nama tampilan, spasi, atau daftar penerima.
+        pattern=r"^[A-Za-z0-9.!#$%&'*+/=?^_`{|}~-]+@[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)+$",
+    ),
+]
+
+
+class InvitationCreate(_ScopeChoice):
+    email: InviteEmail
+    role_ids: list[UUID] = Field(max_length=MAX_MEMBER_ROLES)
+    # False = admin menyampaikan sendiri lewat tautan (`POST /invitations/{id}/link`).
+    send_email: bool = True
+
+
+class InvitationRead(BaseModel):
+    id: UUID
+    email: str
+    scope_all: bool
+    scopes: list[MemberScope]
+    roles: list[MemberRoleRef]
+    invited_by_name: str | None
+    created_at: datetime
+    # Akhir masa berlaku email/tautan terakhir; null = belum dikirim dan belum ada tautan.
+    expires_at: datetime | None
+
+
+class InvitationPage(BaseModel):
+    items: list[InvitationRead]
+    page: int
+    page_size: int
+    has_more: bool
+
+
+class InvitationLink(BaseModel):
+    url: str
+    expires_at: datetime
+
+
+class InvitationToken(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    token: SecretStr
+
+
+class InvitationRegister(InvitationToken):
+    full_name: Annotated[
+        str, BeforeValidator(clean_full_name), StringConstraints(min_length=1, max_length=200)
+    ]
+    password: SecretStr
+
+
+class InvitationOfferRead(BaseModel):
+    """`has_account`: true = masuk dulu lalu `accept`; false = `register`."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    tenant_name: str
+    email: str
+    expires_at: datetime
+    has_account: bool
+
+
+class InvitationAccepted(BaseModel):
+    tenant_id: UUID
