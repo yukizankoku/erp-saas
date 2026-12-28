@@ -6,6 +6,7 @@ import { useAuth } from "../auth/AuthProvider";
 import { isForbidden, useErrorMessage } from "../auth/errors";
 import { createIamApi } from "../iam/api";
 import type { PermissionMenu, Role } from "../iam/api";
+import { DeleteRoleDialog } from "../iam/DeleteRoleDialog";
 import { RoleForm, changedValues } from "../iam/RoleForm";
 import type { RoleValues } from "../iam/RoleForm";
 import { RolePermissions } from "../iam/RolePermissions";
@@ -41,8 +42,9 @@ export default function IamRoles() {
   const [menusError, setMenusError] = useState<unknown>(null);
   const [detail, setDetail] = useState<Role | null>(null);
   const [detailError, setDetailError] = useState<unknown>(null);
-  const [can, setCan] = useState<{ create: boolean; edit: boolean } | "error" | null>(null);
+  const [can, setCan] = useState<{ create: boolean; edit: boolean; remove: boolean } | "error" | null>(null);
   const [editing, setEditing] = useState<string | null>(null);
+  const [deleting, setDeleting] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
   const [conflict, setConflict] = useState(false);
   const listSeq = useRef(0);
@@ -91,8 +93,8 @@ export default function IamRoles() {
   }, [api]);
   const probe = useCallback(async () => {
     try {
-      const [create, edit] = await Promise.all([api.canCreate(), api.canEdit()]);
-      setCan({ create, edit });
+      const [create, edit, remove] = await Promise.all([api.canCreate(), api.canEdit(), api.canDelete()]);
+      setCan({ create, edit, remove });
     } catch {
       setCan("error");
     }
@@ -113,6 +115,7 @@ export default function IamRoles() {
     setEditing(null);
     setNotice(null);
     setConflict(false);
+    setDeleting(false);
     navigate(`/iam/roles?id=${id}`);
   };
 
@@ -147,10 +150,19 @@ export default function IamRoles() {
     }
   };
 
+  const remove = async (role: Role) => {
+    await api.remove(role);
+    setDeleting(false);
+    setDetail(null);
+    navigate("/iam/roles");
+    setNotice(t("iam.roles.done.delete", { name: role.name }));
+    await loadList(1);
+  };
+
   const count = (r: Role) => (r.grants_all ? t("iam.roles.all_permissions") : String(r.permissions.length));
   const builtIn = (r: Role) => (r.template_key ? <Badge tone="info">{t("iam.roles.built_in")}</Badge> : null);
   const current = detail && detail.id === selectedId ? detail : null;
-  const writable = can !== null && can !== "error" ? can : { create: false, edit: false };
+  const writable = can !== null && can !== "error" ? can : { create: false, edit: false, remove: false };
   return (
     <div>
       <h1 className="text-xl font-semibold">{t("iam.roles.title")}</h1>
@@ -240,8 +252,8 @@ export default function IamRoles() {
                   </p>
                   {current.description ? <p className="text-muted">{current.description}</p> : null}
                   <RolePermissions role={current} />
-                  {writable.edit ? (
-                    <div>
+                  <div className="flex flex-wrap gap-2">
+                    {writable.edit ? (
                       <Button
                         onClick={() => {
                           setNotice(null);
@@ -251,7 +263,27 @@ export default function IamRoles() {
                       >
                         {t("iam.roles.edit")}
                       </Button>
-                    </div>
+                    ) : null}
+                    {writable.remove && !current.grants_all ? (
+                      <Button
+                        variant="danger"
+                        onClick={() => {
+                          setNotice(null);
+                          setConflict(false);
+                          setDeleting(true);
+                        }}
+                      >
+                        {t("iam.roles.delete")}
+                      </Button>
+                    ) : null}
+                  </div>
+                  {deleting ? (
+                    <DeleteRoleDialog
+                      name={current.name}
+                      onConfirm={() => remove(current)}
+                      onStale={() => void Promise.all([loadDetail(current.id), loadList(1)])}
+                      onClose={() => setDeleting(false)}
+                    />
                   ) : null}
                 </div>
               )}

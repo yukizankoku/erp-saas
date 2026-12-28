@@ -44,6 +44,7 @@ MemberEditor = Annotated[AccessContext, Depends(require_permission("iam.member.e
 RoleViewer = Annotated[AccessContext, Depends(require_permission("iam.role.view"))]
 RoleCreator = Annotated[AccessContext, Depends(require_permission("iam.role.create"))]
 RoleEditor = Annotated[AccessContext, Depends(require_permission("iam.role.edit"))]
+RoleDeleter = Annotated[AccessContext, Depends(require_permission("iam.role.delete"))]
 PageNo = Annotated[int, Query(ge=1, le=10_000)]
 PageSize = Annotated[int, Query(ge=1, le=200)]
 
@@ -255,3 +256,15 @@ async def update_role(
     await session.commit()
     set_etag(response, out.version)
     return out
+
+
+@router.delete("/roles/{role_id}", status_code=status.HTTP_204_NO_CONTENT)
+async def delete_role(
+    role_id: UUID, access: RoleDeleter, version: IfMatch, session: Session
+) -> Response:
+    """Hanya role yang tidak dipakai: 409 `iam.role_in_use` menyebut tempat pemakaiannya."""
+    await services.delete_role(
+        session, actor_id=access.user_id, role_id=role_id, expected_version=version
+    )
+    await session.commit()
+    return Response(status_code=status.HTTP_204_NO_CONTENT)

@@ -1059,6 +1059,7 @@ _AUTHZ_WRITERS = (
     "update_role",
     "add_role",
     "edit_role",
+    "delete_role",
     "replace_member_roles",
     "replace_member_scopes",
 )
@@ -1074,6 +1075,9 @@ async def test_every_iam_writer_waits_for_the_tenant_authz_lock(
     user_id, _ = await new_user(admin_engine)
     _, _, member, role = await add_member(admin_engine, tenant, permissions=[VIEW])
     assert role is not None
+    async with tenant_session(admin_engine, tenant) as s:  # hanya role tanpa pemegang bisa dihapus
+        unused = (await services.create_role(s, actor_id=None, name="R271")).id
+        await s.commit()
     calls = {
         "create_membership": lambda s: services.create_membership(s, user_id=user_id),
         "assign_roles": lambda s: services.assign_roles(
@@ -1099,6 +1103,9 @@ async def test_every_iam_writer_waits_for_the_tenant_authz_lock(
             role_id=role,
             values={"name": "R201"},
             expected_version=1,
+        ),
+        "delete_role": lambda s: services.delete_role(
+            s, actor_id=world.owner_id, role_id=unused, expected_version=1
         ),
         "replace_member_roles": lambda s: services.replace_member_roles(
             s, actor_id=world.owner_id, membership_id=member, role_ids=[], expected_version=1

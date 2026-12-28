@@ -70,8 +70,8 @@ from app.modules.approval.repositories import (
 )
 from app.modules.iam.services import (
     active_user_of_membership,
+    lock_active_roles,
     member_display_names,
-    role_is_active,
 )
 from app.modules.notifications.service import NotificationService
 
@@ -318,6 +318,8 @@ class ApprovalService:
                 raise FlowInvalid()
         else:
             raise FlowInvalid()
+        if role_id is not None and not await lock_active_roles(self.session, {role_id}):
+            raise FlowInvalid()  # FK tetap lolos untuk role yang sudah dihapus
         return await self._create(
             self.levels,
             {
@@ -339,7 +341,7 @@ class ApprovalService:
                 is not None
             )
         elif level.approver_type == "role" and level.approver_role_id is not None:
-            active = await role_is_active(self.session, level.approver_role_id)
+            active = bool(await lock_active_roles(self.session, {level.approver_role_id}))
         if not active:
             raise FlowInvalid()
 
@@ -409,6 +411,11 @@ class ApprovalService:
             )
             return ApprovalOutcome(None, "approved")
         version, route, levels, context = picked
+        # Alur bisa diganti lalu role lamanya dihapus sementara transaksi ini berjalan: tanpa kunci
+        # ini dokumen menunggu role yang sudah tidak ada (#271).
+        roles = {lv.approver_role_id for lv in levels if lv.approver_role_id is not None}
+        if await lock_active_roles(self.session, roles) != roles:
+            raise FlowInvalid()
         request = await self.requests.create(
             {
                 "document_type": document_type,

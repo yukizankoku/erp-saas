@@ -328,7 +328,27 @@ dengan tenant / `switch-tenant` (#3B, §4).
   diterima di body (422). Kode permission tak terdaftar → 422; nama kembar (tanpa beda huruf besar/kecil) → 409
   `iam.role_name_conflict`.
 - Pemegang `iam.role.view` melihat isi semua role tenant (konfigurasi tenant, bukan data ber-scope).
-- Belum ada: hapus role (butuh aturan untuk alur approval yang merujuknya).
+
+## Addendum (#271): hapus role
+Keputusan PO 28 Des 2026: role yang masih dipakai tidak dapat dihapus. Alternatif "lepas otomatis dari semua tempat"
+ditolak, karena akses anggota dan jalur persetujuan berubah tanpa disadari.
+- `DELETE /iam/roles/{id}` (`If-Match` wajib) butuh `iam.role.delete`; soft delete, event `iam.role.deleted`. Role tidak masuk
+  Recycle Bin. Role Owner selalu 403. Batas aktor non-Owner sama dengan mengubah role (`_guard_role_reach`), dan berjalan
+  sebelum cek versi dan pemakaian: role di luar jangkauan selalu 403, tidak pernah 409.
+- 409 `iam.role_in_use` dengan `errors[].code` = tempat pemakaian: `member` (anggota aktif maupun nonaktif), `approval`
+  (versi alur draf/terbit, juga pada alur nonaktif, atau permintaan yang masih menunggu menurut snapshot-nya),
+  `custom_field` (definisi aktif yang membatasi role). Pemeriksaan melihat seluruh tenant, bukan scope aktor.
+- **Hook, bukan impor:** `iam` tidak mengenal modul pemakai. Modul yang menyimpan `role_id` mendaftarkan pemeriksa lewat
+  `iam.role_usage.register_role_usage` di `app/main.py` dan menambah pesan `iam.role_in_use.item.<jenis>`.
+- **Lomba dengan rujukan baru:** `delete_role` mengunci baris role `FOR UPDATE` lalu memeriksa. Penugasan ke anggota sudah
+  berurutan lewat kunci tenant (#201). Modul lain wajib memakai `services.lock_active_roles` (`FOR KEY SHARE`) sebelum
+  menyimpan rujukan; approval memakainya saat menambah level, menerbitkan versi, dan mengajukan dokumen. Endpoint
+  definisi field kustom belum ada; saat dibuat, ia wajib memakai fungsi yang sama.
+- FK menerima role yang sudah dihapus, jadi `assign_roles` dan `create_membership` menolaknya sendiri (422
+  `record.reference_invalid`). Guard `_role_permissions` kini mengabaikan role terhapus, sama dengan hak yang sebenarnya
+  berlaku dan dengan `_guard_role_holders_not_stronger` (#260).
+- Keterbatasan: level alur approval belum bisa diubah atau dihapus, dan draf baru menyalin versi terbit. Role yang pernah
+  dipakai suatu alur karena itu belum bisa dilepas dari alur tersebut.
 
 ## Addendum (#65): API member
 - `GET /iam/members` (cari nama/email, filter status) dan `GET /iam/members/{id}` butuh `iam.member.view`;

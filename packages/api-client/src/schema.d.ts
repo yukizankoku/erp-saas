@@ -922,7 +922,11 @@ export interface paths {
         get: operations["get_role_api_v1_iam_roles__role_id__get"];
         put?: never;
         post?: never;
-        delete?: never;
+        /**
+         * Delete Role
+         * @description Hanya role yang tidak dipakai: 409 `iam.role_in_use` menyebut tempat pemakaiannya.
+         */
+        delete: operations["delete_role_api_v1_iam_roles__role_id__delete"];
         options?: never;
         head?: never;
         /** Update Role */
@@ -5094,6 +5098,38 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["RoleRead"];
                 };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    delete_role_api_v1_iam_roles__role_id__delete: {
+        parameters: {
+            query?: never;
+            header?: {
+                "X-Company-Id"?: string | null;
+                "If-Match"?: string | null;
+            };
+            path: {
+                role_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             /** @description Validation Error */
             422: {
