@@ -4,18 +4,9 @@ import { useRef, useState } from "react";
 import { useErrorMessage } from "../auth/errors";
 import { useI18n } from "../i18n-context";
 import type { ExportFile, ExportFormat } from "./datasource";
+import { download } from "./download";
 
 const FORMATS: ExportFormat[] = ["xlsx", "csv"];
-
-function save({ blob, filename }: ExportFile) {
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement("a");
-  a.href = url;
-  a.download = filename;
-  a.click();
-  // Dilepas setelah browser mulai mengunduh.
-  setTimeout(() => URL.revokeObjectURL(url), 10_000);
-}
 
 interface Props {
   run: (format: ExportFormat) => Promise<ExportFile>;
@@ -34,7 +25,7 @@ export function ExportMenu({ run, omitted }: Props) {
     setBusy(true);
     setError(null);
     try {
-      save(await run(format));
+      download(await run(format));
       if (menu.current) menu.current.open = false;
     } catch (e) {
       setError(message(e));

@@ -42,10 +42,11 @@ interface ListProps {
   reloadKey: number;
   onRows: (rows: Row[]) => void;
   rowActions?: (row: Row) => ReactNode;
+  onImported: () => void;
 }
 
 /** Daftar generik dari metadata; NPWP disamarkan sebelum masuk ke list. */
-function CompanyList({ meta, companyId, reloadKey, onRows, rowActions }: ListProps) {
+function CompanyList({ meta, companyId, reloadKey, onRows, rowActions, onImported }: ListProps) {
   const { t } = useI18n();
   const { api: client } = useAuth();
   const { model, dataSource } = useOrgList(client, meta, companyId, COLUMNS);
@@ -69,6 +70,7 @@ function CompanyList({ meta, companyId, reloadKey, onRows, rowActions }: ListPro
       reloadKey={reloadKey}
       onRows={onRows}
       companyId={companyId}
+      onImported={onImported}
       messages={{
         search: t("companies.search"),
         empty: t("companies.empty"),
@@ -123,6 +125,7 @@ export default function Companies() {
             meta={meta}
             companyId={companyId}
             reloadKey={reloadKey}
+            onImported={reload}
             onRows={onRows}
             rowActions={
               canEdit || canDelete

@@ -1,3 +1,5 @@
+import type { components } from "@erp/api-client";
+
 import type { LookupItem, LookupSource, ModelMeta, Row } from "./meta";
 
 export interface ListQuery {
@@ -31,6 +33,18 @@ export interface ExportFile {
   blob: Blob;
   filename: string;
 }
+export type ImportReport = components["schemas"]["ImportReport"];
+export interface ImportOptions {
+  mode: ImportReport["mode"];
+  /** Nomor kolom berkas (0 = pertama) → kunci field; tak diisi = server mencocokkan judul kolom. */
+  map?: Map<number, string>;
+}
+export interface ImportSource {
+  template(): Promise<ExportFile>;
+  /** Berkas dikirim ulang di tiap langkah (server tidak menyimpannya). `dryRun` = periksa saja. */
+  run(file: File, options: ImportOptions, dryRun: boolean): Promise<ImportReport>;
+  errorFile(file: File, options: ImportOptions): Promise<ExportFile>;
+}
 /** Antarmuka sumber data list (in-memory di bawah; API di `api.ts`). */
 export interface ListDataSource {
   /** Ukuran halaman terbesar yang diterima sumber; tak diisi = bebas. */
@@ -38,6 +52,7 @@ export interface ListDataSource {
   fetchPage(q: ListQuery): Promise<ListPage>;
   /** Berkas berisi semua baris hasil `q` (tanpa paging) dengan kolom `columns`; tak diisi = belum didukung. */
   exportFile?(q: ListQuery, columns: string[], format: ExportFormat): Promise<ExportFile>;
+  importer?: ImportSource;
 }
 
 const str = (v: unknown) => (v === null || v === undefined ? "" : String(v));

@@ -3,7 +3,7 @@ import { ApiError } from "@erp/api-client";
 import type { ApiClient } from "@erp/api-client";
 
 import { flattenCustom, nestCustom } from "./custom";
-import type { ExportFile, ListDataSource, ListQuery } from "./datasource";
+import type { ExportFile, ImportOptions, ImportReport, ImportSource, ListDataSource, ListQuery } from "./datasource";
 import { groupableFields, isSortable } from "./meta";
 import type { FieldMeta, LookupItem, LookupSource, ModelMeta, Row } from "./meta";
 import { metaCacheEpoch, metaCacheKey, readMetaCache, writeMetaCache } from "./metaCache";
@@ -103,9 +103,48 @@ export interface ApiListOptions {
   minQ?: number;
 }
 
+function named(data: unknown, response: Response, fallback: string): ExportFile {
+  const name = /filename="([\w.-]+)"/.exec(response.headers.get("content-disposition") ?? "");
+  return { blob: data as Blob, filename: name?.[1] ?? fallback };
+}
+
+/** Impor daftar (ADR 0015 bagian B2): berkas mentah sebagai body, bukan multipart. */
+function createApiImportSource({ client, meta, companyId }: ApiListOptions): ImportSource {
+  const path = `/api/v1${meta.endpoints?.base}/import` as "/api/v1/org/branches/import";
+  const init = (file: File, { mode, map }: ImportOptions, dryRun: boolean) => ({
+    headers: { ...companyHeaders(companyId), "Content-Type": "application/octet-stream" },
+    body: file as unknown as string,
+    bodySerializer: (body: unknown) => body as BodyInit,
+    params: { query: { dry_run: dryRun, mode, ...(map ? { map: [...map].map(([i, key]) => `${i}:${key}`) } : {}) } },
+  });
+  return {
+    async template() {
+      const { data, response } = await client.GET(`${path}/template` as "/api/v1/org/branches/import/template", {
+        headers: companyHeaders(companyId),
+        parseAs: "blob",
+      });
+      return named(data, response, "template.xlsx");
+    },
+    async run(file, options, dryRun) {
+      const { data } = await client.POST(path, init(file, options, dryRun));
+      return data as ImportReport;
+    },
+    async errorFile(file, options) {
+      const { params, ...rest } = init(file, options, true);
+      const { data, response } = await client.POST(path, {
+        ...rest,
+        params: { query: { ...params.query, result: "error_file" } },
+        parseAs: "blob",
+      });
+      return named(data, response, "errors.xlsx");
+    },
+  };
+}
+
 export function createApiListDataSource({ client, meta, companyId, minQ = 2 }: ApiListOptions): ListDataSource {
   const base = meta.endpoints?.base;
   return {
+    ...(base && meta.actions?.import ? { importer: createApiImportSource({ client, meta, companyId }) } : {}),
     maxPageSize: API_MAX_PAGE_SIZE,
     async fetchPage(q) {
       if (!base) throw new Error("model has no list endpoint");
@@ -132,8 +171,7 @@ export function createApiListDataSource({ client, meta, companyId, minQ = 2 }: A
         headers: companyHeaders(companyId),
         parseAs: "blob",
       });
-      const named = /filename="([\w.-]+)"/.exec(response.headers.get("content-disposition") ?? "");
-      return { blob: data as Blob, filename: named?.[1] ?? `export.${format}` };
+      return named(data, response, `export.${format}`);
     },
   };
 }
