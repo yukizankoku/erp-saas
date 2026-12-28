@@ -96,6 +96,9 @@ async def test_a_route_can_be_changed_only_in_a_draft(cast: Cast) -> None:
     assert (alone.status_code, alone.json()["condition"]) == (200, None)
     draft = await _version(cast, flow_id, "draft")
     assert [r["name"] for r in draft["routes"]] == ["Sedang"]
+    async with cast.admin.connect() as conn:
+        sql = "SELECT count(*) FROM approval_flow_levels WHERE route_id = :i AND deleted_at IS NULL"
+        assert await conn.scalar(text(sql), {"i": default["id"]}) == 0
     async with cast.admin.connect() as conn:  # NULL sungguhan: dipakai indeks unik route default
         sql = "SELECT count(*) FROM approval_flow_routes WHERE id = :i AND condition IS NULL"
         assert await conn.scalar(text(sql), {"i": body["id"]}) == 1

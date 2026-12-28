@@ -90,7 +90,6 @@ class ApprovalFlowVersion(BaseRecord, Base):
 
 class ApprovalFlowRoute(BaseRecord, Base):
     __tablename__ = "approval_flow_routes"
-    __recycle_children__: ClassVar[tuple[str, ...]] = ("approval_flow_levels",)
     __table_args__ = (
         tenant_fk("approval_flow_versions", "version_id", ondelete="RESTRICT"),
         # Target FK komposit instance: route wajib milik versi yang sama (ADR 0018 §2).

@@ -335,7 +335,10 @@ class ApprovalService:
     async def delete_route(self, route_id: UUID, *, expected_version: int) -> None:
         """Hapus route draf beserta jenjangnya."""
         await self._draft_route(route_id)
-        await self.routes.soft_delete(route_id, expected_version=expected_version)
+        levels = await self.levels.for_route(route_id)
+        batch = await self.routes.soft_delete(route_id, expected_version=expected_version)
+        for level in levels:
+            await self.levels.soft_delete(level.id, expected_version=level.version, batch_id=batch)
 
     async def add_level(
         self,
