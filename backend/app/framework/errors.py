@@ -163,13 +163,12 @@ _MESSAGES: dict[str, dict[str, tuple[str, str]]] = {
     "imx.too_complex": {
         "id": (
             "Berkas terlalu rumit",
-            "Berkas berisi terlalu banyak sel, gaya, atau lembar. Salin datanya ke template, lalu "
+            "Berkas berisi terlalu banyak sel atau gaya. Salin datanya ke template, lalu "
             "coba lagi.",
         ),
         "en": (
             "File too complex",
-            "The file has too many cells, styles or sheets. Copy the data into the template, then "
-            "retry.",
+            "The file has too many cells or styles. Copy the data into the template, then retry.",
         ),
     },
     "imx.upload_timeout": {

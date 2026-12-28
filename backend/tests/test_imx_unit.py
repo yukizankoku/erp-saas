@@ -5,16 +5,17 @@ import io
 import itertools
 import time
 import zipfile
-from datetime import date
+from datetime import date, datetime, timedelta
+from datetime import time as dtime
 from decimal import Decimal
 
 import defusedxml
 import pytest
 from openpyxl import Workbook, load_workbook
+from openpyxl.utils.datetime import CALENDAR_MAC_1904
 from openpyxl.worksheet._writer import ALL_TEMP_FILES
 
 from app.framework.errors import _MESSAGES, ImxError
-from app.framework.imx import reader
 from app.framework.imx.export import (
     write_errors_csv,
     write_errors_xlsx,
@@ -26,6 +27,7 @@ from app.framework.imx.reader import ReaderLimits, cell_to_text, parse_upload
 from app.framework.imx.spec import ALL_COLUMNS, ColumnSpec, SheetSpec
 from app.framework.imx.template import build_template
 from app.framework.imx.validate import collect_errors, map_headers, validate_rows
+from app.framework.imx.xlsx import date_kind
 
 SPEC = SheetSpec(
     entity="Produk",
@@ -230,93 +232,246 @@ def test_zip_total_size_and_entry_count_rejected():
 
 
 _MAIN = "http://schemas.openxmlformats.org/spreadsheetml/2006/main"
-_SST = "application/vnd.openxmlformats-officedocument.spreadsheetml.sharedStrings+xml"
+_REL = "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
+_FAST = ReaderLimits(max_elements=5_000, max_compression_ratio=1e9)
 
 
 def _with_parts(**parts: str) -> bytes:
-    """Workbook wajar dengan beberapa entri diganti/ditambah (`__` = `/`)."""
+    """Workbook wajar dengan beberapa bagian diganti/ditambah (`__` = `/`)."""
     named = {f"xl/{k.replace('__', '/')}.xml": v for k, v in parts.items()}
+    if "rels" in parts:
+        named["xl/_rels/workbook.xml.rels"] = named.pop("xl/rels.xml")
     out = io.BytesIO()
     with (
         zipfile.ZipFile(io.BytesIO(_xlsx([["Kode", "Nama"], ["a", "A"]]))) as src,
-        zipfile.ZipFile(out, "w", zipfile.ZIP_STORED) as z,
+        zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as z,
     ):
-        types = src.read("[Content_Types].xml").decode()
-        if "sharedStrings" in parts and "sharedStrings" not in types:
-            extra = f'<Override PartName="/xl/sharedStrings.xml" ContentType="{_SST}"/></Types>'
-            types = types.replace("</Types>", extra)
-        z.writestr("[Content_Types].xml", types)
         for name in src.namelist():
-            if name != "[Content_Types].xml" and name not in named:
+            if name not in named:
                 z.writestr(name, src.read(name))
         for name, content in named.items():
             z.writestr(name, content)
     return out.getvalue()
 
 
-def _sheet(body: str) -> str:
-    return f'<worksheet xmlns="{_MAIN}"><sheetData>{body}</sheetData></worksheet>'
+def _sheet(body: str, attrs: str = "") -> str:
+    return f'<worksheet xmlns="{_MAIN}"{attrs}><sheetData>{body}</sheetData></worksheet>'
 
 
-def _workbook(sheets: int) -> str:
-    rel = "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
-    refs = "".join(f'<sheet name="s{i}" sheetId="{i + 1}" r:id="rId1"/>' for i in range(sheets))
-    return f'<workbook xmlns="{_MAIN}" xmlns:r="{rel}"><sheets>{refs}</sheets></workbook>'
+def _rels(*items: tuple[str, str]) -> str:
+    rows = "".join(
+        f'<Relationship Id="r{i}" Type="{_REL}/{kind}" Target="{target}"/>'
+        for i, (kind, target) in enumerate(items, start=1)
+    )
+    return f"<Relationships>{rows}</Relationships>"
+
+
+def _workbook(*names: str, tag: str = "sheet") -> str:
+    refs = "".join(
+        f'<{tag} name="{n}" sheetId="{i}" r:id="r{i}"/>' for i, n in enumerate(names, start=1)
+    )
+    return f'<workbook xmlns="{_MAIN}" xmlns:r="{_REL}"><sheets>{refs}</sheets></workbook>'
+
+
+_ONE_ROW = '<row r="1"><c r="A1"><v>1</v></c></row>'
+_BOTH = _rels(("worksheet", "worksheets/sheet1.xml"), ("sharedStrings", "sharedStrings.xml"))
 
 
 @pytest.mark.parametrize(
-    "parts",
+    ("parts", "code"),
     [
-        # Akar elemen dan awalan namespace tidak menyembunyikan jumlahnya.
-        {"styles": "<worksheet><cellXfs>" + "<xf/>" * 101 + "</cellXfs></worksheet>"},
-        {"styles": '<x:a xmlns:x="urn:x">' + "<x:xf/>" * 101 + "</x:a>"},
-        {"worksheets__sheet1": _sheet("<row>" + "<c/>" * 301 + "</row>")},
-        {"sharedStrings": f'<sst xmlns="{_MAIN}">' + "<si/>" * 301 + "</sst>"},
-        {"media__image1": _sheet("<row/>" * 301)},  # entri yang tidak dirujuk pun dihitung
-        {"workbook": _workbook(20), "worksheets__sheet1": _sheet("<row><c/></row>" * 100)},
+        # Elemen kosong berjumlah banyak: gaya, sel, teks bersama, dan elemen tak dikenal.
+        ({"styles": "<styleSheet><cellXfs>" + "<xf/>" * 6_000 + "</cellXfs></styleSheet>"}, "c"),
+        ({"styles": "<styleSheet><fonts>" + "<c/><v/>" * 3_000 + "</fonts></styleSheet>"}, "c"),
+        ({"worksheets__sheet1": _sheet("<row>" + "<c/>" * 6_000 + "</row>")}, "c"),
+        (
+            {"rels": _BOTH, "workbook": _workbook("a"), "sharedStrings": "<sst>" + "<si/>" * 6_000},
+            "c",
+        ),
+        # Komentar besar di depan tidak menunda penghitungan (expat >= 2.6).
+        ({"styles": "<a><!--" + "x" * 200_000 + "-->" + "<xf/>" * 6_000 + "</a>"}, "c"),
+        # Atribut: banyak dalam satu tag, satu yang sangat panjang, atau nama yang selalu baru.
+        ({"styles": "<a " + " ".join(f'b{i}=""' for i in range(90_000)) + "/>"}, "c"),
+        ({"styles": '<a b="' + "x" * 600_000 + '"/>'}, "c"),
+        ({"styles": "<a>" + "".join(f'<b c{i}=""/>' for i in range(1_100)) + "</a>"}, "c"),
+        ({"styles": "<a>" * 60 + "</a>" * 60}, "c"),
+        # Entitas dan satu bagian untuk dua peran.
+        ({"worksheets__sheet1": '<!DOCTYPE a [<!ENTITY b "c">]>' + _sheet(_ONE_ROW)}, "i"),
+        ({"rels": _BOTH.replace("sharedStrings.xml", "worksheets/sheet1.xml")}, "i"),
+        # Rusak atau tidak masuk akal.
+        ({"worksheets__sheet1": _sheet(_ONE_ROW)[:-5]}, "i"),
+        ({"worksheets__sheet1": _sheet(_ONE_ROW * 2)}, "i"),
+        ({"worksheets__sheet1": _sheet('<row><c t="s"><v>-1</v></c></row>')}, "i"),
+        ({"worksheets__sheet1": _sheet("<row><c><v>1_0</v></c></row>")}, "i"),
+        ({"worksheets__sheet1": _sheet(f"<row><c><v>{'9' * 5_000}</v></c></row>")}, "i"),
+        ({"worksheets__sheet1": _sheet('<row><c r="ABCD1"><v>1</v></c></row>')}, "i"),
+        ({"workbook": _workbook("a").replace("r1", "zzz")}, "i"),
     ],
 )
-def test_xlsx_with_too_many_elements_is_rejected_before_loading(parts, monkeypatch):
-    data = _with_parts(**parts)
-    monkeypatch.setattr(reader, "load_workbook", lambda *a, **k: pytest.fail("loaded"))
+def test_crafted_xlsx_is_rejected(parts, code):
+    started = time.perf_counter()
     with pytest.raises(ImxError) as e:
-        parse_upload(data, limits=ReaderLimits(max_cells=300, max_other_elements=100))
-    assert _code(e) == "imx.too_complex"
+        parse_upload(_with_parts(**parts), limits=_FAST)
+    assert _code(e) == {"c": "imx.too_complex", "i": "imx.invalid_file"}[code]
+    assert time.perf_counter() - started < 5
 
 
-def test_xlsx_within_the_element_limits_still_loads():
-    limits = ReaderLimits(max_cells=300, max_other_elements=400)
-    data = _with_parts(worksheets__sheet1=_sheet("<row><c/></row>" * 200))
-    assert parse_upload(data, limits=limits).rows == []
-    assert parse_upload(_xlsx([["Kode"], ["a"]]), limits=limits).rows == [(2, ["a"])]
+def test_xlsx_parts_that_are_not_needed_are_never_opened():
+    """Lembar lain, gambar, nama terdefinisi, dan relasi bersarang tidak ikut dibaca."""
+    bomb = "<a>" + "<b/>" * 50_000 + "</a>"
+    names = [f"s{i}" for i in range(900)]
+    many = _rels(*[("worksheet", "worksheets/sheet1.xml")] * 900, ("theme", "theme/theme1.xml"))
+    data = _with_parts(
+        workbook=_workbook(*names), rels=many, theme__theme1=bomb, worksheets__sheet2=bomb,
+        charts__chart1=bomb, worksheets__sheet1=_sheet(_ONE_ROW),
+    )  # fmt: skip
+    assert parse_upload(data, limits=_FAST).header == ["1"]
 
 
-def test_xlsx_with_a_doctype_or_damaged_entry_is_rejected():
-    dtd = '<!DOCTYPE a [<!ENTITY b "c">]>' + _sheet("")
-    damaged = bytearray(_with_parts(worksheets__sheet1=_sheet("<row/>" * 50)))
-    damaged[damaged.index(b"<row/>")] ^= 1  # CRC tidak cocok lagi
-    for data in (_with_parts(worksheets__sheet1=dtd), bytes(damaged)):
-        with pytest.raises(ImxError) as e:
-            parse_upload(data)
-        assert _code(e) == "imx.invalid_file"
+def test_damaged_zip_entry_is_rejected():
+    out = io.BytesIO()
+    with (
+        zipfile.ZipFile(io.BytesIO(_xlsx([["Kode"], ["a"]]))) as src,
+        zipfile.ZipFile(out, "w", zipfile.ZIP_STORED) as z,
+    ):
+        for name in src.namelist():
+            z.writestr(name, src.read(name))
+    data = bytearray(out.getvalue())
+    data[data.index(b"<sheetData>") - 3] ^= 1  # CRC tidak cocok lagi
+    with pytest.raises(ImxError) as e:
+        parse_upload(bytes(data))
+    assert _code(e) == "imx.invalid_file"
 
 
-def test_xlsx_row_width_ignores_the_declared_dimension():
-    row = '<row r="{0}"><c r="A{0}"><v>{0}</v></c>{1}</row>'
-    far = '<c r="XFD2"><v>1</v></c>'
-    body = row.format(1, "") + row.format(2, far)
-    sheet = _sheet(body).replace("<sheetData>", '<dimension ref="A1:XFD2"/><sheetData>')
-    p = parse_upload(_with_parts(worksheets__sheet1=sheet))
-    assert (p.header, p.rows) == (["1"], [(2, [2])])
+def _raises_text_limit(data: bytes) -> None:
+    with pytest.raises(ImxError) as e:
+        parse_upload(data, limits=ReaderLimits(max_field_chars=10))
+    assert _code(e) == "imx.field_too_large"
+
+
+def test_xlsx_text_limit_applies_to_cells_that_are_used():
+    long = "x" * 11
+    _raises_text_limit(_xlsx([["Kode"], [long]]))
+    sst = f"<sst><si><t>{long}</t></si><si><t>ok</t></si></sst>"
+    cell = '<row r="{0}"><c r="A{0}" t="s"><v>{1}</v></c></row>'
+    base = {"rels": _BOTH, "workbook": _workbook("a"), "sharedStrings": sst}
+    _raises_text_limit(_with_parts(**base, worksheets__sheet1=_sheet(cell.format(1, 0))))
+    unused = _with_parts(**base, worksheets__sheet1=_sheet(cell.format(1, 1)))
+    assert parse_upload(unused, limits=ReaderLimits(max_field_chars=10)).header == ["ok"]
 
 
 def test_repeated_text_is_shared_not_copied_per_cell():
-    text = "x" * 500 + " "
-    sst = f'<sst xmlns="{_MAIN}"><si><t xml:space="preserve">{text}</t></si></sst>'
+    sst = f'<sst><si><t xml:space="preserve">{"x" * 500} </t></si></sst>'
     cells = "".join(f'<row r="{r}"><c r="A{r}" t="s"><v>0</v></c></row>' for r in (1, 2, 3))
-    p = parse_upload(_with_parts(sharedStrings=sst, worksheets__sheet1=_sheet(cells)))
+    p = parse_upload(
+        _with_parts(
+            rels=_BOTH, workbook=_workbook("a"), sharedStrings=sst, worksheets__sheet1=_sheet(cells)
+        )
+    )
     first, second = p.rows[0][1][0], p.rows[1][1][0]
-    assert first == text.strip() and first is second and cell_to_text(first) is first
+    assert first == "x" * 500 and first is second and cell_to_text(first) is first
+
+
+def test_xlsx_values_match_openpyxl():
+    wb = Workbook()
+    ws = wb.active
+    rows: list[list[object]] = [
+        ["teks", "  spasi  ", "Á & <b>", "0012", "=1+1", None, "baris\nbaru"],
+        [1, -2.5, 1e-7, 12345678901234, True, False, 0],
+        [datetime(2026, 12, 28), datetime(2026, 12, 28, 9, 30), date(2024, 2, 29), dtime(9, 15)],
+        [timedelta(hours=30, minutes=5), None, None, "akhir"],
+        [None, None],
+        ["#N/A", 3],
+    ]
+    for row in rows:
+        ws.append(row)
+    for column, code in enumerate(["dd/mm/yyyy", "[h]:mm", '0 "hari"', "0.00%", "[Red]0;[Blue]0"]):
+        cell = ws.cell(row=7, column=column + 1, value=45.5)
+        cell.number_format = code
+    for epoch in (None, CALENDAR_MAC_1904):
+        if epoch is not None:
+            wb.epoch = epoch
+        out = io.BytesIO()
+        wb.save(out)
+        expected = load_workbook(out, data_only=True).active
+        assert expected is not None
+        parsed = parse_upload(out.getvalue())
+        got = {1: parsed.header, **dict(parsed.rows)}
+        for number, row in enumerate(expected.iter_rows(values_only=True), start=1):
+            want = [v.strip() if isinstance(v, str) else v for v in row]
+            while want and want[-1] is None:
+                want.pop()
+            have = got.get(number, [])
+            assert [v if v != "" else None for v in have] == want, number
+
+
+def test_xlsx_from_other_programs():
+    """Awalan namespace, relasi absolut dan "strict", sel tanpa alamat, teks kaya, fonetik."""
+    x = 'xmlns:x="http://purl.oclc.org/ooxml/spreadsheetml/main"'
+    sst = (
+        f"<x:sst {x}><x:si><x:r><x:t>Ko</x:t></x:r><x:r><x:t>de</x:t></x:r>"
+        "<x:rPh><x:t>abaikan</x:t></x:rPh></x:si>"
+        "<x:si><x:t>a_x000D_b_x005F_x0041_ _x0000_</x:t></x:si></x:sst>"
+    )
+    body = (
+        '<x:row><x:c t="s"><x:v>0</x:v></x:c><x:c t="inlineStr"><x:is><x:t>Nama</x:t></x:is></x:c>'
+        '</x:row><x:row r="5"><x:c t="s"><x:v>1</x:v></x:c><x:c/><x:c t="str"><x:f>A1</x:f>'
+        '<x:v>hasil</x:v></x:c><x:c r="XFD5"><x:v>9</x:v></x:c></x:row>'
+    )
+    sheet = f"<x:worksheet {x}><x:sheetData>{body}</x:sheetData></x:worksheet>"
+    data = _with_parts(
+        rels=_rels(("worksheet", "/xl/lembar/satu"), ("sharedStrings", "../xl/sharedStrings.xml")),
+        workbook=_workbook("Bebas"),
+        sharedStrings=sst,
+        worksheets__sheet1=sheet,
+    )
+    out = io.BytesIO()
+    with zipfile.ZipFile(io.BytesIO(data)) as src, zipfile.ZipFile(out, "w") as z:
+        for name in src.namelist():
+            z.writestr(
+                {"xl/worksheets/sheet1.xml": "xl/lembar/satu"}.get(name, name), src.read(name)
+            )
+    p = parse_upload(out.getvalue())
+    assert p.header == ["Kode", "Nama"]
+    assert p.rows == [(5, ["a\rb_x0041_ _x0000_", None, "hasil"])]
+
+
+def test_xlsx_prefers_the_data_sheet():
+    wb = Workbook()
+    wb.active.append(["Bukan"])
+    wb.create_chartsheet("Grafik", 0)
+    wb.create_sheet("Data").append(["Kode"])
+    out = io.BytesIO()
+    wb.save(out)
+    assert parse_upload(out.getvalue()).header == ["Kode"]
+    wb["Data"].title = "Lain"
+    out = io.BytesIO()
+    wb.save(out)
+    assert parse_upload(out.getvalue()).header == ["Bukan"]
+
+
+def test_xlsx_columns_beyond_the_limit():
+    limits = ReaderLimits(max_columns=2)
+    p = parse_upload(_xlsx([["a", "b"], [1, 2, 3]]), limits=limits)
+    assert p.rows == [(2, [1, 2])]  # tanpa judul: tidak bisa dipetakan
+    with pytest.raises(ImxError) as e:
+        parse_upload(_xlsx([["a", "b", "c"]]), limits=limits)
+    assert _code(e) == "imx.invalid_file"
+
+
+@pytest.mark.parametrize(
+    ("code", "kind"),
+    [
+        ("General", None), ("0.00E+00", None), ("@", None), ('0 "hari"', None), ("0\\d", None),
+        ("[Red]0;yyyy", None), ("[$-409]d-mmm", "date"), ("dd/mm/yyyy", "date"),
+        ("h:mm AM/PM", "date"),
+        ("[h]:mm", "elapsed"), ("[ss]", "elapsed"), ("[" * 200_000, None), ('"' * 199_999, None),
+    ],
+)  # fmt: skip
+def test_date_formats(code, kind):
+    started = time.perf_counter()
+    assert date_kind(code) == kind
+    assert time.perf_counter() - started < 1
 
 
 def test_invalid_and_unsupported_files():

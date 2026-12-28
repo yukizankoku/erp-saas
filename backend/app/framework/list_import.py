@@ -63,7 +63,7 @@ MAX_IMPORT_ROWS = 10_000  # batas teknis; paket bisa lebih kecil (`import_max_ro
 MAX_IMPORT_COLUMNS = 100
 MAX_SAVE_FAILURES = 200  # baris yang gagal di DB; setelah itu impor dihentikan
 APPLY_SECONDS = 18.0  # `maxDuration` fungsi 30 detik, termasuk mengurai berkas dan COMMIT
-UPLOAD_SECONDS = 15.0  # slot berkas dipegang selama menerima body
+UPLOAD_SECONDS = 10.0  # slot berkas dipegang selama menerima body; ditambah di atas < 30 detik
 IMPORTS_PER_MINUTE = 20  # satu impor lazimnya 3-4 permintaan (simulasi, ubah pemetaan, eksekusi)
 MAX_ISSUES = 200  # temuan di JSON; selengkapnya di berkas galat
 MAX_TOTAL_ISSUES = 20_000  # setelah itu impor dihentikan
@@ -259,6 +259,8 @@ async def _plan(
             )
         )
         aliases[adapter.labels[key][1 - pick]] = key
+    # Label field kustom tidak boleh mengambil judul kolom sistem, dalam bahasa mana pun.
+    system = {norm_header(n) for c in columns for n in (c.key, *adapter.labels[c.key])}
     custom: dict[str, FieldSpec] = {}
     if customizable.is_registered(adapter.model_key):
         specs = await CustomFieldService(session).effective_fields(
@@ -282,7 +284,8 @@ async def _plan(
                     help=" ".join(hints) or None,
                 )
             )
-            if other := (names[0] if pick else names[1]):
+            other = names[0] if pick else names[1]
+            if other and norm_header(other) not in system:
                 aliases[other] = key
     # Alias tidak boleh mengalahkan kunci atau label kolom lain (`map_headers`: alias lebih dulu).
     taken = {norm_header(name) for c in columns for name in (c.label, c.key)}

@@ -19,6 +19,7 @@ from app.framework import list_export, list_import
 from app.framework.errors import _MESSAGES
 from app.framework.list_import import _PYDANTIC_CODES
 from app.modules.iam.services import ScopeSpec
+from app.modules.org.exports import FIELD_LABELS
 from tests.integration.iam_helpers import World
 from tests.integration.test_auth import Factory, auth_tables  # noqa: F401
 from tests.integration.test_custom_fields import cf_tables, define, write_company  # noqa: F401
@@ -495,13 +496,16 @@ async def test_a_locked_record_fails_the_import_instead_of_hanging(
 async def test_a_custom_label_cannot_take_over_a_system_column(
     app: Any, client: httpx.AsyncClient, admin_engine: AsyncEngine, world: World, factory: Factory
 ) -> None:
-    label = {"id": "Kode lama", "en": "CODE"}
-    await define(factory, world.tenant_id, "old_code", label=label)
+    # Label bahasa lain sama dengan kunci sistem, lalu dengan label sistem dalam bahasa itu.
+    name = FIELD_LABELS["org.company"]["legal_name"][1]
+    await define(factory, world.tenant_id, "old_code", label={"id": "Kode lama", "en": "CODE"})
+    await define(factory, world.tenant_id, "old_name", label={"id": "Nama lama", "en": name})
     member = await _member(app, client, admin_engine, world, IMPORT)
-    rows: Rows = [["code", "legal_name", "Kode lama"], ["A1", "PT A", "x"]]
+    rows: Rows = [["code", name, "Kode lama", "Nama lama"], ["A1", "PT A", "x", "y"]]
     report = _report(await _post(client, "companies", member, rows))
     index = {c["key"]: c["index"] for c in report["columns"]}
-    assert (index["code"], index["cf.old_code"], report["created"]) == (0, 2, 1)
+    assert (index["code"], index["legal_name"]) == (0, 1)
+    assert (index["cf.old_code"], index["cf.old_name"], report["created"]) == (2, 3, 1)
 
 
 async def test_import_is_refused_while_the_plan_is_read_only(
