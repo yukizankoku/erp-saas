@@ -13,7 +13,7 @@
 - #71 lampiran via `require_permission` (PR #116); #87 GC lampiran; #88 prune throttles; #21 B1 saved view (PR #106);
   #17 B web notifikasi (PR #108); #18 B2 bahasa web (PR #103). Sisa #69: `stat`/HEAD storage. Status "Vercel" `pending` — abaikan.
 - **Merged PO 14 Des:** PR #74 (tenant di token, migrasi `0008`), #80 (Recycle Bin, migrasi `0012`), #97 (API org + `X-Company-Id`), #100 (API
-  menu/konfigurasi modul), #96 (pemilih tenant web). Head migrasi develop = `0022`; Neon produksi = `0021`, `0022` menunggu PO (28 Des).
+  menu/konfigurasi modul), #96 (pemilih tenant web). Head migrasi develop = Neon produksi = `0022` (disetujui PO, 28 Des).
 - #18 kurs & mata uang (PR #101/#118/#119, ADR 0016, migrasi `0014`), #17 A notifikasi (PR #104, ADR 0017, migrasi `0015`), #8 B menu web (PR #121).
 - #65 profil + #18 bahasa server (PR #122, merged 19 Des `5670b18`): `PATCH /api/v1/auth/me` (full_name NFC tanpa Cc/Cf/Zl/Zp,
   locale id|en, timezone IANA via dep `tzdata`; null = reset), migrasi `0016` (users.locale/timezone) → **head develop = `0016`**,
@@ -40,7 +40,7 @@
   sinkron role Admin ke template + `security_events`; offline `--sql` melewati sinkronisasi) → **head develop = `0020`**
   (`0019 → 0013 → 0020`). #195 (#72 butir 4 ditutup): batas scope aktor saat memberi akses (assign/scope/aktifkan ulang/
   tambah izin role/undangan). Security 2 putaran (FAIL → PWN). Issue baru: #192 (UI-META-2 sambung field kustom), #194 (p1).
-  Neon produksi `0012 → 0020` sukses (run 51932135871). PR #196 (`7f0c5f5`): trial 30 hari (migrasi `0021`) → **head develop = produksi = `0021`**.
+  Neon produksi `0012 → 0020` sukses (run 51932135871). PR #196 (`7f0c5f5`): trial 30 hari (migrasi `0021`) → produksi `0021`.
 - **Run 2026-12-26T1755 (manual, PO "lanjutkan"):** #198 (`fbaae3c`, #194 ditutup) non-Owner hanya mengubah role/scope/status member
   yang seluruh scope-nya ⊆ scope aktor; ubah izin role butuh semua pemegang ⊆ scope; guard sebelum no-op; aktor tanpa membership ditolak.
   Sec PWN (temuan 3 bawaan → #201). #199 (`179c700`, #189 ditutup) re-auth MFA cek ulang sesi pemanggil di bawah kunci user
