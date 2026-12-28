@@ -110,13 +110,15 @@ export function createWarehouseApi(client: ApiClient["client"]) {
 }
 export type WarehouseApi = ReturnType<typeof createWarehouseApi>;
 
-/** Semua cabang company (untuk dropdown), maks 20 halaman × 200. */
-export async function listAllBranches(api: BranchApi, companyId: string): Promise<Branch[]> {
-  const all: Branch[] = [];
+/** Semua halaman (untuk dropdown), maks 20 halaman × 200. */
+async function listAll<T>(load: (page: number, pageSize: number) => Promise<{ items: T[]; has_more: boolean }>): Promise<T[]> {
+  const all: T[] = [];
   for (let p = 1; p <= 20; p++) {
-    const res = await api.list(companyId, p, 200);
+    const res = await load(p, 200);
     all.push(...res.items);
     if (!res.has_more) break;
   }
   return all;
 }
+export const listAllBranches = (api: BranchApi, companyId: string): Promise<Branch[]> => listAll((p, size) => api.list(companyId, p, size));
+export const listAllWarehouses = (api: WarehouseApi, companyId: string): Promise<Warehouse[]> => listAll((p, size) => api.list(companyId, p, size));

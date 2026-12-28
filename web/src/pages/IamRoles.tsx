@@ -6,9 +6,9 @@ import { useAuth } from "../auth/AuthProvider";
 import { isForbidden, useErrorMessage } from "../auth/errors";
 import { createIamApi } from "../iam/api";
 import type { PermissionMenu, Role } from "../iam/api";
-import { useMenuLabel } from "../iam/labels";
 import { RoleForm, changedValues } from "../iam/RoleForm";
 import type { RoleValues } from "../iam/RoleForm";
+import { RolePermissions } from "../iam/RolePermissions";
 import { useI18n } from "../i18n-context";
 import { useRouter } from "../router";
 
@@ -28,7 +28,6 @@ function LoadFailure({ error, onRetry }: { error: unknown; onRetry: () => void }
 /** Role & permission tenant (CORE-IAM-03). Backend otoritatif atas izin dan anti-eskalasi. */
 export default function IamRoles() {
   const { t } = useI18n();
-  const menuLabel = useMenuLabel();
   const { api: client } = useAuth();
   const api = useMemo(() => createIamApi(client), [client]);
   const { search, navigate } = useRouter();
@@ -240,24 +239,7 @@ export default function IamRoles() {
                     {builtIn(current)}
                   </p>
                   {current.description ? <p className="text-muted">{current.description}</p> : null}
-                  {current.grants_all ? (
-                    <p>{t("iam.roles.grants_all_note")}</p>
-                  ) : current.permissions.length === 0 ? (
-                    <p className="text-muted">{t("iam.roles.no_permissions")}</p>
-                  ) : (
-                    <dl className="grid gap-3 sm:grid-cols-2">
-                      {menus.map((m) => {
-                        const actions = m.actions.filter((a) => current.permissions.includes(`${m.module}.${m.menu}.${a}`));
-                        if (actions.length === 0) return null;
-                        return (
-                          <div key={`${m.module}.${m.menu}`}>
-                            <dt className="font-medium">{menuLabel(m.label_key)}</dt>
-                            <dd>{actions.map((a) => t(`iam.roles.action.${a}`)).join(", ")}</dd>
-                          </div>
-                        );
-                      })}
-                    </dl>
-                  )}
+                  <RolePermissions role={current} />
                   {writable.edit ? (
                     <div>
                       <Button
