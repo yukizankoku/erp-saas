@@ -1,7 +1,7 @@
 # STATE — status terkini proyek
 > Diperbarui setiap checkpoint oleh PM Agent. Maks. 150 baris; ganti isi lama, jangan menumpuk riwayat.
 
-**Diperbarui:** 2026-12-28 WIB (run 2026-12-28T1814 manual; s.d. impor daftar #13 dan draf alur #277, #281)
+**Diperbarui:** 2026-12-29 WIB (run 2026-12-29T0011 terjadwal, mode hemat; PR #286 panel riwayat)
 **Fase aktif:** 1 — Platform Inti · **Mode:** active
 **Batas pemakaian:** berhenti bila mingguan ≥ 65% Sen–Jum; Sab–Min WIB s.d. 100% (keputusan PO 25 Nov). Terakhir: mingguan 6% (30 Nov 20:42 WIB).
 
@@ -101,6 +101,8 @@
   (`framework/list_import.py`, `org/imports.py`; simulasi = eksekusi + ROLLBACK; ADR 0015 B2), migrasi `0022` (izin `org.*.import` untuk Admin lama).
   #280 (web) `records/ImportDialog.tsx`. Daftar baru: tulis `ImportAdapter`, tiru `org/imports.py`. Berkas dari luar JANGAN dibaca dengan openpyxl (DoS memori): pakai `imx/reader.py`.
 ## Dalam review / menunggu
+- **Merged `3b35f69` PR #286** (#285 ditutup, UI-META-5A): panel Riwayat audit di `FormView` (`records/HistoryPanel.tsx`), meta `panels`/`endpoints.audit_entity_type`
+  bila `core.audit.view`; web tak kirim `X-Company-Id` ke `/audit/records/`. Lanjutan: #287 (riwayat Company utk scope sebagian, p3). Sisa UI-META-5: lampiran/approval/workflow/draf.
 - **#165 ADR 0020 Diterima** (PO 25 Des): Trial 30 hr (PO 26 Des, migrasi `0021`; awalnya 14)/5 user/1 co/2 cab/2 gdg/200 MB; tenant lama `business`; audit lihat 90 hr,
   simpan fisik min 1 thn; baca-saja +profil/password/MFA/paket; arsip 30 hr→purge manual; user suspend tak dihitung.
   Tugas 1–7, 8A, 9, 10A, 10B selesai (`lifecycle` belum terjadwal: butuh secret owner → PO). 8B, 11 belum ada issue. Job partisi audit (8) tak mendesak (partisi s.d. 2028-12; butuh jalur owner). Nit #171 masih terbuka.
