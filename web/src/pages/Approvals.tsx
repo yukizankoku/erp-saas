@@ -320,9 +320,11 @@ export default function Approvals() {
                 <Td>
                   {t("approvals.level_of", { level: r.current_level, total: r.level_count })}
                   {"has_approver" in r && !r.has_approver ? (
-                    <Badge tone="warning" className="ml-2">
-                      {t("approvals.stuck")}
-                    </Badge>
+                    <div className="mt-1">
+                      <Badge tone="warning" className="whitespace-nowrap">
+                        {t("approvals.stuck")}
+                      </Badge>
+                    </div>
                   ) : null}
                 </Td>
                 <Td title={r.submitted_by}>{r.submitted_by_name ?? shortId(r.submitted_by)}</Td>
