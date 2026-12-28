@@ -9,7 +9,7 @@ menghormati keamanan level field.
 
 ## Keputusan
 1. **Library-first** (`app/framework/imx/`): pustaka murni tanpa DB/HTTP/migrasi — `spec` (metadata kolom),
-   `export`, `template`, `reader`, `validate`, `importer`. Dependensi: `openpyxl` (MIT) dan `defusedxml` (PSF);
+   `export`, `template`, `reader`, `validate`, `importer`. Dependensi: `openpyxl` (MIT);
    tanpa lisensi GPL/AGPL. Galat bertipe `ImxError` (kode stabil `imx.*`, pesan id+en di `errors.py`).
 2. **Escape formula:** string yang (setelah spasi awal) diawali `=`, `+`, `-`, `@`, TAB, atau CR diberi awalan `'`.
    CSV: awalan teks; XLSX: sel eksplisit bertipe string (`data_type='s'`) dengan awalan yang sama. Angka
@@ -86,7 +86,10 @@ dan layar unduh untuk tenant arsip (#274).
   objek untuk semua isi paket dan mengikuti relasi bersarang: 0,2 MB → 1 GB, atau berjam-jam, walau ukuran dan rasio zip dibatasi.
   Pembaca sendiri membuka paling banyak enam bagian (dua relasi, workbook, gaya, teks bersama, satu lembar), masing-masing sekali,
   sebagai aliran expat tanpa pohon. Batasnya: 2,5 juta elemen per berkas, 256 KB per tag, 1.000 nama berbeda, 50 tingkat; DOCTYPE
-  ditolak. Terukur untuk berkas buatan: paling lama 2,4 detik, di bawah 30 MB. Hasilnya diuji sama dengan openpyxl.
+  ditolak. Terukur untuk berkas buatan: paling lama ±4 detik dan ±115 MB. `defusedxml` dilepas karena openpyxl tidak lagi membaca.
+- **Nilai Excel:** hasil baca diuji sama dengan openpyxl, kecuali yang di openpyxl salah diam-diam: angka dibulatkan ke 15 digit seperti
+  tampilan Excel (`1001.0` → 1001), lembar tersembunyi dilewati, dan rumus tanpa hasil tersimpan menjadi galat baris (`formula`),
+  bukan sel kosong. Format tampilan seperti `0000` tidak diikuti: kolom teks di template sudah berformat teks.
 - **Audit:** perubahan baris bersumber `import`, ditambah satu event `import` (jumlah, mode, kolom; tanpa nilai). Simulasi tidak
   diaudit; jumlah barisnya masuk log aplikasi.
 

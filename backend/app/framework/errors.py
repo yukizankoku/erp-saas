@@ -254,6 +254,18 @@ _MESSAGES: dict[str, dict[str, tuple[str, str]]] = {
         "id": ("Ambigu", "Nama ini cocok dengan lebih dari satu data. Pakai kodenya."),
         "en": ("Ambiguous", "This name matches more than one record. Use its code."),
     },
+    "import.item.formula": {
+        "id": (
+            "Hasil rumus belum ada",
+            "Hasil rumus di sel ini belum tersimpan. Buka berkas di Excel, simpan, lalu impor "
+            "lagi.",
+        ),
+        "en": (
+            "Formula has no result",
+            "The result of this formula is not saved. Open the file in Excel, save it, then import "
+            "again.",
+        ),
+    },
     "import.item.invalid": {
         "id": ("Nilai tidak valid", "Nilai atau formatnya tidak valid untuk kolom ini."),
         "en": ("Invalid value", "The value or its format is not valid for this column."),

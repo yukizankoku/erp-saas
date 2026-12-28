@@ -9,7 +9,6 @@ from datetime import date, datetime, timedelta
 from datetime import time as dtime
 from decimal import Decimal
 
-import defusedxml
 import pytest
 from openpyxl import Workbook, load_workbook
 from openpyxl.utils.datetime import CALENDAR_MAC_1904
@@ -27,7 +26,7 @@ from app.framework.imx.reader import ReaderLimits, cell_to_text, parse_upload
 from app.framework.imx.spec import ALL_COLUMNS, ColumnSpec, SheetSpec
 from app.framework.imx.template import build_template
 from app.framework.imx.validate import collect_errors, map_headers, validate_rows
-from app.framework.imx.xlsx import date_kind
+from app.framework.imx.xlsx import UNCALCULATED, date_kind
 
 SPEC = SheetSpec(
     entity="Produk",
@@ -192,10 +191,6 @@ def test_template_structure():
 
 def _code(exc_info) -> str:
     return exc_info.value.code
-
-
-def test_defusedxml_installed():
-    assert defusedxml.__version__
 
 
 def test_file_size_limit_first():
@@ -376,7 +371,7 @@ def test_xlsx_values_match_openpyxl():
     wb = Workbook()
     ws = wb.active
     rows: list[list[object]] = [
-        ["teks", "  spasi  ", "Á & <b>", "0012", "=1+1", None, "baris\nbaru"],
+        ["teks", "  spasi  ", "Á & <b>", "0012", None, "baris\nbaru"],
         [1, -2.5, 1e-7, 12345678901234, True, False, 0],
         [datetime(2026, 12, 28), datetime(2026, 12, 28, 9, 30), date(2024, 2, 29), dtime(9, 15)],
         [timedelta(hours=30, minutes=5), None, None, "akhir"],
@@ -498,6 +493,72 @@ def test_xlsx_row_numbers_blank_skipped_and_row_limit():
     assert len(parse_upload(big, limits=ReaderLimits(max_rows=6)).rows) == 6
 
 
+@pytest.mark.parametrize(
+    ("raw", "text"),
+    [
+        ("1001.0", "1001"), ("1.23456789012345E14", "123456789012345"), ("1E+3", "1000"),
+        ("0.30000000000000004", "0.3"), ("1.1000000000000001", "1.1"), ("1E-7", "0.0000001"),
+        ("-0.0", "0"), ("-2.5", "-2.5"), ("12", "12"),
+    ],
+)  # fmt: skip
+def test_xlsx_numbers_read_as_excel_shows_them(raw, text):
+    body = _ONE_ROW + f'<row r="2"><c r="A2"><v>{raw}</v></c></row>'
+    p = parse_upload(_with_parts(worksheets__sheet1=_sheet(body)))
+    assert cell_to_text(p.rows[0][1][0]) == text
+
+
+def test_xlsx_formats_of_conditional_styles_do_not_change_cells():
+    styles = (
+        '<styleSheet><numFmts><numFmt numFmtId="164" formatCode="0"/></numFmts><cellXfs>'
+        '<xf numFmtId="14"/><xf numFmtId="164"/></cellXfs><dxfs><dxf><numFmt numFmtId="14" '
+        'formatCode="0.00%"/><numFmt numFmtId="164" formatCode="dd/mm/yyyy"/></dxf></dxfs>'
+        "</styleSheet>"
+    )
+    body = _ONE_ROW + '<row r="2"><c s="0"><v>46384</v></c><c s="1"><v>1001</v></c></row>'
+    p = parse_upload(_with_parts(styles=styles, worksheets__sheet1=_sheet(body)))
+    assert p.rows == [(2, [datetime(2026, 12, 28), 1001])]
+
+
+def test_xlsx_missing_part_is_an_error_not_a_different_value():
+    """Tanpa gaya, tanggal akan terbaca sebagai angka."""
+    rels = _rels(("worksheet", "worksheets/sheet1.xml"), ("styles", "Styles.xml"))
+    with pytest.raises(ImxError) as e:
+        parse_upload(_with_parts(rels=rels, workbook=_workbook("a")))
+    assert _code(e) == "imx.invalid_file"
+
+
+def test_xlsx_hidden_sheets_are_skipped():
+    wb = Workbook()
+    wb.active.append(["Tersembunyi"])
+    wb.create_sheet("Terlihat").append(["Kode"])
+    wb.worksheets[0].sheet_state = "hidden"
+    out = io.BytesIO()
+    wb.active = 1
+    wb.save(out)
+    assert parse_upload(out.getvalue()).header == ["Kode"]
+
+
+def test_formula_without_a_saved_result_is_reported():
+    formula = '<c r="{0}2"><f>1+1</f>{1}</c>'
+    body = (
+        '<row r="1"><c r="A1" t="str"><v>Kode</v></c><c r="B1" t="str"><v>Nama Produk</v></c>'
+        '<c r="C1" t="str"><v>Jumlah</v></c></row><row r="2"><c r="A2" t="str"><v>A</v></c>'
+        + formula.format("B", "") + formula.format("C", "<v>2</v>") + "</row>"
+    )  # fmt: skip
+    p = parse_upload(_with_parts(worksheets__sheet1=_sheet(body)))
+    row = validate_rows(SPEC, p, map_headers(SPEC, p.header))[0]
+    assert row.errors == [("name", "formula")]
+    empty = body.replace('"B2"><f>1+1</f>', '"B2" t="str"><f>1+1</f><v></v>')  # hasil teks kosong
+    p = parse_upload(_with_parts(worksheets__sheet1=_sheet(empty)))
+    assert validate_rows(SPEC, p, map_headers(SPEC, p.header))[0].errors == [("name", "required")]
+
+
+def test_template_text_columns_keep_leading_zeros():
+    ws = load_workbook(io.BytesIO(build_template(SPEC)))["Data"]
+    assert ws.column_dimensions["A"].number_format == "@" and ws["A2"].number_format == "@"
+    assert ws.column_dimensions["C"].number_format == "General"
+
+
 def test_xlsx_formula_not_evaluated():
     wb = Workbook()
     ws = wb.active
@@ -506,7 +567,7 @@ def test_xlsx_formula_not_evaluated():
     out = io.BytesIO()
     wb.save(out)
     p = parse_upload(out.getvalue())
-    assert p.rows[0][1][0] is None  # data_only: tanpa nilai cache → None, bukan 2
+    assert p.rows[0][1][0] is UNCALCULATED and cell_to_text(p.rows[0][1][0]) is None
 
 
 def test_csv_bom_delimiter_and_limits():

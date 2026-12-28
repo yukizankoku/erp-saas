@@ -41,6 +41,7 @@ _TEXT: dict[str, dict[str, str]] = {
         "required": "Kolom bertanda * wajib diisi untuk data baru.",
         "example": "Baris 2 pada sheet Data adalah contoh: ganti atau hapus sebelum mengimpor.",
         "blank": "Sel kosong tidak mengubah data yang sudah ada.",
+        "hidden": "Baris yang disembunyikan atau disaring tetap diimpor.",
         "keys": "Baris dengan {keys} yang sudah ada akan memperbarui data itu.",
         "head": "Kolom|Wajib|Format & keterangan",
         "yes": "Ya",
@@ -54,6 +55,7 @@ _TEXT: dict[str, dict[str, str]] = {
         "required": "Columns marked * are required for new records.",
         "example": "Row 2 of the Data sheet is an example: replace or delete it before importing.",
         "blank": "Empty cells leave existing records unchanged.",
+        "hidden": "Hidden or filtered rows are imported too.",
         "keys": "Rows whose {keys} already exists update that record.",
         "head": "Column|Required|Format & notes",
         "yes": "Yes",
@@ -99,7 +101,10 @@ def build_template(spec: SheetSpec, lang: str = "id") -> bytes:
         ex = ws.cell(row=2, column=idx)
         if example:
             _s(ws, ex, example)
-        ws.column_dimensions[get_column_letter(idx)].width = max(14, len(label) + 4)
+        dimension = ws.column_dimensions[get_column_letter(idx)]
+        dimension.width = max(14, len(label) + 4)
+        if col.type in ("text", "ref"):  # kode "0012" tidak berubah menjadi 12
+            dimension.number_format = ex.number_format = "@"
         if col.type == "choice":
             formula = '"' + ",".join(col.choices) + '"'
             if len(formula) <= 255:
@@ -121,7 +126,7 @@ def build_template(spec: SheetSpec, lang: str = "id") -> bytes:
     guide = wb.create_sheet(t["sheet"])
     _append(guide, [t["title"]])
     guide["A1"].font = Font(bold=True, size=13)
-    for line in ("required", "example", "blank"):
+    for line in ("required", "example", "blank", "hidden"):
         _append(guide, [t[line]])
     if spec.import_keys:
         labels = [c.label for k in spec.import_keys if (c := spec.column(k)) is not None]

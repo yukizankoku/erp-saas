@@ -14,7 +14,7 @@ from decimal import Decimal
 from typing import Any
 
 from app.framework.errors import ImxError
-from app.framework.imx.xlsx import read_sheet
+from app.framework.imx.xlsx import UNCALCULATED, read_sheet
 
 # Set-once; batas panjang sel ditegakkan sendiri setelah membaca (tidak diubah per panggilan).
 _CSV_FIELD_HARD_LIMIT = 1_048_576
@@ -91,7 +91,7 @@ def _read_xlsx(data: bytes, limits: ReaderLimits) -> ParsedFile:
     except Exception as exc:  # XML rusak, bagian hilang, CRC salah, nilai sel tidak sah
         raise ImxError("imx.invalid_file") from exc
     has_header = bool(rows) and rows[0][0] == 1
-    header = ["" if v is None else str(v) for v in rows[0][1]] if has_header else []
+    header = [cell_to_text(v) or "" for v in rows[0][1]] if has_header else []
     return ParsedFile(header=header, rows=rows[1:] if has_header else rows)
 
 
@@ -143,7 +143,7 @@ def parse_upload(
 
 def cell_to_text(value: Any) -> str | None:
     """Sel mentah → string kanonik untuk validasi (None bila kosong)."""
-    if value is None:
+    if value is None or value is UNCALCULATED:
         return None
     if isinstance(value, bool):
         return "true" if value else "false"
@@ -154,6 +154,7 @@ def cell_to_text(value: Any) -> str | None:
     if isinstance(value, date):
         return value.isoformat()
     if isinstance(value, float):
-        return format(Decimal(repr(value)), "f")
+        # 15 digit seperti yang ditampilkan Excel: 1001.0 → 1001, 0.30000000000000004 → 0.3.
+        return format(Decimal(format(value, ".15g")).normalize(), "f") if value else "0"
     s = str(value).strip()
     return s or None

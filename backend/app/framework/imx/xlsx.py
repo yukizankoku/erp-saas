@@ -6,12 +6,13 @@ sini hanya bagian yang dibutuhkan yang dibuka, masing-masing sekali: relasi, wor
 mengenali tanggal), teks bersama, dan satu lembar. Isinya dibaca sebagai aliran, tanpa pohon XML.
 """
 
+import math
 import posixpath
 import re
 import zipfile
 from collections.abc import Iterator, Mapping
 from datetime import datetime
-from typing import Any, Literal, Protocol
+from typing import Any, Final, Literal, Protocol
 from xml.parsers import expat
 
 from openpyxl.utils.datetime import MAC_EPOCH, WINDOWS_EPOCH, from_excel
@@ -24,6 +25,9 @@ _MAX_NAMES = 1_000  # nama elemen & atribut berbeda: expat menyimpan semuanya
 _MAX_DEPTH = 50
 _CELL_REF = re.compile(r"([A-Z]{1,3})[0-9]{1,7}")
 _ESCAPED = re.compile(r"_x([0-9A-Fa-f]{4})_")
+
+# Sel berumus tanpa nilai tersimpan (lazim di berkas buatan pustaka): jangan dianggap kosong.
+UNCALCULATED: Final = object()
 
 DateKind = Literal["date", "elapsed"] | None
 Attrs = Mapping[str, str]
@@ -120,7 +124,7 @@ class _Workbook:
         self.date1904 = False
 
     def start(self, tag: str, attrs: Attrs) -> None:
-        if tag == "sheet":
+        if tag == "sheet" and attrs.get("state", "visible") == "visible":
             relation = next(v for k, v in attrs.items() if k.endswith(":id"))
             self.sheets.append((attrs["name"], relation))
         elif tag == "workbookPr":
@@ -168,7 +172,7 @@ class _Styles:
     """Hanya format angka tiap gaya sel."""
 
     def __init__(self) -> None:
-        self._in_cells = False
+        self._in_cells = self._in_formats = False
         self._formats: dict[int, DateKind] = dict(_BUILTIN)
         self._cells: list[int] = []
 
@@ -177,12 +181,16 @@ class _Styles:
             self._in_cells = True
         elif tag == "xf" and self._in_cells:
             self._cells.append(int(attrs.get("numFmtId", 0)))
-        elif tag == "numFmt":
+        elif tag == "numFmts":
+            self._in_formats = True
+        elif tag == "numFmt" and self._in_formats:  # `<dxf>` memakai nomor yang sama untuk hal lain
             self._formats[int(attrs["numFmtId"])] = date_kind(attrs["formatCode"])
 
     def end(self, tag: str) -> None:
         if tag == "cellXfs":
             self._in_cells = False
+        elif tag == "numFmts":
+            self._in_formats = False
 
     def text(self, data: str) -> None: ...
 
@@ -266,7 +274,10 @@ def _column(ref: str) -> int:
 def _number(text: str) -> int | float:
     if len(text) > 400 or "_" in text:
         raise _invalid()
-    return float(text) if any(ch in text for ch in ".eE") else int(text)
+    number = float(text) if any(ch in text for ch in ".eE") else int(text)
+    if not math.isfinite(number):
+        raise _invalid()
+    return number
 
 
 class _Sheet:
@@ -288,6 +299,7 @@ class _Sheet:
         self._max_rows, self._max_columns = max_rows, max_columns
         self._text = _Text(max_chars)
         self._in_data = self._in_cell = self._phonetic = self._capture = False
+        self._formula = self._has_result = False
         self._row = self._col = 0
         self._cells: list[Any] = []
         self._type, self._style = "n", 0
@@ -300,9 +312,12 @@ class _Sheet:
             self._col = self._col + 1 if ref is None else _column(ref)
             self._type = attrs.get("t", "n")
             self._style = int(attrs.get("s", 0))
-            self._in_cell = True
+            self._in_cell, self._formula, self._has_result = True, False, False
             self._text.reset()
+        elif tag == "f":
+            self._formula = True
         elif tag == "v":
+            self._has_result = self._type == "str"  # teks kosong pun hasil; `<v/>` angka bukan
             self._capture = self._in_cell and self._type != "inlineStr"
         elif tag == "t":
             self._capture = self._in_cell and self._type == "inlineStr" and not self._phonetic
@@ -323,7 +338,10 @@ class _Sheet:
         if tag == "c":
             if self._in_cell:
                 self._in_cell = False
-                self._store(self._value())
+                value = self._value()
+                if value is None and self._formula and not self._has_result:
+                    value = UNCALCULATED
+                self._store(value)
         elif tag in ("v", "t"):
             self._capture = False
         elif tag == "row":
@@ -415,9 +433,8 @@ def read_sheet(
     workbook = package.parse(main, _Workbook())
     sheet = _pick_sheet(workbook, rels, preferred)
     styles, strings = rels.find("styles"), rels.find("sharedStrings")
-    names = zf.NameToInfo
-    kinds = package.parse(styles, _Styles()).kinds() if styles in names else []
-    shared = package.parse(strings, _Strings(max_chars)).items if strings in names else []
+    kinds = package.parse(styles, _Styles()).kinds() if styles else []
+    shared = package.parse(strings, _Strings(max_chars)).items if strings else []
     return package.parse(
         sheet,
         _Sheet(

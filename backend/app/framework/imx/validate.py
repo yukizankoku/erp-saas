@@ -9,6 +9,7 @@ from typing import Any, Literal
 
 from app.framework.imx.reader import ParsedFile, cell_to_text
 from app.framework.imx.spec import ALL_COLUMNS, Allowed, ColumnSpec, SheetSpec
+from app.framework.imx.xlsx import UNCALCULATED
 
 # Resolver ref: (kolom, nilai teks, nilai kolom sebelumnya di baris itu) → daftar id yang cocok.
 # 0 = tidak ditemukan, >1 = ambigu.
@@ -27,7 +28,8 @@ _DMY = re.compile(r"^(\d{1,2})/(\d{1,2})/(\d{4})$")
 class RowResult:
     row_number: int  # nomor baris spreadsheet (header = 1)
     values: dict[str, Any] | None  # None bila ada galat
-    # (kunci kolom, kode): `required`, `type`, `choice`, `duplicate`, `not_found`, `ambiguous`.
+    # (kunci kolom, kode): `required`, `type`, `choice`, `duplicate`, `not_found`, `ambiguous`,
+    # `formula`.
     errors: list[tuple[str, str]] = field(default_factory=list)
     action: Action | None = None
 
@@ -167,7 +169,11 @@ def validate_rows(
         errors: list[tuple[str, str]] = []
         for col in spec.columns:
             idx = mapping.index_by_key.get(col.key)
-            text = cell_to_text(raw[idx]) if idx is not None and idx < len(raw) else None
+            cell = raw[idx] if idx is not None and idx < len(raw) else None
+            if cell is UNCALCULATED:
+                errors.append((col.key, "formula"))
+                continue
+            text = cell_to_text(cell)
             if text is None:
                 if defaults is not None and col.key in defaults:
                     values[col.key] = defaults[col.key]

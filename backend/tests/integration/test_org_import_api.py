@@ -217,6 +217,7 @@ async def test_messages_and_error_file_follow_the_language(
 
 async def test_every_issue_code_has_a_message() -> None:
     codes = {"duplicate", "not_found", "ambiguous", "invalid", "required", "type", "choice"}
+    codes |= {"formula"}
     for code in codes | set(_PYDANTIC_CODES.values()):
         for lang in ("id", "en"):
             assert list_import._message(code, lang)
