@@ -132,6 +132,11 @@ async def test_new_person_joins_with_a_copied_link(
     assert offer.status_code == 200, offer.text
     assert offer.json()["email"] == email and offer.json()["has_account"] is False
     assert offer.json()["tenant_name"] == "T"
+    async with admin_engine.begin() as conn:  # nama diisi pelanggan: tanpa bidi/kontrol
+        sql = "UPDATE tenants SET name = :n WHERE id = :t"
+        await conn.execute(text(sql), {"n": "T\u202e\nX", "t": world.tenant_id})
+    offer = await client.post(f"{API}/lookup", json={"token": token})
+    assert offer.json()["tenant_name"] == "T X"
     for bad, status in (("terlalu", 422), ("x" * 129, 422)):
         assert (await _register(client, token, password=bad)).status_code == status
     assert (await _register(client, token, full_name="  ")).status_code == 422

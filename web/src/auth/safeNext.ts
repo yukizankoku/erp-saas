@@ -7,7 +7,8 @@ export const isAuthPath = (path: string): boolean => (AUTH_PATHS as readonly str
 /**
  * Penjaga open-redirect: hanya path same-origin yang diterima (diawali satu "/", bukan "//" atau
  * "/\\", tanpa karakter kontrol). Selain itu, atau halaman auth sendiri (cegah loop), → `fallback`.
- * Halaman undangan boleh menjadi tujuan: penerima yang sudah punya akun masuk dulu, lalu kembali ke sana.
+ * Halaman undangan boleh menjadi tujuan (penerima yang sudah punya akun masuk dulu, lalu kembali ke sana),
+ * tetapi tanpa hash: `next` tidak boleh menyelipkan token undangan lain.
  */
 export function safeNext(raw: string | null | undefined, fallback = "/"): string {
   if (!raw || !raw.startsWith("/") || raw.startsWith("//") || raw.includes("\\")) return fallback;
@@ -16,7 +17,8 @@ export function safeNext(raw: string | null | undefined, fallback = "/"): string
   try {
     const origin = window.location.origin;
     const u = new URL(raw, origin);
-    if (u.origin !== origin || (isAuthPath(u.pathname) && u.pathname !== INVITE_PATH) || u.pathname === "/select-tenant") return fallback;
+    if (u.origin === origin && u.pathname === INVITE_PATH) return INVITE_PATH;
+    if (u.origin !== origin || isAuthPath(u.pathname) || u.pathname === "/select-tenant") return fallback;
     const out = u.pathname + u.search + u.hash;
     // Segmen titik (`/.//x`, `/%2e//x`, `/a/..//x`) dinormalisasi URL menjadi `//x` (protocol-relative):
     // periksa ulang hasil akhir, bukan hanya input mentah.

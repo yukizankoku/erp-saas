@@ -97,6 +97,20 @@ describe("Undangan", () => {
     expect(writeText).toHaveBeenCalledWith(URL_);
   });
 
+  it("undangan jadi tetapi tautannya gagal dibuat: galat tampil dan daftar dimuat ulang", async () => {
+    let create = () => problem(422, "validation.failed");
+    const f = setup({ items: [], probe: () => create(), handlers: { [`POST ${API}/${INV}/link`]: () => problem(429, "rate_limited") } });
+    await press("Undang anggota");
+    create = () => jsonResponse(201, INVITE);
+    fireEvent.change(screen.getByLabelText("Email"), { target: { value: "baru@example.com" } });
+    fireEvent.click(screen.getByRole("checkbox", { name: "Kirim undangan lewat email" }));
+    const lists = f.of(`GET ${API}`).length;
+    await press("Buat undangan");
+    expect(await screen.findByRole("alert")).toBeInTheDocument();
+    expect(screen.queryByRole("form", { name: "Undang anggota" })).not.toBeInTheDocument();
+    await waitFor(() => expect(f.of(`GET ${API}`).length).toBeGreaterThan(lists));
+  });
+
   it("gagal menyalin otomatis: tautan dipilih untuk disalin manual", async () => {
     setup({ handlers: { [`POST ${API}/${INV}/link`]: () => jsonResponse(200, { url: URL_, expires_at: INVITE.expires_at }) } });
     await press("Buat tautan undangan untuk baru@example.com");

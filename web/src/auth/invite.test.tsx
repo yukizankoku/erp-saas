@@ -50,6 +50,7 @@ describe("token undangan", () => {
 
   it("halaman undangan boleh menjadi tujuan setelah masuk, halaman auth lain tidak", () => {
     expect(safeNext("/accept-invite")).toBe("/accept-invite");
+    expect(safeNext("/accept-invite?x=1#token=lain")).toBe("/accept-invite");
     expect(safeNext("/reset-password")).toBe("/");
   });
 });
@@ -57,7 +58,8 @@ describe("token undangan", () => {
 describe("Terima undangan", () => {
   it("orang baru membuat akun lalu langsung masuk; token hanya di body", async () => {
     const f = open({ ...offer(false), [`POST ${API}/register`]: () => jsonResponse(201, { tenant_id: TENANT }), [LOGIN]: () => jsonResponse(200, TOKEN), ...joined });
-    expect(await screen.findByText("Anda diundang bergabung dengan PT Alfa sebagai a@example.com.")).toBeInTheDocument();
+    expect(await screen.findByText("PT Alfa")).toBeInTheDocument();
+    expect(screen.getByText("Undangan ini untuk a@example.com.")).toBeInTheDocument();
     expect(window.location.href).not.toContain("tok-1");
     expect(await seriousViolations(f.view.container)).toEqual([]);
     await press("Buat akun dan bergabung");
@@ -122,6 +124,41 @@ describe("Terima undangan", () => {
     expect(await screen.findByRole("link", { name: "Masuk untuk menerima" })).toBeInTheDocument();
     expect(window.location.pathname).toBe("/accept-invite");
     expect(f.of(`POST ${API}/lookup`).at(-1)?.body).toEqual({ token: "tok-1" });
+  });
+
+  it("tautan lain di tab yang sama menggantikan undangan lama", async () => {
+    const f = open({ [`POST ${API}/lookup`]: () => problem(400, "iam.invitation_invalid") });
+    expect(await screen.findByText(/Tautan undangan salah, sudah dipakai/)).toBeInTheDocument();
+    window.location.hash = "#token=tok-2";
+    await waitFor(() => expect(f.of(`POST ${API}/lookup`).at(-1)?.body).toEqual({ token: "tok-2" }));
+    expect(window.location.href).not.toContain("tok-2");
+  });
+
+  it("akun ternyata sudah dibuat sejak halaman dibuka: beralih ke jalur masuk", async () => {
+    let exists = false;
+    open({
+      [`POST ${API}/lookup`]: () => offer(exists)[`POST ${API}/lookup`]!(),
+      [`POST ${API}/register`]: () => {
+        exists = true;
+        return problem(409, "iam.invitation_account_exists");
+      },
+    });
+    await type("Nama lengkap", "Sari");
+    await type("Kata sandi", PASSWORD);
+    await type("Ulangi kata sandi", PASSWORD);
+    await press("Buat akun dan bergabung");
+    expect(await screen.findByRole("link", { name: "Masuk untuk menerima" })).toBeInTheDocument();
+  });
+
+  it("paket tenant pengundang tidak aktif: pesan untuk penerima, tanpa banner di tenant sendiri", async () => {
+    open({
+      ...offer(true),
+      [REFRESH]: () => jsonResponse(200, { ...TOKEN, user: { ...TOKEN.user, email: "a@example.com" } }),
+      ...joined,
+      [`POST ${API}/accept`]: () => problem(403, "plan.read_only"),
+    });
+    await press("Terima undangan");
+    expect(await screen.findByText(/Paket tenant ini sedang tidak aktif/)).toBeInTheDocument();
   });
 
   it("undangan tidak berlaku atau tautan tanpa token: pesan jelas; galat lain bisa dicoba lagi", async () => {

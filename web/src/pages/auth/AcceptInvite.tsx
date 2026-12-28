@@ -17,7 +17,8 @@ import { Link, useRouter } from "../../router";
 
 type Offer = components["schemas"]["InvitationOfferRead"];
 
-const isInvalid = (e: unknown) => e instanceof ApiError && e.code === "iam.invitation_invalid";
+const hasCode = (e: unknown, code: string) => e instanceof ApiError && e.code === code;
+const isInvalid = (e: unknown) => hasCode(e, "iam.invitation_invalid");
 
 function LoginLink({ label, next }: { label: string; next: string }) {
   return (
@@ -37,7 +38,7 @@ function useLeave(): () => void {
 }
 
 /** Email yang belum punya akun: buat akun, lalu langsung masuk dengan kata sandi yang baru diisi. */
-function RegisterForm({ offer, token, onInvalid }: { offer: Offer; token: string; onInvalid: () => void }) {
+function RegisterForm({ offer, token, onInvalid, onAccountExists }: { offer: Offer; token: string; onInvalid: () => void; onAccountExists: () => void }) {
   const { t } = useI18n();
   const { api, login } = useAuth();
   const { navigate } = useRouter();
@@ -57,6 +58,8 @@ function RegisterForm({ offer, token, onInvalid }: { offer: Offer; token: string
         await api.POST("/api/v1/iam/invitations/register", { body: { token, full_name: name.trim(), password } });
       } catch (err) {
         if (isInvalid(err)) return onInvalid();
+        if (hasCode(err, "iam.invitation_account_exists")) return onAccountExists();
+        if (hasCode(err, "plan.read_only")) return setError(t("auth.invite.plan_inactive"));
         throw err;
       }
       clearInviteToken();
@@ -96,7 +99,7 @@ function JoinPanel({ token, onInvalid }: { token: string; onInvalid: () => void 
   const { api, status, user, retryTenants, switchTenant } = useAuth();
   const leave = useLeave();
   const { navigate } = useRouter();
-  const { busy, error, run } = useSubmit();
+  const { busy, error, setError, run } = useSubmit();
 
   if (status !== "authenticated" || !user) {
     return (
@@ -114,6 +117,7 @@ function JoinPanel({ token, onInvalid }: { token: string; onInvalid: () => void 
         tenantId = data!.tenant_id;
       } catch (err) {
         if (isInvalid(err)) return onInvalid();
+        if (hasCode(err, "plan.read_only")) return setError(t("auth.invite.plan_inactive"));
         throw err;
       }
       clearInviteToken();
@@ -139,13 +143,11 @@ function JoinPanel({ token, onInvalid }: { token: string; onInvalid: () => void 
   );
 }
 
-/** Terima undangan anggota (CORE-IAM-01): publik, dibuka dari email atau tautan yang disalin admin. */
-export default function AcceptInvite() {
+function Invitation({ token }: { token: string }) {
   const { t, locale, timeZone } = useI18n();
   const errorMessage = useErrorMessage();
   const { api, status, user } = useAuth();
   const leave = useLeave();
-  const [token] = useState(takeInviteToken);
   const [offer, setOffer] = useState<Offer | null>(null);
   const [error, setError] = useState<unknown>(null);
   const [invalid, setInvalid] = useState(token === "");
@@ -186,7 +188,12 @@ export default function AcceptInvite() {
         </p>
       ) : (
         <>
-          <p className="mb-1 break-words">{t("auth.invite.intro", { tenant: offer.tenant_name, email: offer.email })}</p>
+          {/* Nama tenant diisi pelanggan: baris sendiri, supaya tidak bisa menyaru sebagai bagian kalimat. */}
+          <p>{t("auth.invite.intro")}</p>
+          <p className="my-1 break-words text-lg font-semibold">
+            <bdi>{offer.tenant_name}</bdi>
+          </p>
+          <p className="break-words">{t("auth.invite.for_email", { email: offer.email })}</p>
           <p className="mb-4 text-sm text-muted">{t("auth.invite.expires", { date: formatDateTime(offer.expires_at, timeZone, locale) })}</p>
           {other ? (
             <>
@@ -196,10 +203,22 @@ export default function AcceptInvite() {
           ) : offer.has_account ? (
             <JoinPanel token={token} onInvalid={onInvalid} />
           ) : (
-            <RegisterForm offer={offer} token={token} onInvalid={onInvalid} />
+            <RegisterForm offer={offer} token={token} onInvalid={onInvalid} onAccountExists={() => void load()} />
           )}
         </>
       )}
     </AuthLayout>
   );
+}
+
+/** Terima undangan anggota (CORE-IAM-01): publik, dibuka dari email atau tautan yang disalin admin. */
+export default function AcceptInvite() {
+  const [token, setToken] = useState(takeInviteToken);
+  useEffect(() => {
+    // Tautan lain ditempel di tab yang sama: hanya fragment yang berubah, jadi halaman tidak dimuat ulang.
+    const onHashChange = () => setToken((current) => takeInviteToken() || current);
+    window.addEventListener("hashchange", onHashChange);
+    return () => window.removeEventListener("hashchange", onHashChange);
+  }, []);
+  return <Invitation key={token} token={token} />;
 }

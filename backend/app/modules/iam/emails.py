@@ -31,9 +31,9 @@ _INVITATION_EMAIL = {
 }
 
 
-def _one_line(name: str) -> str:
-    """Nama tenant diisi pelanggan: hanya di isi email (bukan subjek), dalam tanda kutip, satu
-    baris, tanpa karakter kontrol/pengubah arah teks, dan dipotong."""
+def one_line(name: str) -> str:
+    """Nama tenant diisi pelanggan dan dibaca orang luar: satu baris, tanpa karakter kontrol atau
+    pengubah arah teks, dan dipotong. Di email hanya dalam isi (bukan subjek), dalam tanda kutip."""
     kept = (" " if unicodedata.category(ch)[0] in "CZ" else ch for ch in name)
     return " ".join("".join(kept).split())[:MAX_TENANT_NAME]
 
@@ -47,7 +47,7 @@ def render_invitation(settings: Settings, recipient: str, params: dict[str, Any]
     subject, body = _INVITATION_EMAIL[params["lang"]]
     values = {
         "app": settings.app_name,
-        "tenant": _one_line(str(params["tenant"])),
+        "tenant": one_line(str(params["tenant"])),
         "days": int(params["days"]),
         "link": invitation_url(settings, str(params["token"])),
     }

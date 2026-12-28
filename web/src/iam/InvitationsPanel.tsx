@@ -102,8 +102,14 @@ export function InvitationsPanel({ api }: { api: IamApi }) {
     const created = await api.invite(body);
     setCreating(false);
     setNotice(t(body.send_email ? "iam.invites.done.sent" : "iam.invites.done.created", { email: created.email }));
-    if (!body.send_email) setLink({ email: created.email, link: await api.invitationLink(created.id) });
-    await load(1);
+    // Form sudah ditutup, jadi galat tautan ditampilkan di panel.
+    void action.run(async () => {
+      try {
+        if (!body.send_email) setLink({ email: created.email, link: await api.invitationLink(created.id) });
+      } finally {
+        await load(1);
+      }
+    });
   };
   const run = (work: () => Promise<void>) => {
     reset();

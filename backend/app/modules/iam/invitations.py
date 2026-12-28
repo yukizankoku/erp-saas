@@ -51,7 +51,7 @@ from app.modules.auth.services import (
     mask_email,
     normalize_email,
 )
-from app.modules.iam.emails import INVITATION
+from app.modules.iam.emails import INVITATION, one_line
 from app.modules.iam.members import Viewer, roles_of, visible_to
 from app.modules.iam.models import INVITED, Invitation, Membership, MembershipScope, Role
 from app.modules.iam.services import (
@@ -451,7 +451,7 @@ async def look_up(auth: AuthService, token: str, meta: RequestMeta) -> Invitatio
         usable = await _peek(auth.session, token)
         email = usable.invitation.email
         offer = InvitationOffer(
-            tenant_name=usable.tenant_name,
+            tenant_name=one_line(usable.tenant_name),
             email=email,
             expires_at=usable.expires_at,
             has_account=await _has_account(auth.session, email),

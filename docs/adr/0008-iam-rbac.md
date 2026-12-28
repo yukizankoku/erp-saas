@@ -404,6 +404,7 @@ Keputusan PO 29 Des 2026: undangan dikirim lewat **email dan/atau tautan yang di
 - **Risiko yang diterima PO:** tautan yang disalin tidak membuktikan kepemilikan email; siapa pun yang memegangnya bisa
   bergabung memakai alamat yang diundang selama akunnya belum ada. Audit mencatat jalurnya (`via`: `email`/`link`).
 - **Menunggu PO (#289):** pemilik asli alamat itu bisa mengambil alih lewat reset password, kecuali akunnya sudah dipasangi
-  MFA oleh orang lain. Selesaikan sebelum signup mandiri (#26), bersama penyaringan URL di nama tenant pada email.
+  MFA oleh orang lain. Selesaikan sebelum signup mandiri (#26), bersama penyaringan URL di nama tenant pada email dan
+  menampilkan nama pengundang di halaman undangan (nama tenant diisi pelanggan, jadi bisa meniru perusahaan lain).
 - Pengundang mengetahui apakah suatu email sudah menjadi member tenantnya; pemegang token mengetahui apakah emailnya punya
   akun.
