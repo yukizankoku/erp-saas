@@ -90,9 +90,8 @@ def rehash_password(password: str) -> str:
 
 def verify_password(password_hash: str | None, password: str) -> bool:
     """True bila cocok. Akun tanpa password (`None`) tetap menghabiskan waktu verifikasi."""
-    if not _encodable(password):  # tidak pernah bisa tersimpan sebagai kata sandi
-        password_hash, password = None, ""
-    if password_hash is None:
+    # Yang tidak bisa di-encode tidak pernah tersimpan sebagai kata sandi.
+    if password_hash is None or not _encodable(password):
         _burn(password)
         return False
     try:
@@ -116,5 +115,9 @@ def needs_rehash(password_hash: str) -> bool:
 
 
 def _burn(password: str) -> None:
+    """Satu verifikasi yang pasti gagal. Tidak pernah melempar: galat di sini tetapi tidak di
+    `verify_password` akan membedakan email terdaftar dari yang tidak."""
+    if not _encodable(password):
+        password = ""
     with contextlib.suppress(VerificationError):
         _hasher.verify(_DUMMY_HASH, password)

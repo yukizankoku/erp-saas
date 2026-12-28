@@ -15,6 +15,7 @@ from app.core.security import passwords
 from app.core.security.passwords import (
     PasswordPolicyError,
     check_password_policy,
+    dummy_verify,
     hash_password,
     needs_rehash,
     rehash_password,
@@ -225,4 +226,5 @@ def test_lone_surrogates_never_match_and_never_crash() -> None:
         hash_password(bad)
     assert verify_password(hash_password("kata sandi yang panjang"), bad) is False
     assert verify_password(None, bad) is False
+    dummy_verify(bad)
     assert len(hash_token("\ud800")) == 32

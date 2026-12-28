@@ -540,3 +540,22 @@ async def test_audit_log_masks_the_invited_email(
     sql = "SELECT string_agg(a::text, '') FROM audit_log a WHERE tenant_id = :t"
     log = await _scalar(admin_engine, sql, t=world.tenant_id)
     assert invitation["id"] in log and invitation["email"] not in log
+
+
+async def test_lookup_does_not_wait_forever_for_an_admin_change(
+    client: httpx.AsyncClient,
+    world: World,
+    owner: Headers,
+    admin_engine: AsyncEngine,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from app.modules.iam import invitations
+
+    monkeypatch.setattr(invitations, "AUTHZ_LOCK_TIMEOUT", "200ms")
+    _, token = await _new_link(client, owner)
+    async with admin_engine.begin() as conn:
+        sql = "SELECT id FROM iam_memberships WHERE tenant_id = :t FOR UPDATE"
+        await conn.execute(text(sql), {"t": world.tenant_id})
+        blocked = await client.post(f"{API}/lookup", json={"token": token})
+        assert blocked.status_code == 409
+    assert (await client.post(f"{API}/lookup", json={"token": token})).status_code == 200

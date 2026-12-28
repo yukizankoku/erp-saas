@@ -55,6 +55,7 @@ from app.modules.iam.emails import INVITATION
 from app.modules.iam.members import Viewer, roles_of, visible_to
 from app.modules.iam.models import INVITED, Invitation, Membership, MembershipScope, Role
 from app.modules.iam.services import (
+    AUTHZ_LOCK_TIMEOUT,
     MEMBER_CREATE,
     MEMBER_VIEW,
     MembershipRepository,
@@ -418,6 +419,13 @@ async def _usable(session: AsyncSession, token: str) -> _Usable:
     return _Usable(invitation, "email" if by_email else "link", expires_at, tenant_name)
 
 
+async def _peek(session: AsyncSession, token: str) -> _Usable:
+    """Cek awal tanpa kunci tenant. Guard-nya mengunci baris pembuat token (`FOR SHARE`), jadi
+    tunggunya dibatasi dan pemanggil harus segera commit; keputusan akhirnya di `_claim`."""
+    await session.execute(sa.select(sa.func.set_config("lock_timeout", AUTHZ_LOCK_TIMEOUT, True)))
+    return await _usable(session, token)
+
+
 async def _check_issuer(session: AsyncSession, issuer: UUID, invitation: Invitation) -> None:
     """Guard `_manageable` diulang terhadap pembuat token saat token dipakai: tanpa ini orang yang
     disuspend bisa kembali lewat tautan yang ia salin sebelumnya."""
@@ -440,14 +448,16 @@ async def look_up(auth: AuthService, token: str, meta: RequestMeta) -> Invitatio
     """Isi undangan untuk halaman penerimaan. Tidak memakai tokennya."""
     await auth.enforce_rate("invite-ip", ip_rate_key(meta.ip_address), TOKEN_PER_IP)
     with tenant_context(_tenant_of(token)):
-        usable = await _usable(auth.session, token)
+        usable = await _peek(auth.session, token)
         email = usable.invitation.email
-        return InvitationOffer(
+        offer = InvitationOffer(
             tenant_name=usable.tenant_name,
             email=email,
             expires_at=usable.expires_at,
             has_account=await _has_account(auth.session, email),
         )
+        await auth.session.commit()  # lepas kunci baris dari `_check_issuer`
+        return offer
 
 
 async def register(
@@ -459,7 +469,7 @@ async def register(
     await auth.enforce_rate("invite-ip", ip_rate_key(meta.ip_address), TOKEN_PER_IP)
     tenant_id = _tenant_of(token)
     with tenant_context(tenant_id):
-        usable = await _usable(session, token)
+        usable = await _peek(session, token)
         if await _has_account(session, usable.invitation.email):
             raise InvitationAccountExists()
         await session.commit()  # tidak menahan koneksi selama Argon2; dicek ulang di bawah kunci
@@ -488,7 +498,7 @@ async def join(auth: AuthService, token: str, *, principal: Principal, meta: Req
     await auth.enforce_rate("invite-ip", ip_rate_key(meta.ip_address), TOKEN_PER_IP)
     tenant_id = _tenant_of(token)
     with tenant_context(tenant_id):
-        await _usable(session, token)  # token salah tidak sampai menunggu kunci tenant
+        await _peek(session, token)  # token salah tidak sampai menunggu kunci tenant
         await session.commit()
         usable = await _claim(session, token)
         email = await session.scalar(
