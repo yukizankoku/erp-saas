@@ -1,7 +1,7 @@
 # STATE — status terkini proyek
 > Diperbarui setiap checkpoint oleh PM Agent. Maks. 150 baris; ganti isi lama, jangan menumpuk riwayat.
 
-**Diperbarui:** 2026-12-28 WIB (run 2026-12-28T1744 manual; s.d. PR #278)
+**Diperbarui:** 2026-12-28 WIB (run 2026-12-28T1814 manual; s.d. impor daftar #13)
 **Fase aktif:** 1 — Platform Inti · **Mode:** active
 **Batas pemakaian:** berhenti bila mingguan ≥ 65% Sen–Jum; Sab–Min WIB s.d. 100% (keputusan PO 25 Nov). Terakhir: mingguan 6% (30 Nov 20:42 WIB).
 
@@ -13,7 +13,7 @@
 - #71 lampiran via `require_permission` (PR #116); #87 GC lampiran; #88 prune throttles; #21 B1 saved view (PR #106);
   #17 B web notifikasi (PR #108); #18 B2 bahasa web (PR #103). Sisa #69: `stat`/HEAD storage. Status "Vercel" `pending` — abaikan.
 - **Merged PO 14 Des:** PR #74 (tenant di token, migrasi `0008`), #80 (Recycle Bin, migrasi `0012`), #97 (API org + `X-Company-Id`), #100 (API
-  menu/konfigurasi modul), #96 (pemilih tenant web). Head migrasi develop = Neon produksi = `0021` (26 Des).
+  menu/konfigurasi modul), #96 (pemilih tenant web). Head migrasi develop = `0022`; Neon produksi = `0021`, `0022` menunggu PO (28 Des).
 - #18 kurs & mata uang (PR #101/#118/#119, ADR 0016, migrasi `0014`), #17 A notifikasi (PR #104, ADR 0017, migrasi `0015`), #8 B menu web (PR #121).
 - #65 profil + #18 bahasa server (PR #122, merged 19 Des `5670b18`): `PATCH /api/v1/auth/me` (full_name NFC tanpa Cc/Cf/Zl/Zp,
   locale id|en, timezone IANA via dep `tzdata`; null = reset), migrasi `0016` (users.locale/timezone) → **head develop = `0016`**,
@@ -68,12 +68,8 @@
   di `@erp/i18n` (QA PWN, diperbaiki). #230 (`75753b8`, #225 ditutup) UI-META-4A: `ListView` dari API meta untuk Cabang & Gudang
   (`records/{api,parseMeta,metaCache,useListPages}.ts`, `org/useOrgList.ts`; QA browser + backend nyata 10 ribu cabang PWN). `cf.*` ditandai
   filterable di metadata tetapi `list_query.py` 422 → web tidak menawarkan (#231). Tanpa migrasi.
-- **Run 2026-12-27T1258 (manual, PO "lanjut kerjakan"):** #233 (`2ff1b9a`, #232 ditutup) katalog `en` dimuat lazy
-  (`loadLocale`, chunk ter-precache PWA), cek anggaran kini JS awal (entry + modulepreload) ≤ 200 KB + chunk lazy ≤ 100 KB
-  (JS awal 135,2 → 123,6 KB). #234 (`a500cec`, #224 ditutup) role uji menyalin grant `app_runtime` hasil migrasi dari katalog;
-  sesi test membuat `app_runtime` (NOLOGIN) bila cluster kosong → setiap file integrasi lulus sendiri. #235 (`cfff116`, #217 ditutup)
-  lapis kedua kuota: jatah per transaksi dari `ensure_capacity`, `before_flush` + `do_orm_execute` menolak penambahan tanpa cek
-  (`PlanQuotaNotChecked`), `bulk_*` legacy dilarang di seluruh `app/`. Sec 3 putaran → PWN. Tanpa migrasi.
+- **Run 2026-12-27T1258 (manual):** #233 (#232 ditutup) katalog `en` lazy (`loadLocale`), anggaran JS awal ≤ 200 KB + chunk lazy ≤ 100 KB. #234 (#224
+  ditutup) role uji menyalin grant `app_runtime` dari katalog. #235 (#217 ditutup) guard flush kuota (`PlanQuotaNotChecked`); `bulk_*` dilarang di `app/`.
 - **Run 2026-12-27T1354 (manual):** #237 (`9c8a48f`, #229 butir 2–3) `lock_quota` lampiran pakai `prepare_quota_lock` (RC + 3s);
   `pending` terhapus bersama induk tetap dihitung kuota/batas per user s.d. TTL; restore induk tak menghidupkan `pending`
   (ADR 0009 addendum #229). Sec 2 putaran → LULUS. Temuan: restore company tak memulihkan lampiran → #238 (p2). Tanpa migrasi.
@@ -101,14 +97,16 @@
   #275 (#13 bagian B1): ekspor xlsx/csv daftar org + tombol di `ListView` (`framework/list_export.py`, `org/exports.py`); daftar baru: tiru `org/exports.py`,
   tandai `allow_when_archived`; kolom redaksi = `exportable: false`. #276 (#273 ditutup): `export_slot` = 1 ekspor/pengguna, 2/tenant, 3/proses, 10/menit; koneksi DB dilepas saat menulis.
   #278 (#271 ditutup, disetujui PO): `DELETE /iam/roles/{id}` + tombol web; 409 selama dipakai anggota/approval/field kustom. Modul yang menyimpan `role_id`: `register_role_usage` + `lock_active_roles`.
+- **Run 2026-12-28T1814 (manual, PO "lanjutkan"):** #13 bagian B2 → **#13 ditutup**, ADR 0020 tugas 9 selesai. #279 (backend) `POST <list>/import` + template
+  (`framework/list_import.py`, `org/imports.py`; simulasi = eksekusi + ROLLBACK; ADR 0015 B2), migrasi `0022` (izin `org.*.import` untuk Admin lama).
+  #280 (web) `records/ImportDialog.tsx`. Daftar baru: tulis `ImportAdapter`, tiru `org/imports.py`. Berkas dari luar JANGAN dibaca dengan openpyxl (DoS memori): pakai `imx/reader.py`.
 ## Dalam review / menunggu
 - **#165 ADR 0020 Diterima** (PO 25 Des): Trial 30 hr (PO 26 Des, migrasi `0021`; awalnya 14)/5 user/1 co/2 cab/2 gdg/200 MB; tenant lama `business`; audit lihat 90 hr,
   simpan fisik min 1 thn; baca-saja +profil/password/MFA/paket; arsip 30 hr→purge manual; user suspend tak dihitung.
-  Tugas 1–7, 8A, 10A, 10B selesai (`lifecycle` belum terjadwal: butuh secret owner → PO). 8B, 9, 11 belum ada issue. Job partisi audit (8) tak mendesak (partisi s.d. 2028-12; butuh jalur owner). Nit #171 masih terbuka.
+  Tugas 1–7, 8A, 9, 10A, 10B selesai (`lifecycle` belum terjadwal: butuh secret owner → PO). 8B, 11 belum ada issue. Job partisi audit (8) tak mendesak (partisi s.d. 2028-12; butuh jalur owner). Nit #171 masih terbuka.
 ## Berikutnya (urutan)
 0. Pekerja job (`get_job_runner`) belum ada di deployment: pengingat, purge, dan GC hanya mengantre (#248 butir 3, #247).
-1. #13 bagian B2: endpoint + layar impor (library bagian A sudah ada) sekaligus ADR 0020 tugas 9 `import_max_rows` (WAJIB `ensure_capacity(adding=n)`; `bulk_*` dilarang);
-   8B job `audit.prune_partitions` (jalur owner). Penulis IAM baru WAJIB `_serialize_authz_changes` pertama (ADR 0008);
+1. 8B job `audit.prune_partitions` (jalur owner). Penulis IAM baru WAJIB `_serialize_authz_changes` pertama (ADR 0008);
    penambahan record ber-kuota hanya lewat repository/`ensure_capacity` (guard flush menolak selain itu, ADR 0020 §5 + catatan #217).
 2. #16 sisa (tautan email, HR, admin-cancel); #65 undangan (`create_membership(actor_id=...)` sudah ber-guard), foto. #277 ubah/hapus level draf alur (syarat melepas role dari alur).
 3. Adapter storage nyata (S3-kompatibel; biaya/layanan → PO; prasyarat #247); route local-storage dev selesai (#162). Frontend: UI `settings` company. Pemilih cabang
