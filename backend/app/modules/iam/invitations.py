@@ -9,6 +9,8 @@ tautan yang disalin admin. Token sekali pakai, berlaku 3 hari, hanya hash-nya ya
   memperoleh izin itu.
 - Akun dibuat baru hanya bila emailnya belum punya akun (`register`). Email yang sudah punya akun
   harus masuk dulu (`join`): pemegang tautan tidak pernah bisa mengganti kata sandi akun yang ada.
+- Token hanya berlaku selama pembuatnya masih boleh memberi akses itu: disuspend, izinnya dikurangi,
+  atau role undangannya diperluas melebihi izinnya = token mati sampai admin lain mengirim ulang.
 - Token memuat id tenant (bukan rahasia) agar pencarian tetap di dalam RLS tenant itu.
 """
 
@@ -75,6 +77,7 @@ INVITATION_TTL = timedelta(days=3)
 # (maks. permintaan, jendela detik); jendela ≤ `auth.services.FAILURE_MEMORY`.
 MANAGE_PER_ACTOR = (60, 3600)
 EMAIL_PER_RECIPIENT = (5, 86400)  # lintas tenant: alamat orang lain tidak boleh dibanjiri
+EMAIL_PER_TENANT = (200, 86400)
 TOKEN_PER_IP = (60, 900)
 _MAX_TOKEN_CHARS = 128
 _TENANTS = sa.table("tenants", sa.column("id"), sa.column("name"), sa.column("status"))
@@ -84,6 +87,14 @@ Channel = Literal["email", "link"]
 
 class InvitationRepository(TenantRepository[Invitation]):
     model = Invitation
+
+
+@dataclass(frozen=True, slots=True)
+class EmailDelivery:
+    """Kirim undangan lewat email dalam bahasa `lang`; `auth` = pencatat batas lajunya."""
+
+    auth: AuthService
+    lang: str
 
 
 @dataclass(frozen=True, slots=True)
@@ -187,9 +198,9 @@ async def invite(
     role_ids: Iterable[UUID],
     scope_all: bool,
     scopes: Iterable[ScopeSpec],
-    lang: str | None,
+    delivery: EmailDelivery | None,
 ) -> Invitation:
-    """Buat undangan; `lang` = bahasa email, `None` = tanpa email (admin menyalin tautan)."""
+    """Buat undangan; tanpa `delivery` tidak ada email (admin menyalin tautan)."""
     email = normalize_email(email)
     wanted = {spec.key(): spec for spec in scopes}
     await _serialize_authz_changes(session)
@@ -200,6 +211,8 @@ async def invite(
         raise RecordReferenceInvalid()
     if await _is_listed(session, email):
         raise AlreadyMember()
+    if delivery is not None:
+        await _limit_email(delivery, email)
     membership = await create_membership(
         session, user_id=None, scope_all=scope_all, role_ids=role_ids, actor_id=actor_id
     )
@@ -211,17 +224,18 @@ async def invite(
         {"membership_id": membership.id, "email": email}
     )
     _audit(session, "created", actor_id, invitation)
-    if lang is not None:
-        await _send(session, invitation, lang)
+    if delivery is not None:
+        await _send(session, invitation, actor_id, delivery.lang)
     return invitation
 
 
 async def resend(
-    session: AsyncSession, *, actor_id: UUID, invitation_id: UUID, lang: str
+    session: AsyncSession, *, actor_id: UUID, invitation_id: UUID, delivery: EmailDelivery
 ) -> Invitation:
     """Kirim ulang email dengan token baru; tautan di email sebelumnya langsung mati."""
     invitation, _ = await _manageable(session, actor_id, invitation_id)
-    await _send(session, invitation, lang)
+    await _limit_email(delivery, invitation.email)
+    await _send(session, invitation, actor_id, delivery.lang)
     _audit(session, "resent", actor_id, invitation)
     return invitation
 
@@ -231,7 +245,7 @@ async def new_link(
 ) -> tuple[str, datetime]:
     """Token tautan baru untuk disalin admin (hanya bisa dilihat sekali); yang lama mati."""
     invitation, _ = await _manageable(session, actor_id, invitation_id)
-    issued = await _issue(session, invitation, "link")
+    issued = await _issue(session, invitation, "link", actor_id)
     _audit(session, "link_created", actor_id, invitation)
     return issued
 
@@ -279,6 +293,16 @@ async def _manageable(
     return invitation, membership
 
 
+async def _limit_email(delivery: EmailDelivery, email: str) -> None:
+    """Setelah guard dan sebelum menulis apa pun (lihat `enforce_rate`). `a+1@x` = `a@x`: label
+    `+` sampai ke kotak surat yang sama."""
+    local, _, domain = email.rpartition("@")
+    mailbox = f"{local.split('+')[0]}@{domain}"
+    limit = delivery.auth.enforce_rate
+    await limit("invite-tenant", str(require_tenant_id()), EMAIL_PER_TENANT, commit=False)
+    await limit("invite-email", mailbox, EMAIL_PER_RECIPIENT, commit=False)
+
+
 async def _is_listed(session: AsyncSession, email: str) -> bool:
     """Sudah menjadi member (aktif maupun nonaktif) atau sudah punya undangan yang menunggu."""
     tenant_id = await ensure_tenant_bound(session)
@@ -301,20 +325,24 @@ async def _is_listed(session: AsyncSession, email: str) -> bool:
 
 
 async def _issue(
-    session: AsyncSession, invitation: Invitation, channel: Channel
+    session: AsyncSession, invitation: Invitation, channel: Channel, actor_id: UUID
 ) -> tuple[str, datetime]:
     token = f"{require_tenant_id().hex}.{new_opaque_token()}"
     expires_at = _now() + INVITATION_TTL
     await InvitationRepository(session).update(
         invitation.id,
-        {f"{channel}_token_hash": hash_token(token), f"{channel}_expires_at": expires_at},
+        {
+            f"{channel}_token_hash": hash_token(token),
+            f"{channel}_expires_at": expires_at,
+            f"{channel}_issued_by": actor_id,
+        },
         expected_version=invitation.version,
     )
     return token, expires_at
 
 
-async def _send(session: AsyncSession, invitation: Invitation, lang: str) -> None:
-    token, expires_at = await _issue(session, invitation, "email")
+async def _send(session: AsyncSession, invitation: Invitation, actor_id: UUID, lang: str) -> None:
+    token, expires_at = await _issue(session, invitation, "email", actor_id)
     tenant = await session.scalar(
         sa.select(_TENANTS.c.name).where(_TENANTS.c.id == require_tenant_id())
     )
@@ -354,7 +382,7 @@ def _audit(
 # --------------------------------------------------------------------------------- penerima
 def _tenant_of(token: str) -> UUID:
     head, _, secret = token.partition(".")
-    if len(token) > _MAX_TOKEN_CHARS or not secret:
+    if len(token) > _MAX_TOKEN_CHARS or not secret or not token.isascii():
         raise InvitationInvalid()
     try:
         return UUID(hex=head)
@@ -383,9 +411,25 @@ async def _usable(session: AsyncSession, token: str) -> _Usable:
     tenant_name = await session.scalar(
         sa.select(_TENANTS.c.name).where(_TENANTS.c.id == tenant_id, _TENANTS.c.status == "active")
     )
-    if expires_at is None or expires_at <= _now() or tenant_name is None:
+    issuer = invitation.email_issued_by if by_email else invitation.link_issued_by
+    if expires_at is None or expires_at <= _now() or tenant_name is None or issuer is None:
         raise InvitationInvalid()
+    await _check_issuer(session, issuer, invitation)
     return _Usable(invitation, "email" if by_email else "link", expires_at, tenant_name)
+
+
+async def _check_issuer(session: AsyncSession, issuer: UUID, invitation: Invitation) -> None:
+    """Guard `_manageable` diulang terhadap pembuat token saat token dipakai: tanpa ini orang yang
+    disuspend bisa kembali lewat tautan yang ia salin sebelumnya."""
+    membership = await MembershipRepository(session).get(invitation.membership_id)
+    if membership is None:
+        raise InvitationInvalid()
+    try:
+        await _guard_within_actor(session, issuer, {MEMBER_VIEW, MEMBER_CREATE})
+        await _guard_target_within_actor(session, issuer, membership)
+        await _guard_owner_target(session, issuer, membership.id)
+    except PermissionDenied:
+        raise InvitationInvalid() from None
 
 
 async def _has_account(session: AsyncSession, email: str) -> bool:
@@ -444,6 +488,8 @@ async def join(auth: AuthService, token: str, *, principal: Principal, meta: Req
     await auth.enforce_rate("invite-ip", ip_rate_key(meta.ip_address), TOKEN_PER_IP)
     tenant_id = _tenant_of(token)
     with tenant_context(tenant_id):
+        await _usable(session, token)  # token salah tidak sampai menunggu kunci tenant
+        await session.commit()
         usable = await _claim(session, token)
         email = await session.scalar(
             sa.select(User.email).where(User.id == principal.user_id, User.is_active)

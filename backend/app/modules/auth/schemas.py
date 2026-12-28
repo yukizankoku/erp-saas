@@ -70,7 +70,7 @@ class UserOut(BaseModel):
 # `localtime`/`posixrules`/`Factory` ada di data tz tetapi bukan zona sungguhan.
 _NOT_REAL_ZONES = frozenset({"localtime", "posixrules", "Factory"})
 _VALID_TIMEZONES: frozenset[str] = frozenset(available_timezones()) - _NOT_REAL_ZONES
-_FORBIDDEN_NAME_CATEGORIES = frozenset({"Cc", "Cf", "Zl", "Zp"})
+_FORBIDDEN_NAME_CATEGORIES = frozenset({"Cc", "Cf", "Cs", "Zl", "Zp"})
 
 
 def clean_full_name(value: object) -> str:

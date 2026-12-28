@@ -216,3 +216,13 @@ def test_uuid_claims_are_uuid_objects() -> None:
     codec = AccessTokenCodec(SECRET, 900)
     claims = codec.decode(codec.issue(uuid7(), uuid7()))
     assert isinstance(claims.user_id, UUID) and isinstance(claims.session_id, UUID)
+
+
+def test_lone_surrogates_never_match_and_never_crash() -> None:
+    """`"\\ud800"` di JSON menjadi surrogate Python yang tidak bisa di-encode UTF-8."""
+    bad = "\ud800" * 12
+    with pytest.raises(PasswordPolicyError):
+        hash_password(bad)
+    assert verify_password(hash_password("kata sandi yang panjang"), bad) is False
+    assert verify_password(None, bad) is False
+    assert len(hash_token("\ud800")) == 32

@@ -2,7 +2,8 @@
 
 - `iam_memberships`: status `invited`; `user_id` boleh NULL hanya untuk status itu (CHECK
   `invited_without_user`). Baris yang ada tidak berubah.
-- Tabel `iam_invitations` (tenant, RLS + FORCE): hash token email & tautan beserta masa berlakunya.
+- Tabel `iam_invitations` (tenant, RLS + FORCE): hash token email & tautan, masa berlaku, dan
+  pembuatnya.
 
 Downgrade menghapus undangan yang belum diterima beserta membership `invited`-nya (tidak bisa
 disimpan di skema lama); member yang sudah menerima undangan tetap ada.
@@ -43,8 +44,10 @@ def upgrade() -> None:
         sa.Column("email", sa.String(length=254), nullable=False),
         sa.Column("email_token_hash", sa.LargeBinary(length=32), nullable=True),
         sa.Column("email_expires_at", sa.DateTime(timezone=True), nullable=True),
+        sa.Column("email_issued_by", sa.Uuid(), nullable=True),
         sa.Column("link_token_hash", sa.LargeBinary(length=32), nullable=True),
         sa.Column("link_expires_at", sa.DateTime(timezone=True), nullable=True),
+        sa.Column("link_issued_by", sa.Uuid(), nullable=True),
         sa.Column("accepted_at", sa.DateTime(timezone=True), nullable=True),
         sa.Column("accepted_via", sa.String(length=8), nullable=True),
         sa.Column("id", sa.Uuid(), nullable=False),

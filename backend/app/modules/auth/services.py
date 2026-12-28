@@ -985,11 +985,16 @@ class AuthService:
             return window_start + timedelta(seconds=window)
         return None
 
-    async def enforce_rate(self, namespace: str, value: str, rule: tuple[int, int]) -> None:
-        """Batas laju untuk modul lain (mis. undangan): hit dicatat dan di-commit lebih dulu, jadi
-        percobaan yang gagal pun dihitung. Jendela `rule` ≤ `FAILURE_MEMORY` (pemangkasan)."""
+    async def enforce_rate(
+        self, namespace: str, value: str, rule: tuple[int, int], *, commit: bool = True
+    ) -> None:
+        """Batas laju untuk modul lain (mis. undangan). Jendela `rule` ≤ `FAILURE_MEMORY`
+        (pemangkasan). `commit`: hit langsung disimpan, jadi percobaan yang gagal pun dihitung;
+        tanpa itu hit ikut transaksi pemanggil, yang belum boleh menulis hal lain (batas yang
+        terlampaui di-commit sebelum galat dilempar)."""
         await self._enforce_rate(namespace, value, rule, _now())
-        await self.session.commit()
+        if commit:
+            await self.session.commit()
 
     async def _enforce_rate(
         self, namespace: str, value: str, rule: tuple[int, int], now: datetime

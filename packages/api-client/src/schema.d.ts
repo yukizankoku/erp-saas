@@ -923,7 +923,10 @@ export interface paths {
         get?: never;
         put?: never;
         post?: never;
-        /** Revoke Invitation */
+        /**
+         * Revoke Invitation
+         * @description Boleh saat paket baca-saja: hanya mencabut akses, seperti menonaktifkan anggota (#259).
+         */
         delete: operations["revoke_invitation_api_v1_iam_invitations__invitation_id__delete"];
         options?: never;
         head?: never;

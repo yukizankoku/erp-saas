@@ -7,7 +7,7 @@ scope membatasi data bisnis, bukan data IAM itu sendiri.
 
 from collections.abc import Mapping
 from datetime import datetime
-from typing import Any
+from typing import Any, ClassVar
 from uuid import UUID
 
 from sqlalchemy import (
@@ -169,7 +169,8 @@ class Invitation(BaseRecord, Base):
     """Undangan anggota (#65): role & scope-nya ada di membership `invited` yang dirujuk.
 
     Dua token terpisah, masing-masing sekali pakai dan berumur 3 hari: yang dikirim lewat email dan
-    yang disalin admin. Hanya hash SHA-256 yang disimpan; dikosongkan saat diterima atau dicabut."""
+    yang disalin admin. Hanya hash SHA-256 yang disimpan; dikosongkan saat diterima atau dicabut.
+    `*_issued_by` = pembuat token: token hanya berlaku selama ia masih boleh memberi akses itu."""
 
     __tablename__ = "iam_invitations"
     __table_args__ = (
@@ -194,12 +195,16 @@ class Invitation(BaseRecord, Base):
         ),
     )
 
+    __audit_redact__: ClassVar[frozenset[str]] = frozenset({"email"})
+
     membership_id: Mapped[UUID] = tenant_fk_column()
     # Dinormalisasi seperti `users.email`.
     email: Mapped[str] = mapped_column(String(254))
     email_token_hash: Mapped[bytes | None] = mapped_column(LargeBinary(32))
     email_expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    email_issued_by: Mapped[UUID | None]
     link_token_hash: Mapped[bytes | None] = mapped_column(LargeBinary(32))
     link_expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    link_issued_by: Mapped[UUID | None]
     accepted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     accepted_via: Mapped[str | None] = mapped_column(String(8))

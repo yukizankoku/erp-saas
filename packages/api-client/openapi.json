@@ -9418,6 +9418,7 @@
     },
     "/api/v1/iam/invitations/{invitation_id}": {
       "delete": {
+        "description": "Boleh saat paket baca-saja: hanya mencabut akses, seperti menonaktifkan anggota (#259).",
         "operationId": "revoke_invitation_api_v1_iam_invitations__invitation_id__delete",
         "parameters": [
           {

@@ -1588,7 +1588,7 @@ async def _invitation(env: SeedEnv) -> UUID:
                 role_ids=[],
                 scope_all=True,
                 scopes=[],
-                lang=None,
+                delivery=None,
             )
             invitation_id = row.id
             await session.commit()

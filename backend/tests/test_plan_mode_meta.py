@@ -32,6 +32,7 @@ READ_ONLY_EXCEPTIONS: dict[tuple[str, str], str] = {
         "POST",
         "/api/v1/iam/members/{membership_id}/suspend",
     ): "hanya mencabut akses (keputusan PO 27 Des 2026, #259)",
+    ("DELETE", "/api/v1/iam/invitations/{invitation_id}"): "hanya mencabut akses (seperti #259)",
 }
 ARCHIVED_EXCEPTIONS: dict[tuple[str, str], str] = {
     ("GET", "/api/v1/tenant/plan"): "halaman paket & tawaran upgrade",

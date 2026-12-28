@@ -28,7 +28,7 @@ async def test_up_down_up_with_pending_invitation(clean_db: AsyncEngine) -> None
         rls = "SELECT relrowsecurity AND relforcerowsecurity FROM pg_class WHERE relname = :t"
         assert await conn.scalar(text(rls), {"t": "iam_invitations"})
         await conn.execute(
-            text("INSERT INTO tenants (id, name, status) VALUES (:t, 'T', 'active')"), {"t": tenant}
+            text("INSERT INTO tenants (id, name, slug) VALUES (:t, 'T', 't')"), {"t": tenant}
         )
         await conn.execute(
             text("INSERT INTO users (id, email, full_name) VALUES (:u, 'a@example.com', 'A')"),

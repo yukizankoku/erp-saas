@@ -11,14 +11,14 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import Settings, get_settings
 from app.core.db import get_session
-from app.core.iam.markers import authenticated_only, public_endpoint
+from app.core.iam.markers import allow_when_read_only, authenticated_only, public_endpoint
 from app.framework.errors import RecordNotFound, preferred_language
 from app.modules.auth.controllers import CurrentPrincipal, Meta, get_auth_service
 from app.modules.auth.services import AuthService
 from app.modules.iam import invitations
 from app.modules.iam.access import AccessContext, require_permission
 from app.modules.iam.emails import invitation_url
-from app.modules.iam.invitations import PendingInvitation
+from app.modules.iam.invitations import EmailDelivery, PendingInvitation
 from app.modules.iam.members import Viewer
 from app.modules.iam.schemas import (
     InvitationAccepted,
@@ -92,8 +92,6 @@ async def create_invitation(
     body: InvitationCreate, request: Request, access: Inviter, session: Session, auth: Auth
 ) -> InvitationRead:
     await auth.enforce_rate("invite-actor", str(access.user_id), invitations.MANAGE_PER_ACTOR)
-    if body.send_email:
-        await auth.enforce_rate("invite-email", body.email, invitations.EMAIL_PER_RECIPIENT)
     invitation = await invitations.invite(
         session,
         actor_id=access.user_id,
@@ -101,7 +99,7 @@ async def create_invitation(
         role_ids=body.role_ids,
         scope_all=body.scope_all,
         scopes=[ScopeSpec(**scope.model_dump()) for scope in body.scopes],
-        lang=_lang(request) if body.send_email else None,
+        delivery=EmailDelivery(auth, _lang(request)) if body.send_email else None,
     )
     out = await _read_one(session, access, invitation.id)
     await session.commit()
@@ -113,10 +111,11 @@ async def resend_invitation(
     invitation_id: UUID, request: Request, access: Inviter, session: Session, auth: Auth
 ) -> InvitationRead:
     await auth.enforce_rate("invite-actor", str(access.user_id), invitations.MANAGE_PER_ACTOR)
-    recipient = (await _read_one(session, access, invitation_id)).email  # luar jangkauan = 404
-    await auth.enforce_rate("invite-email", recipient, invitations.EMAIL_PER_RECIPIENT)
     invitation = await invitations.resend(
-        session, actor_id=access.user_id, invitation_id=invitation_id, lang=_lang(request)
+        session,
+        actor_id=access.user_id,
+        invitation_id=invitation_id,
+        delivery=EmailDelivery(auth, _lang(request)),
     )
     out = await _read_one(session, access, invitation.id)
     await session.commit()
@@ -143,7 +142,9 @@ async def create_invitation_link(
 
 
 @router.delete("/{invitation_id}", status_code=status.HTTP_204_NO_CONTENT)
+@allow_when_read_only
 async def revoke_invitation(invitation_id: UUID, access: Inviter, session: Session) -> Response:
+    """Boleh saat paket baca-saja: hanya mencabut akses, seperti menonaktifkan anggota (#259)."""
     await invitations.revoke(session, actor_id=access.user_id, invitation_id=invitation_id)
     await session.commit()
     return Response(status_code=status.HTTP_204_NO_CONTENT)

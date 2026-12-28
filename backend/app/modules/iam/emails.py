@@ -3,6 +3,7 @@
 Parameter di `email_outbox.params`: `lang`, `token`, `tenant` (nama tenant), `days`.
 """
 
+import unicodedata
 from typing import Any
 
 from app.core.config import Settings
@@ -15,19 +16,26 @@ MAX_TENANT_NAME = 80
 _INVITATION_EMAIL = {
     "id": (
         "Undangan bergabung di {app}",
-        "Anda diundang bergabung dengan {tenant} di {app}.\n\n"
+        'Anda diundang bergabung dengan "{tenant}" di {app}.\n\n'
         "Buka tautan berikut dalam {days} hari untuk menerima undangan:\n{link}\n\n"
         "Tautan ini hanya untuk Anda dan hanya bisa dipakai sekali. Jika Anda tidak mengenal "
         "pengirimnya, abaikan email ini.",
     ),
     "en": (
         "Invitation to join {app}",
-        "You have been invited to join {tenant} on {app}.\n\n"
+        'You have been invited to join "{tenant}" on {app}.\n\n'
         "Open this link within {days} days to accept the invitation:\n{link}\n\n"
         "The link is for you only and works once. If you do not know the sender, ignore this "
         "email.",
     ),
 }
+
+
+def _one_line(name: str) -> str:
+    """Nama tenant diisi pelanggan: hanya di isi email (bukan subjek), dalam tanda kutip, satu
+    baris, tanpa karakter kontrol/pengubah arah teks, dan dipotong."""
+    kept = (" " if unicodedata.category(ch)[0] in "CZ" else ch for ch in name)
+    return " ".join("".join(kept).split())[:MAX_TENANT_NAME]
 
 
 def invitation_url(settings: Settings, token: str) -> str:
@@ -37,10 +45,9 @@ def invitation_url(settings: Settings, token: str) -> str:
 
 def render_invitation(settings: Settings, recipient: str, params: dict[str, Any]) -> EmailMessage:
     subject, body = _INVITATION_EMAIL[params["lang"]]
-    # Nama tenant diisi pelanggan: satu baris dan dipotong, hanya di isi (bukan subjek).
     values = {
         "app": settings.app_name,
-        "tenant": " ".join(str(params["tenant"]).split())[:MAX_TENANT_NAME],
+        "tenant": _one_line(str(params["tenant"])),
         "days": int(params["days"]),
         "link": invitation_url(settings, str(params["token"])),
     }

@@ -385,14 +385,25 @@ Keputusan PO 29 Des 2026: undangan dikirim lewat **email dan/atau tautan yang di
   baru mematikan token lama di jalur yang sama; menerima atau mencabut mematikan keduanya. Token diawali id tenant
   (bukan rahasia) supaya pencarian tetap di dalam RLS tenant itu, tanpa jalur bypass. Tautan memakai fragment `#token=`.
   Email yang belum terkirim menyimpan token di `email_outbox.params` sampai terkirim, sama dengan reset password.
+- **Token terikat pada pembuatnya** (`*_issued_by`). Saat dipakai, guard yang sama dijalankan lagi terhadap pembuat token:
+  bila ia disuspend, kehilangan izin mengundang, atau role undangan diperluas melebihi izinnya, token dianggap tidak
+  berlaku. Tanpa ini orang yang disuspend bisa kembali lewat tautan yang ia salin sebelumnya. Admin lain tinggal mengirim
+  ulang atau membuat tautan baru.
 - **Mengundang/mengelola** butuh `iam.member.create` (dan `iam.member.view`, dicek ulang di bawah kunci tenant). Scope dan
   permission yang diundang harus di dalam milik aktor. Kirim ulang, buat tautan, dan cabut mengikuti jangkauan daftar
   member (di luar = 404); undangan yang izinnya lebih luas dari aktor = 403, karena pemegang tautan mendapat izin itu.
 - **Menerima.** Email yang belum punya akun: `register` (nama + kata sandi) membuat akun lalu mengaktifkan membership,
   tanpa memberi sesi. Email yang sudah punya akun: harus masuk sebagai akun itu, lalu `accept`; `register` ditolak 409,
   jadi tautan tidak pernah bisa mengganti kata sandi akun yang ada. Paket baca-saja atau tenant nonaktif menolak.
-- **Batas laju:** 60/jam per admin, 5 email/24 jam per penerima (lintas tenant), 60 percobaan token/15 menit per IP.
+  Mencabut undangan tetap boleh saat paket baca-saja (hanya mengurangi akses, seperti #259).
+- **Batas laju:** 60/jam per admin, 60 percobaan token/15 menit per IP, 200 email/24 jam per tenant, dan 5 email/24 jam per
+  kotak surat penerima (lintas tenant; label `+` diabaikan). Batas email dihitung setelah guard lolos. Karena lintas
+  tenant, 429 bisa berarti tenant lain juga sedang mengundang alamat itu (diterima).
+- **Data pribadi:** email undangan disamarkan di `audit_log` dan `security_events`. Baris undangan yang dicabut atau
+  kedaluwarsa belum punya masa simpan; ikut kebijakan retensi umum nanti.
 - **Risiko yang diterima PO:** tautan yang disalin tidak membuktikan kepemilikan email; siapa pun yang memegangnya bisa
-  bergabung memakai alamat yang diundang selama akunnya belum ada. Pemilik asli alamat itu dapat mengambil alih lewat
-  reset password, kecuali akun itu sudah dipasangi MFA. Audit mencatat jalurnya (`via`: `email`/`link`). Pengundang
-  mengetahui apakah suatu email sudah menjadi member tenantnya; pemegang token mengetahui apakah emailnya punya akun.
+  bergabung memakai alamat yang diundang selama akunnya belum ada. Audit mencatat jalurnya (`via`: `email`/`link`).
+- **Menunggu PO (#289):** pemilik asli alamat itu bisa mengambil alih lewat reset password, kecuali akunnya sudah dipasangi
+  MFA oleh orang lain. Selesaikan sebelum signup mandiri (#26), bersama penyaringan URL di nama tenant pada email.
+- Pengundang mengetahui apakah suatu email sudah menjadi member tenantnya; pemegang token mengetahui apakah emailnya punya
+  akun.

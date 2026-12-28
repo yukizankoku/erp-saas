@@ -2,9 +2,10 @@
 """Undangan anggota (#65): kirim, tautan, cabut, dan terima, pada PostgreSQL nyata + RLS."""
 
 import asyncio
+import json
 from datetime import UTC, datetime, timedelta
 from typing import Any
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import httpx
 import pytest
@@ -41,6 +42,7 @@ MEMBERS = "/api/v1/iam/members"
 VIEW, CREATE, EDIT = "iam.member.view", "iam.member.create", "iam.member.edit"
 ORG = "org.company.view"
 Headers = dict[str, str]
+JSON = {"Content-Type": "application/json"}  # httpx tidak bisa meng-encode surrogate sendiri
 
 
 def _email() -> str:
@@ -133,6 +135,11 @@ async def test_new_person_joins_with_a_copied_link(
     for bad, status in (("terlalu", 422), ("x" * 129, 422)):
         assert (await _register(client, token, password=bad)).status_code == status
     assert (await _register(client, token, full_name="  ")).status_code == 422
+    # surrogate tak berpasangan (JSON ter-escape) ditolak, bukan galat 500
+    for field, value in (("password", "\ud800" * 12), ("full_name", "a\ud800")):
+        body = {"token": token, "full_name": "Sari", "password": PASSWORD} | {field: value}
+        response = await client.post(f"{API}/register", content=json.dumps(body), headers=JSON)
+        assert response.status_code == 422, field
     done = await _register(client, token)
     assert done.status_code == 201, done.text
     assert done.json() == {"tenant_id": str(world.tenant_id)}
@@ -169,7 +176,7 @@ async def test_email_and_link_tokens_are_separate(
     assert mail["template"] == "iam.invitation"
     message = render_template(get_settings(), mail["template"], email, mail["params"])
     first = mail["params"]["token"]
-    assert f"/accept-invite#token={first}" in message.text and "join T on" in message.text
+    assert f"/accept-invite#token={first}" in message.text and 'join "T" on' in message.text
     assert first != link
     for token in (first, link):
         assert (await client.post(f"{API}/lookup", json={"token": token})).status_code == 200
@@ -209,8 +216,19 @@ async def test_expired_revoked_and_malformed_tokens(
     assert (await client.delete(f"{API}/{invitation['id']}", headers=owner)).status_code == 404
     # email yang sama bisa diundang lagi setelah dicabut
     assert (await _invite(client, owner, invitation["email"])).status_code == 201
-    for bad in ("", ".", "abc", f"{uuid4().hex}.x", "x" * 129, f"{world.tenant_id.hex}.", "é.é"):
-        response = await client.post(f"{API}/lookup", json={"token": bad})
+    for bad in (
+        "",
+        ".",
+        "abc",
+        f"{uuid4().hex}.x",
+        "x" * 129,
+        f"{world.tenant_id.hex}.",
+        "é.é",
+        f"{world.tenant_id.hex}.\ud800",
+    ):
+        response = await client.post(
+            f"{API}/lookup", content=json.dumps({"token": bad}), headers=JSON
+        )
         assert (response.status_code, response.json()["code"]) == (400, "iam.invitation_invalid")
 
 
@@ -430,3 +448,95 @@ async def test_rate_limits(
         assert (await client.post(f"{API}/{path}", json=body)).status_code == 429
     monkeypatch.setattr(invitations, "MANAGE_PER_ACTOR", (0, 3600))
     assert (await _invite(client, owner)).status_code == 429
+
+
+async def test_token_dies_when_its_issuer_loses_the_right_to_grant_it(
+    app: Any, client: httpx.AsyncClient, world: World, owner: Headers, admin_engine: AsyncEngine
+) -> None:
+    """Orang yang disuspend tidak bisa kembali lewat tautan yang ia salin sebelumnya."""
+    member = await add_member(
+        admin_engine, world.tenant_id, permissions=[VIEW, CREATE, ORG], scope_all=True
+    )
+    user_id, email, member_id, own_role = member
+    admin = await tenant_headers(app, client, user_id, email, world.tenant_id)
+    role = (await add_member(admin_engine, world.tenant_id, permissions=[ORG]))[3]
+    invitation, token = await _new_link(client, admin, role_ids=[str(role)])
+
+    async def lookup(value: str) -> httpx.Response:
+        return await client.post(f"{API}/lookup", json={"token": value})
+
+    async def set_permissions(role_id: UUID, codes: list[str]) -> None:
+        async with admin_engine.begin() as conn:
+            sql = "UPDATE iam_roles SET permissions = :p WHERE id = :r"
+            await conn.execute(text(sql), {"p": codes, "r": role_id})
+
+    async def set_status(status: str) -> None:
+        async with admin_engine.begin() as conn:
+            sql = "UPDATE iam_memberships SET status = :s WHERE id = :m"
+            await conn.execute(text(sql), {"s": status, "m": member_id})
+
+    assert (await lookup(token)).status_code == 200
+    for break_it, restore in (
+        (lambda: set_status("inactive"), lambda: set_status("active")),
+        (  # role undangan diperluas melebihi izin pembuat tautan
+            lambda: set_permissions(role, [ORG, "org.company.edit"]),
+            lambda: set_permissions(role, [ORG]),
+        ),
+        (  # pembuat tidak lagi boleh mengundang
+            lambda: set_permissions(own_role, [VIEW, ORG]),
+            lambda: set_permissions(own_role, [VIEW, CREATE, ORG]),
+        ),
+    ):
+        await break_it()
+        assert (await lookup(token)).status_code == 400
+        denied = await _register(client, token)
+        assert (denied.status_code, denied.json()["code"]) == (400, "iam.invitation_invalid")
+        await restore()
+        assert (await lookup(token)).status_code == 200
+    await set_status("inactive")
+    fresh = await _link(client, owner, invitation["id"])  # admin lain mengambil alih
+    assert (await _register(client, fresh)).status_code == 201
+
+
+async def test_revoking_works_on_a_read_only_plan(
+    client: httpx.AsyncClient, world: World, owner: Headers, admin_engine: AsyncEngine
+) -> None:
+    invitation, _ = await _new_link(client, owner)
+    async with admin_engine.begin() as conn:
+        sql = "UPDATE tenant_plans SET status = 'read_only' WHERE tenant_id = :t"
+        await conn.execute(text(sql), {"t": world.tenant_id})
+    url = f"{API}/{invitation['id']}"
+    assert (await client.post(f"{url}/link", headers=owner)).json()["code"] == "plan.read_only"
+    assert (await client.delete(url, headers=owner)).status_code == 204
+
+
+async def test_email_limits_count_only_accepted_requests(
+    client: httpx.AsyncClient, world: World, owner: Headers, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from app.modules.iam import invitations
+
+    monkeypatch.setattr(invitations, "EMAIL_PER_RECIPIENT", (2, 86400))
+    name = f"kotak-{uuid4().hex}"
+    first = f"{name}+1@example.com"
+    assert (await _invite(client, owner, first, send_email=True)).status_code == 201
+    for _ in range(3):  # ditolak sebelum mengirim: tidak menghabiskan jatah
+        assert (await _invite(client, owner, first, send_email=True)).status_code == 409
+    assert (
+        await _invite(client, owner, f"{name}+2@example.com", send_email=True)
+    ).status_code == 201
+    third = f"{name}@example.com"
+    assert (await _invite(client, owner, third, send_email=True)).status_code == 429
+    items = (await client.get(API, headers=owner)).json()["items"]
+    assert third not in {i["email"] for i in items}  # batas = tidak ada undangan setengah jadi
+    monkeypatch.setattr(invitations, "EMAIL_PER_TENANT", (2, 86400))
+    assert (await _invite(client, owner, send_email=True)).status_code == 429
+    assert (await _invite(client, owner)).status_code == 201  # tautan tidak terpengaruh
+
+
+async def test_audit_log_masks_the_invited_email(
+    client: httpx.AsyncClient, world: World, owner: Headers, admin_engine: AsyncEngine
+) -> None:
+    invitation, _ = await _new_link(client, owner)
+    sql = "SELECT string_agg(a::text, '') FROM audit_log a WHERE tenant_id = :t"
+    log = await _scalar(admin_engine, sql, t=world.tenant_id)
+    assert invitation["id"] in log and invitation["email"] not in log

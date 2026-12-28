@@ -109,4 +109,5 @@ def new_opaque_token() -> str:
 
 def hash_token(token: str) -> bytes:
     """SHA-256 dari token buram (32 byte) untuk disimpan & dicari di database."""
-    return hashlib.sha256(token.encode("utf-8")).digest()
+    # `surrogatepass`: token dari klien bisa berisi surrogate (`"\\ud800"`); cukup tidak cocok.
+    return hashlib.sha256(token.encode("utf-8", "surrogatepass")).digest()
