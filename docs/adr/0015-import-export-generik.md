@@ -17,8 +17,8 @@ menghormati keamanan level field.
 3. **Batas bawaan pembaca** (`ReaderLimits`, dapat diubah pemanggil): berkas 10 MB (dicek pertama), 200 entri zip,
    100 MB total terurai, rasio kompresi per entri ≤ 100x, 5.000 baris per paket (ditolak dengan `imx.too_many_rows`,
    tidak dipotong diam-diam), 200 kolom, 32.767 karakter per sel. Zip diperiksa dengan `zipfile` SEBELUM
-   openpyxl memuat; entri terenkripsi/metode kompresi tak didukung ditolak. Muat `read_only=True, data_only=True`
-   — rumus tidak pernah dievaluasi. `defusedxml` terpasang sehingga openpyxl memakainya untuk parsing XML.
+   berkas dibaca; entri terenkripsi/metode kompresi tak didukung ditolak. Rumus tidak pernah dievaluasi. Sejak bagian B2
+   berkas dibaca oleh `imx/xlsx.py`, bukan openpyxl (alasannya di bawah).
    CSV: UTF-8 (dengan/tanpa BOM), delimiter `,`/`;` dideteksi dari baris header.
 4. **FLS gagal tertutup:** pemanggil memberi himpunan kunci field yang boleh dibaca/ditulis; kolom di luar
    himpunan (termasuk kunci tak dikenal, atau himpunan kosong) dibuang. Pada impor, header kolom terlarang
