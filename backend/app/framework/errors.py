@@ -1130,6 +1130,23 @@ async def _record_error_handler(request: Request, exc: Exception) -> JSONRespons
     return problem_response(exc, request)
 
 
+MAX_VALIDATION_ERRORS = 50
+MAX_LOC_CHARS = 100  # nama field asing (kunci JSON dari klien) ikut dipantulkan di `loc`
+
+
+def _limit_errors(errors: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Maksimal `MAX_VALIDATION_ERRORS` entri (#257). Galat pertama tiap field didahulukan, supaya
+    satu daftar panjang yang salah tidak menyembunyikan galat field lain di form."""
+    if len(errors) <= MAX_VALIDATION_ERRORS:
+        return errors
+    first: dict[tuple[str, ...], int] = {}
+    for i, error in enumerate(errors):
+        first.setdefault(tuple(error["loc"][:2]), i)  # ("body", <field>)
+    rest = sorted(set(range(len(errors))) - set(first.values()))
+    keep = [*first.values(), *rest][:MAX_VALIDATION_ERRORS]
+    return [errors[i] for i in sorted(keep)]
+
+
 async def _validation_error_handler(request: Request, exc: Exception) -> JSONResponse:
     """422 tanpa `input`/`ctx` Pydantic: isi body (password, token) tidak pernah dipantulkan."""
     assert isinstance(exc, RequestValidationError)
@@ -1138,7 +1155,7 @@ async def _validation_error_handler(request: Request, exc: Exception) -> JSONRes
     errors = [
         {
             "type": str(e.get("type", "")),
-            "loc": [str(x) for x in e.get("loc", ())],
+            "loc": [str(x)[:MAX_LOC_CHARS] for x in e.get("loc", ())],
             "msg": e.get("msg"),
         }
         for e in exc.errors()
@@ -1151,7 +1168,7 @@ async def _validation_error_handler(request: Request, exc: Exception) -> JSONRes
             "status": 422,
             "detail": detail,
             "code": "request.invalid",
-            "errors": errors,
+            "errors": _limit_errors(errors),
         },
         media_type=PROBLEM_JSON,
         headers={"Content-Language": lang},
