@@ -26,11 +26,18 @@ export interface ListPage {
   /** Hanya bila groupBy: grup yang muncul di halaman ini, urut sesuai baris. */
   groups?: GroupInfo[];
 }
+export type ExportFormat = "xlsx" | "csv";
+export interface ExportFile {
+  blob: Blob;
+  filename: string;
+}
 /** Antarmuka sumber data list (in-memory di bawah; API di `api.ts`). */
 export interface ListDataSource {
   /** Ukuran halaman terbesar yang diterima sumber; tak diisi = bebas. */
   maxPageSize?: number;
   fetchPage(q: ListQuery): Promise<ListPage>;
+  /** Berkas berisi semua baris hasil `q` (tanpa paging) dengan kolom `columns`; tak diisi = belum didukung. */
+  exportFile?(q: ListQuery, columns: string[], format: ExportFormat): Promise<ExportFile>;
 }
 
 const str = (v: unknown) => (v === null || v === undefined ? "" : String(v));

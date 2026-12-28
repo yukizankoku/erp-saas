@@ -6,6 +6,7 @@ import { isForbidden } from "../auth/errors";
 import { useI18n } from "../i18n-context";
 import { useApiLookupSource, useRefLabels } from "./ApiLookup";
 import type { ListDataSource, ListQuery } from "./datasource";
+import { ExportMenu } from "./ExportMenu";
 import { formatCell, isNumeric } from "./format";
 import { Lookup } from "./Lookup";
 import { groupableFields, isSortable, labelText, readableFields, safeGet, safeSet, shortId } from "./meta";
@@ -386,7 +387,11 @@ export function ListView({
           </fieldset>
         </details>
         <Button disabled title={t("records.soon")}>{t("records.import")}</Button>
-        <Button disabled title={t("records.soon")}>{t("records.export")}</Button>
+        {!dataSource.exportFile ? (
+          <Button disabled title={t("records.soon")}>{t("records.export")}</Button>
+        ) : model.actions?.export && columns.length > 0 && (
+          <ExportMenu run={(format) => dataSource.exportFile!({ ...filter, page: 1, pageSize }, columns.map((f) => f.key), format)} />
+        )}
         {onCreate && <Button variant="primary" onClick={onCreate}>{t("records.new")}</Button>}
       </div>
 
