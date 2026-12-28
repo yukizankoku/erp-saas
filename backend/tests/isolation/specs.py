@@ -1190,6 +1190,11 @@ async def _apr_inbox(env: SeedEnv) -> Call:
     return Call("GET", f"{_APR}/inbox", ids=(str(request_id),))
 
 
+async def _apr_pending_list(env: SeedEnv) -> Call:
+    request_id, _ = await _apr_request(env)
+    return Call("GET", f"{_APR}/requests", ids=(str(request_id),))
+
+
 async def _apr_request_get(env: SeedEnv) -> Call:
     request_id, _ = await _apr_request(env)
     return Call("GET", f"{_APR}/requests/{request_id}")
@@ -1217,6 +1222,7 @@ SPECS.update(
         ("DELETE", f"{_APR}/levels/{{level_id}}"): _apr_draft_spec("DELETE", "level"),
         ("POST", f"{_APR}/versions/{{version_id}}/publish"): _apr_draft_spec("POST", "publish"),
         ("GET", f"{_APR}/inbox"): IsolationSpec(seed=_apr_inbox, cross_tenant="empty"),
+        ("GET", f"{_APR}/requests"): IsolationSpec(seed=_apr_pending_list, cross_tenant="empty"),
         ("GET", f"{_APR}/requests/{{request_id}}"): IsolationSpec(seed=_apr_request_get),
         ("POST", f"{_APR}/requests/{{request_id}}/approve"): _apr_request_spec(
             "POST", "/approve", {"expected_level": 1}, APPROVAL_APPROVE

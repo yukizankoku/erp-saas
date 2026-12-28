@@ -165,6 +165,14 @@ class CommentBody(BaseModel):
     text: Text
 
 
+class CancelBody(BaseModel):
+    """Alasan opsional bagi pengaju, wajib (min. 3 karakter bersih) bagi pengelola alur."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    reason: Text | None = None
+
+
 class LevelView(BaseModel):
     level_no: int
     name: str
@@ -202,6 +210,10 @@ class ActionRead(BaseModel):
 class RequestDetail(RequestRead):
     actions: list[ActionRead]
     submitted_by_name: str | None = None
+    # Petunjuk UI: aksi yang tersedia bagi pemanggil (server mengecek ulang saat aksi).
+    can_decide: bool = False
+    can_comment: bool = False
+    cancel_as: Literal["submitter", "manager"] | None = None
 
 
 class InboxItem(RequestRead):
@@ -212,6 +224,20 @@ class InboxItem(RequestRead):
 
 class InboxPage(BaseModel):
     items: list[InboxItem]
+    page: int
+    page_size: int
+    has_more: bool
+    # Pemanggil boleh membuka `GET /requests` (semua yang menunggu) dan membatalkannya.
+    can_manage: bool = False
+
+
+class PendingItem(InboxItem):
+    # False = tak ada lagi yang sah memutuskan jenjang berjalan; hanya bisa dibatalkan.
+    has_approver: bool
+
+
+class PendingPage(BaseModel):
+    items: list[PendingItem]
     page: int
     page_size: int
     has_more: bool

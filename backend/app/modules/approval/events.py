@@ -10,6 +10,7 @@ APPROVED = "approval.approved"
 REJECTED = "approval.rejected"
 RETURNED = "approval.returned"
 COMMENTED = "approval.commented"
+CANCELLED = "approval.cancelled"
 
 
 def _register(key: str, title: tuple[str, str], body: tuple[str, str], *, email: bool) -> None:
@@ -66,6 +67,17 @@ _register(
     (
         "{actor_name} berkomentar pada {document_label} ({document_type}).",
         "{actor_name} commented on {document_label} ({document_type}).",
+    ),
+    email=True,
+)
+_register(
+    CANCELLED,
+    ("Pengajuan dibatalkan", "Submission cancelled"),
+    (
+        "{actor_name} membatalkan pengajuan {document_label} ({document_type}). Dokumen kembali "
+        "menjadi draf.",
+        "{actor_name} cancelled the submission of {document_label} ({document_type}). The document "
+        "is a draft again.",
     ),
     email=True,
 )

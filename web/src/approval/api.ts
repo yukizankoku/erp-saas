@@ -3,6 +3,8 @@ import type { ApiClient, components } from "@erp/api-client";
 
 export type InboxItem = components["schemas"]["InboxItem"];
 export type InboxPage = components["schemas"]["InboxPage"];
+export type PendingItem = components["schemas"]["PendingItem"];
+export type PendingPage = components["schemas"]["PendingPage"];
 export type RequestDetail = components["schemas"]["RequestDetail"];
 export type ActionRead = components["schemas"]["ActionRead"];
 export type ActionResult = components["schemas"]["ActionResult"];
@@ -23,7 +25,18 @@ export function createApprovalApi(client: ApiClient["client"]) {
       const { data } = await client.GET("/api/v1/approval/inbox", {
         params: { query: { page, page_size: pageSize, ...(type ? { document_type: type } : {}) } },
       });
-      return data ?? { items: [], page, page_size: pageSize, has_more: false };
+      return data ?? { items: [], page, page_size: pageSize, has_more: false, can_manage: false };
+    },
+    /** Semua yang menunggu dalam cakupan pengguna (izin kelola alur). */
+    async pending(page = 1, pageSize = 25, documentType?: string): Promise<PendingPage> {
+      const type = documentType?.trim();
+      const { data } = await client.GET("/api/v1/approval/requests", {
+        params: { query: { page, page_size: pageSize, ...(type ? { document_type: type } : {}) } },
+      });
+      return data!;
+    },
+    async cancel(id: string, reason: string | null): Promise<void> {
+      await client.POST("/api/v1/approval/requests/{request_id}/cancel", { ...path(id), body: { reason } });
     },
     async detail(id: string): Promise<RequestDetail | null> {
       const { data } = await client.GET("/api/v1/approval/requests/{request_id}", path(id));

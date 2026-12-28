@@ -218,6 +218,7 @@ Prefix `/api/v1/approval` (`controllers.py`, `schemas.py`; semua perintah lewat 
 | `POST /flows`, `POST /flows/{id}/versions`, `POST /versions/{id}/routes`, `POST /routes/{id}/levels`, `PATCH`/`DELETE /routes/{id}` dan `/levels/{id}`, `POST /versions/{id}/publish` | `core.approval.configure` |
 | `GET /inbox`, `GET /requests/{id}`, `GET /history?document_type&document_id`, `POST /requests/{id}/comment`, `POST /requests/{id}/cancel` | `core.approval.view` |
 | `POST /requests/{id}/approve`, `/reject`, `/return` | `core.approval.approve` |
+| `GET /requests` (semua yang menunggu) | `core.approval.configure` |
 
 - **Submit tidak diekspos** sebagai endpoint generik: pengajuan dilakukan modul dokumen pemilik lewat
   `ApprovalService.submit` di dalam transaksinya sendiri (menjaga hak "ajukan" dan validasi dokumen di satu tempat).
@@ -234,6 +235,11 @@ Prefix `/api/v1/approval` (`controllers.py`, `schemas.py`; semua perintah lewat 
   dan memberi jenjang nomor yang sudah dipakai menukar keduanya, jadi urutan 1..n tetap utuh. Prioritas route atau nomor jenjang baru yang
   sudah dipakai = 409 `approval.position_taken`. Approver diganti utuh (tipe beserta sumbernya). Alur tidak masuk Recycle Bin: isi yang
   dihapus tidak bisa dipulihkan ke versi yang sudah terbit. Setelah draf terbit, role lama bebas dihapus bila tak ada dokumen menunggu.
+- **Pembatalan oleh pengelola alur (#16, Keputusan PO 29 Des 2026):** selain pengaju, pemegang `core.approval.configure` boleh membatalkan
+  request `pending` yang dokumennya ada dalam scope-nya (di luar itu 404). Alasan wajib (≥ 3 karakter, masuk log aksi), pengaju diberi tahu
+  (`approval.cancelled`), aksi tercatat di audit, dan dokumen kembali `draft`, tidak pernah `approved`. Bagi pengaju alasan opsional dan
+  tanpa notifikasi. `GET /requests` menampilkan semua yang menunggu dalam scope (terlama dulu, batas pindai sama dengan inbox);
+  `has_approver=false` menandai yang macet. `GET /requests/{id}` memuat `can_decide`, `can_comment`, dan `cancel_as` sebagai petunjuk UI.
 - **Inbox:** request `pending` yang user boleh putuskan pada level berjalan, memakai aturan yang sama dengan aksi
   (resolver saat aksi, bukan pengaju/pembuat, empat mata); disaring di SQL (company aktif/scope, status) sebelum batas,
   dokumen dan log aksi dimuat sekali (tanpa N+1); dokumen di luar scope dilewati; paginasi `page/page_size`;

@@ -33,6 +33,7 @@ from app.modules.approval.schemas import (
     ActionRead,
     ActionResult,
     ApproveBody,
+    CancelBody,
     CommentBody,
     DecisionBody,
     FlowCreate,
@@ -46,6 +47,8 @@ from app.modules.approval.schemas import (
     LevelRead,
     LevelUpdate,
     LevelView,
+    PendingItem,
+    PendingPage,
     RequestDetail,
     RequestRead,
     RouteCreate,
@@ -305,7 +308,7 @@ async def publish_version(version_id: UUID, _: Configure, service: Service) -> V
 # ------------------------------------------------------------------ inbox & detail
 @router.get("/inbox", response_model=InboxPage)
 async def inbox(
-    _: View,
+    access: View,
     service: Service,
     page: PageNo = 1,
     page_size: Annotated[int, Query(ge=1, le=100)] = 25,
@@ -334,18 +337,58 @@ async def inbox(
         page=page,
         page_size=page_size,
         has_more=has_more,
+        can_manage=APPROVAL_CONFIGURE in access.permissions,
+    )
+
+
+@router.get("/requests", response_model=PendingPage)
+async def list_pending(
+    _: Configure,
+    service: Service,
+    page: PageNo = 1,
+    page_size: Annotated[int, Query(ge=1, le=100)] = 25,
+    document_type: Annotated[
+        str | None, Query(min_length=1, max_length=100, pattern=NO_NUL)
+    ] = None,
+) -> PendingPage:
+    """Semua request menunggu yang dokumennya dalam scope pemanggil, terlama dulu (#16).
+
+    Untuk pengelola alur: menemukan pengajuan macet (`has_approver=false`) lalu membatalkannya.
+    """
+    rows, has_more = await service.pending(
+        page=page, page_size=page_size, document_type=document_type
+    )
+    names = await member_display_names(service.session, [r.request.submitted_by for r in rows])
+    return PendingPage(
+        items=[
+            PendingItem(
+                **_request_read(r.request).model_dump(),
+                document_label=r.label,
+                link=r.link,
+                submitted_by_name=names.get(r.request.submitted_by) or None,
+                has_approver=r.has_approver,
+            )
+            for r in rows
+        ],
+        page=page,
+        page_size=page_size,
+        has_more=has_more,
     )
 
 
 @router.get("/requests/{request_id}", response_model=RequestDetail)
-async def get_request(request_id: UUID, _: View, service: Service) -> RequestDetail:
+async def get_request(request_id: UUID, access: View, service: Service) -> RequestDetail:
     """Detail + log aksi. Syarat: permission view dan dokumen induk terlihat (tenant/scope)."""
     request, actions = await service.get_request(request_id)
+    can = await service.abilities(request, actions, manage=APPROVAL_CONFIGURE in access.permissions)
     names = await member_display_names(service.session, [request.submitted_by])
     return RequestDetail(
         **_request_read(request).model_dump(),
         actions=await _actions(service.session, actions),
         submitted_by_name=names.get(request.submitted_by) or None,
+        can_decide=can.can_decide and APPROVAL_APPROVE in access.permissions,
+        can_comment=can.can_comment,
+        cancel_as=can.cancel_as,
     )
 
 
@@ -386,9 +429,16 @@ async def comment(request_id: UUID, body: CommentBody, _: View, service: Service
 
 
 @router.post("/requests/{request_id}/cancel", response_model=ActionResult)
-async def cancel(request_id: UUID, _: View, service: Service) -> ActionResult:
-    """Hanya pengaju (dicek service); dokumen kembali `draft`."""
-    return await _finish(service, await service.cancel(request_id))
+async def cancel(
+    request_id: UUID, access: View, service: Service, body: CancelBody | None = None
+) -> ActionResult:
+    """Pengaju, atau pengelola alur dengan alasan (dicek service); dokumen kembali `draft`."""
+    outcome = await service.cancel(
+        request_id,
+        reason=body.reason if body else None,
+        manage=APPROVAL_CONFIGURE in access.permissions,
+    )
+    return await _finish(service, outcome)
 
 
 # ------------------------------------------------------------------ riwayat
