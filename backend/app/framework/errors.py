@@ -778,6 +778,16 @@ _MESSAGES: dict[str, dict[str, tuple[str, str]]] = {
             "The number of custom field definitions for this model has reached the limit.",
         ),
     },
+    "custom_field.restricted": {
+        "id": (
+            "Field dibatasi untuk peran lain",
+            "Field ini hanya bisa diatur oleh Owner atau pemegang peran yang boleh mengisinya.",
+        ),
+        "en": (
+            "Field limited to other roles",
+            "Only the Owner or someone with a role that may fill in this field can manage it.",
+        ),
+    },
     "custom_field.not_filterable": {
         "id": (
             "Field tidak dapat difilter",

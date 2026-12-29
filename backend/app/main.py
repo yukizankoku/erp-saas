@@ -33,6 +33,7 @@ from app.modules.auth.controllers import client_ip
 from app.modules.auth.controllers import router as auth_router
 from app.modules.currency.controllers import router as currency_router
 from app.modules.enablement.controllers import router as modules_router
+from app.modules.fields.controllers import router as fields_router
 from app.modules.fields.role_usage import register_custom_field_role_usage
 from app.modules.iam.controllers import router as iam_router
 from app.modules.iam.tenant_access import IamTenantAccess
@@ -96,6 +97,7 @@ def create_app() -> FastAPI:
     app.include_router(iam_router, prefix=settings.api_prefix)
     app.include_router(currency_router, prefix=settings.api_prefix)
     app.include_router(numbering_router, prefix=settings.api_prefix)
+    app.include_router(fields_router, prefix=settings.api_prefix)
     app.include_router(modules_router, prefix=settings.api_prefix)
     app.include_router(meta_router, prefix=settings.api_prefix)
     app.include_router(plans_router, prefix=settings.api_prefix)

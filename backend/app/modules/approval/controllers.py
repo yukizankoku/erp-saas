@@ -85,7 +85,8 @@ def _request_read(row: ApprovalRequest) -> RequestRead:
         submitted_by=row.submitted_by,
         submitted_at=row.submitted_at,
         decided_at=row.decided_at,
-        context_snapshot=row.context_snapshot,
+        # Field kustom bisa dibatasi per role; pembaca melihatnya di dokumennya sendiri.
+        context_snapshot={k: v for k, v in row.context_snapshot.items() if k[:7] != "custom."},
         levels=[
             LevelView(level_no=lv["level_no"], name=lv["name"], approver_type=lv["approver_type"])
             for lv in row.route_snapshot

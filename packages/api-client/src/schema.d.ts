@@ -1037,6 +1037,83 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/fields/definitions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Definitions */
+        get: operations["list_definitions_api_v1_fields_definitions_get"];
+        put?: never;
+        /** Create Definition */
+        post: operations["create_definition_api_v1_fields_definitions_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/fields/definitions/{definition_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Definition */
+        get: operations["get_definition_api_v1_fields_definitions__definition_id__get"];
+        put?: never;
+        post?: never;
+        /**
+         * Delete Definition
+         * @description Nilainya tetap tersimpan; key yang sama dengan tipe yang sama memunculkannya lagi.
+         */
+        delete: operations["delete_definition_api_v1_fields_definitions__definition_id__delete"];
+        options?: never;
+        head?: never;
+        /** Update Definition */
+        patch: operations["update_definition_api_v1_fields_definitions__definition_id__patch"];
+        trace?: never;
+    };
+    "/api/v1/fields/definitions/{definition_id}/usage": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Usage
+         * @description Berapa data yang terisi field ini, untuk peringatan sebelum menghapusnya.
+         */
+        get: operations["get_usage_api_v1_fields_definitions__definition_id__usage_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/fields/models": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Models */
+        get: operations["list_models_api_v1_fields_models_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/health": {
         parameters: {
             query?: never;
@@ -2704,6 +2781,187 @@ export interface components {
             /** Reason */
             reason: string;
         };
+        /**
+         * DefinitionCreate
+         * @description Input definisi baru; validasi mendalam (config, default, override) ada di service.
+         */
+        DefinitionCreate: {
+            /**
+             * Active
+             * @default true
+             */
+            active: boolean;
+            /** Company Id */
+            company_id?: string | null;
+            /**
+             * Config
+             * @default {}
+             */
+            config: {
+                [key: string]: unknown;
+            };
+            /** Default Value */
+            default_value?: unknown;
+            /** Editable Role Ids */
+            editable_role_ids?: string[] | null;
+            /** Field Key */
+            field_key: string;
+            /** Field Type */
+            field_type: string;
+            /**
+             * Filterable
+             * @default false
+             */
+            filterable: boolean;
+            /**
+             * Help Text
+             * @default {}
+             */
+            help_text: {
+                [key: string]: unknown;
+            };
+            /** Label */
+            label: {
+                [key: string]: unknown;
+            };
+            /** Model Key */
+            model_key: string;
+            /**
+             * Personal
+             * @default false
+             */
+            personal: boolean;
+            /**
+             * Required
+             * @default false
+             */
+            required: boolean;
+            /** Section */
+            section?: string | null;
+            /**
+             * Sort Order
+             * @default 0
+             */
+            sort_order: number;
+            /** Tab */
+            tab?: string | null;
+            /** Visible Role Ids */
+            visible_role_ids?: string[] | null;
+        };
+        /** DefinitionPage */
+        DefinitionPage: {
+            /** Has More */
+            has_more: boolean;
+            /** Items */
+            items: components["schemas"]["DefinitionRead"][];
+            /** Page */
+            page: number;
+            /** Page Size */
+            page_size: number;
+        };
+        /** DefinitionRead */
+        DefinitionRead: {
+            /** Active */
+            active: boolean;
+            /**
+             * Can Manage
+             * @default false
+             */
+            can_manage: boolean;
+            /** Company Id */
+            company_id: string | null;
+            /** Config */
+            config: {
+                [key: string]: unknown;
+            };
+            /** Default Value */
+            default_value: unknown;
+            /** Editable Role Ids */
+            editable_role_ids: string[] | null;
+            /** Field Key */
+            field_key: string;
+            /** Field Type */
+            field_type: string;
+            /** Filterable */
+            filterable: boolean;
+            /** Help Text */
+            help_text: {
+                [key: string]: string;
+            };
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Label */
+            label: {
+                [key: string]: string;
+            };
+            /** Model Key */
+            model_key: string;
+            /** Personal */
+            personal: boolean;
+            /** Required */
+            required: boolean;
+            /** Section */
+            section: string | null;
+            /** Sort Order */
+            sort_order: number;
+            /** Tab */
+            tab: string | null;
+            /** Version */
+            version: number;
+            /** Visible Role Ids */
+            visible_role_ids: string[] | null;
+        };
+        /**
+         * DefinitionUpdate
+         * @description Properti yang boleh diubah; `model_key`/`field_key`/`company_id`/`field_type` immutable.
+         */
+        DefinitionUpdate: {
+            /** Active */
+            active?: boolean | null;
+            /** Config */
+            config?: {
+                [key: string]: unknown;
+            } | null;
+            /** Default Value */
+            default_value?: unknown;
+            /** Editable Role Ids */
+            editable_role_ids?: string[] | null;
+            /** Filterable */
+            filterable?: boolean | null;
+            /** Help Text */
+            help_text?: {
+                [key: string]: unknown;
+            } | null;
+            /** Label */
+            label?: {
+                [key: string]: unknown;
+            } | null;
+            /** Personal */
+            personal?: boolean | null;
+            /** Required */
+            required?: boolean | null;
+            /** Section */
+            section?: string | null;
+            /** Sort Order */
+            sort_order?: number | null;
+            /** Tab */
+            tab?: string | null;
+            /** Visible Role Ids */
+            visible_role_ids?: string[] | null;
+        };
+        /**
+         * DefinitionUsage
+         * @description Data aktif yang terisi field ini, dalam scope pemanggil. `capped` = sebenarnya lebih.
+         */
+        DefinitionUsage: {
+            /** Capped */
+            capped: boolean;
+            /** Count */
+            count: number;
+        };
         /** DeletedItem */
         DeletedItem: {
             /** Company Id */
@@ -2767,6 +3025,28 @@ export interface components {
             filename: string;
             /** Url */
             url: string;
+        };
+        /**
+         * FieldModelList
+         * @description `can_create*`: petunjuk UI menurut izin dan scope pemanggil; penegakan tetap di service.
+         */
+        FieldModelList: {
+            /** Can Create Company */
+            can_create_company: boolean;
+            /** Can Create Shared */
+            can_create_shared: boolean;
+            /** Items */
+            items: components["schemas"]["FieldModelRead"][];
+        };
+        /**
+         * FieldModelRead
+         * @description Jenis data yang bisa diberi field kustom; nama tampil = `model.<key>`.
+         */
+        FieldModelRead: {
+            /** Has Company */
+            has_company: boolean;
+            /** Key */
+            key: string;
         };
         /** FlowCreate */
         FlowCreate: {
@@ -6744,6 +7024,245 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["RateLookup"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_definitions_api_v1_fields_definitions_get: {
+        parameters: {
+            query?: {
+                page?: number;
+                page_size?: number;
+                model_key?: string | null;
+                company_id?: string | null;
+                active?: boolean | null;
+            };
+            header?: {
+                "X-Company-Id"?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DefinitionPage"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    create_definition_api_v1_fields_definitions_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                "X-Company-Id"?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DefinitionCreate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DefinitionRead"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_definition_api_v1_fields_definitions__definition_id__get: {
+        parameters: {
+            query?: never;
+            header?: {
+                "X-Company-Id"?: string | null;
+            };
+            path: {
+                definition_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DefinitionRead"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    delete_definition_api_v1_fields_definitions__definition_id__delete: {
+        parameters: {
+            query?: never;
+            header?: {
+                "X-Company-Id"?: string | null;
+                "If-Match"?: string | null;
+            };
+            path: {
+                definition_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    update_definition_api_v1_fields_definitions__definition_id__patch: {
+        parameters: {
+            query?: never;
+            header?: {
+                "X-Company-Id"?: string | null;
+                "If-Match"?: string | null;
+            };
+            path: {
+                definition_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DefinitionUpdate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DefinitionRead"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_usage_api_v1_fields_definitions__definition_id__usage_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                "X-Company-Id"?: string | null;
+            };
+            path: {
+                definition_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DefinitionUsage"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_models_api_v1_fields_models_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                "X-Company-Id"?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FieldModelList"];
                 };
             };
             /** @description Validation Error */
