@@ -6,7 +6,8 @@ Kuota tenant = `attachment_bytes` paket efektif (port `Entitlements`, ADR 0020 �
 Alur: `request_upload` (cek induk + batas + kuota → baris `pending` + signed PUT) → klien PUT
 langsung ke storage → `confirm_upload` (`stat` ukuran dulu, baru baca objek, deteksi magic bytes,
 sha256 → `ready`, isi disalin ke kunci final tanpa URL PUT; gagal → objek dihapus + `rejected`) →
-`download_url` (signed GET, selalu attachment).
+`download_url` (signed GET, selalu attachment). Pratinjau memakai URL yang sama: klien membacanya
+sebagai data dan memilih tipe tampilan dari `content_type` hasil deteksi server (#319).
 
 Service tidak commit, kecuali penolakan di `confirm_upload`: status `rejected` di-commit sebelum
 error dilempar (rollback pemanggil akan membatalkannya, sedangkan objek sudah terhapus).
@@ -25,12 +26,13 @@ from app.core.plans.service import EntitlementService
 from app.core.ports.entitlements import Entitlements
 from app.core.ports.storage import ObjectStorage, PresignedUrl, tenant_key
 from app.core.tenancy.context import current_user_id
-from app.framework.approval import note_file_editors
+from app.framework.approval import APPROVED, file_parent_status, note_file_editors
 from app.framework.attachments.access import Action, Caller, ParentAccessRegistry, parent_access
 from app.framework.attachments.errors import (
     AttachmentRejected,
     FileTooLarge,
     NotPending,
+    ParentApproved,
     ParentForbidden,
     PendingLimitExceeded,
     TypeNotAllowed,
@@ -200,6 +202,7 @@ class AttachmentService:
         attachment.content_type = content_type
         attachment.sha256 = hashlib.sha256(data).hexdigest()
         attachment.status = STATUS_READY
+        attachment.added_after_approval = await self._parent_approved(attachment)
         await self.session.flush()
         # Isi berkas milik pemegang tiket, tetapi yang mengonfirmasi yang membuatnya tampil.
         await note_file_editors(
@@ -209,6 +212,34 @@ class AttachmentService:
             (attachment.uploaded_by, current_user_id()),
         )
         return attachment
+
+    async def delete(self, attachment_id: UUID) -> None:
+        """Hapus satu berkas. Syaratnya sama dengan mengunggah; ditolak selama induknya menunggu
+        persetujuan (pemeriksa induk) atau sudah disetujui.
+
+        Tidak bisa dipulihkan: barisnya `rejected`, jadi restore induk melewatinya dan GC menghapus
+        objeknya. Metadata tetap di baris sampai induknya di-purge."""
+        visible = await self._get(attachment_id)
+        await self._check_parent(visible, "write")
+        attachment = await self.attachments.get_for_update(attachment_id)
+        if attachment is None or attachment.status != STATUS_READY:
+            raise RecordNotFound()  # sama dengan daftar: hanya berkas `ready` yang terlihat
+        if await self._parent_approved(attachment):
+            raise ParentApproved()
+        attachment.status = STATUS_REJECTED
+        attachment.reject_reason = "deleted"
+        attachment.deleted_at = datetime.now(UTC)
+        attachment.deleted_by = current_user_id()
+        await self.session.flush()
+        await note_file_editors(
+            self.session, attachment.parent_model, attachment.parent_id, (current_user_id(),)
+        )
+
+    async def _parent_approved(self, attachment: Attachment) -> bool:
+        status = await file_parent_status(
+            self.session, attachment.parent_model, attachment.parent_id
+        )
+        return status == APPROVED
 
     async def download_url(self, attachment_id: UUID) -> DownloadLink:
         attachment = await self._get(attachment_id)

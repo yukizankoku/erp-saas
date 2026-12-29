@@ -21,6 +21,7 @@
   "errors.attachment.type_not_allowed": "Isi berkas bukan jenis yang diizinkan.",
   "errors.attachment.rejected": "Berkas ditolak dan telah dihapus. Unggah ulang berkas yang valid.",
   "errors.attachment.not_pending": "Berkas belum ada di penyimpanan atau unggahan kedaluwarsa.",
+  "errors.attachment.parent_approved": "Berkas pada data yang sudah disetujui tidak bisa dihapus.",
   "errors.export.busy": "Tunggu ekspor yang sedang berjalan selesai, lalu coba lagi.",
   "errors.export.rate_limited": "Tunggu sebentar sebelum mengekspor lagi.",
   "errors.export.too_many_rows": "Ekspor dibatasi 10.000 baris, atau lebih sedikit bila lebih dari 30 kolom. Persempit dengan filter atau kurangi kolom, lalu coba lagi.",

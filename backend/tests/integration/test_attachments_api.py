@@ -11,16 +11,20 @@ from uuid import UUID
 
 import httpx
 import pytest
+from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
 
 from app.core.adapters.mailer import MemoryMailer
 from app.core.adapters.storage import MemoryStorage, UrlSigner
+from app.core.config import get_settings
 from app.core.db import get_session
 from app.core.ids import uuid7
 from app.core.ports.providers import get_access_token_codec, get_mailer, get_storage
 from app.core.security.tokens import AccessTokenCodec
 from app.core.tenancy.context import tenant_context
-from app.framework.attachments.service import upload_key
+from app.framework.attachments.gc import gc_pending_attachments
+from app.framework.attachments.repository import AttachmentRepository
+from app.framework.attachments.service import final_key, upload_key
 from app.main import create_app
 from app.modules.iam.services import ScopeSpec
 from tests.integration.iam_helpers import World, add_member, build_world, tenant_headers
@@ -187,6 +191,60 @@ async def test_full_flow_in_active_tenant(
     assert r.status_code == 200 and r.json()["filename"] == "a.pdf"
     ghost = await client.get(f"{API}/{uuid7()}/download-url", headers=h)
     assert ghost.status_code == 404
+
+
+async def test_delete_one_file(
+    app: Any, client: httpx.AsyncClient, admin_engine: AsyncEngine, world: World,
+    storage: MemoryStorage, factory: Factory,
+) -> None:  # fmt: skip
+    tenant, parent = world.tenant_id, world.company_x
+    full = await _hdr(app, client, admin_engine, tenant, [*ATT, *ORG])
+    gone = await _ready(client, storage, tenant, parent, full)
+    kept = await _ready(client, storage, tenant, parent, full)
+    pending = await _upload(client, storage, tenant, parent, full)
+    query = {"parent_model": "org.company", "parent_id": str(parent)}
+    listed = (await client.get(API, params=query, headers=full)).json()
+    assert [(a["id"], a["added_after_approval"]) for a in listed] == [(gone, False), (kept, False)]
+    async with admin_engine.connect() as conn:
+        name = text("SELECT full_name FROM users WHERE id = :i")
+        expected = await conn.scalar(name, {"i": listed[0]["uploaded_by"]})
+    assert expected and {a["uploaded_by_name"] for a in listed} == {expected}
+
+    async def delete(att: Any, who: dict[str, str]) -> httpx.Response:
+        return await client.delete(f"{API}/{att}", headers=who)
+
+    # Syaratnya sama dengan mengunggah; tanpa izin ubah induk sama dengan berkas yang tak ada.
+    viewer = await _hdr(app, client, admin_engine, tenant, ["core.attachments.view", *ORG])
+    assert (await delete(gone, viewer)).status_code == 403
+    ghost = await delete(uuid7(), full)
+    assert ghost.status_code == 404
+    reader = await _hdr(app, client, admin_engine, tenant, [*ATT, "org.company.view"])
+    y_only = [ScopeSpec(world.company_y)]
+    outsider = await _hdr(app, client, admin_engine, tenant, [*ATT, *ORG], y_only)
+    for who in (reader, outsider):
+        assert _same(await delete(gone, who), ghost)
+    assert _same(await delete(pending, full), ghost)  # hanya berkas yang tampil di daftar
+
+    assert (await delete(gone, full)).status_code == 204
+    assert _same(await delete(gone, full), ghost)
+    assert (await client.get(f"{API}/{gone}/download-url", headers=full)).status_code == 404
+
+    # Tidak ikut kembali bersama induknya; kuotanya bebas dan objeknya dihapus GC.
+    with tenant_context(tenant):
+        async with factory() as s:
+            files = AttachmentRepository(s)
+            batch = await files.soft_delete_for_parent("org.company", parent)
+            await files.restore_for_parent("org.company", parent, batch)
+            assert await files.usage_bytes(pending_ttl_seconds=0) == len(PDF)
+            await s.commit()
+        await gc_pending_attachments(factory, storage, get_settings())
+        assert not await storage.exists(final_key(UUID(gone)))
+        assert await storage.exists(final_key(UUID(kept)))
+    left = (await client.get(API, params=query, headers=full)).json()
+    assert [a["id"] for a in left] == [kept]
+    async with admin_engine.connect() as conn:
+        audit = "SELECT action FROM audit_log WHERE entity_id = :i ORDER BY id DESC LIMIT 1"
+        assert await conn.scalar(text(audit), {"i": UUID(gone)}) == "delete"
 
 
 async def test_limited_scope_hides_company_outside_scope(

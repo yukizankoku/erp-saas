@@ -184,6 +184,10 @@
       },
       "AttachmentOut": {
         "properties": {
+          "added_after_approval": {
+            "title": "Added After Approval",
+            "type": "boolean"
+          },
           "content_type": {
             "anyOf": [
               {
@@ -241,6 +245,17 @@
             "format": "uuid",
             "title": "Uploaded By",
             "type": "string"
+          },
+          "uploaded_by_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Uploaded By Name"
           }
         },
         "required": [
@@ -253,6 +268,7 @@
           "sha256",
           "status",
           "uploaded_by",
+          "added_after_approval",
           "created_at"
         ],
         "title": "AttachmentOut",
@@ -9054,6 +9070,64 @@
           }
         ],
         "summary": "Request Upload",
+        "tags": [
+          "attachments"
+        ]
+      }
+    },
+    "/api/v1/attachments/{attachment_id}": {
+      "delete": {
+        "description": "Syaratnya sama dengan mengunggah ke data itu: yang boleh mengisi boleh mengosongkan.",
+        "operationId": "delete_attachment_api_v1_attachments__attachment_id__delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "attachment_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Attachment Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Company-Id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Company-Id"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Delete Attachment",
         "tags": [
           "attachments"
         ]

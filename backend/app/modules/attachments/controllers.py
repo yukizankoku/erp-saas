@@ -28,6 +28,7 @@ from app.framework.attachments.schemas import (
 from app.framework.attachments.service import AttachmentService
 from app.modules.attachments.permissions import ATTACHMENTS_CREATE, ATTACHMENTS_VIEW
 from app.modules.iam.access import AccessContext, require_permission
+from app.modules.iam.services import member_display_names
 
 router = APIRouter(prefix="/attachments", tags=["attachments"])
 
@@ -77,6 +78,13 @@ async def confirm_upload(attachment_id: UUID, service: WriteService) -> Attachme
     return AttachmentOut.model_validate(attachment)
 
 
+@router.delete("/{attachment_id}", status_code=status.HTTP_204_NO_CONTENT)
+async def delete_attachment(attachment_id: UUID, service: WriteService) -> None:
+    """Syaratnya sama dengan mengunggah ke data itu: yang boleh mengisi boleh mengosongkan."""
+    await service.delete(attachment_id)
+    await service.session.commit()
+
+
 @router.get("", response_model=list[AttachmentOut])
 async def list_attachments(
     service: ReadService,
@@ -86,7 +94,11 @@ async def list_attachments(
     page_size: Annotated[int, Query(ge=1, le=200)] = 50,
 ) -> list[AttachmentOut]:
     result = await service.list_for_parent(parent_model, parent_id, page=page, page_size=page_size)
-    return [AttachmentOut.model_validate(a) for a in result.items]
+    items = [AttachmentOut.model_validate(a) for a in result.items]
+    names = await member_display_names(service.session, [a.uploaded_by for a in items])
+    for item in items:
+        item.uploaded_by_name = names.get(item.uploaded_by) or None
+    return items
 
 
 @router.get("/{attachment_id}/download-url", response_model=DownloadResponse)

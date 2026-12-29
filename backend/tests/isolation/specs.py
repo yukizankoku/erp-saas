@@ -253,6 +253,19 @@ def _att_download_spec() -> IsolationSpec:
     return IsolationSpec(seed=seed, extra_permissions=("org.company.view",))
 
 
+def _att_delete_spec() -> IsolationSpec:
+    ids: list[UUID] = []
+
+    async def seed(env: SeedEnv) -> Call:
+        ids.append((await _fresh_attachment(env, ready=True))[1])
+        return Call("DELETE", f"{_ATT}/{ids[-1]}")
+
+    async def intact(env: SeedEnv) -> bool:  # berkas A tetap ada
+        return await _att_row(env, "id", ids[-1]) == ["ready"]
+
+    return IsolationSpec(seed=seed, intact=intact, extra_permissions=("org.company.edit",))
+
+
 SPECS: dict[RouteKey, IsolationSpec] = {
     # Audit (#9 B): read-only; tenant B hanya melihat auditnya sendiri (kosong untuk id A).
     ("GET", f"{_AUD}/records/{{entity_type}}/{{entity_id}}"): IsolationSpec(
@@ -261,6 +274,7 @@ SPECS: dict[RouteKey, IsolationSpec] = {
     ("GET", f"{_AUD}/events"): IsolationSpec(seed=_seed_audit_events, cross_tenant="empty"),
     ("POST", f"{_ATT}/uploads"): _att_upload_spec(),
     ("POST", f"{_ATT}/{{attachment_id}}/confirm"): _att_confirm_spec(),
+    ("DELETE", f"{_ATT}/{{attachment_id}}"): _att_delete_spec(),
     ("GET", _ATT): _att_list_spec(),
     ("GET", f"{_ATT}/{{attachment_id}}/download-url"): _att_download_spec(),
 }

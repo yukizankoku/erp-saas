@@ -52,3 +52,5 @@ class Attachment(BaseRecord, Base):
     uploaded_by: Mapped[UUID] = mapped_column(Uuid)
     status: Mapped[str] = mapped_column(String(16), server_default=text("'pending'"))
     reject_reason: Mapped[str | None] = mapped_column(String(64))
+    # Menyusul setelah induknya disetujui dan belum dinilai penyetuju (ADR 0009 addendum #319).
+    added_after_approval: Mapped[bool] = mapped_column(server_default=text("false"))

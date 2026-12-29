@@ -34,6 +34,7 @@ from sqlalchemy import (
     func,
     inspect,
     literal,
+    select,
     text,
     update,
 )
@@ -223,6 +224,24 @@ async def note_file_editors(
             loaded = session.identity_map.get(identity_key(model, parent_id))
             if noted is not None and loaded is not None:
                 set_committed_value(loaded, EDITORS_COLUMN, noted)
+
+
+async def file_parent_status(
+    session: AsyncSession, parent_model: str, parent_id: UUID
+) -> str | None:
+    """Status persetujuan induk lampiran; None bila bukan dokumen ber-`__approval__`.
+
+    Panggil setelah pemeriksa induk "write", yang mengunci dokumennya: status tak berubah lagi."""
+    for model in _REGISTRY.values():
+        spec = spec_of(model)
+        if spec is None or getattr(model, "__attachment_parent__", None) != parent_model:
+            continue
+        columns = inspect(model).columns
+        found = await session.scalar(
+            select(columns[spec.status_column]).where(columns["id"] == parent_id)
+        )
+        return str(found) if found is not None else None
+    return None
 
 
 def _changed_columns(state: Any) -> set[str]:
