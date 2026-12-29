@@ -27,7 +27,6 @@ from app.framework.approval import (
     model_for,
     spec_of,
 )
-from app.framework.attachments.repository import AttachmentRepository
 from app.framework.audit.recorder import record_event
 from app.framework.errors import (
     CompanyAccessDenied,
@@ -780,8 +779,6 @@ class ApprovalService:
                 request.decided_at = now
                 setattr(doc, EDITORS_COLUMN, [])  # isinya sudah dinilai orang (#310)
                 await self._set_status(doc, spec, "approved")
-                if parent := getattr(doc, "__attachment_parent__", None):
-                    await AttachmentRepository(self.session).settle_for_parent(parent, doc.id)
                 outcome.document_status = "approved"
                 await self._notify_submitter(outcome, ev.APPROVED, request, spec, doc, actor)
             else:
@@ -1194,6 +1191,14 @@ class ApprovalService:
             raise RuntimeError("ApprovalService.dispatch requires a NotificationService")
         for n in outcome.notifications:
             await self._notifier.notify(n.event_type, n.recipients, n.payload, link=n.link)
+
+
+async def last_approved_at(
+    session: AsyncSession, document_type: str, document_id: UUID
+) -> datetime | None:
+    """Kapan dokumen ini terakhir disetujui orang (API publik). Persetujuan otomatis tidak punya
+    permintaan, jadi tidak dihitung."""
+    return await RequestRepository(session).last_approved_at(document_type, document_id)
 
 
 def _deciders(actions: list[ApprovalAction]) -> set[UUID]:

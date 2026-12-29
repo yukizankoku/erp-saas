@@ -35,7 +35,7 @@ class AttachmentOut(BaseModel):
     status: str
     uploaded_by: UUID
     uploaded_by_name: str | None = None
-    added_after_approval: bool
+    added_after_approval: bool = False  # diisi pada daftar dan konfirmasi
     created_at: datetime
 
 

@@ -403,10 +403,7 @@ export interface paths {
         get?: never;
         put?: never;
         post?: never;
-        /**
-         * Delete Attachment
-         * @description Syaratnya sama dengan mengunggah ke data itu: yang boleh mengisi boleh mengosongkan.
-         */
+        /** Delete Attachment */
         delete: operations["delete_attachment_api_v1_attachments__attachment_id__delete"];
         options?: never;
         head?: never;
@@ -2195,7 +2192,10 @@ export interface components {
         };
         /** AttachmentOut */
         AttachmentOut: {
-            /** Added After Approval */
+            /**
+             * Added After Approval
+             * @default false
+             */
             added_after_approval: boolean;
             /** Content Type */
             content_type: string | null;

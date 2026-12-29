@@ -1,5 +1,6 @@
 """Repository approval (semua query ter-scope tenant lewat `TenantRepository`)."""
 
+from datetime import datetime
 from typing import Any
 from uuid import UUID
 
@@ -146,6 +147,22 @@ class RequestRepository(TenantRepository[ApprovalRequest]):
             ApprovalRequest.status == "pending",
         )
         return (await self.session.scalars(stmt)).one_or_none()
+
+    async def last_approved_at(self, document_type: str, document_id: UUID) -> datetime | None:
+        """Tanpa saringan company: pemanggil sudah memeriksa akses ke dokumennya."""
+        await ensure_tenant_bound(self.session)
+        stmt = (
+            super()
+            .select()
+            .where(
+                ApprovalRequest.document_type == document_type,
+                ApprovalRequest.document_id == document_id,
+                ApprovalRequest.status == "approved",
+            )
+            .with_only_columns(sa.func.max(ApprovalRequest.decided_at))
+        )
+        found: datetime | None = await self.session.scalar(stmt)
+        return found
 
     async def locked(self, request_id: UUID) -> ApprovalRequest | None:
         """`SELECT ... FOR UPDATE` (urutan kunci: dokumen dulu, lalu request)."""

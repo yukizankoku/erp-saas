@@ -80,6 +80,7 @@ def test_global_registry_has_part_a_permissions() -> None:
         "core.audit.view",
         "core.attachments.view",
         "core.attachments.create",
+        "core.attachments.delete",
         "core.numbering.view",
         "core.numbering.configure",
         "core.modules.view",

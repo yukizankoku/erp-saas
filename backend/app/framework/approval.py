@@ -34,6 +34,7 @@ from sqlalchemy import (
     func,
     inspect,
     literal,
+    null,
     select,
     text,
     update,
@@ -226,22 +227,39 @@ async def note_file_editors(
                 set_committed_value(loaded, EDITORS_COLUMN, noted)
 
 
-async def file_parent_status(
-    session: AsyncSession, parent_model: str, parent_id: UUID
-) -> str | None:
-    """Status persetujuan induk lampiran; None bila bukan dokumen ber-`__approval__`.
+@dataclass(frozen=True, slots=True)
+class FileParent:
+    """Dokumen berpersetujuan pemilik lampiran."""
 
-    Panggil setelah pemeriksa induk "write", yang mengunci dokumennya: status tak berubah lagi."""
-    for model in _REGISTRY.values():
-        spec = spec_of(model)
-        if spec is None or getattr(model, "__attachment_parent__", None) != parent_model:
-            continue
-        columns = inspect(model).columns
-        found = await session.scalar(
-            select(columns[spec.status_column]).where(columns["id"] == parent_id)
-        )
-        return str(found) if found is not None else None
+    document_type: str
+    table: str
+    status: str
+    company_id: UUID | None
+
+
+def document_type_of_files(parent_model: str) -> str | None:
+    """Jenis dokumen untuk `parent_model` lampiran; None bila bukan dokumen ber-`__approval__`."""
+    for document_type, model in _REGISTRY.items():
+        if getattr(model, "__attachment_parent__", None) == parent_model:
+            return document_type
     return None
+
+
+async def file_parent(
+    session: AsyncSession, parent_model: str, parent_id: UUID
+) -> FileParent | None:
+    """Panggil setelah pemeriksa induk "write": dokumennya sudah terkunci, status tak berubah."""
+    document_type = document_type_of_files(parent_model)
+    if document_type is None:
+        return None
+    model = _REGISTRY[document_type]
+    spec = model.__approval__  # type: ignore[attr-defined]
+    columns = inspect(model).columns
+    company: ColumnElement[Any] = columns.get(spec.company_column, null())
+    query = select(columns[spec.status_column], company).where(columns["id"] == parent_id)
+    if (row := (await session.execute(query)).one_or_none()) is None:
+        return None
+    return FileParent(document_type, inspect(model).local_table.description, row[0], row[1])
 
 
 def _changed_columns(state: Any) -> set[str]:

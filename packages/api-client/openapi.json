@@ -185,6 +185,7 @@
       "AttachmentOut": {
         "properties": {
           "added_after_approval": {
+            "default": false,
             "title": "Added After Approval",
             "type": "boolean"
           },
@@ -268,7 +269,6 @@
           "sha256",
           "status",
           "uploaded_by",
-          "added_after_approval",
           "created_at"
         ],
         "title": "AttachmentOut",
@@ -9077,7 +9077,6 @@
     },
     "/api/v1/attachments/{attachment_id}": {
       "delete": {
-        "description": "Syaratnya sama dengan mengunggah ke data itu: yang boleh mengisi boleh mengosongkan.",
         "operationId": "delete_attachment_api_v1_attachments__attachment_id__delete",
         "parameters": [
           {

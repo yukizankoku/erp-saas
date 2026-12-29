@@ -3,9 +3,9 @@
 Job tenant `attachments.gc_pending` (dijalankan runner dalam `tenant_context`):
 - `pending` lewat `attachment_pending_ttl_seconds` → `rejected` (alasan `expired`) + hapus objek
   `<id>.upload`. Tanpa DELETE baris (`app_runtime` tak punya hak itu).
-- `rejected` (juga `parent_purged` dari purge Recycle Bin, #125) dalam jendela retensi → pastikan
-  objek upload/final/`storage_key` terhapus (retry bila penghapusan sebelumnya gagal; `delete`
-  idempoten).
+- `rejected` (juga `deleted` #319 dan `parent_purged` dari purge Recycle Bin, #125) → pastikan
+  objek upload/final/`storage_key` terhapus, diulang sampai berhasil (`delete` idempoten), lalu
+  baris ditandai `objects_deleted_at` dan tidak dipindai lagi.
 Status `rejected` di-commit lebih dulu, baru objek dihapus di luar transaksi.
 Batch terbatas (`BATCH_SIZE` x `MAX_BATCHES` per run); baris dikunci `FOR UPDATE SKIP LOCKED`
 sehingga GC paralel/konfirmasi bersamaan tak saling timpa. Kegagalan hapus objek per baris dicatat
@@ -37,9 +37,9 @@ logger = logging.getLogger(__name__)
 JOB_NAME = "attachments.gc_pending"
 BATCH_SIZE = 100
 MAX_BATCHES = 20
-# Baris `rejected` lebih tua dari ini dianggap sudah bersih (tak ada kolom penanda; tanpa batas
-# ini setiap run memindai seluruh riwayat rejected).
-REJECTED_RETENTION = timedelta(days=7)
+# Umur terpanjang signed URL unggah. Sampai lewat, objek yang sudah dihapus masih bisa diunggah
+# ulang, jadi barisnya diperiksa lagi di run berikutnya dan belum ditandai bersih.
+UPLOAD_URL_MAX_AGE = timedelta(days=1)
 
 Clock = Callable[[], datetime]
 SessionFactory = async_sessionmaker[AsyncSession]
@@ -94,7 +94,7 @@ async def gc_pending_attachments(
     tenant_id = require_tenant_id()
     now = clock()
     ttl_cutoff = now - timedelta(seconds=settings.attachment_pending_ttl_seconds)
-    retention_cutoff = now - REJECTED_RETENTION
+    settled_before = now - UPLOAD_URL_MAX_AGE
     expired = cleaned = failures = 0
 
     # Tahap 1: pending kedaluwarsa -> rejected (baris keluar dari filter, jadi tiap batch maju).
@@ -127,32 +127,44 @@ async def gc_pending_attachments(
         if len(expired_ids) < batch_size:
             break
 
-    # Tahap 2: rejected dalam retensi -> pastikan objek terhapus (keyset by id).
+    # Tahap 2: rejected yang belum bersih -> pastikan objek terhapus (keyset by id).
     after: UUID | None = None
     for _ in range(max_batches):
         async with factory() as session, session.begin():
             await ensure_tenant_bound(session)
             stmt = (
-                sa.select(Attachment.id, Attachment.storage_key)
+                sa.select(Attachment.id, Attachment.storage_key, Attachment.created_at)
                 .where(
                     Attachment.tenant_id == tenant_id,
                     Attachment.status == STATUS_REJECTED,
-                    Attachment.updated_at >= retention_cutoff,
+                    Attachment.objects_deleted_at.is_(None),
                 )
                 .order_by(Attachment.id)
                 .limit(batch_size)
             )
             if after is not None:
                 stmt = stmt.where(Attachment.id > after)
-            ids = [(r[0], r[1]) for r in (await session.execute(stmt)).all()]
-        for attachment_id, storage_key in ids:
-            if await _purge(storage, attachment_id, storage_key):
-                cleaned += 1
-            else:
+            found = (await session.execute(stmt)).all()
+        settled: list[UUID] = []
+        for attachment_id, storage_key, created_at in found:
+            if not await _purge(storage, attachment_id, storage_key):
                 failures += 1
-        if len(ids) < batch_size:
+                continue
+            cleaned += 1
+            if created_at < settled_before:
+                settled.append(attachment_id)
+        if settled:
+            async with factory() as session, session.begin():
+                await ensure_tenant_bound(session)
+                await session.execute(
+                    sa.update(Attachment)
+                    .where(Attachment.tenant_id == tenant_id, Attachment.id.in_(settled))
+                    .values(objects_deleted_at=now)
+                    .execution_options(synchronize_session=False)
+                )
+        if len(found) < batch_size:
             break
-        after = ids[-1][0]
+        after = found[-1][0]
     if failures:
         logger.warning("attachment gc: %d object deletions failed; retried next run", failures)
     return GcResult(expired, cleaned, failures)

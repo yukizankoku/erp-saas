@@ -169,21 +169,6 @@ class AttachmentRepository(TenantRepository[Attachment]):
             }
             await record_event(self.session, action, entity_type="attachments", details=details)
 
-    async def settle_for_parent(self, parent_model: str, parent_id: UUID) -> None:
-        """Penyetuju sudah menilai semua berkasnya: buang tanda "menyusul setelah disetujui".
-
-        Tanpa audit: tanda ini turunan dari persetujuan, yang sudah punya baris auditnya sendiri."""
-        await ensure_tenant_bound(self.session)
-        await self.session.execute(
-            sa.update(Attachment)
-            .where(
-                *self._parent_clause(parent_model, parent_id),
-                Attachment.added_after_approval.is_(True),
-            )
-            .values(added_after_approval=False)
-            .execution_options(synchronize_session="fetch")
-        )
-
     async def restorable_bytes(self, parent_model: str, parent_id: UUID, batch_id: UUID) -> int:
         """Byte `ready` terhapus yang akan dihitung lagi bila batch induk ini dipulihkan."""
         await ensure_tenant_bound(self.session)

@@ -7,6 +7,7 @@ Lapis 1 = permission lampiran (`core.attachments.*`); lapis 2 = permission induk
 
 from collections.abc import AsyncIterator
 from typing import Any
+from unittest.mock import AsyncMock
 from uuid import UUID
 
 import httpx
@@ -195,10 +196,11 @@ async def test_full_flow_in_active_tenant(
 
 async def test_delete_one_file(
     app: Any, client: httpx.AsyncClient, admin_engine: AsyncEngine, world: World,
-    storage: MemoryStorage, factory: Factory,
+    storage: MemoryStorage, factory: Factory, monkeypatch: pytest.MonkeyPatch,
 ) -> None:  # fmt: skip
     tenant, parent = world.tenant_id, world.company_x
-    full = await _hdr(app, client, admin_engine, tenant, [*ATT, *ORG])
+    remove = "core.attachments.delete"
+    full = await _hdr(app, client, admin_engine, tenant, [*ATT, remove, *ORG])
     gone = await _ready(client, storage, tenant, parent, full)
     kept = await _ready(client, storage, tenant, parent, full)
     pending = await _upload(client, storage, tenant, parent, full)
@@ -213,23 +215,33 @@ async def test_delete_one_file(
     async def delete(att: Any, who: dict[str, str]) -> httpx.Response:
         return await client.delete(f"{API}/{att}", headers=who)
 
-    # Syaratnya sama dengan mengunggah; tanpa izin ubah induk sama dengan berkas yang tak ada.
-    viewer = await _hdr(app, client, admin_engine, tenant, ["core.attachments.view", *ORG])
-    assert (await delete(gone, viewer)).status_code == 403
+    # Izin mengunggah tidak cukup; tanpa izin ubah induk sama dengan berkas yang tak ada.
+    uploader = await _hdr(app, client, admin_engine, tenant, [*ATT, *ORG])
+    assert (await delete(gone, uploader)).status_code == 403
     ghost = await delete(uuid7(), full)
     assert ghost.status_code == 404
-    reader = await _hdr(app, client, admin_engine, tenant, [*ATT, "org.company.view"])
+    reader = await _hdr(app, client, admin_engine, tenant, [*ATT, remove, "org.company.view"])
     y_only = [ScopeSpec(world.company_y)]
-    outsider = await _hdr(app, client, admin_engine, tenant, [*ATT, *ORG], y_only)
+    outsider = await _hdr(app, client, admin_engine, tenant, [*ATT, remove, *ORG], y_only)
     for who in (reader, outsider):
         assert _same(await delete(gone, who), ghost)
     assert _same(await delete(pending, full), ghost)  # hanya berkas yang tampil di daftar
 
     assert (await delete(gone, full)).status_code == 204
+    with tenant_context(tenant):
+        assert not await storage.exists(final_key(UUID(gone)))  # tidak menunggu GC
     assert _same(await delete(gone, full), ghost)
     assert (await client.get(f"{API}/{gone}/download-url", headers=full)).status_code == 404
 
-    # Tidak ikut kembali bersama induknya; kuotanya bebas dan objeknya dihapus GC.
+    # Objek yang gagal dihapus tidak menggagalkan permintaan; GC mengulanginya.
+    other = await _ready(client, storage, tenant, parent, full)
+    with monkeypatch.context() as broken:
+        broken.setattr(storage, "delete", AsyncMock(side_effect=OSError("down")))
+        assert (await delete(other, full)).status_code == 204
+    with tenant_context(tenant):
+        assert await storage.exists(final_key(UUID(other)))
+
+    # Tidak ikut kembali bersama induknya, dan kuotanya bebas.
     with tenant_context(tenant):
         async with factory() as s:
             files = AttachmentRepository(s)
@@ -238,7 +250,7 @@ async def test_delete_one_file(
             assert await files.usage_bytes(pending_ttl_seconds=0) == len(PDF)
             await s.commit()
         await gc_pending_attachments(factory, storage, get_settings())
-        assert not await storage.exists(final_key(UUID(gone)))
+        assert not await storage.exists(final_key(UUID(other)))
         assert await storage.exists(final_key(UUID(kept)))
     left = (await client.get(API, params=query, headers=full)).json()
     assert [a["id"] for a in left] == [kept]

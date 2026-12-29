@@ -498,5 +498,5 @@ async def test_audit_panel_requires_audit_view(
     owner = await tenant_headers(app, client, world.owner_id, email, world.tenant_id)
     assert (await client.get(URL, headers=owner)).json()["panels"] == [
         {"key": "audit"},
-        {"key": "attachments", "upload": True},
+        {"key": "attachments", "upload": True, "delete": True},
     ]

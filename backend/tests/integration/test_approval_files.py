@@ -33,6 +33,7 @@ SELF = (403, "approval.self_approval")
 PERMISSIONS = [
     *("core.approval.view", "core.approval.approve", "contacts.contact.view"),
     *("contacts.contact.edit", "core.attachments.view", "core.attachments.create"),
+    *("core.attachments.delete", "core.audit.view"),
 ]
 
 
@@ -156,12 +157,19 @@ async def test_files_are_kept_while_pending_and_approved_and_late_ones_are_marke
     assert await delete(first) == (409, "attachment.parent_approved")
     assert await late(record) == [False]
 
-    # Tandanya bertahan saat data diubah lagi, supaya penyetuju berikutnya melihatnya.
+    # Semua yang menyusul setelah persetujuan terakhir ditandai sampai disetujui orang lagi, juga
+    # berkas pengganti yang masuk saat datanya sudah kembali ke draf.
     await desk.upload(record, desk.owner)
     assert await late(record) == [False, True]
     assert (await desk.edit(record, "X")).json()["approval_status"] == "draft"
+    assert await delete(first) == (204, None)
+    await desk.upload(record, desk.owner)
     request = await desk.submit(record)
-    assert await late(record) == [False, True]
+    assert await late(record) == [True, True]
+    # Penyetuju melihat penghapusannya di riwayat data.
+    events = (await desk.call("GET", f"/api/v1/audit/records/contacts/{record}")).json()["items"]
+    gone = [e for e in events if e["changes"] == {"attachment": "deleted"}]
+    assert [(e["action"], e["company_id"]) for e in gone] == [("update", str(desk.world.company_x))]
     assert await desk.approve(request) == (200, None)
     assert await late(record) == [False, False]  # sudah dinilai
 
