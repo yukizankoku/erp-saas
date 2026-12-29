@@ -69,6 +69,13 @@ function PaletteBody({ menu, prefs, onClose }: { menu: MenuNode[]; prefs: Prefs;
     ];
     if (authed) {
       actions.push({
+        id: "act-profile",
+        label: t("account.profile.title"),
+        kind: "actions",
+        hint: t("palette.group.actions"),
+        run: () => navigate("/account/profile"),
+      });
+      actions.push({
         id: "act-sessions",
         label: t("auth.sessions.link"),
         kind: "actions",
