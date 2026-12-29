@@ -26,7 +26,7 @@ from tests.integration.iam_helpers import (
     tenant_session,
 )
 from tests.integration.test_approval import DOC, Setup, act
-from tests.integration.test_custom_fields import CONFIGURE, CustomFieldService, define
+from tests.integration.test_custom_fields import ADMIN, CONFIGURE, CustomFieldService, define
 from tests.integration.test_custom_fields import scope as field_scope
 from tests.integration.test_iam import (  # noqa: F401
     Factory,
@@ -152,7 +152,11 @@ async def test_a_role_limiting_an_active_custom_field_is_kept(
         assert _used_by(await _delete(client, owner, role)) == ["custom_field"]
         async with field_scope(factory, world.tenant_id) as s:
             await CustomFieldService(s).update_definition(
-                field, DefinitionUpdate(active=False), expected_version=1, permissions=CONFIGURE
+                field,
+                DefinitionUpdate(active=False),
+                expected_version=1,
+                permissions=CONFIGURE,
+                audience=ADMIN,
             )
     assert (await _delete(client, owner, role)).status_code == 204
 

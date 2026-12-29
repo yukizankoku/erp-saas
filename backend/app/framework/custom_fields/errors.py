@@ -89,6 +89,13 @@ class LimitExceeded(RecordError):
     status_code = 422
 
 
+class FieldRestricted(RecordError):
+    """Definisi dibatasi untuk role lain; hanya Owner atau pemegang role itu yang mengaturnya."""
+
+    code = "custom_field.restricted"
+    status_code = 403
+
+
 class NotFilterable(RecordError):
     """Key tak dikenal / tak terlihat / tak filterable / operator tak didukung (identik)."""
 

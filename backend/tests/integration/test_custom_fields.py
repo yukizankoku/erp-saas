@@ -176,6 +176,7 @@ async def define(
                 **kw,
             ),
             permissions=CONFIGURE,
+            audience=ADMIN,
         )
         return row.id
 
@@ -358,6 +359,7 @@ async def test_custom_fields_isolated_between_tenants(
                     label={"id": "X"},
                 ),
                 permissions=CONFIGURE,
+                audience=ADMIN,
             )
 
 
@@ -619,7 +621,9 @@ async def test_deleted_key_is_reserved_and_data_survives(
     d = await define(factory, t, "ref", "text")
     await write_company(factory, t, c, {"ref": "ABC"})
     async with scope(factory, t) as s:
-        await CustomFieldService(s).delete_definition(d, expected_version=1, permissions=CONFIGURE)
+        await CustomFieldService(s).delete_definition(
+            d, expected_version=1, permissions=CONFIGURE, audience=ADMIN
+        )
     async with scope(factory, t, commit=False) as s:  # nilai tetap di JSONB, tak diserialisasi
         svc = CustomFieldService(s)
         assert (await CompanyService(s).get(c)).custom_fields == {"ref": "ABC"}
@@ -659,6 +663,7 @@ async def test_limits_on_definition_count_and_value_size(
                     config={"max_length": 4000},
                 ),
                 permissions=CONFIGURE,
+                audience=ADMIN,
             )
         with pytest.raises(LimitExceeded):
             await svc.create_definition(
@@ -666,6 +671,7 @@ async def test_limits_on_definition_count_and_value_size(
                     model_key="org.company", field_key="extra", field_type="text", label={"id": "E"}
                 ),
                 permissions=CONFIGURE,
+                audience=ADMIN,
             )
     # 5 x 4000 karakter > 16 KB
     big = {f"f{i}": "x" * 4000 for i in range(5)}
@@ -693,10 +699,12 @@ async def test_definition_authorization_immutability_and_validation(
             model_key="org.company", field_key="n2", field_type="text", label={"id": "N"}
         )
         with pytest.raises(PermissionDenied):
-            await svc.create_definition(data, permissions={"core.fields.view"})
+            await svc.create_definition(data, permissions={"core.fields.view"}, audience=ADMIN)
         with pytest.raises(ModelInvalid):
             await svc.create_definition(
-                data.model_copy(update={"model_key": "iam.role"}), permissions=CONFIGURE
+                data.model_copy(update={"model_key": "iam.role"}),
+                permissions=CONFIGURE,
+                audience=ADMIN,
             )
         for bad in (
             {"field_key": "Bad-Key"},
@@ -706,11 +714,14 @@ async def test_definition_authorization_immutability_and_validation(
             {"config": {"regex": ".*"}},
         ):
             with pytest.raises(DefinitionInvalid):
-                await svc.create_definition(data.model_copy(update=bad), permissions=CONFIGURE)
+                await svc.create_definition(
+                    data.model_copy(update=bad), permissions=CONFIGURE, audience=ADMIN
+                )
         with pytest.raises(DefinitionInvalid):  # file tak boleh wajib
             await svc.create_definition(
                 data.model_copy(update={"field_type": "file", "required": True}),
                 permissions=CONFIGURE,
+                audience=ADMIN,
             )
     narrow = DataScope.from_rows([(c, None, None)])
     async with scope(
@@ -722,6 +733,7 @@ async def test_definition_authorization_immutability_and_validation(
                     model_key="org.company", field_key="n3", field_type="text", label={"id": "N"}
                 ),
                 permissions=CONFIGURE,
+                audience=ADMIN,
             )
         with pytest.raises(CompanyAccessDenied):
             await CustomFieldService(s).create_definition(
@@ -733,6 +745,7 @@ async def test_definition_authorization_immutability_and_validation(
                     company_id=uuid7(),
                 ),
                 permissions=CONFIGURE,
+                audience=ADMIN,
             )
         await CustomFieldService(s).create_definition(
             DefinitionCreate(
@@ -743,6 +756,7 @@ async def test_definition_authorization_immutability_and_validation(
                 company_id=c,
             ),
             permissions=CONFIGURE,
+            audience=ADMIN,
         )
     async with scope(factory, t) as s:
         svc = CustomFieldService(s)
@@ -751,6 +765,7 @@ async def test_definition_authorization_immutability_and_validation(
             DefinitionUpdate(label={"id": "Nama"}, sort_order=5, required=True),
             expected_version=1,
             permissions=CONFIGURE,
+            audience=ADMIN,
         )
         assert (row.label, row.sort_order, row.required, row.version) == (
             {"id": "Nama"},
@@ -763,11 +778,15 @@ async def test_definition_authorization_immutability_and_validation(
             DefinitionUpdate(field_type="integer")  # type: ignore[call-arg]
         with pytest.raises(PermissionDenied):
             await svc.update_definition(
-                d, DefinitionUpdate(), expected_version=2, permissions=set()
+                d, DefinitionUpdate(), expected_version=2, permissions=set(), audience=ADMIN
             )
         with pytest.raises(RecordNotFound):
             await svc.update_definition(
-                uuid7(), DefinitionUpdate(), expected_version=1, permissions=CONFIGURE
+                uuid7(),
+                DefinitionUpdate(),
+                expected_version=1,
+                permissions=CONFIGURE,
+                audience=ADMIN,
             )
 
 
@@ -909,12 +928,20 @@ async def test_definition_reads_and_writes_respect_company_scope(
             await svc.get_definition(d2, permissions=CONFIGURE)
         with pytest.raises(RecordNotFound):  # identik dengan id yang tidak ada
             await svc.update_definition(
-                d2, DefinitionUpdate(sort_order=1), expected_version=1, permissions=CONFIGURE
+                d2,
+                DefinitionUpdate(sort_order=1),
+                expected_version=1,
+                permissions=CONFIGURE,
+                audience=ADMIN,
             )
         with pytest.raises(RecordNotFound):
-            await svc.delete_definition(d2, expected_version=1, permissions=CONFIGURE)
+            await svc.delete_definition(
+                d2, expected_version=1, permissions=CONFIGURE, audience=ADMIN
+            )
         with pytest.raises(PermissionDenied):  # izin dicek sebelum keberadaan
-            await svc.delete_definition(uuid7(), expected_version=1, permissions=set())
+            await svc.delete_definition(
+                uuid7(), expected_version=1, permissions=set(), audience=ADMIN
+            )
         eff = await svc.effective_fields("org.branch", c2)
         assert eff["k"].label != {"id": "RAHASIA"}  # override company luar scope tak termuat
 
@@ -935,6 +962,7 @@ async def test_definition_quota_is_per_level(factory: Factory, admin_engine: Asy
                         company_id=company,
                     ),
                     permissions=CONFIGURE,
+                    audience=ADMIN,
                 )
 
     await fill(c1, "a", MAX_DEFINITIONS_PER_MODEL)  # company 1 penuh

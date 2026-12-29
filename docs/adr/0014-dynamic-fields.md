@@ -75,7 +75,7 @@ difilter dengan indeks. Risiko: kebocoran lintas tenant, relasi sebagai oracle k
    `editable_role_ids` NULL = siapa pun yang boleh mengedit record. Diterapkan saat serialisasi
    (`CustomFieldService.serialize`, async karena memeriksa relasi; membuang key tak terlihat **dan** key tanpa definisi aktif), validasi tulis (§5),
    filter (§6), dan kelak export. Update hanya menggabungkan key yang dikirim → nilai field tersembunyi dipertahankan.
-   Role id usang (role terhapus) diabaikan. Catatan: diff audit `custom_fields` tetap utuh bagi pemegang `core.audit.view`.
+   Role id usang (role terhapus) diabaikan. Catatan: diff audit `custom_fields` utuh bagi pemegang `core.audit.view`, kecuali key bertanda data pribadi (§14).
 8. **Penjaga tulis:** `TenantRepository._check_values` menerima `custom_fields` hanya bertipe `ValidatedCustomFields`
    (mapping beku hasil `prepare_write`) dan hanya untuk model terdaftar; dict mentah → `ValueError` (bug kode).
 9. **Relasi:** `config.target_model` wajib key terdaftar di registry §1. Nilai dimuat batch lewat repository target
@@ -97,6 +97,20 @@ difilter dengan indeks. Risiko: kebocoran lintas tenant, relasi sebagai oracle k
 13. **Permission** (`app/modules/fields/permissions.py`, modul core `fields`): `core.fields.view` (lihat konfigurasi
     definisi, termasuk role visibilitas) dan `core.fields.configure` (buat/ubah/hapus). Membaca metadata untuk form
     dan menulis nilai mengikuti permission model induk; tidak ada permission per field.
+14. **Pengaturan lewat API (#318):** `/api/v1/fields/*` di modul `fields`.
+    - Jenis data yang tampil dan bisa diatur: yang boleh dilihat pemanggil (`<model>.view`) dan modulnya aktif. Target
+      relasi mengikuti aturan yang sama.
+    - **Field yang dibatasi:** membuat, mengubah, atau menghapus definisi ditolak (`custom_field.restricted`, 403) bila
+      pemanggil tidak boleh mengisi definisi yang sudah ada dengan key itu, di perusahaan mana pun yang terlihat; bila
+      tak ada yang aktif, definisi terhapus yang dihitung. Owner selalu boleh. Tanpa ini pemegang
+      `core.fields.configure` bisa membuka nilai yang disembunyikan darinya.
+    - Definisi satu perusahaan butuh scope **penuh** perusahaan itu; scope cabang/gudang tidak cukup.
+    - Role yang disebut harus ada, juga saat definisi lama diaktifkan lagi (barisnya terkunci selama disimpan).
+    - **Data pribadi (`personal`):** nilainya ditulis `[redacted]` di log audit. Tanda pada satu definisi berlaku untuk
+      key itu di seluruh tenant dan tetap berlaku setelah definisinya nonaktif atau dihapus. Key yang nilainya tidak
+      berubah tidak muncul di diff, jadi `[redacted]` selalu berarti berubah, diisi, atau dikosongkan. Baris audit yang
+      ditulis **sebelum** field ditandai tidak ikut tersamar (audit tidak bisa diubah).
+    - Sebelum menghapus, `GET /definitions/{id}/usage` menghitung data aktif yang terisi, dalam scope pemanggil.
 
 ## Konsekuensi
 - Tanpa DDL dari runtime: `app_runtime` tetap DML saja; model customizable baru cukup migrasi indeks GIN + registrasi.
@@ -129,7 +143,7 @@ float untuk desimal/uang (ditolak: presisi); GIN `jsonb_ops` default (lebih besa
   `(model, key, company)` → `org.code_conflict` (409) yang sudah ada. Pesan per field di `_MESSAGES["custom_field.item.<kode>"]`;
   `ProblemError.errors` + `item_message_prefix` dirender `problem_response` menurut `Accept-Language`.
 - Otorisasi tulis definisi: `permissions` (dari `AccessContext`) wajib memuat `core.fields.configure`; definisi tenant
-  butuh `DataScope.all` (`scope.denied`), definisi company butuh company dalam scope (`company.access_denied`).
+  butuh `DataScope.all` (`scope.denied`), definisi company butuh scope penuh company itu (`company.access_denied`).
 - Service org: `create/update(data, ..., access=None)`; nilai dibawa `data.custom_fields`. Tanpa `access` penulisan sistem
   tidak boleh membawa `custom_fields` (`ValueError`) dan default/required tidak diterapkan. `org.company` tak punya
   `company_id`, jadi hanya definisi tenant.

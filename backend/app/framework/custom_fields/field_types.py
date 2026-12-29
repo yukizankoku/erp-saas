@@ -61,6 +61,7 @@ class FieldSpec:
     required: bool = False
     default_value: Any = None
     filterable: bool = False
+    personal: bool = False
     label: dict[str, str] = field(default_factory=dict)
     help_text: dict[str, str] = field(default_factory=dict)
     tab: str | None = None
@@ -83,7 +84,9 @@ def _bad(reason: str) -> DefinitionInvalid:
     return DefinitionInvalid(reason)
 
 
-def validate_label(label: Any, *, required_id: bool, what: str) -> dict[str, str]:
+def validate_label(
+    label: Any, *, required_id: bool, what: str, limit: int = MAX_LABEL_LENGTH
+) -> dict[str, str]:
     if not isinstance(label, dict):
         raise _bad(f"{what} must be an object")
     out: dict[str, str] = {}
@@ -91,8 +94,10 @@ def validate_label(label: Any, *, required_id: bool, what: str) -> dict[str, str
         if lang not in LABEL_LANGUAGES or not isinstance(text, str):
             raise _bad(f"{what} has invalid language or text")
         text = text.strip()
-        if len(text) > MAX_LABEL_LENGTH:
+        if len(text) > limit:
             raise _bad(f"{what} is too long")
+        if not is_storable(text):
+            raise _bad(f"{what} has characters that cannot be stored")
         if text:
             out[lang] = text
     if required_id and "id" not in out:
@@ -294,7 +299,7 @@ def _check_range(value: Decimal | int | str, spec: FieldSpec) -> None:
         raise ValueIssue("max")
 
 
-def _storable(value: str) -> bool:
+def is_storable(value: str) -> bool:
     """False untuk NUL atau surrogate tak berpasangan: ditolak `jsonb`, jadi 500 bila lolos."""
     return "\x00" not in value and not any("\ud800" <= c <= "\udfff" for c in value)
 
@@ -308,7 +313,7 @@ def normalize_value(spec: FieldSpec, raw: Any, *, for_filter: bool = False) -> A
         text = raw.strip()
         if len(text) > MAX_TEXT_LENGTH:  # sebelum memindai isi
             raise ValueIssue("max_length")
-        if not _storable(text):
+        if not is_storable(text):
             raise ValueIssue("type")
         if not for_filter:
             if len(text) < cfg.get("min_length", 0):

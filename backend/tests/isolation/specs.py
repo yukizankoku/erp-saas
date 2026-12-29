@@ -1266,6 +1266,13 @@ SPECS.update(
 
 
 # ------------------------------------------------------------------ metadata model (UI-META-2)
+class _FieldOwner:
+    """Audiens field kustom setara Owner."""
+
+    role_ids: frozenset[UUID] = frozenset()
+    grants_all = True
+
+
 async def _meta_seed(env: SeedEnv) -> Call:
     """Field kustom BARU di tenant A (#192): kontrol A wajib melihat `cf.<key>`, tenant B tidak."""
     key = f"iso{_code()}"
@@ -1279,9 +1286,103 @@ async def _meta_seed(env: SeedEnv) -> Call:
                     label={"id": key, "en": key},
                 ),
                 permissions={FIELDS_CONFIGURE},
+                audience=_FieldOwner(),
             )
             await session.commit()
     return Call("GET", "/api/v1/meta/models/org.company", ids=(f"cf.{key}",))
+
+
+# ------------------------------------------------------------------ field kustom (#318)
+_FIELDS = "/api/v1/fields"
+_FIELD_MODEL = ("org.branch.view",)  # definisi hanya untuk jenis data yang boleh dilihat
+
+
+async def _fresh_field(env: SeedEnv) -> UUID:
+    data = DefinitionCreate(
+        model_key="org.branch",
+        field_key=f"iso{_code().lower()}",
+        field_type="text",
+        label={"id": "Isolasi"},
+        company_id=env.world.company_x,
+    )
+    with tenant_context(env.tenant_id, user_id=env.world.owner_id, scope=DataScope(all=True)):
+        async with env.factory() as session:
+            row = await CustomFieldService(session).create_definition(
+                data, permissions={FIELDS_CONFIGURE}, audience=_FieldOwner()
+            )
+            field_id = row.id
+            await session.commit()
+    return field_id
+
+
+async def _field_models_seed(env: SeedEnv) -> Call:
+    return Call("GET", f"{_FIELDS}/models")
+
+
+async def _field_list_seed(env: SeedEnv) -> Call:
+    return Call("GET", f"{_FIELDS}/definitions", ids=(str(await _fresh_field(env)),))
+
+
+async def _field_get_seed(env: SeedEnv) -> Call:
+    return Call("GET", f"{_FIELDS}/definitions/{await _fresh_field(env)}")
+
+
+async def _field_usage_seed(env: SeedEnv) -> Call:
+    return Call("GET", f"{_FIELDS}/definitions/{await _fresh_field(env)}/usage")
+
+
+def _field_write_spec(method: str, body: dict[str, object] | None) -> IsolationSpec:
+    ids: list[UUID] = []
+
+    async def seed(env: SeedEnv) -> Call:
+        ids.append(await _fresh_field(env))
+        return Call(method, f"{_FIELDS}/definitions/{ids[-1]}", json=body, headers=_V1)
+
+    async def intact(env: SeedEnv) -> bool:
+        return await _version(env, "custom_field_definitions", "id", ids[-1]) == 1
+
+    return IsolationSpec(seed=seed, intact=intact, extra_permissions=_FIELD_MODEL)
+
+
+def _field_post_spec() -> IsolationSpec:
+    keys: list[str] = []
+
+    async def seed(env: SeedEnv) -> Call:
+        keys.append(f"iso{_code().lower()}")
+        body = {
+            "model_key": "org.branch", "field_key": keys[-1], "field_type": "text",
+            "label": {"id": "Isolasi"}, "company_id": str(env.world.company_x),
+        }  # fmt: skip
+        return Call("POST", f"{_FIELDS}/definitions", json=body)
+
+    async def intact(env: SeedEnv) -> bool:
+        return await _version(env, "custom_field_definitions", "field_key", keys[-1]) is None
+
+    return IsolationSpec(
+        seed=seed, intact=intact, cross_tenant="reference_invalid", extra_permissions=_FIELD_MODEL
+    )
+
+
+SPECS.update(
+    {
+        # Daftar tetap dari registry kode, disaring izin dan modul aktif pemanggil sendiri.
+        ("GET", f"{_FIELDS}/models"): IsolationSpec(seed=_field_models_seed, cross_tenant="self"),
+        ("GET", f"{_FIELDS}/definitions"): IsolationSpec(
+            seed=_field_list_seed, cross_tenant="empty", extra_permissions=_FIELD_MODEL
+        ),
+        ("GET", f"{_FIELDS}/definitions/{{definition_id}}"): IsolationSpec(
+            seed=_field_get_seed, extra_permissions=_FIELD_MODEL
+        ),
+        ("GET", f"{_FIELDS}/definitions/{{definition_id}}/usage"): IsolationSpec(
+            seed=_field_usage_seed, extra_permissions=_FIELD_MODEL
+        ),
+        ("POST", f"{_FIELDS}/definitions"): _field_post_spec(),
+        ("PATCH", f"{_FIELDS}/definitions/{{definition_id}}"): _field_write_spec(
+            "PATCH", {"required": True}
+        ),
+        ("DELETE", f"{_FIELDS}/definitions/{{definition_id}}"): _field_write_spec("DELETE", None),
+    }
+)
 
 
 # ------------------------------------------------------------------ paket & pemakaian (#169)

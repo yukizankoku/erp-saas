@@ -45,6 +45,7 @@ tenant-scoped, viewer global, retensi per paket, CORE-AUD-05/06.
    Data pribadi yang tetap boleh diekspor pengguna berizin (email, telepon, alamat, catatan kontak) memakai
    `__audit_personal__`: di audit sama-sama diredaksi, bedanya kolom `__audit_redact__` juga tidak bisa diekspor atau
    difilter. Modul hasil generate menulis `personal: true` di field spesifikasinya. Nama dan kode record tetap tercatat.
+   Field kustom: per key, menurut tanda `personal` di definisinya atau nama yang cocok denylist (ADR 0014 §14).
 7. **`AuditContext`** (contextvar beku; `context.py`) diisi `AuditContextMiddleware` (ASGI murni): IP dari fungsi
    `client_ip` milik auth (`CLIENT_IP_HEADER`, tanpa model kepercayaan baru), user-agent, `X-Request-ID` (divalidasi,
    atau dibuat server), `source="api"`. Di luar request: `source="system"`. Aktor = `AuditContext.actor_user_id` atau

@@ -16,6 +16,9 @@ ORM) sehingga tidak memicu flush/listener lagi dan tak melalui filter ORM.
 Model dapat mengatur: `__audit_exclude__` (kolom dihilangkan), `__audit_redact__` (kolom
 diredaksi), `__audit_personal__` (data pribadi: diredaksi juga, tetapi tetap bisa diekspor),
 `__audit_disabled__ = True` (model tidak diaudit sama sekali).
+
+`custom_fields` dicatat per key: key yang ditandai data pribadi di definisinya, atau bernama
+sensitif, tampil `[redacted]` bila berubah dan dihilangkan bila tidak (ADR 0014 §14).
 """
 
 import logging
@@ -35,7 +38,8 @@ from app.core.tenancy.context import current_user_id
 from app.core.tenancy.session import ensure_tenant_bound
 from app.framework.audit.context import get_audit_context, truncate_user_agent
 from app.framework.audit.models import ACTIONS, AuditLog
-from app.framework.audit.redaction import REDACTED, audit_value, to_jsonable
+from app.framework.audit.redaction import REDACTED, audit_value, is_sensitive_name, to_jsonable
+from app.framework.custom_fields.models import CustomFieldDefinition
 from app.framework.record import BaseRecord
 
 # Tidak masuk diff/snapshot: dikelola framework & terlihat dari kolom baris audit itu sendiri.
@@ -50,6 +54,52 @@ NOISE_COLUMNS: frozenset[str] = frozenset(
 PURGE_INFO_KEY = "audit_purge_instances"
 logger = logging.getLogger(__name__)
 _AUDIT_TABLE = cast(sa.Table, AuditLog.__table__)
+_FIELDS_TABLE = cast(sa.Table, CustomFieldDefinition.__table__)
+CUSTOM_FIELDS = "custom_fields"
+
+# Key field kustom yang ditandai data pribadi untuk model sebuah entitas.
+PersonalKeys = Callable[[BaseRecord], frozenset[str]]
+
+
+def _no_personal_keys(_: BaseRecord) -> frozenset[str]:
+    return frozenset()
+
+
+def personal_keys(session: Session) -> PersonalKeys:
+    """Pencari key data pribadi, satu query per (tenant, model) dan hanya bila diperlukan.
+
+    Definisi di company mana pun ikut dihitung, juga yang nonaktif atau terhapus: nilainya masih
+    tersimpan di record, dan baris audit tidak bisa diperbaiki belakangan.
+    """
+    cache: dict[tuple[UUID, str], frozenset[str]] = {}
+
+    def lookup(entity: BaseRecord) -> frozenset[str]:
+        model_key = getattr(type(entity), "__custom_fields_model__", None)
+        if model_key is None:
+            return frozenset()
+        key = (entity.tenant_id, model_key)
+        if key not in cache:
+            table = _FIELDS_TABLE.c
+            stmt = sa.select(table.field_key).where(
+                table.tenant_id == entity.tenant_id,
+                table.model_key == model_key,
+                table.personal.is_(True),
+            )
+            cache[key] = frozenset(session.connection().scalars(stmt))
+        return cache[key]
+
+    return lookup
+
+
+def _hidden(values: Mapping[str, Any], personal: frozenset[str]) -> frozenset[str]:
+    return frozenset(k for k in values if k in personal or is_sensitive_name(k))
+
+
+def _custom_side(
+    values: Mapping[str, Any], hidden: frozenset[str], unchanged: frozenset[str] = frozenset()
+) -> Any:
+    shown = {k: v for k, v in values.items() if k not in unchanged}
+    return to_jsonable({k: REDACTED if k in hidden else v for k, v in shown.items()})
 
 
 def _model_set(entity: BaseRecord, name: str) -> frozenset[str]:
@@ -68,7 +118,7 @@ def _skip(entity: BaseRecord) -> bool:
     return bool(getattr(type(entity), "__audit_disabled__", False))
 
 
-def snapshot(entity: BaseRecord) -> dict[str, Any]:
+def snapshot(entity: BaseRecord, personal: PersonalKeys = _no_personal_keys) -> dict[str, Any]:
     """Nilai kolom non-noise yang terisi (create/delete fisik); field sensitif diredaksi."""
     exclude = _model_set(entity, "__audit_exclude__")
     redact = _redacted(entity)
@@ -78,13 +128,35 @@ def snapshot(entity: BaseRecord) -> dict[str, Any]:
         if key in NOISE_COLUMNS or key in exclude or key in state.unloaded:
             continue
         value = getattr(entity, key)
-        if value is None or (key == "custom_fields" and not value):
+        if value is None or (key == CUSTOM_FIELDS and not value):
+            continue
+        if key == CUSTOM_FIELDS and key not in redact:
+            out[key] = _custom_side(value, _hidden(value, personal(entity)))
             continue
         out[key] = audit_value(key, value, redact=redact)
     return out
 
 
-def diff(entity: BaseRecord) -> dict[str, dict[str, Any]]:
+def _custom_diff(history: Any, personal: frozenset[str]) -> dict[str, Any] | None:
+    """`{"old", "new"}` untuk `custom_fields`, atau None bila tak ada yang berubah.
+
+    Key tersamar yang tidak berubah dihilangkan dari kedua sisi: `[redacted]` di sana hanya berarti
+    nilainya berubah, diisi, atau dikosongkan.
+    """
+    new = dict((history.added[0] if history.added else None) or {})
+    if not history.deleted:
+        return {"new": _custom_side(new, _hidden(new, personal))}
+    old = dict(history.deleted[0] or {})
+    if old == new:
+        return None
+    hidden = _hidden({**old, **new}, personal)
+    same = frozenset(k for k in hidden if k in old and k in new and old[k] == new[k])
+    return {"old": _custom_side(old, hidden, same), "new": _custom_side(new, hidden, same)}
+
+
+def diff(
+    entity: BaseRecord, personal: PersonalKeys = _no_personal_keys
+) -> dict[str, dict[str, Any]]:
     """Hanya kolom yang benar-benar berubah: `{field: {"old": .., "new": ..}}`.
 
     Nilai lama yang tak termuat (atribut di-set tanpa dimuat dulu) → kunci `old` dihilangkan.
@@ -99,6 +171,11 @@ def diff(entity: BaseRecord) -> dict[str, dict[str, Any]]:
             continue
         history = state.attrs[key].history
         if not history.has_changes():
+            continue
+        if key == CUSTOM_FIELDS and key not in redact:
+            custom = _custom_diff(history, personal(entity))
+            if custom is not None:
+                out[key] = custom
             continue
         new = history.added[0] if history.added else None
         entry: dict[str, Any] = {}
@@ -167,6 +244,7 @@ def _entity_row(entity: BaseRecord, action: str, changes: Mapping[str, Any]) -> 
 def collect_rows(session: Session) -> list[dict[str, Any]]:
     """Baris audit untuk perubahan `BaseRecord` yang baru di-flush."""
     rows: list[dict[str, Any]] = []
+    personal = personal_keys(session)
 
     def add(entity: object, build: Callable[[BaseRecord], dict[str, Any] | None]) -> None:
         if not isinstance(entity, BaseRecord) or _skip(entity):
@@ -180,16 +258,19 @@ def collect_rows(session: Session) -> list[dict[str, Any]]:
             rows.append(row)
 
     def on_update(entity: BaseRecord) -> dict[str, Any] | None:
-        changes = diff(entity)
+        changes = diff(entity, personal)
         return _entity_row(entity, _update_action(changes), changes) if changes else None
 
     for entity in session.new:
-        add(entity, lambda e: _entity_row(e, "create", snapshot(e)))
+        add(entity, lambda e: _entity_row(e, "create", snapshot(e, personal)))
     for entity in session.dirty:
         add(entity, on_update)
     purged = getattr(session, "info", {}).get(PURGE_INFO_KEY, ())
     for entity in session.deleted:
-        add(entity, lambda e: _entity_row(e, "purge" if e in purged else "delete", snapshot(e)))
+        add(
+            entity,
+            lambda e: _entity_row(e, "purge" if e in purged else "delete", snapshot(e, personal)),
+        )
     return rows
 
 

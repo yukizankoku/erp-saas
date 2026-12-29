@@ -57,6 +57,8 @@ class CustomFieldDefinition(BaseRecord, Base):
     default_value: Mapped[Any | None] = mapped_column(JSONB(none_as_null=True))
     config: Mapped[dict[str, Any]] = mapped_column(JSONB, server_default=text("'{}'::jsonb"))
     filterable: Mapped[bool] = mapped_column(Boolean, server_default=text("false"))
+    # Data pribadi: nilainya disamarkan di log audit yang tidak bisa dihapus (ADR 0014 §14).
+    personal: Mapped[bool] = mapped_column(Boolean, server_default=text("false"))
     tab: Mapped[str | None] = mapped_column(String(64))
     section: Mapped[str | None] = mapped_column(String(64))
     sort_order: Mapped[int] = mapped_column(Integer, server_default=text("0"))

@@ -41,7 +41,7 @@ from app.modules.meta.controllers import get_custom_field_source
 from app.modules.meta.ports import CustomFieldDef, CustomFieldSet, CustomOption
 from tests.integration.iam_helpers import World, add_member, build_world, tenant_headers
 from tests.integration.test_auth import Factory, _client, auth_tables  # noqa: F401
-from tests.integration.test_custom_fields import cf_tables  # noqa: F401
+from tests.integration.test_custom_fields import ADMIN, cf_tables  # noqa: F401
 from tests.integration.test_iam import client, iam_tables, world  # noqa: F401
 from tests.integration.test_module_enablement import mod_tables  # noqa: F401
 from tests.integration.test_org import org_tables  # noqa: F401
@@ -278,6 +278,7 @@ async def _define(
             row = await CustomFieldService(s).create_definition(
                 DefinitionCreate(model_key=model_key, field_key=key, field_type=field_type, **kw),
                 permissions={FIELDS_CONFIGURE},
+                audience=ADMIN,
             )
             definition_id = row.id  # sebelum commit: atribut kedaluwarsa setelahnya
             await s.commit()
@@ -294,6 +295,7 @@ async def _relabel(admin: AsyncEngine, tenant: UUID, definition_id: UUID, label:
                 DefinitionUpdate(label={"id": label}),
                 expected_version=row.version,
                 permissions={FIELDS_CONFIGURE},
+                audience=ADMIN,
             )
             await s.commit()
 

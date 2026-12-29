@@ -135,6 +135,38 @@ def test_diff_redacts_sensitive_changes_without_values() -> None:
     assert "hash" not in str(out).replace("password_hash", "")
 
 
+def test_custom_fields_hide_personal_values_but_show_that_they_changed() -> None:
+    hidden = {"nik", "npwp", "phone"}
+
+    def personal(_: object) -> frozenset[str]:
+        return frozenset(hidden)
+
+    old = {"nik": "3173", "npwp": "01.2", "size": "S", "api_token": "a"}
+    probe = _loaded_probe(custom_fields=old)
+    # `npwp` dan `api_token` tidak berubah: hilang dari kedua sisi, bukan tampak seperti berubah.
+    probe.custom_fields = {**old, "nik": "3174", "phone": "0812", "size": "M"}
+    out = diff(probe, personal)
+    assert out == {
+        "custom_fields": {
+            "old": {"nik": REDACTED, "size": "S"},
+            "new": {"nik": REDACTED, "phone": REDACTED, "size": "M"},
+        }
+    }
+    probe = _loaded_probe(custom_fields=old)  # hanya nilai tersamar yang berubah: tetap tercatat
+    probe.custom_fields = {**old, "nik": "3175"}
+    change = {"old": {"nik": REDACTED, "size": "S"}, "new": {"nik": REDACTED, "size": "S"}}
+    assert diff(probe, personal) == {"custom_fields": change}
+    probe = _loaded_probe(custom_fields=old)
+    probe.custom_fields = dict(old)
+    assert diff(probe, personal) == {}
+    probe = _loaded_probe(custom_fields=old)
+    probe.custom_fields = {"size": "S"}  # dikosongkan
+    assert diff(probe, personal)["custom_fields"]["new"] == {"size": "S"}
+    assert snapshot(probe, personal)["custom_fields"] == {"size": "S"}
+    probe = _loaded_probe(custom_fields={"nik": {"amount": "1"}, "size": "S"})
+    assert snapshot(probe, personal)["custom_fields"] == {"nik": REDACTED, "size": "S"}
+
+
 def test_diff_omits_old_when_unknown() -> None:
     probe = AuditProbe()
     attributes.set_committed_value(probe, "id", uuid7())
@@ -238,7 +270,7 @@ def test_collect_rows_skips_only_the_unmapped_object(monkeypatch: pytest.MonkeyP
     good, bad = _loaded_probe(name="good"), _loaded_probe(name="bad")
     real = recorder.snapshot
 
-    def flaky(entity: Any) -> dict[str, Any]:
+    def flaky(entity: Any, *_: Any) -> dict[str, Any]:
         if entity is bad:
             raise UnmappedInstanceError(entity)
         return real(entity)
