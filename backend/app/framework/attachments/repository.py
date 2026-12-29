@@ -25,6 +25,8 @@ from app.framework.repository import (
     TenantRepository,
 )
 
+REASON_DELETED = "deleted"  # dihapus pengguna satu per satu, bukan bersama induknya
+
 
 class AttachmentRepository(TenantRepository[Attachment]):
     model = Attachment
@@ -56,6 +58,20 @@ class AttachmentRepository(TenantRepository[Attachment]):
         return Page(
             items=rows[:page_size], page=page, page_size=page_size, has_more=len(rows) > page_size
         )
+
+    async def count_deleted(
+        self, parent_model: str, parent_id: UUID, *, after: datetime, until: datetime
+    ) -> int:
+        await ensure_tenant_bound(self.session)
+        stmt = sa.select(sa.func.count()).where(
+            Attachment.tenant_id == require_tenant_id(),
+            Attachment.parent_model == parent_model,
+            Attachment.parent_id == parent_id,
+            Attachment.reject_reason == REASON_DELETED,
+            Attachment.deleted_at > after,
+            Attachment.deleted_at <= until,
+        )
+        return int(await self.session.scalar(stmt) or 0)
 
     async def get_for_update(self, attachment_id: UUID) -> Attachment | None:
         """Seperti `get` + `FOR UPDATE`: konfirmasi paralel atas baris yang sama diserialkan."""

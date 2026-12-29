@@ -366,6 +366,14 @@ export default function Approvals() {
                 </dd>
                 <dt className="text-muted">{t("approvals.col.level")}</dt>
                 <dd>{t("approvals.level_of", { level: detail.current_level, total: detail.level_count })}</dd>
+                {detail.files_deleted ? (
+                  <>
+                    <dt className="text-muted">{t("records.side.attachments")}</dt>
+                    <dd>
+                      <Badge tone="warning">{t("approvals.detail.files_deleted", { count: detail.files_deleted })}</Badge>
+                    </dd>
+                  </>
+                ) : null}
                 <dt className="text-muted">{t("approvals.col.submitter")}</dt>
                 <dd title={detail.submitted_by}>{detail.submitted_by_name ?? shortId(detail.submitted_by)}</dd>
                 <dt className="text-muted">{t("approvals.col.date")}</dt>

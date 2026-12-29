@@ -4235,6 +4235,11 @@ export interface components {
             /** Document Type */
             document_type: string;
             /**
+             * Files Deleted
+             * @default 0
+             */
+            files_deleted: number;
+            /**
              * Id
              * Format: uuid
              */

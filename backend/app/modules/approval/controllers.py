@@ -376,6 +376,7 @@ async def get_request(request_id: UUID, access: View, service: Service) -> Reque
         **_request_read(request).model_dump(),
         document_label=view.label,
         link=view.link,
+        files_deleted=view.files_deleted,
         actions=await _actions(service.session, actions),
         submitted_by_name=names.get(request.submitted_by) or None,
         can_decide=can.can_decide and APPROVAL_APPROVE in access.permissions,

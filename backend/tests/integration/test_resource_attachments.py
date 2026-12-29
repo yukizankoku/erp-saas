@@ -11,11 +11,13 @@ from sqlalchemy.ext.asyncio import AsyncEngine
 from app.core.adapters.storage import MemoryStorage
 from app.core.ids import uuid7
 from app.core.tenancy.context import tenant_context
-from app.framework.attachments.access import parent_access
+from app.framework.attachments.access import ParentAccessRegistry, parent_access
+from app.framework.attachments.models import Attachment
 from app.framework.attachments.service import upload_key
 from app.framework.resource_attachments import register_resource_attachments
 from app.framework.resource_registry import resources
 from app.modules.iam.services import ScopeSpec
+from app.modules.org.attachments import CompanyAttachmentAccess
 from tests.integration.iam_helpers import World, build_world
 from tests.integration.test_attachments import PDF, Factory, att_tables  # noqa: F401
 from tests.integration.test_attachments_api import (  # noqa: F401
@@ -83,6 +85,20 @@ def test_a_mismatched_parent_key_stops_startup(monkeypatch: pytest.MonkeyPatch) 
         monkeypatch.setattr(model, "__attachment_parent__", wrong)
         with pytest.raises(ValueError, match=r"must be 'org\.branch'"):
             register_resource_attachments(parent_access)
+
+
+def test_a_checker_without_its_model_stops_startup() -> None:
+    registry = ParentAccessRegistry()
+    registry.register("sales.invoice", CompanyAttachmentAccess())
+    with pytest.raises(ValueError, match=r"__attachment_parent__ = 'sales\.invoice'"):
+        register_resource_attachments(registry)
+
+
+def test_two_models_cannot_share_one_parent_key(monkeypatch: pytest.MonkeyPatch) -> None:
+    # Bukan sumber daya terdaftar, jadi tidak tertangkap pemeriksaan kunci per sumber daya.
+    monkeypatch.setattr(Attachment, "__attachment_parent__", "org.branch", raising=False)
+    with pytest.raises(ValueError, match=r"several models .* 'org\.branch'"):
+        register_resource_attachments(parent_access)
 
 
 async def test_access_follows_the_parent_record(

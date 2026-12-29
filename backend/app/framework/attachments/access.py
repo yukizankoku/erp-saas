@@ -9,11 +9,12 @@ sehingga tak ada oracle keberadaan induk; (2) muat induk lewat repository tenant
 `DataScope` pemanggil. Induk tak ada / tenant lain / soft delete / di luar scope → `RecordNotFound`.
 """
 
-from typing import Literal, Protocol
+from typing import Any, Literal, Protocol
 from uuid import UUID
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.db import Base
 from app.core.tenancy.scope import DataScope
 from app.framework.attachments.errors import ParentForbidden
 
@@ -40,8 +41,21 @@ class ParentAccessChecker(Protocol):
 
         Pemeriksa buatan modul untuk dokumen ber-`__approval__`: "write" wajib mengunci dokumennya
         (`repository.locked`) dan menolak yang `pending`, dan modelnya wajib menyatakan
-        `__attachment_parent__` supaya pengunggah tercatat sebagai penyunting (ADR 0018 §6)."""
+        `__attachment_parent__` (diperiksa saat startup) supaya pengunggah tercatat sebagai
+        penyunting (ADR 0018 §6). Model yang bisa diposting juga wajib dikunci."""
         ...
+
+
+def parent_class(parent_model: str) -> type[Any] | None:
+    """Model yang menyatakan `__attachment_parent__ = parent_model`."""
+    claims = [
+        mapper.class_
+        for mapper in Base.registry.mappers
+        if getattr(mapper.class_, "__attachment_parent__", None) == parent_model
+    ]
+    if len(claims) > 1:
+        raise ValueError(f"several models declare __attachment_parent__ = {parent_model!r}")
+    return claims[0] if claims else None
 
 
 class ParentAccessRegistry:
@@ -57,6 +71,9 @@ class ParentAccessRegistry:
 
     def unregister(self, parent_model: str) -> None:  # untuk test
         self._checkers.pop(parent_model, None)
+
+    def registered(self) -> list[str]:
+        return sorted(self._checkers)
 
     def is_registered(self, parent_model: str) -> bool:
         return parent_model in self._checkers

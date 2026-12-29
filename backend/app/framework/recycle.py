@@ -293,6 +293,13 @@ def _company_of(record: BaseRecord) -> UUID | None:
     return value if isinstance(value, UUID) else None
 
 
+def can_be_posted(model: type[BaseRecord]) -> bool:
+    """Model yang punya keadaan "terposting" (`is_posted()` atau `__posted_statuses__`)."""
+    return callable(getattr(model, "is_posted", None)) or bool(
+        getattr(model, "__posted_statuses__", None)
+    )
+
+
 def is_posted(record: BaseRecord) -> bool:
     hook = getattr(record, "is_posted", None)
     if callable(hook):
@@ -939,6 +946,7 @@ __all__ = [
     "PurgeSummary",
     "RecycleBinService",
     "RestoreOutcome",
+    "can_be_posted",
     "collect_cascade",
     "enqueue_purge_job",
     "ensure_deletable",

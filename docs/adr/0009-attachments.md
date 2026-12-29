@@ -138,3 +138,16 @@ ditinggalkan baru bebas setelah TTL (diperpendek di addendum #229).
   WebP, dan PDF. Gambar tampil di dialog (`img-src blob:`); PDF dibuka di tab baru dengan penampil bawaan browser, sehingga
   `frame-src` dan `object-src` tetap tertutup. HTML dan SVG tidak pernah lolos deteksi dan tidak ada di daftar itu.
 - Daftar membawa nama pengunggah untuk anggota tenant yang masih ada.
+
+## Addendum (#335): syarat sebelum dokumen keuangan
+- **Dokumen terposting:** berkasnya tidak bisa dihapus (422 `record.posted_locked`), juga tanpa `__approval__`. Berlaku untuk model
+  dengan `is_posted()` atau `__posted_statuses__`; barisnya ikut dikunci, jadi posting dan penghapusan yang bersamaan saling
+  menunggu. Menambah berkas tetap boleh (mis. bukti kirim).
+- **Startup gagal** bila sebuah kunci `ParentAccessRegistry` tidak punya tepat satu model dengan `__attachment_parent__` itu. Tanpa itu,
+  dokumennya lolos dari catatan penyunting, tanda berkas susulan, larangan hapus, dan purge.
+- **Penyetuju diberi tahu:** detail pengajuan memuat `files_deleted`, jumlah berkas yang dihapus sejak persetujuan terakhir oleh orang,
+  atau sejak pengajuan pertama bila belum pernah disetujui. Pengajuan yang dibatalkan atau dikembalikan tidak mereset hitungan.
+  Hanya jumlah, tanpa nama; tidak butuh izin Log Audit. Berkas yang diunggah lalu dihapus di antaranya ikut terhitung.
+- **Diterima:** menghapus berkas tidak menaikkan `version`, jadi pengaju bisa mengajukan data yang berkasnya baru dihapus orang lain.
+  Penyetuju tetap menilai isi sebenarnya, dan yang menghapus tidak bisa menyetujuinya.
+- Urutan hapus/konfirmasi terhadap ajukan/setujui diuji dengan transaksi yang benar-benar mengantre di dokumen yang sama.

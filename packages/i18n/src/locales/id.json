@@ -565,6 +565,7 @@
   "approvals.detail.title": "Detail Permintaan",
   "approvals.detail.error": "Gagal memuat detail permintaan.",
   "approvals.detail.gone": "Pengajuan ini tidak ada, atau sudah selesai dan Anda tidak berizin melihat datanya.",
+  "approvals.detail.files_deleted": "{count} berkas dihapus sejak terakhir disetujui atau pertama diajukan",
   "approvals.detail.status": "Status",
   "approvals.status.pending": "Menunggu",
   "approvals.status.approved": "Disetujui",

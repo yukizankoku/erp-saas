@@ -27,6 +27,7 @@ from app.framework.approval import (
     model_for,
     spec_of,
 )
+from app.framework.attachments.service import count_deleted_files
 from app.framework.audit.recorder import record_event
 from app.framework.errors import (
     CompanyAccessDenied,
@@ -124,6 +125,7 @@ class RequestView:
     actions: list[ApprovalAction]
     label: str | None
     link: str | None
+    files_deleted: int  # sejak persetujuan terakhir, atau sejak pengajuan pertama
 
 
 @dataclass(frozen=True, slots=True)
@@ -924,7 +926,23 @@ class ApprovalService:
             )
         if not allowed:
             raise RecordNotFound()
-        return RequestView(request, actions, _doc_label(doc, spec), _doc_link(doc, spec))
+        return RequestView(
+            request,
+            actions,
+            _doc_label(doc, spec),
+            _doc_link(doc, spec),
+            await self._files_deleted(request, model),
+        )
+
+    async def _files_deleted(self, request: ApprovalRequest, model: type[BaseRecord]) -> int:
+        """Penyetuju bisa saja sudah menilai berkas yang kini hilang (#335)."""
+        files: str | None = getattr(model, "__attachment_parent__", None)
+        since = await self.requests.judged_since(request) if files else None
+        if files is None or since is None:
+            return 0
+        return await count_deleted_files(
+            self.session, files, request.document_id, after=since, until=request.submitted_at
+        )
 
     async def _may_view(self, document_type: str, permissions: Collection[str]) -> bool:
         """Izin lihat jenis data itu, dan modulnya aktif. Jenis data yang tidak menyatakan izin
