@@ -372,6 +372,7 @@ class DeletedPage:
     page: int
     page_size: int
     has_more: bool
+    models: tuple[str, ...]  # jenis yang boleh dilihat pemanggil
 
 
 @dataclass(frozen=True, slots=True)
@@ -534,21 +535,15 @@ class RecycleBinService:
         if page * page_size > MAX_WINDOW:
             raise InvalidInput()  # 422 `request.invalid`: batasi memori/DB listing (DoS)
         await ensure_tenant_bound(self.session)
-        models = recyclable_models()
         if entity_type is not None:
-            models = {entity_type: get_model(entity_type)}
-            await self._authorize(models[entity_type], "view", "view")
+            await self._authorize(get_model(entity_type), "view", "view")
+        viewable = await self._viewable()
+        models = viewable if entity_type is None else {entity_type: get_model(entity_type)}
         horizon = page * page_size + 1
         rows: list[tuple[datetime, UUID, str, BaseRecord]] = []
         for name, model in sorted(models.items()):
             if module is not None and module_of(model) != module:
                 continue
-            if entity_type is None and (
-                not self._allowed(model, "view", "view")
-                or not await self._module_enabled(model)
-                or not await self._has_privilege(model, "SELECT")
-            ):
-                continue  # global: lewati yang tak berizin / modul nonaktif / tak terbaca
             stmt = self._deleted_select(model)
             if query:
                 cols = getattr(model, "__recycle_search__", ())
@@ -578,7 +573,18 @@ class RecycleBinService:
             page=page,
             page_size=page_size,
             has_more=len(rows) > start + page_size,
+            models=tuple(viewable),
         )
+
+    async def _viewable(self) -> dict[str, type[BaseRecord]]:
+        """Jenis yang boleh dilihat pemanggil: berizin, modulnya aktif, dan tabelnya terbaca."""
+        return {
+            name: model
+            for name, model in sorted(recyclable_models().items())
+            if self._allowed(model, "view", "view")
+            and await self._module_enabled(model)
+            and await self._has_privilege(model, "SELECT")
+        }
 
     # -------------------------------------------------------------- restore
 

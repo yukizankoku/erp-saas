@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Generator modul backend dari spesifikasi YAML (PRD §5.10 butir 6, ADR 0021).
 
-    uv run --project backend python scripts/new_module.py scripts/module_specs/contacts.example.yaml
+    uv run --project backend python scripts/new_module.py scripts/module_specs/demo.yaml
     uv run --project backend python scripts/new_module.py            # tulis ulang semua modul
     uv run --project backend python scripts/new_module.py --check    # CI: harus sama
 
@@ -730,6 +730,7 @@ def i18n_keys(spec: ModuleSpec) -> dict[str, tuple[str, str]]:
     out = {f"{prefix}.{m}": (spec.label.id, spec.label.en) for prefix in ("module", "menu")}
     for r in spec.resources:
         key, pair = spec.key(r), (r.label.id, r.label.en)
+        out[f"audit.entity.{spec.table(r)}"] = pair  # Log Audit dan Recycle Bin memakai nama tabel
         out |= {f"menu.{key}": pair, key: pair, f"model.{key}": pair, f"model.{key}.plural": pair}
         out |= {f"field.{key}.{n}": label for n, label in labels_of(r).items()}
         for f in r.fields:

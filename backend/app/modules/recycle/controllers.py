@@ -62,6 +62,7 @@ async def list_deleted(
         page=result.page,
         page_size=result.page_size,
         has_more=result.has_more,
+        models=list(result.models),
     )
 
 

@@ -12,7 +12,7 @@ export function createRecycleApi(client: ApiClient["client"]) {
       const { data } = await client.GET("/api/v1/recycle-bin", {
         params: { query: { model: opts.model || undefined, page: opts.page ?? 1, page_size: opts.pageSize ?? 50 } },
       });
-      return data ?? { items: [], page: 1, page_size: opts.pageSize ?? 50, has_more: false };
+      return data ?? { items: [], page: 1, page_size: opts.pageSize ?? 50, has_more: false, models: [] };
     },
     async restore(item: Pick<DeletedItem, "model" | "id">): Promise<void> {
       await client.POST("/api/v1/recycle-bin/{model}/{record_id}/restore", {

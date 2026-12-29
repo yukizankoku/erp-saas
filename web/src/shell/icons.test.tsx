@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import { hasIcon } from "./icons";
 
-// Nilai `icon=` di backend/app/modules/*/manifest.py — perbarui bila modul baru menambah ikon.
+// Nilai `icon=` di backend/app/modules/*/manifest.py (dicek juga oleh scripts/tests/test_menu_icons.py).
 const MANIFEST_ICONS = [
   "check-circle",
   "paperclip",
@@ -16,6 +16,7 @@ const MANIFEST_ICONS = [
   "building",
   "trash",
   "gauge",
+  "users",
 ];
 
 describe("ikon manifest modul", () => {

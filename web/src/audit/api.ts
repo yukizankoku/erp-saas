@@ -1,4 +1,5 @@
 import type { ApiClient, components } from "@erp/api-client";
+import { catalogs } from "@erp/i18n";
 
 export type AuditEvent = components["schemas"]["AuditEventRead"];
 export type AuditPage = components["schemas"]["AuditPageRead"];
@@ -12,6 +13,13 @@ export interface AuditQuery {
   cursor?: string;
   limit?: number;
 }
+
+const ENTITY = "audit.entity.";
+/** Jenis data yang punya nama terjemahan; generator modul menambahkan kuncinya untuk modul baru. */
+export const namedEntities = (): string[] => Object.keys(catalogs.id).filter((k) => k.startsWith(ENTITY)).map((k) => k.slice(ENTITY.length));
+/** Nama jenis data dari nama tabelnya; yang belum dikenal tampil apa adanya. */
+export const entityName = (entity: string, t: (key: string) => string): string =>
+  Object.hasOwn(catalogs.id, ENTITY + entity) ? t(ENTITY + entity) : entity;
 
 /** Aksi audit yang punya nama terjemahan (`audit.action.*`). */
 export const AUDIT_ACTIONS = [

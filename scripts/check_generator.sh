@@ -11,9 +11,8 @@ LOGS=${LOG_DIR:-$COPY/logs}; mkdir -p "$LOGS"
 (cd "$ROOT" && git ls-files -z --cached --others --exclude-standard -- backend scripts infra packages/i18n docs api .github .agent requirements.txt vercel.json) |
   (cd "$ROOT" && tar --null -T - -cf -) | tar xf - -C "$COPY"
 cd "$COPY/backend"
-"$PY" ../scripts/new_module.py ../scripts/module_specs/contacts.example.yaml | grep -v '^{'
+"$PY" ../scripts/new_module.py ../scripts/module_specs/demo.yaml | grep -v '^{'
 "$PY" ../scripts/new_module.py --check
-cp ../scripts/module_specs/contacts_e2e.py tests/integration/test_generated_contacts.py
 
 database() { # nama → URL database baru yang kosong
   psql -q "$DATABASE_URL" -c "DROP DATABASE IF EXISTS $1 WITH (FORCE)" -c "CREATE DATABASE $1" >&2
@@ -28,8 +27,7 @@ migrations() {
 }
 integration() {
   local url; url=$(database erp_generator)
-  DATABASE_URL=$url "$PY" -m pytest -q -p no:cacheprovider \
-    tests/integration/test_generated_contacts.py tests/integration/test_isolation.py -k "contacts or reference"
+  DATABASE_URL=$url "$PY" -m pytest -q -p no:cacheprovider tests/integration/test_isolation.py -k "demo or reference"
 }
 declare -A PIDS
 run() { local name=$1; shift; "$@" >"$LOGS/$name.log" 2>&1 & PIDS[$name]=$!; }

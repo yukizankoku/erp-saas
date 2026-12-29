@@ -47,7 +47,7 @@ describe("Panel riwayat", () => {
   it("menampilkan aktor, label field, lama → baru, dan memuat halaman berikutnya", async () => {
     const f = setup(withPanel(), (r) =>
       new URL(r.url).searchParams.get("cursor") === "c2"
-        ? jsonResponse(200, { items: [event(2, { code: "JK" })], next_cursor: null })
+        ? jsonResponse(200, { items: [event(2, { code: "JK", deleted_at: { old: "2026-12-01", new: null }, delete_batch_id: "b1" })], next_cursor: null })
         : jsonResponse(200, { items: [event(1, { name: { old: "Jkt", new: "Jakarta" }, x_raw: "v" })], next_cursor: "c2" }),
     );
     await edit();
@@ -59,6 +59,7 @@ describe("Panel riwayat", () => {
     fireEvent.click(within(panel).getByRole("button", { name: "Muat lagi" }));
     expect(await within(panel).findByText(/Aktor 2/)).toBeInTheDocument();
     expect(within(panel).getByText(/Aktor 1/)).toBeInTheDocument();
+    expect(within(panel).queryByText(/delete/)).not.toBeInTheDocument(); // kolom sistem
     await waitFor(() => expect(within(panel).queryByRole("button", { name: "Muat lagi" })).not.toBeInTheDocument());
     await waitFor(() => expect(calls(f)).toHaveLength(2));
   });

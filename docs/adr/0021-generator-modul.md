@@ -82,8 +82,13 @@ Pagar supaya modul baru tidak salah diam-diam:
 - **B** (selesai): registry sumber daya, pemeriksaan rujukan, impor, dan ekspor generik.
 - **C** (selesai): `scripts/new_module.py` untuk backend, contoh spesifikasi, dan `scripts/check_generator.sh` (CI) yang
   meng-generate modul di salinan repo lalu menjalankan lint, mypy, migrasi, dan test hasilnya.
-- **D**: D-1 halaman web generik (selesai, §6), D-2 penomoran (selesai, §7), D-3 approval (selesai, §8).
-  Sesudah itu #23 (modul contoh).
+- **D** (selesai): D-1 halaman web generik (§6), D-2 penomoran (§7), D-3 approval (§8).
+- **Modul contoh** (#23): `app/modules/contacts` dibuat murni oleh generator dari `module.yaml`-nya. Satu-satunya tambahan di luar
+  hasil generate adalah ikon menu di `web/src/shell/icons.tsx`. `tests/integration/test_contacts.py` menguji semua fitur
+  "di setiap menu" pada modul itu; `scripts/module_specs/demo.yaml` dipakai `check_generator.sh` untuk membuat modul kedua
+  yang merujuk Kontak di salinan repo.
+  Generator juga menulis nama jenis data (`audit.entity.<tabel>`) untuk Log Audit dan Recycle Bin; pilihan jenis di Recycle Bin
+  datang dari server (`models`), jadi hanya memuat jenis yang boleh dilihat pengguna.
 
 ### 6. Halaman web tanpa kode per modul
 - `MenuItem.model` menyebut kunci model `__ui__`. `GET /modules/menu` meneruskannya, dan `MenuRoute` membuka halaman

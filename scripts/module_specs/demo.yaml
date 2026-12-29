@@ -1,0 +1,37 @@
+# Contoh spesifikasi modul (ADR 0021 §3), dipakai `scripts/check_generator.sh` di salinan repo.
+# Kolom `code` dan `company_id` ditambahkan generator. Modul yang dirilis: `contacts/module.yaml`.
+module: demo
+label: {id: Contoh, en: Demo}
+icon: box
+resources:
+  - name: tag
+    plural: tags
+    label: {id: Label, en: Tag}
+    scope: tenant
+    fields:
+      - {name: name, type: text, required: true, label: {id: Nama, en: Name}}
+  - name: order
+    plural: orders
+    label: {id: Pesanan, en: Order}
+    numbering: true  # kode kosong = nomor otomatis dari seri `demo.order`
+    approval: {amount: total}  # bisa diajukan; syarat alur `amount` = total
+    fields:
+      - {name: name, type: text, required: true, label: {id: Nama, en: Name}}
+      # Kontak dibatasi per cabang, jadi perujuknya juga butuh cabang.
+      - {name: contact_id, type: ref, required: true, ref: contacts.contact, label: {id: Kontak, en: Contact}}
+      - {name: branch_id, type: ref, ref: org.branch, label: {id: Cabang, en: Branch}}
+      - {name: tag_id, type: ref, ref: demo.tag, label: {id: Label, en: Tag}}
+      - name: channel
+        type: select
+        required: true
+        label: {id: Saluran, en: Channel}
+        options:
+          store: {id: Toko, en: Store}
+          online: {id: Daring, en: Online}
+      - {name: total, type: money, label: {id: Total, en: Total}}
+      - {name: quantity, type: quantity, label: {id: Jumlah, en: Quantity}}
+      - {name: rate, type: rate, label: {id: Kurs, en: Rate}}
+      - {name: lines, type: integer, label: {id: Baris, en: Lines}}
+      - {name: due, type: date, label: {id: Jatuh tempo, en: Due}}
+      - {name: is_urgent, type: bool, label: {id: Mendesak, en: Urgent}}
+      - {name: notes, type: long_text, max: 2000, label: {id: Catatan, en: Notes}}

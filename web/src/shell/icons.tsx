@@ -12,6 +12,7 @@ const PATHS: Record<string, string> = {
   chevron: "M6 9l6 6 6-6",
   collapse: "M11 6l-6 6 6 6M19 6l-6 6 6 6",
   user: "M12 12a4 4 0 100-8 4 4 0 000 8zM4 21a8 8 0 0116 0",
+  users: "M9 11a4 4 0 100-8 4 4 0 000 8zM2 21a7 7 0 0114 0M16 3.5a4 4 0 010 7M18 14.5a7 7 0 014 6.5",
   // Ikon manifest modul backend (`ModuleManifest.icon`).
   "check-circle": "M12 21a9 9 0 100-18 9 9 0 000 18zM8 12l3 3 5-6",
   paperclip: "M21 11l-8.5 8.5a5 5 0 01-7-7L14 4a3.5 3.5 0 015 5l-8.5 8.5a2 2 0 01-3-3L15 7",
