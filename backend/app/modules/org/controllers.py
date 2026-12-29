@@ -7,8 +7,8 @@ company aktif membatasi list cabang/gudang, bukan list company). Update memakai 
 punya anak aktif → 409 `org.in_use`.
 """
 
-from collections.abc import Callable, Sequence
-from typing import Annotated, Any
+from collections.abc import Callable
+from typing import Annotated
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, Request, Response, status
@@ -34,9 +34,8 @@ from app.framework.list_import import (
 )
 from app.framework.list_query import ListParams, list_params_dependency
 from app.framework.resource import page_meta, read_records
+from app.framework.resource_files import ResourceImport, export_resource
 from app.modules.iam.access import AccessContext, match_active_company, require_permission
-from app.modules.org.exports import export_records
-from app.modules.org.imports import OrgImport
 from app.modules.org.schemas import (
     BranchCreate,
     BranchPage,
@@ -59,7 +58,6 @@ from app.modules.org.services import (
     BranchService,
     CompanyService,
     WarehouseService,
-    branch_labels,
 )
 
 router = APIRouter(prefix="/org", tags=["org"])
@@ -75,19 +73,6 @@ Import = Annotated[ImportParams, Depends(import_params)]
 
 def _perm(code: str) -> object:
     return Depends(require_permission(code))
-
-
-async def _read_warehouses(
-    records: Sequence[Any], session: AsyncSession, access: AccessContext
-) -> list[WarehouseRead]:
-    """`read_records` + nama cabang (`branch_id_label`)."""
-    labels = await branch_labels(session, records)
-    return [
-        out.model_copy(update={"branch_id_label": labels.get(record.branch_id)})
-        for out, record in zip(
-            await read_records(WarehouseRead, records, session, access), records, strict=True
-        )
-    ]
 
 
 # ------------------------------------------------------------------ company
@@ -125,7 +110,7 @@ async def company_import_template(
     request: Request,
 ) -> Response:
     return await import_template(
-        session, access, OrgImport(session, access, "org.company"), request
+        session, access, ResourceImport(session, access, "org.company"), request
     )
 
 
@@ -141,7 +126,7 @@ async def import_companies(
     request: Request,
     params: Import,
 ) -> ImportReport | Response:
-    adapter = OrgImport(session, access, "org.company")
+    adapter = ResourceImport(session, access, "org.company")
     out = await import_file(session, access, adapter, request, params)
     await session.commit()
     return out
@@ -156,7 +141,7 @@ async def export_companies(
     params: Params,
     export: Export,
 ) -> Response:
-    out = await export_records(session, access, "org.company", params, export)
+    out = await export_resource(session, access, "org.company", params, export)
     await session.commit()  # event audit `export`
     return out
 
@@ -293,7 +278,9 @@ async def branch_import_template(
     session: Session,
     request: Request,
 ) -> Response:
-    return await import_template(session, access, OrgImport(session, access, "org.branch"), request)
+    return await import_template(
+        session, access, ResourceImport(session, access, "org.branch"), request
+    )
 
 
 @router.post(
@@ -308,7 +295,7 @@ async def import_branches(
     request: Request,
     params: Import,
 ) -> ImportReport | Response:
-    adapter = OrgImport(session, access, "org.branch")
+    adapter = ResourceImport(session, access, "org.branch")
     out = await import_file(session, access, adapter, request, params)
     await session.commit()
     return out
@@ -324,7 +311,9 @@ async def export_branches(
     export: Export,
     company_id: UUID | None = None,
 ) -> Response:
-    out = await export_records(session, access, "org.branch", params, export, company_id=company_id)
+    out = await export_resource(
+        session, access, "org.branch", params, export, company_id=company_id
+    )
     await session.commit()  # event audit `export`
     return out
 
@@ -386,7 +375,7 @@ async def list_warehouses(
         params, access.permissions, company_id=company_id, branch_id=branch_id, access=access
     )
     return WarehousePage(
-        **page_meta(result), items=await _read_warehouses(result.items, session, access)
+        **page_meta(result), items=await read_records(WarehouseRead, result.items, session, access)
     )
 
 
@@ -398,8 +387,11 @@ async def create_warehouse(
     response: Response,
 ) -> WarehouseRead:
     match_active_company(access, body.company_id)
-    (out,) = await _read_warehouses(
-        [await WarehouseService(session).create(body, access=access)], session, access
+    (out,) = await read_records(
+        WarehouseRead,
+        [await WarehouseService(session).create(body, access=access)],
+        session,
+        access,
     )
     await session.commit()
     set_etag(response, out.version)
@@ -413,7 +405,7 @@ async def warehouse_import_template(
     request: Request,
 ) -> Response:
     return await import_template(
-        session, access, OrgImport(session, access, "org.warehouse"), request
+        session, access, ResourceImport(session, access, "org.warehouse"), request
     )
 
 
@@ -429,7 +421,7 @@ async def import_warehouses(
     request: Request,
     params: Import,
 ) -> ImportReport | Response:
-    adapter = OrgImport(session, access, "org.warehouse")
+    adapter = ResourceImport(session, access, "org.warehouse")
     out = await import_file(session, access, adapter, request, params)
     await session.commit()
     return out
@@ -446,7 +438,7 @@ async def export_warehouses(
     company_id: UUID | None = None,
     branch_id: UUID | None = None,
 ) -> Response:
-    out = await export_records(
+    out = await export_resource(
         session, access, "org.warehouse", params, export, company_id=company_id, branch_id=branch_id
     )
     await session.commit()  # event audit `export`
@@ -460,8 +452,8 @@ async def get_warehouse(
     session: Session,
     response: Response,
 ) -> WarehouseRead:
-    (out,) = await _read_warehouses(
-        [await WarehouseService(session).get(warehouse_id)], session, access
+    (out,) = await read_records(
+        WarehouseRead, [await WarehouseService(session).get(warehouse_id)], session, access
     )
     set_etag(response, out.version)
     return out
@@ -479,7 +471,7 @@ async def update_warehouse(
     warehouse = await WarehouseService(session).update(
         warehouse_id, body, expected_version=version, access=access
     )
-    (out,) = await _read_warehouses([warehouse], session, access)
+    (out,) = await read_records(WarehouseRead, [warehouse], session, access)
     await session.commit()
     set_etag(response, out.version)
     return out

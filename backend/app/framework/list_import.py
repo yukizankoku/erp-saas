@@ -53,9 +53,10 @@ from app.framework.imx.validate import (
     norm_header,
     validate_rows,
 )
-from app.framework.list_export import ExportAccess, FieldLabels, file_slot, in_thread
+from app.framework.list_export import ExportAccess, file_slot, in_thread
 from app.framework.list_query import CUSTOM_PREFIX
 from app.framework.plan_quota import prepare_quota_lock
+from app.framework.resource_registry import FieldLabels
 from app.framework.ui_meta import build_meta, permission_code, ui_models
 
 MAX_IMPORT_BYTES = 4 * 1024 * 1024  # di bawah batas body serverless (4,5 MB)

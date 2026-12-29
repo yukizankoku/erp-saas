@@ -30,6 +30,7 @@ from app.framework.list_query import (
 )
 from app.framework.record import BaseRecord
 from app.framework.repository import UNIQUE_VIOLATION, TenantRepository
+from app.framework.resource_registry import check_references, reference_labels, references_of
 from app.framework.resource_schemas import RecordRead
 
 
@@ -82,7 +83,7 @@ async def custom_changes(
     return await custom_values(
         session,
         model_key_of(type(record)),
-        getattr(record, "company_id", None),
+        _company_of(record),
         incoming,
         record.custom_fields,
         access,
@@ -119,7 +120,7 @@ async def read_custom_fields(
         return []
     return await CustomFieldService(session).serialize_many(
         model_key_of(type(records[0])),
-        [(getattr(r, "company_id", None), r.custom_fields) for r in records],
+        [(_company_of(r), r.custom_fields) for r in records],
         access,
     )
 
@@ -127,12 +128,28 @@ async def read_custom_fields(
 async def read_records[R: RecordRead](
     schema: type[R], records: Sequence[BaseRecord], session: AsyncSession, access: FieldAudience
 ) -> list[R]:
-    """Record → schema baca, termasuk field kustom yang boleh dilihat pemanggil."""
+    """Record → schema baca, termasuk field kustom yang boleh dilihat pemanggil dan nama target
+    rujukan bila schema punya field `<kolom>_label`."""
+    if not records:
+        return []
     values = await read_custom_fields(session, records, access)
+    names = {
+        column: await reference_labels(session, key, {getattr(r, column) for r in records})
+        for column, key in references_of(type(records[0])).items()
+        if f"{column}_label" in schema.model_fields
+    }
     return [
-        schema.model_validate(record).model_copy(update={"custom_fields": custom})
+        schema.model_validate(record).model_copy(
+            update={"custom_fields": custom}
+            | {f"{c}_label": found.get(getattr(record, c)) for c, found in names.items()}
+        )
         for record, custom in zip(records, values, strict=True)
     ]
+
+
+def _company_of(record: BaseRecord) -> UUID | None:
+    company_id: UUID | None = getattr(record, "company_id", None)
+    return company_id
 
 
 def page_meta(result: ListResult[Any]) -> dict[str, Any]:
@@ -192,10 +209,15 @@ class ResourceService[T: BaseRecord, C: BaseModel, U: BaseModel]:
 
     async def validate(self, values: Mapping[str, Any], record: T | None) -> None:
         """Aturan modul atas `values` yang akan disimpan (create: `record` None; update: hanya
-        kolom yang berubah). Rujukan ke modul lain diperiksa lewat service publiknya."""
+        kolom yang berubah). Rujukan (`FieldUI(ref=...)`) sudah diperiksa sebelumnya."""
 
     async def before_delete(self, record: T) -> None:
         """Aturan modul sebelum soft delete, mis. tolak selama masih dipakai."""
+
+    async def _check(self, values: Mapping[str, Any], record: T | None) -> None:
+        company_id = values.get("company_id") if record is None else _company_of(record)
+        await check_references(self.session, self.repository.model, values, company_id)
+        await self.validate(values, record)
 
     async def get(self, record_id: UUID) -> T:
         record = await self.records.get(record_id)
@@ -220,7 +242,7 @@ class ResourceService[T: BaseRecord, C: BaseModel, U: BaseModel]:
     async def create(self, data: C, *, access: FieldAudience | None = None) -> T:
         values = data.model_dump(exclude={"custom_fields"})
         self.records.check_create_scope(values)  # scope.denied sebelum cek referensi
-        await self.validate(values, None)
+        await self._check(values, None)
         values |= await custom_values(
             self.session,
             self.model_key,
@@ -250,7 +272,7 @@ class ResourceService[T: BaseRecord, C: BaseModel, U: BaseModel]:
         self.records.check_write_scope(
             lambda attr: values[attr] if attr in values else getattr(record, attr)
         )
-        await self.validate(values, record)
+        await self._check(values, record)
         return await saved(
             self.records.update(record_id, values | custom, expected_version=expected_version)
         )

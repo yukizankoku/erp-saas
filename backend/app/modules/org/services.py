@@ -5,7 +5,7 @@ pemanggil (dependency sesi). Setelah error dari service, sesi wajib di-rollback 
 """
 
 import contextlib
-from collections.abc import Callable, Iterable, Mapping, Sequence
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from datetime import UTC, date, datetime
 from typing import Any, cast
@@ -25,7 +25,6 @@ from app.framework.errors import (
     InvalidInput,
     RecordInUse,
     RecordNotFound,
-    RecordReferenceInvalid,
     ScopeDenied,
 )
 from app.framework.list_query import (
@@ -46,7 +45,9 @@ from app.framework.resource import (
     custom_values,
     saved,
 )
+from app.framework.resource_registry import Resource, resources
 from app.modules.org import custom_fields as _custom_fields  # noqa: F401  # registrasi model
+from app.modules.org.labels import EXAMPLES, FIELD_LABELS
 from app.modules.org.logo import (
     LOGO_TYPES,
     LOGO_UPLOAD_URL_TTL_SECONDS,
@@ -145,38 +146,6 @@ async def create_tenant(
     return tenant
 
 
-async def company_labels(
-    session: AsyncSession, children: Sequence[Branch] | Sequence[Warehouse]
-) -> dict[UUID, str]:
-    """id perusahaan → nama untuk cabang/gudang yang sudah lolos akses (aturan `branch_labels`)."""
-    ids = {c.company_id for c in children}
-    if not ids:
-        return {}
-    tenant_id = await ensure_tenant_bound(session)
-    rows = await session.execute(
-        sa.select(Company.id, Company.legal_name).where(
-            Company.tenant_id == tenant_id, Company.id.in_(ids)
-        )
-    )
-    return {row.id: row.legal_name for row in rows}
-
-
-async def branch_labels(session: AsyncSession, warehouses: Sequence[Warehouse]) -> dict[UUID, str]:
-    """id cabang → nama, untuk cabang yang dirujuk `warehouses` (label referensi, ADR 0019 §3).
-
-    Sengaja tanpa scope/izin cabang dan termasuk yang terhapus; pemanggil hanya boleh mengirim
-    gudang yang sudah lolos akses.
-    """
-    ids = {w.branch_id for w in warehouses if w.branch_id is not None}
-    if not ids:
-        return {}
-    tenant_id = await ensure_tenant_bound(session)
-    rows = await session.execute(
-        sa.select(Branch.id, Branch.name).where(Branch.tenant_id == tenant_id, Branch.id.in_(ids))
-    )
-    return {row.id: row.name for row in rows}
-
-
 ATTACHMENT_PARENT = "org.company"
 
 
@@ -184,6 +153,8 @@ StorageProvider = Callable[[], ObjectStorage]
 
 
 class CompanyService:
+    repository = CompanyRepository
+
     def __init__(
         self, session: AsyncSession, storage_provider: StorageProvider = get_storage
     ) -> None:
@@ -350,11 +321,6 @@ class CompanyService:
         return dict(updated.settings)
 
 
-async def _require_company(session: AsyncSession, company_id: UUID) -> None:
-    if await CompanyRepository(session).get(company_id) is None:
-        raise RecordReferenceInvalid()
-
-
 class BranchService(ResourceService[Branch, BranchCreate, BranchUpdate]):
     repository = BranchRepository
     records: BranchRepository
@@ -363,10 +329,6 @@ class BranchService(ResourceService[Branch, BranchCreate, BranchUpdate]):
         self, company_id: UUID, *, page: int = 1, page_size: int = 50
     ) -> Page[Branch]:
         return await self.records.list_by_company(company_id, page=page, page_size=page_size)
-
-    async def validate(self, values: Mapping[str, Any], record: Branch | None) -> None:
-        if record is None:
-            await _require_company(self.session, values["company_id"])
 
     async def before_delete(self, record: Branch) -> None:
         if await WarehouseRepository(self.session).has_any_for_branch(record.id):
@@ -398,6 +360,8 @@ class BranchService(ResourceService[Branch, BranchCreate, BranchUpdate]):
 
 
 class WarehouseService(ResourceService[Warehouse, WarehouseCreate, WarehouseUpdate]):
+    """Cabang wajib satu company: `check_references`; FK 3 kolom di DB sabuk kedua."""
+
     repository = WarehouseRepository
     records: WarehouseRepository
 
@@ -406,12 +370,10 @@ class WarehouseService(ResourceService[Warehouse, WarehouseCreate, WarehouseUpda
     ) -> Page[Warehouse]:
         return await self.records.list_by_company(company_id, page=page, page_size=page_size)
 
-    async def validate(self, values: Mapping[str, Any], record: Warehouse | None) -> None:
-        """Cabang harus ada (aktif) dan milik company yang sama; DB (FK 3 kolom) sabuk kedua."""
-        company_id = values["company_id"] if record is None else record.company_id
-        if record is None:
-            await _require_company(self.session, company_id)
-        if (branch_id := values.get("branch_id")) is not None:
-            branch = await BranchRepository(self.session).get(branch_id)
-            if branch is None or branch.company_id != company_id:
-                raise RecordReferenceInvalid()
+
+for _key, _service in (
+    ("org.company", CompanyService),
+    ("org.branch", BranchService),
+    ("org.warehouse", WarehouseService),
+):
+    resources.register(Resource(_key, _service, FIELD_LABELS[_key], EXAMPLES[_key]))

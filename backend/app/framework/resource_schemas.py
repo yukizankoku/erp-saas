@@ -47,8 +47,9 @@ class CleanInput(StrictInput):
     def _clean_text(self) -> Self:
         for name in self.model_fields_set:
             value = getattr(self, name)
-            if isinstance(value, str):
-                check_text(value)
+            for item in value if isinstance(value, list | tuple | set | frozenset) else (value,):
+                if isinstance(item, str):
+                    check_text(item)
         return self
 
 

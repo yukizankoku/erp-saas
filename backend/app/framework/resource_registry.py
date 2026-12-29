@@ -1,0 +1,122 @@
+"""Registry sumber daya CRUD (ADR 0021 §4): dasar rujukan antar-modul, impor, dan ekspor generik.
+
+Modul pemilik mendaftarkan sumber dayanya; modul lain cukup menyebut kuncinya di `FieldUI(ref=...)`
+dan tidak pernah meng-query tabelnya. Kunci yang tidak terdaftar = galat pemrograman (gagal keras).
+"""
+
+from collections.abc import Collection, Iterator, Mapping
+from dataclasses import dataclass, field
+from typing import Any
+from uuid import UUID
+
+import sqlalchemy as sa
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.core.tenancy.session import ensure_tenant_bound
+from app.framework.errors import RecordReferenceInvalid
+from app.framework.scope import scope_columns
+from app.framework.ui_meta import ModelUI
+
+# Nama field per model: {field: (id, en)}; disamakan dengan katalog web oleh test.
+FieldLabels = Mapping[str, tuple[str, str]]
+
+
+@dataclass(frozen=True, slots=True)
+class Resource:
+    """`service` punya atribut kelas `repository` (turunan `TenantRepository`) serta metode
+    `list/create/update` dengan bentuk `ResourceService`. Model wajib punya kolom `code`; bila
+    punya `company_id`, wajib dibatasi scope company dan `company_id`-nya tidak bisa diubah."""
+
+    key: str
+    service: type[Any]
+    labels: FieldLabels
+    examples: Mapping[str, str] = field(default_factory=dict)  # baris contoh template impor
+
+    @property
+    def repository(self) -> type[Any]:
+        repository: type[Any] = self.service.repository
+        return repository
+
+    @property
+    def model(self) -> type[Any]:
+        model: type[Any] = self.repository.model
+        return model
+
+    @property
+    def ui(self) -> ModelUI:
+        ui: ModelUI = self.model.__ui__
+        return ui
+
+
+class ResourceRegistry:
+    def __init__(self) -> None:
+        self._entries: dict[str, Resource] = {}
+
+    def register(self, resource: Resource) -> None:
+        if resource.ui.key != resource.key:
+            raise ValueError(f"{resource.model.__name__}.__ui__.key must equal {resource.key!r}")
+        # Tanpa dimensi company, scope data tidak membatasi apa pun: baris company lain terbaca.
+        if (
+            hasattr(resource.model, "company_id")
+            and scope_columns(resource.model).get("company") != "company_id"
+        ):
+            raise ValueError(f"{resource.key!r}: __scope_columns__ must map company to company_id")
+        if resource.ui.update_schema and "company_id" in resource.ui.update_schema.model_fields:
+            raise ValueError(f"{resource.key!r}: company_id must not be updatable")
+        if resource.key in self._entries:
+            raise ValueError(f"resource {resource.key!r} is already registered")
+        self._entries[resource.key] = resource
+
+    def require(self, key: str) -> Resource:
+        try:
+            return self._entries[key]
+        except KeyError:
+            raise LookupError(f"resource {key!r} is not registered") from None
+
+    def __iter__(self) -> Iterator[str]:
+        return iter(self._entries)
+
+
+resources = ResourceRegistry()
+
+
+def references_of(model: type[Any]) -> dict[str, str]:
+    """Kolom rujukan model → kunci sumber daya targetnya, seurutan `__ui__.fields`."""
+    ui: ModelUI = model.__ui__
+    return {column: f.ref for column, f in ui.fields.items() if f.ref is not None}
+
+
+async def check_references(
+    session: AsyncSession, model: type[Any], values: Mapping[str, Any], company_id: UUID | None
+) -> None:
+    """Target tiap rujukan di `values` harus terlihat pemanggil dan milik company yang sama.
+
+    Tak ada, terhapus, tenant lain, dan di luar scope sengaja satu galat (422, tanpa oracle).
+    Record tanpa company tidak boleh menunjuk target ber-company: labelnya akan terbaca oleh
+    pengguna company lain."""
+    for column, key in references_of(model).items():
+        target_id = values.get(column)
+        if target_id is None:
+            continue
+        target = await resources.require(key).repository(session).get(target_id)
+        if target is None or getattr(target, "company_id", company_id) != company_id:
+            raise RecordReferenceInvalid()
+
+
+async def reference_labels(
+    session: AsyncSession, key: str, ids: Collection[UUID | None]
+) -> dict[UUID, str]:
+    """id target → nama, untuk rujukan milik record yang sudah lolos akses (ADR 0019 §3).
+
+    Sengaja tanpa scope/izin target dan termasuk yang terhapus; pemanggil hanya boleh mengirim id
+    dari record yang memang boleh dilihat."""
+    wanted = {i for i in ids if i is not None}
+    if not wanted:
+        return {}
+    tenant_id = await ensure_tenant_bound(session)
+    target = resources.require(key)
+    model, title = target.model, getattr(target.model, target.ui.title_field)
+    rows = await session.execute(
+        sa.select(model.id, title).where(model.tenant_id == tenant_id, model.id.in_(wanted))
+    )
+    return {row[0]: row[1] for row in rows}

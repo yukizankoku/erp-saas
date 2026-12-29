@@ -45,6 +45,7 @@ from app.framework.errors import (
 from app.framework.imx.export import CSV_MIME, XLSX_MIME, write_rows_csv, write_rows_xlsx
 from app.framework.imx.spec import ALL_COLUMNS, ColumnSpec, SheetSpec
 from app.framework.list_query import CUSTOM_PREFIX, ListParams, ListResult
+from app.framework.resource_registry import FieldLabels
 from app.framework.ui_meta import build_meta, permission_code, ui_models
 
 MAX_EXPORT_ROWS = 10_000
@@ -55,10 +56,6 @@ MAX_CONCURRENT_EXPORTS_PER_TENANT = 2  # selalu tersisa slot untuk tenant lain
 EXPORTS_PER_MINUTE = 10  # per pengguna: percobaan di proses ini, dan berkas selesai dari audit
 _WINDOW_SECONDS = 60.0
 _COLUMN = re.compile(r"^(cf\.)?[a-z][a-z0-9_]{0,63}$")
-
-# Nama field per model: {field: (id, en)}; disamakan dengan katalog web oleh test.
-FieldLabels = Mapping[str, tuple[str, str]]
-
 
 # Keadaan proses ini. Ekspor/impor yang berjalan: (tenant, pengguna); percobaan: waktu monotonic.
 _running: set[tuple[UUID, UUID | None]] = set()

@@ -36,7 +36,7 @@ class _CompanyChildRepository[T: (Branch, Warehouse)](ResourceRepository[T]):
         result = await self.search(
             ListParams(page=page, page_size=page_size, q=q),
             frozenset(),
-            company_id=company_id,
+            self.model.company_id == company_id,  # bukan `parents`: None di sini = kosong
         )
         return Page(
             items=result.items,

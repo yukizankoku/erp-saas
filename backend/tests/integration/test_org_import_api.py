@@ -19,7 +19,7 @@ from app.framework import list_export, list_import
 from app.framework.errors import _MESSAGES
 from app.framework.list_import import _PYDANTIC_CODES
 from app.modules.iam.services import ScopeSpec
-from app.modules.org.exports import FIELD_LABELS
+from app.modules.org.labels import FIELD_LABELS
 from tests.integration.iam_helpers import World
 from tests.integration.test_auth import Factory, auth_tables  # noqa: F401
 from tests.integration.test_custom_fields import cf_tables, define, write_company  # noqa: F401
