@@ -908,7 +908,10 @@ async def test_reset_confirmation_locks_the_user_before_the_token(
     await client.post("/api/v1/auth/password-reset/request", json={"email": email})
     await _flush(factory, mailer)
     body = {"token": _token_from(mailer), "new_password": "kata sandi baru yang panjang"}
-    waiting = "SELECT count(*) FROM pg_stat_activity WHERE wait_event_type = 'Lock'"
+    waiting = (
+        "SELECT count(*) FROM pg_stat_activity "
+        "WHERE wait_event_type = 'Lock' AND datname = current_database()"
+    )
     async with admin_engine.connect() as watcher, admin_engine.begin() as conn:
         user_id = await conn.scalar(
             text("SELECT id FROM users WHERE email = :e FOR UPDATE"), {"e": email}

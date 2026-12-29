@@ -407,6 +407,8 @@ Keputusan PO 29 Des 2026: undangan dikirim lewat **email dan/atau tautan yang di
   mengambil alih lewat reset password, yang juga melepas MFA. `provision_tenant` menolak Owner yang emailnya belum
   terbukti (`OwnerEmailUnverified`); signup mandiri (#26) wajib lewat jalur itu. Undangan ber-role Owner ke tenant yang
   sudah ada tidak dibatasi: hanya Owner tenant itu yang bisa membuatnya.
+- **Sisa risiko (#289):** bila pemilik asli alamat bergabung ke tenant lain dengan akun buatan orang lain, pembuat akun itu
+  tetap bisa masuk (juga ke tenant tersebut) selama ia tahu password-nya, sampai pemiliknya mereset password.
 - Sebelum #26: saring URL di nama tenant pada email, dan tampilkan nama pengundang di halaman undangan (nama tenant diisi
   pelanggan, jadi bisa meniru perusahaan lain).
 - Pengundang mengetahui apakah suatu email sudah menjadi member tenantnya; pemegang token mengetahui apakah emailnya punya

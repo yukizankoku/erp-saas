@@ -87,7 +87,7 @@ selisih waktu < 1 ms pada permintaan reset akun terdaftar — diterima. Penyedia
 **Email terbukti (`users.email_verified_at`, #289, keputusan PO 29 Des 2026).** Akun bisa dibuat lewat tautan undangan
 salinan (ADR 0008 §11) oleh orang yang bukan pemilik alamatnya. Kolom ini terisi saat akun **dibuat** dari undangan lewat
 email, atau saat reset password berhasil. Akun lama yang bergabung lewat undangan email **tidak** menjadi terbukti:
-pembuat akunnya bisa masih tahu password-nya, lalu memasang MFA yang tidak lagi lepas saat reset (temuan review).
+pembuat akunnya bisa masih tahu password-nya, lalu memasang MFA yang tidak lagi lepas saat reset. Lebih ketat dari usulan awal #289.
 - Reset pada akun yang emailnya **belum** terbukti ikut melepas MFA (termasuk setup yang belum aktif dan kode pemulihan),
   dicatat sebagai `mfa.disabled` (`reason: email_first_verified`) dan disebut di email pemberitahuan. Terjadi paling
   banyak sekali per akun; setelah itu reset tidak pernah menyentuh MFA.
