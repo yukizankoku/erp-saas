@@ -32,10 +32,16 @@ permissions:
   contents: read
 
 jobs:
-  test:
+  # Suite dibagi tiga (#292, backend/tests/sharding.py). Role database berlaku se-cluster, jadi tiap
+  # bagian memakai PostgreSQL sendiri.
+  suite:
     runs-on: ubuntu-latest
-    timeout-minutes: 25 # suite 11-14 menit, lebih di runner lambat; dibagi di #292
-    services:
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: ["1/3", "2/3", "3/3"]
+    services: &postgres
       postgres:
         image: postgres:17-alpine
         env:
@@ -46,12 +52,27 @@ jobs:
         options: >-
           --health-cmd "pg_isready -U erp -d erp"
           --health-interval 5s --health-timeout 3s --health-retries 10
-    env:
+    env: &env
       DATABASE_URL: postgresql://erp:erp_ci_only@localhost:5432/erp
       ENVIRONMENT: test
-    defaults:
+    defaults: &defaults
       run:
         working-directory: backend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+        with:
+          enable-cache: true
+      - run: uv sync --locked
+      - name: Test
+        run: uv run pytest --shard ${{ matrix.shard }}
+
+  checks:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    services: *postgres
+    env: *env
+    defaults: *defaults
     steps:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v6
@@ -71,28 +92,26 @@ jobs:
         run: uv run python ../scripts/check_orm_banned_apis.py app
       - name: Kunci i18n id/en sinkron (web & pesan error backend)
         run: uv run python ../scripts/check_i18n_keys.py
-      - name: Test
-        run: uv run pytest && uv run pytest ../scripts/tests
-      # Database bersih: data sisa test (mis. user ber-MFA) sengaja membuat downgrade 0005 menolak (ADR 0007).
+      - name: Test skrip
+        run: uv run pytest ../scripts/tests
+      # Database job ini bersih: tidak ada test yang memakainya, jadi downgrade 0005 tidak menolak (ADR 0007).
       - name: Migrasi di database bersih (upgrade → check → downgrade → upgrade)
-        env:
-          DATABASE_URL: postgresql://erp:erp_ci_only@localhost:5432/erp_migrate
         run: |
-          uv run python - <<'PY'
-          import asyncio
-
-          import asyncpg
-
-
-          async def main() -> None:
-              conn = await asyncpg.connect("postgresql://erp:erp_ci_only@localhost:5432/erp")
-              await conn.execute("CREATE DATABASE erp_migrate")
-              await conn.close()
-
-
-          asyncio.run(main())
-          PY
           uv run alembic upgrade head
           uv run alembic check
           uv run alembic downgrade base
           uv run alembic upgrade head
+
+  # Satu nama check untuk aturan merge: hijau hanya bila semua bagian di atas berhasil.
+  test:
+    if: always()
+    needs: [suite, checks]
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - name: Semua bagian berhasil
+        env:
+          RESULTS: ${{ join(needs.*.result, ' ') }}
+        run: |
+          echo "$RESULTS"
+          for result in $RESULTS; do [ "$result" = success ] || exit 1; done
