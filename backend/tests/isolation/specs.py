@@ -55,7 +55,7 @@ from app.modules.org.schemas import (
 )
 from app.modules.org.services import BranchService, CompanyService, WarehouseService
 from app.modules.registry import MANIFESTS
-from tests.integration.iam_helpers import add_member, new_user, tenant_session
+from tests.integration.iam_helpers import add_member, add_photo, new_user, tenant_session
 from tests.integration.models import ApprovalDoc, ApprovalDocRepository
 from tests.isolation.harness import Call, IsolationSpec, RouteKey, SeedEnv
 
@@ -84,6 +84,9 @@ EXEMPT: dict[RouteKey, str] = {
     ("POST", f"{A}/mfa/verify"): f"{_PUBLIC}; dibatasi tantangan MFA hasil login (ADR 0007)",
     ("POST", f"{A}/logout"): _AUTH_USER_SCOPED,
     ("GET", f"{A}/me"): _AUTH_USER_SCOPED,
+    ("GET", f"{A}/me/photo"): _AUTH_USER_SCOPED,
+    ("PUT", f"{A}/me/photo"): _AUTH_USER_SCOPED,
+    ("DELETE", f"{A}/me/photo"): _AUTH_USER_SCOPED,
     ("PATCH", f"{A}/me"): (
         "terautentikasi tanpa tenant; hanya mengubah `principal.user_id` (tanpa parameter id); "
         "isolasi antar-user: test_auth.test_patch_me_changes_only_own_profile"
@@ -1528,6 +1531,12 @@ async def _member_get_seed(env: SeedEnv) -> Call:
     return Call("GET", f"{_IAM}/members/{member_id}")
 
 
+async def _member_photo_seed(env: SeedEnv) -> Call:
+    user_id, _, member_id, _ = await add_member(env.admin, env.tenant_id)
+    await add_photo(env.admin, user_id, b"foto")
+    return Call("GET", f"{_IAM}/members/{member_id}/photo")
+
+
 def _member_access_spec(part: str) -> IsolationSpec:
     """Ganti role/scope member BARU tenant A; `intact` = role, scope, dan versinya tetap."""
     ids: list[tuple[UUID, int]] = []
@@ -1567,6 +1576,7 @@ SPECS.update(
     {
         ("GET", f"{_IAM}/members"): IsolationSpec(seed=_member_list_seed, cross_tenant="empty"),
         ("GET", f"{_IAM}/members/{{membership_id}}"): IsolationSpec(seed=_member_get_seed),
+        ("GET", f"{_IAM}/members/{{membership_id}}/photo"): IsolationSpec(seed=_member_photo_seed),
         ("PUT", f"{_IAM}/members/{{membership_id}}/roles"): _member_access_spec("roles"),
         ("PUT", f"{_IAM}/members/{{membership_id}}/scopes"): _member_access_spec("scopes"),
     }

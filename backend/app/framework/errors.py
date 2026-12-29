@@ -314,6 +314,21 @@ _MESSAGES: dict[str, dict[str, tuple[str, str]]] = {
             "The password reset link is invalid or has expired. Request a new one.",
         ),
     },
+    "auth.photo_too_large": {
+        "id": ("Foto terlalu besar", "Ukuran foto maksimal 100 KB."),
+        "en": ("Photo too large", "The photo must be at most 100 KB."),
+    },
+    "auth.photo_invalid": {
+        "id": ("Foto tidak valid", "Foto harus berupa JPEG utuh, maksimal 512 piksel per sisi."),
+        "en": (
+            "Invalid photo",
+            "Use a complete JPEG of at most 512 pixels per side.",
+        ),
+    },
+    "auth.photo_not_found": {
+        "id": ("Foto tidak ada", "Foto profil belum diunggah."),
+        "en": ("Photo not found", "No profile photo has been uploaded."),
+    },
     "auth.password_policy": {
         "id": (
             "Kata sandi tidak memenuhi syarat",

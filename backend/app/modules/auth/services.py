@@ -53,6 +53,7 @@ from app.modules.auth.errors import (
     InvalidCredentials,
     InvalidResetToken,
     PasswordPolicyViolation,
+    PhotoNotFound,
     TooManyAttempts,
     Unauthenticated,
 )
@@ -66,7 +67,9 @@ from app.modules.auth.models import (
     Throttle,
     User,
     UserMfa,
+    UserPhoto,
 )
+from app.modules.auth.photos import clean_photo
 from app.modules.auth.ports import TenantAccessPort, TenantSummary
 
 # Rate limit jendela tetap: (maks. permintaan, panjang jendela detik) per kunci.
@@ -75,6 +78,7 @@ REFRESH_PER_IP = (120, 300)
 RESET_REQUEST_PER_IP = (10, 900)
 RESET_REQUEST_PER_EMAIL = (3, 3600)
 RESET_CONFIRM_PER_IP = (20, 900)
+PHOTO_PER_USER = (20, 3600)
 
 # Lockout progresif: mulai gagal ke-5 beruntun, jeda 30 dtk lalu berlipat dua, maks. 15 menit.
 LOCKOUT_THRESHOLD = 5
@@ -555,6 +559,47 @@ class AuthService:
                 session_id=principal.session_id,
                 details={"fields": sorted(changed)},
             )
+        await self.session.commit()
+        await self.session.refresh(user)
+        return user
+
+    async def set_photo(self, principal: Principal, data: bytes, meta: RequestMeta) -> User:
+        """Pasang atau ganti foto profil sendiri. `data` dari klien, dibersihkan di sini."""
+        photo = clean_photo(data)
+        user = await self._own_user_locked(principal)
+        await self.session.execute(
+            pg_insert(UserPhoto)
+            .values(user_id=user.id, data=photo)
+            .on_conflict_do_update(index_elements=[UserPhoto.user_id], set_={"data": photo})
+        )
+        return await self._photo_changed(user, _now(), principal, meta)
+
+    async def remove_photo(self, principal: Principal, meta: RequestMeta) -> User:
+        user = await self._own_user_locked(principal)
+        if user.photo_updated_at is None:
+            await self.session.commit()
+            return user
+        await self.session.execute(delete(UserPhoto).where(UserPhoto.user_id == user.id))
+        return await self._photo_changed(user, None, principal, meta)
+
+    async def _own_user_locked(self, principal: Principal) -> User:
+        user = await self.session.get(User, principal.user_id, with_for_update=True)
+        if user is None:
+            raise Unauthenticated()
+        return user
+
+    async def _photo_changed(
+        self, user: User, at: datetime | None, principal: Principal, meta: RequestMeta
+    ) -> User:
+        user.photo_updated_at = at
+        user.updated_at = _now()
+        self._log(
+            "profile_updated",
+            meta,
+            user_id=user.id,
+            session_id=principal.session_id,
+            details={"fields": ["photo"]},
+        )
         await self.session.commit()
         await self.session.refresh(user)
         return user
@@ -1048,6 +1093,14 @@ class AuthService:
         if window_end is not None:
             await self.session.commit()
             raise TooManyAttempts(_seconds_until(window_end, now))
+
+
+async def read_photo(session: AsyncSession, user_id: UUID) -> bytes:
+    """Foto profil seorang user. API publik: pemanggil yang memeriksa hak melihatnya."""
+    data = await session.scalar(select(UserPhoto.data).where(UserPhoto.user_id == user_id))
+    if data is None:
+        raise PhotoNotFound()
+    return data
 
 
 def throttle_retention() -> timedelta:

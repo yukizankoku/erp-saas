@@ -64,6 +64,8 @@ class UserOut(BaseModel):
     full_name: str
     locale: str | None = None
     timezone: str | None = None
+    # None = belum ada foto; nilainya berganti tiap foto diganti.
+    photo_updated_at: datetime | None = None
 
 
 # Himpunan zona IANA dihitung sekali (available_timezones() memindai berkas tz tiap panggilan).

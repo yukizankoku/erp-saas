@@ -62,10 +62,24 @@ class User(Base):
     # Preferensi profil; NULL = pakai default company/browser.
     locale: Mapped[str | None] = mapped_column(String(10))
     timezone: Mapped[str | None] = mapped_column(String(64))
+    # Terisi selama ada foto di `user_photos`; juga penanda versi foto bagi klien.
+    photo_updated_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     password_changed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     last_login_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     created_at: Mapped[datetime] = _now_column()
     updated_at: Mapped[datetime] = _now_column()
+
+
+class UserPhoto(Base):
+    """Foto profil (JPEG tanpa metadata). Tabel sendiri: baris `users` dibaca di tiap permintaan."""
+
+    __tablename__ = "user_photos"
+    __table_args__ = (CheckConstraint("octet_length(data) <= 102400", name="size"),)
+
+    user_id: Mapped[UUID] = mapped_column(
+        ForeignKey("users.id", ondelete="CASCADE"), primary_key=True
+    )
+    data: Mapped[bytes] = mapped_column(LargeBinary)
 
 
 class AuthSession(Base):

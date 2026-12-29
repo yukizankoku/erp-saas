@@ -48,6 +48,8 @@ NON_TENANT_WRITES: dict[tuple[str, str], str] = {
     ("POST", "/api/v1/auth/login"): "autentikasi",
     ("POST", "/api/v1/auth/logout"): "autentikasi",
     ("PATCH", "/api/v1/auth/me"): "profil user global sendiri (Keputusan PO 5)",
+    ("PUT", "/api/v1/auth/me/photo"): "foto profil akun global sendiri (#65)",
+    ("DELETE", "/api/v1/auth/me/photo"): "foto profil akun global sendiri (#65)",
     ("POST", "/api/v1/auth/mfa/recovery-codes/regenerate"): "MFA user sendiri",
     ("POST", "/api/v1/auth/mfa/totp/activate"): "MFA user sendiri",
     ("POST", "/api/v1/auth/mfa/totp/disable"): "MFA user sendiri",

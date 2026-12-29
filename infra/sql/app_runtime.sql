@@ -78,6 +78,10 @@ BEGIN
     REVOKE TRUNCATE ON public.auth_throttles FROM app_runtime;
     REVOKE UPDATE, DELETE, TRUNCATE ON public.security_events FROM app_runtime;
   END IF;
+  -- Foto profil (migrasi 0025): DELETE tetap ada, pengguna boleh menghapus fotonya.
+  IF to_regclass('public.user_photos') IS NOT NULL THEN
+    REVOKE TRUNCATE ON public.user_photos FROM app_runtime;
+  END IF;
   -- Outbox email global (migrasi 0004): SELECT/INSERT/UPDATE saja; baris lama dipangkas role owner.
   IF to_regclass('public.email_outbox') IS NOT NULL THEN
     REVOKE DELETE, TRUNCATE ON public.email_outbox FROM app_runtime;
