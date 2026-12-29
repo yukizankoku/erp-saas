@@ -17,6 +17,7 @@ from app.framework.list_export import (
     render_export,
 )
 from app.framework.list_query import CUSTOM_PREFIX, ListParams
+from app.framework.resource import read_custom_fields
 from app.modules.iam.access import AccessContext
 from app.modules.org.schemas import BranchRead, CompanyRead, WarehouseRead
 from app.modules.org.services import (
@@ -25,7 +26,6 @@ from app.modules.org.services import (
     WarehouseService,
     branch_labels,
     company_labels,
-    read_custom_fields,
 )
 
 # Harus sama dengan `field.<model>.<field>` di packages/i18n (dijaga test).

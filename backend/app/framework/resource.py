@@ -1,0 +1,262 @@
+"""Repository dan service bersama untuk sumber daya CRUD (ADR 0021).
+
+Modul biasa cukup menurunkan dua kelas ini; aturan bisnisnya ditulis di `validate` (sebelum simpan)
+dan `before_delete`. Urutan pemeriksaan tetap: ada/terlihat (404) → scope tulis (403) → versi (409)
+→ field kustom → aturan modul → simpan. Service tidak commit: transaksi milik pemanggil, dan setelah
+galat sesi wajib di-rollback oleh pemanggil.
+"""
+
+from collections.abc import Awaitable, Mapping, Sequence
+from typing import Any
+from uuid import UUID
+
+import sqlalchemy as sa
+from pydantic import BaseModel
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.core.tenancy.context import get_context
+from app.core.tenancy.session import ensure_tenant_bound
+from app.framework.custom_fields.errors import NotFilterable
+from app.framework.custom_fields.service import CustomFieldService
+from app.framework.custom_fields.visibility import FieldAudience
+from app.framework.errors import CodeConflict, RecordNotFound, VersionConflict
+from app.framework.list_query import (
+    DEFAULT_LIST_PARAMS,
+    ListParams,
+    ListResult,
+    apply_list_query,
+    split_custom_filters,
+)
+from app.framework.record import BaseRecord
+from app.framework.repository import UNIQUE_VIOLATION, TenantRepository
+from app.framework.resource_schemas import RecordRead
+
+
+async def saved[T](write: Awaitable[T]) -> T:
+    """Jalankan penulisan; kode yang sudah dipakai record aktif lain → 409 `CodeConflict`."""
+    try:
+        return await write
+    except IntegrityError as exc:
+        if getattr(exc.orig, "sqlstate", None) == UNIQUE_VIOLATION:
+            raise CodeConflict() from exc
+        raise
+
+
+async def custom_values(
+    session: AsyncSession,
+    model_key: str,
+    company_id: UUID | None,
+    incoming: Mapping[str, Any] | None,
+    existing: Mapping[str, Any] | None,
+    access: FieldAudience | None,
+    record_id: UUID | None,
+) -> dict[str, Any]:
+    """Nilai `custom_fields` untuk create/update (ADR 0014 §5, §8).
+
+    `access` None = penulisan sistem tanpa field kustom (tidak boleh membawa `custom_fields`);
+    dengan `access`, nilai divalidasi untuk actor itu (visibilitas/keterubahan/required).
+    """
+    if access is None:
+        if incoming:
+            raise ValueError("custom_fields requires the caller's access context")
+        return {}
+    validated = await CustomFieldService(session).prepare_write(
+        model_key, company_id, incoming or {}, existing, access, record_id=record_id
+    )
+    return {"custom_fields": validated}
+
+
+async def custom_changes(
+    session: AsyncSession,
+    record: BaseRecord,
+    incoming: Mapping[str, Any] | None,
+    access: FieldAudience | None,
+    expected_version: int,
+) -> dict[str, Any]:
+    """`custom_values` untuk update; pemanggil sudah memeriksa scope tulis. Hasilnya memuat nilai
+    lama yang digabung, jadi nilai itu wajib dibaca pada versi `expected_version` (selain itu 409,
+    sebelum validasi)."""
+    if record.version != expected_version:
+        raise VersionConflict()
+    return await custom_values(
+        session,
+        model_key_of(type(record)),
+        getattr(record, "company_id", None),
+        incoming,
+        record.custom_fields,
+        access,
+        record.id,
+    )
+
+
+async def custom_filters(
+    session: AsyncSession,
+    model_key: str,
+    params: ListParams,
+    company_id: UUID | None,
+    access: FieldAudience | None,
+) -> tuple[ListParams, list[sa.ColumnElement[bool]]]:
+    """`filter[cf.*]` → kriteria (ADR 0014 §6); definisi mengikuti company yang membatasi daftar."""
+    rest, terms = split_custom_filters(params)
+    if not terms:
+        return params, []
+    if access is None:
+        raise NotFilterable()
+    if company_id is None and (ctx := get_context()) is not None:
+        company_id = ctx.company_id
+    criteria = await CustomFieldService(session).filter_criteria(
+        model_key, company_id, terms, access, from_query=True
+    )
+    return rest, [criteria]
+
+
+async def read_custom_fields(
+    session: AsyncSession, records: Sequence[BaseRecord], access: FieldAudience
+) -> list[dict[str, Any]]:
+    """Nilai field kustom yang boleh dilihat pemanggil, seurutan `records` (satu model)."""
+    if not records:
+        return []
+    return await CustomFieldService(session).serialize_many(
+        model_key_of(type(records[0])),
+        [(getattr(r, "company_id", None), r.custom_fields) for r in records],
+        access,
+    )
+
+
+async def read_records[R: RecordRead](
+    schema: type[R], records: Sequence[BaseRecord], session: AsyncSession, access: FieldAudience
+) -> list[R]:
+    """Record → schema baca, termasuk field kustom yang boleh dilihat pemanggil."""
+    values = await read_custom_fields(session, records, access)
+    return [
+        schema.model_validate(record).model_copy(update={"custom_fields": custom})
+        for record, custom in zip(records, values, strict=True)
+    ]
+
+
+def page_meta(result: ListResult[Any]) -> dict[str, Any]:
+    """Isi `ListPage` (tanpa `items`) dari hasil grammar list."""
+    return {
+        "page": result.page,
+        "page_size": result.page_size,
+        "has_more": result.has_more,
+        "total": result.total,
+        "total_exact": result.total_exact,
+        "groups": result.groups,
+        "groups_truncated": result.groups_truncated,
+    }
+
+
+def model_key_of(model: type[BaseRecord]) -> str:
+    """Kunci model (`<modul>.<entitas>`) dari model yang boleh diberi field kustom."""
+    return str(model.__custom_fields_model__)  # type: ignore[attr-defined]
+
+
+class ResourceRepository[T: BaseRecord](TenantRepository[T]):
+    """Daftar via grammar list standar (`framework.list_query`) di atas `select()`."""
+
+    default_sort: tuple[str, ...] = ("code", "id")
+
+    async def search(
+        self,
+        params: ListParams,
+        permissions: frozenset[str],
+        *criteria: sa.ColumnElement[bool],
+        **parents: UUID | None,
+    ) -> ListResult[T]:
+        """`parents` = filter induk endpoint daftar, mis. `company_id`; None = tidak dibatasi."""
+        await ensure_tenant_bound(self.session)
+        within = [getattr(self.model, k) == v for k, v in parents.items() if v is not None]
+        query = apply_list_query(
+            self.select().where(*criteria, *within),
+            self.model.__ui__,  # type: ignore[attr-defined]
+            params,
+            permissions=permissions,
+            default_sort=self.default_sort,
+            model=self.model,
+        )
+        return await query.execute(self.session)
+
+
+class ResourceService[T: BaseRecord, C: BaseModel, U: BaseModel]:
+    """Subclass: `class ContactService(ResourceService[Contact, ContactCreate, ContactUpdate])`
+    dengan `repository = ContactRepository`."""
+
+    repository: type[ResourceRepository[T]]
+
+    def __init__(self, session: AsyncSession) -> None:
+        self.session = session
+        self.records = self.repository(session)
+        self.model_key = model_key_of(self.repository.model)
+
+    async def validate(self, values: Mapping[str, Any], record: T | None) -> None:
+        """Aturan modul atas `values` yang akan disimpan (create: `record` None; update: hanya
+        kolom yang berubah). Rujukan ke modul lain diperiksa lewat service publiknya."""
+
+    async def before_delete(self, record: T) -> None:
+        """Aturan modul sebelum soft delete, mis. tolak selama masih dipakai."""
+
+    async def get(self, record_id: UUID) -> T:
+        record = await self.records.get(record_id)
+        if record is None:
+            raise RecordNotFound()
+        return record
+
+    async def list(
+        self,
+        params: ListParams = DEFAULT_LIST_PARAMS,
+        permissions: frozenset[str] = frozenset(),
+        *,
+        access: FieldAudience | None = None,
+        **parents: UUID | None,
+    ) -> ListResult[T]:
+        """Tanpa `parents`: semua yang terlihat (company aktif & scope membatasi otomatis)."""
+        params, custom = await custom_filters(
+            self.session, self.model_key, params, parents.get("company_id"), access
+        )
+        return await self.records.search(params, permissions, *custom, **parents)
+
+    async def create(self, data: C, *, access: FieldAudience | None = None) -> T:
+        values = data.model_dump(exclude={"custom_fields"})
+        self.records.check_create_scope(values)  # scope.denied sebelum cek referensi
+        await self.validate(values, None)
+        values |= await custom_values(
+            self.session,
+            self.model_key,
+            values.get("company_id"),
+            getattr(data, "custom_fields", None),
+            None,
+            access,
+            None,
+        )
+        return await saved(self.records.create(values))
+
+    async def update(
+        self,
+        record_id: UUID,
+        data: U,
+        *,
+        expected_version: int,
+        access: FieldAudience | None = None,
+    ) -> T:
+        values = data.model_dump(exclude_unset=True, exclude={"custom_fields"})
+        record = await self.get(record_id)
+        # Terlihat belum tentu boleh ditulis (scope gudang saja): scope.denied sebelum aturan field.
+        self.records.check_write_scope(lambda attr: getattr(record, attr))
+        custom = await custom_changes(
+            self.session, record, getattr(data, "custom_fields", None), access, expected_version
+        )
+        self.records.check_write_scope(
+            lambda attr: values[attr] if attr in values else getattr(record, attr)
+        )
+        await self.validate(values, record)
+        return await saved(
+            self.records.update(record_id, values | custom, expected_version=expected_version)
+        )
+
+    async def soft_delete(self, record_id: UUID, *, expected_version: int) -> UUID:
+        record = await self.get(record_id)  # 404 bila di luar scope/tenant, sebelum aturan modul
+        self.records.check_write_scope(lambda attr: getattr(record, attr))
+        await self.before_delete(record)
+        return await self.records.soft_delete(record_id, expected_version=expected_version)

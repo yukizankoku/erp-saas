@@ -12,7 +12,6 @@ from typing import Any, cast
 from uuid import UUID
 
 import sqlalchemy as sa
-from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.business_date import business_date, resolve_timezone
@@ -21,30 +20,32 @@ from app.core.ports.storage import ObjectStorage, PresignedUrl
 from app.core.tenancy.context import get_context
 from app.core.tenancy.session import ensure_tenant_bound
 from app.framework.attachments.service import soft_delete_for_parent
-from app.framework.custom_fields.errors import NotFilterable
-from app.framework.custom_fields.service import CustomFieldService
 from app.framework.custom_fields.visibility import FieldAudience
 from app.framework.errors import (
-    CodeConflict,
     InvalidInput,
     RecordInUse,
     RecordNotFound,
     RecordReferenceInvalid,
     ScopeDenied,
-    VersionConflict,
 )
 from app.framework.list_query import (
     DEFAULT_LIST_PARAMS,
     ListParams,
     ListResult,
-    split_custom_filters,
 )
 from app.framework.recycle import (
     release_replaced_storage_key,
     storage_key_allowed,
     storage_key_reusable,
 )
-from app.framework.repository import UNIQUE_VIOLATION, Page
+from app.framework.repository import Page
+from app.framework.resource import (
+    ResourceService,
+    custom_changes,
+    custom_filters,
+    custom_values,
+    saved,
+)
 from app.modules.org import custom_fields as _custom_fields  # noqa: F401  # registrasi model
 from app.modules.org.logo import (
     LOGO_TYPES,
@@ -144,94 +145,6 @@ async def create_tenant(
     return tenant
 
 
-def _is_unique_violation(exc: IntegrityError) -> bool:
-    return getattr(exc.orig, "sqlstate", None) == UNIQUE_VIOLATION
-
-
-async def _custom_values(
-    session: AsyncSession,
-    model_key: str,
-    company_id: UUID | None,
-    incoming: Mapping[str, Any] | None,
-    existing: Mapping[str, Any] | None,
-    access: FieldAudience | None,
-    record_id: UUID | None,
-) -> dict[str, Any]:
-    """Nilai `custom_fields` untuk create/update (ADR 0014 §5, §8).
-
-    `access` None = penulisan sistem tanpa field kustom (tidak boleh membawa `custom_fields`);
-    dengan `access`, nilai divalidasi untuk actor itu (visibilitas/keterubahan/required).
-    """
-    if access is None:
-        if incoming:
-            raise ValueError("custom_fields requires the caller's access context")
-        return {}
-    validated = await CustomFieldService(session).prepare_write(
-        model_key, company_id, incoming or {}, existing, access, record_id=record_id
-    )
-    return {"custom_fields": validated}
-
-
-async def _custom_changes(
-    session: AsyncSession,
-    record: Company | Branch | Warehouse,
-    company_id: UUID | None,
-    incoming: Mapping[str, Any] | None,
-    access: FieldAudience | None,
-    expected_version: int,
-) -> dict[str, Any]:
-    """`_custom_values` untuk update; pemanggil sudah memeriksa scope tulis. Hasilnya memuat nilai
-    lama yang digabung, jadi nilai itu wajib dibaca pada versi `expected_version` (selain itu 409,
-    sebelum validasi)."""
-    if record.version != expected_version:
-        raise VersionConflict()
-    return await _custom_values(
-        session,
-        record.__custom_fields_model__,
-        company_id,
-        incoming,
-        record.custom_fields,
-        access,
-        record.id,
-    )
-
-
-async def _custom_filters(
-    session: AsyncSession,
-    model_key: str,
-    params: ListParams,
-    company_id: UUID | None,
-    access: FieldAudience | None,
-) -> tuple[ListParams, list[sa.ColumnElement[bool]]]:
-    """`filter[cf.*]` → kriteria (ADR 0014 §6); definisi mengikuti company yang membatasi daftar."""
-    rest, terms = split_custom_filters(params)
-    if not terms:
-        return params, []
-    if access is None:
-        raise NotFilterable()
-    if company_id is None and (ctx := get_context()) is not None:
-        company_id = ctx.company_id
-    criteria = await CustomFieldService(session).filter_criteria(
-        model_key, company_id, terms, access, from_query=True
-    )
-    return rest, [criteria]
-
-
-async def read_custom_fields(
-    session: AsyncSession,
-    records: Sequence[Company] | Sequence[Branch] | Sequence[Warehouse],
-    access: FieldAudience,
-) -> list[dict[str, Any]]:
-    """Nilai field kustom yang boleh dilihat pemanggil, seurutan `records` (satu model)."""
-    if not records:
-        return []
-    return await CustomFieldService(session).serialize_many(
-        records[0].__custom_fields_model__,
-        [(getattr(r, "company_id", None), r.custom_fields) for r in records],
-        access,
-    )
-
-
 async def company_labels(
     session: AsyncSession, children: Sequence[Branch] | Sequence[Warehouse]
 ) -> dict[UUID, str]:
@@ -294,8 +207,8 @@ class CompanyService:
         *,
         access: FieldAudience | None = None,
     ) -> ListResult[Company]:
-        params, custom = await _custom_filters(self.session, "org.company", params, None, access)
-        return await self.companies.list_grammar(params, permissions, *custom)
+        params, custom = await custom_filters(self.session, "org.company", params, None, access)
+        return await self.companies.search(params, permissions, *custom)
 
     async def create(
         self,
@@ -305,15 +218,10 @@ class CompanyService:
     ) -> Company:
         values = data.model_dump(exclude={"custom_fields"})
         self.companies.check_create_scope(values)  # scope.denied sebelum aturan field kustom
-        values |= await _custom_values(
+        values |= await custom_values(
             self.session, "org.company", None, data.custom_fields, None, access, None
         )
-        try:
-            company = await self.companies.create(values)
-        except IntegrityError as exc:
-            if _is_unique_violation(exc):
-                raise CodeConflict() from exc
-            raise
+        company = await saved(self.companies.create(values))
         await self._check_logo_key(company.id, company.logo_key)  # id baru setelah create
         return company
 
@@ -382,25 +290,20 @@ class CompanyService:
         await self._require_full_company(company_id)
         values = data.model_dump(exclude_unset=True, exclude={"custom_fields"})
         # Nilai lama (field kustom, logo) hanya sah bila dibaca pada versi `expected_version`
-        # (dicek `_custom_changes`): UPDATE ber-versi (StaleDataError → 409) lalu menjamin tak ada
+        # (dicek `custom_changes`): UPDATE ber-versi (StaleDataError → 409) lalu menjamin tak ada
         # penulis lain di antaranya; 409 → transaksi batal dan penjadwalan GC ikut batal.
         current = await self.get(company_id)
-        values |= await _custom_changes(
-            self.session, current, None, data.custom_fields, access, expected_version
+        values |= await custom_changes(
+            self.session, current, data.custom_fields, access, expected_version
         )
         old_logo: str | None = None
         if "logo_key" in values:
             old_logo = current.logo_key
             if values["logo_key"] != old_logo:  # kirim ulang nilai sama tak pernah ditolak
                 await self._check_logo_key(company_id, values["logo_key"])
-        try:
-            company = await self.companies.update(
-                company_id, values, expected_version=expected_version
-            )
-        except IntegrityError as exc:
-            if _is_unique_violation(exc):
-                raise CodeConflict() from exc
-            raise
+        company = await saved(
+            self.companies.update(company_id, values, expected_version=expected_version)
+        )
         # Logo lama yang diganti/dikosongkan → objeknya dihapus GC lampiran setelah commit (#157).
         await release_replaced_storage_key(self.session, company, "logo_key", old_logo)
         return company
@@ -447,97 +350,33 @@ class CompanyService:
         return dict(updated.settings)
 
 
-class BranchService:
-    def __init__(self, session: AsyncSession) -> None:
-        self.session = session
-        self.companies = CompanyRepository(session)
-        self.branches = BranchRepository(session)
-        self.warehouses = WarehouseRepository(session)
+async def _require_company(session: AsyncSession, company_id: UUID) -> None:
+    if await CompanyRepository(session).get(company_id) is None:
+        raise RecordReferenceInvalid()
 
-    async def get(self, branch_id: UUID) -> Branch:
-        branch = await self.branches.get(branch_id)
-        if branch is None:
-            raise RecordNotFound()
-        return branch
 
-    async def list(
-        self,
-        params: ListParams = DEFAULT_LIST_PARAMS,
-        permissions: frozenset[str] = frozenset(),
-        *,
-        company_id: UUID | None = None,
-        access: FieldAudience | None = None,
-    ) -> ListResult[Branch]:
-        """Tanpa `company_id`: semua yang terlihat (company aktif & scope membatasi otomatis)."""
-        params, custom = await _custom_filters(
-            self.session, "org.branch", params, company_id, access
-        )
-        return await self.branches.search(params, permissions, *custom, company_id=company_id)
+class BranchService(ResourceService[Branch, BranchCreate, BranchUpdate]):
+    repository = BranchRepository
+    records: BranchRepository
 
     async def list_by_company(
         self, company_id: UUID, *, page: int = 1, page_size: int = 50
     ) -> Page[Branch]:
-        return await self.branches.list_by_company(company_id, page=page, page_size=page_size)
+        return await self.records.list_by_company(company_id, page=page, page_size=page_size)
 
-    async def create(
-        self,
-        data: BranchCreate,
-        *,
-        access: FieldAudience | None = None,
-    ) -> Branch:
-        values = data.model_dump(exclude={"custom_fields"})
-        self.branches.check_create_scope(values)  # scope.denied sebelum cek referensi
-        if await self.companies.get(data.company_id) is None:
-            raise RecordReferenceInvalid()
-        values |= await _custom_values(
-            self.session,
-            "org.branch",
-            data.company_id,
-            data.custom_fields,
-            None,
-            access,
-            None,
-        )
-        try:
-            return await self.branches.create(values)
-        except IntegrityError as exc:
-            if _is_unique_violation(exc):
-                raise CodeConflict() from exc
-            raise
+    async def validate(self, values: Mapping[str, Any], record: Branch | None) -> None:
+        if record is None:
+            await _require_company(self.session, values["company_id"])
 
-    async def update(
-        self,
-        branch_id: UUID,
-        data: BranchUpdate,
-        *,
-        expected_version: int,
-        access: FieldAudience | None = None,
-    ) -> Branch:
-        values = data.model_dump(exclude_unset=True, exclude={"custom_fields"})
-        branch = await self.get(branch_id)
-        self.branches.check_write_scope(lambda attr: getattr(branch, attr))
-        values |= await _custom_changes(
-            self.session, branch, branch.company_id, data.custom_fields, access, expected_version
-        )
-        try:
-            return await self.branches.update(branch_id, values, expected_version=expected_version)
-        except IntegrityError as exc:
-            if _is_unique_violation(exc):
-                raise CodeConflict() from exc
-            raise
-
-    async def soft_delete(self, branch_id: UUID, *, expected_version: int) -> UUID:
-        branch = await self.get(branch_id)  # 404 bila di luar scope/tenant, sebelum cek anak
-        self.branches.check_write_scope(lambda attr: getattr(branch, attr))
-        if await self.warehouses.has_any_for_branch(branch_id):
+    async def before_delete(self, record: Branch) -> None:
+        if await WarehouseRepository(self.session).has_any_for_branch(record.id):
             raise RecordInUse()
-        return await self.branches.soft_delete(branch_id, expected_version=expected_version)
 
     async def effective_timezone(self, branch: Branch) -> str:
         """Zona waktu cabang; bila kosong, ikut company."""
         if branch.timezone:
             return branch.timezone
-        company = await self.companies.get(branch.company_id)
+        company = await CompanyRepository(self.session).get(branch.company_id)
         if company is None:
             raise RecordNotFound()
         return company.timezone
@@ -546,7 +385,7 @@ class BranchService:
         self, company_id: UUID, branch_id: UUID | None = None, at: datetime | None = None
     ) -> date:
         """Tanggal bisnis `at` (aware; default sekarang UTC) di zona efektif branch → company."""
-        company = await self.companies.get(company_id)
+        company = await CompanyRepository(self.session).get(company_id)
         if company is None:
             raise RecordNotFound()
         branch_tz: str | None = None
@@ -558,109 +397,21 @@ class BranchService:
         return business_date(at or datetime.now(UTC), resolve_timezone(branch_tz, company.timezone))
 
 
-class WarehouseService:
-    def __init__(self, session: AsyncSession) -> None:
-        self.session = session
-        self.companies = CompanyRepository(session)
-        self.branches = BranchRepository(session)
-        self.warehouses = WarehouseRepository(session)
-
-    async def get(self, warehouse_id: UUID) -> Warehouse:
-        warehouse = await self.warehouses.get(warehouse_id)
-        if warehouse is None:
-            raise RecordNotFound()
-        return warehouse
-
-    async def list(
-        self,
-        params: ListParams = DEFAULT_LIST_PARAMS,
-        permissions: frozenset[str] = frozenset(),
-        *,
-        company_id: UUID | None = None,
-        branch_id: UUID | None = None,
-        access: FieldAudience | None = None,
-    ) -> ListResult[Warehouse]:
-        """Tanpa `company_id`: semua yang terlihat (company aktif & scope membatasi otomatis)."""
-        params, custom = await _custom_filters(
-            self.session, "org.warehouse", params, company_id, access
-        )
-        return await self.warehouses.search(
-            params, permissions, *custom, company_id=company_id, branch_id=branch_id
-        )
+class WarehouseService(ResourceService[Warehouse, WarehouseCreate, WarehouseUpdate]):
+    repository = WarehouseRepository
+    records: WarehouseRepository
 
     async def list_by_company(
         self, company_id: UUID, *, page: int = 1, page_size: int = 50
     ) -> Page[Warehouse]:
-        return await self.warehouses.list_by_company(company_id, page=page, page_size=page_size)
+        return await self.records.list_by_company(company_id, page=page, page_size=page_size)
 
-    async def _check_branch(self, company_id: UUID, branch_id: UUID | None) -> None:
+    async def validate(self, values: Mapping[str, Any], record: Warehouse | None) -> None:
         """Cabang harus ada (aktif) dan milik company yang sama; DB (FK 3 kolom) sabuk kedua."""
-        if branch_id is None:
-            return
-        branch = await self.branches.get(branch_id)
-        if branch is None or branch.company_id != company_id:
-            raise RecordReferenceInvalid()
-
-    async def create(
-        self,
-        data: WarehouseCreate,
-        *,
-        access: FieldAudience | None = None,
-    ) -> Warehouse:
-        values = data.model_dump(exclude={"custom_fields"})
-        self.warehouses.check_create_scope(values)  # scope.denied sebelum cek referensi
-        if await self.companies.get(data.company_id) is None:
-            raise RecordReferenceInvalid()
-        await self._check_branch(data.company_id, data.branch_id)
-        values |= await _custom_values(
-            self.session,
-            "org.warehouse",
-            data.company_id,
-            data.custom_fields,
-            None,
-            access,
-            None,
-        )
-        try:
-            return await self.warehouses.create(values)
-        except IntegrityError as exc:
-            if _is_unique_violation(exc):
-                raise CodeConflict() from exc
-            raise
-
-    async def update(
-        self,
-        warehouse_id: UUID,
-        data: WarehouseUpdate,
-        *,
-        expected_version: int,
-        access: FieldAudience | None = None,
-    ) -> Warehouse:
-        values = data.model_dump(exclude_unset=True, exclude={"custom_fields"})
-        warehouse = await self.get(warehouse_id)
-        # Terlihat belum tentu boleh ditulis (scope gudang saja): scope.denied sebelum aturan field.
-        self.warehouses.check_write_scope(lambda attr: getattr(warehouse, attr))
-        values |= await _custom_changes(
-            self.session,
-            warehouse,
-            warehouse.company_id,
-            data.custom_fields,
-            access,
-            expected_version,
-        )
-        if "branch_id" in values:
-            self.warehouses.check_write_scope(
-                lambda attr: values[attr] if attr in values else getattr(warehouse, attr)
-            )
-            await self._check_branch(warehouse.company_id, values["branch_id"])
-        try:
-            return await self.warehouses.update(
-                warehouse_id, values, expected_version=expected_version
-            )
-        except IntegrityError as exc:
-            if _is_unique_violation(exc):
-                raise CodeConflict() from exc
-            raise
-
-    async def soft_delete(self, warehouse_id: UUID, *, expected_version: int) -> UUID:
-        return await self.warehouses.soft_delete(warehouse_id, expected_version=expected_version)
+        company_id = values["company_id"] if record is None else record.company_id
+        if record is None:
+            await _require_company(self.session, company_id)
+        if (branch_id := values.get("branch_id")) is not None:
+            branch = await BranchRepository(self.session).get(branch_id)
+            if branch is None or branch.company_id != company_id:
+                raise RecordReferenceInvalid()
