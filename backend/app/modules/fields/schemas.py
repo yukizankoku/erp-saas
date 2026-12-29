@@ -14,7 +14,11 @@ class FieldModelRead(BaseModel):
 
 
 class FieldModelList(BaseModel):
+    """`can_create*`: petunjuk UI menurut izin dan scope pemanggil; penegakan tetap di service."""
+
     items: list[FieldModelRead]
+    can_create_shared: bool  # field untuk semua perusahaan
+    can_create_company: bool  # field untuk perusahaan aktif (X-Company-Id)
 
 
 class DefinitionRead(BaseModel):

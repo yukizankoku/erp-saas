@@ -307,10 +307,12 @@ class CustomFieldService:
         audience: FieldAudience,
     ) -> bool:
         """Petunjuk untuk UI: aturan yang sama dengan ubah dan hapus."""
+        return self.may_define(permissions, row.company_id) and is_editable(_spec(row), audience)
+
+    def may_define(self, permissions: Collection[str], company_id: UUID | None) -> bool:
         try:
-            self._authorize(permissions, row.company_id)
-            self._ensure_unrestricted([row], audience)
-        except (PermissionDenied, ScopeDenied, CompanyAccessDenied, FieldRestricted):
+            self._authorize(permissions, company_id)
+        except (PermissionDenied, ScopeDenied, CompanyAccessDenied):
             return False
         return True
 

@@ -222,7 +222,16 @@ async def test_company_scope_limits_who_defines_what(
     assert (await _delete(client, narrow, ours | {"version": 2})).status_code == 403
 
     # Company aktif: definisi company lain tidak terlihat dan tidak bisa dibuat.
+    async def may_add(who: Headers) -> tuple[bool, bool]:
+        got = (await client.get(f"{API}/models", headers=who)).json()
+        return got["can_create_shared"], got["can_create_company"]
+
     active = owner | {"X-Company-Id": x}
+    assert (await may_add(owner), await may_add(active)) == ((True, False), (True, True))
+    assert await may_add(near | {"X-Company-Id": x}) == (False, True)
+    assert await may_add(narrow | {"X-Company-Id": x}) == (False, False)
+    viewer, _ = await join(VIEW)
+    assert await may_add(viewer | {"X-Company-Id": x}) == (False, False)
     assert await _keys(client, active) == ["shared", "ours"]
     r = await client.get(f"{API}/definitions/{theirs['id']}", headers=active)
     assert _code(r) == (404, "record.not_found")

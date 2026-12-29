@@ -3026,8 +3026,15 @@ export interface components {
             /** Url */
             url: string;
         };
-        /** FieldModelList */
+        /**
+         * FieldModelList
+         * @description `can_create*`: petunjuk UI menurut izin dan scope pemanggil; penegakan tetap di service.
+         */
         FieldModelList: {
+            /** Can Create Company */
+            can_create_company: boolean;
+            /** Can Create Shared */
+            can_create_shared: boolean;
             /** Items */
             items: components["schemas"]["FieldModelRead"][];
         };

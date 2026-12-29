@@ -2730,7 +2730,16 @@
         "type": "object"
       },
       "FieldModelList": {
+        "description": "`can_create*`: petunjuk UI menurut izin dan scope pemanggil; penegakan tetap di service.",
         "properties": {
+          "can_create_company": {
+            "title": "Can Create Company",
+            "type": "boolean"
+          },
+          "can_create_shared": {
+            "title": "Can Create Shared",
+            "type": "boolean"
+          },
           "items": {
             "items": {
               "$ref": "#/components/schemas/FieldModelRead"
@@ -2740,7 +2749,9 @@
           }
         },
         "required": [
-          "items"
+          "items",
+          "can_create_shared",
+          "can_create_company"
         ],
         "title": "FieldModelList",
         "type": "object"

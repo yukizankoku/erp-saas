@@ -37,6 +37,9 @@ class FieldDefinitionService:
         )
         return DefinitionRead.model_validate(row).model_copy(update={"can_manage": can_manage})
 
+    def can_create(self, company_id: UUID | None) -> bool:
+        return self.fields.may_define(self.access.permissions, company_id)
+
     async def models(self) -> dict[str, Customizable]:
         """Jenis data yang boleh dilihat pemanggil dan modulnya aktif."""
         modules = ModuleService(self.session)
@@ -44,8 +47,7 @@ class FieldDefinitionService:
         return {
             e.key: e
             for e in sorted(customizable.entries(), key=lambda e: e.key)
-            if f"{e.key}.view" in self.access.permissions
-            and e.key.partition(".")[0] in enabled
+            if f"{e.key}.view" in self.access.permissions and e.key.partition(".")[0] in enabled
         }
 
     async def search(

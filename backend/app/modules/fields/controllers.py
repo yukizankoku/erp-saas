@@ -36,9 +36,15 @@ Configure = Annotated[AccessContext, Depends(require_permission(FIELDS_CONFIGURE
 
 @router.get("/models", response_model=FieldModelList)
 async def list_models(access: View, session: Session) -> FieldModelList:
-    models = await FieldDefinitionService(session, access).models()
+    service = FieldDefinitionService(session, access)
+    models = await service.models()
     items = [FieldModelRead(key=k, has_company=m.has_company) for k, m in models.items()]
-    return FieldModelList(items=items)
+    company = access.company_id
+    return FieldModelList(
+        items=items,
+        can_create_shared=service.can_create(None),
+        can_create_company=company is not None and service.can_create(company),
+    )
 
 
 @router.get("/definitions", response_model=DefinitionPage)
