@@ -152,11 +152,11 @@ export function AttachmentsPanel({ parentModel, id, companyId, canAttach }: Prop
           <span id={`${uid}-hint`} className="text-muted">{t("records.attachments.hint")}</span>
         </div>
       )}
-      <p role="status" className="break-words text-muted">
+      <p role="status" className="mt-2 break-words text-muted empty:hidden">
         {sending !== null ? t("records.attachments.sending", { name: sending }) : done > 0 ? t("records.attachments.done", { count: done }) : ""}
       </p>
       {errors.length > 0 && (
-        <ul role="alert" className="break-words text-danger">
+        <ul role="alert" className="mt-2 break-words text-danger">
           {errors.map((message, i) => <li key={i}>{message}</li>)}
         </ul>
       )}

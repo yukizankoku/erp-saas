@@ -17,7 +17,7 @@ sys.path.insert(0, str(ROOT / "scripts"))
 import new_module  # noqa: E402
 from new_module import ModuleSpec, Target, generated_files  # noqa: E402
 
-EXAMPLE = yaml.safe_load((ROOT / "scripts/module_specs/contacts.example.yaml").read_text("utf-8"))
+EXAMPLE = yaml.safe_load((ROOT / "backend/app/modules/contacts/module.yaml").read_text("utf-8"))
 TARGETS = {
     "org.company": Target(table="companies", in_company=False, module="org"),
     "org.branch": Target(table="branches", in_company=True, module="org"),
@@ -35,6 +35,11 @@ def _spec(change: dict[str, Any] | None = None, **field: Any) -> dict[str, Any]:
 
 def test_the_repository_matches_its_specifications() -> None:
     assert new_module.main(["--check"]) == 0
+
+
+def test_the_check_only_module_is_not_released() -> None:
+    """`module_specs/demo.yaml` hanya untuk check_generator.sh, yang bekerja di salinan repo."""
+    assert not (ROOT / "backend/app/modules/demo").exists()
 
 
 @pytest.mark.parametrize(

@@ -21,7 +21,7 @@ const RESTORE = `POST /api/v1/recycle-bin/branches/${B1.id}/restore`;
 function setup(handlers: Record<string, (r: Request) => Response> = {}) {
   const f = mockApi({
     "POST /api/v1/auth/refresh": () => jsonResponse(200, TOKEN),
-    [LIST]: () => jsonResponse(200, { items: [B1, C1], page: 1, page_size: 50, has_more: false }),
+    [LIST]: () => jsonResponse(200, { items: [B1, C1], page: 1, page_size: 50, has_more: false, models: ["branches", "companies", "contacts"] }),
     ...handlers,
   });
   vi.stubGlobal("fetch", f);
@@ -48,6 +48,8 @@ describe("Recycle Bin", () => {
     const f = setup();
     render(<App />);
     await screen.findByText("JKT");
+    const options = [...screen.getByLabelText<HTMLSelectElement>("Jenis data").options].map((o) => o.textContent);
+    expect(options).toEqual(["Semua jenis", "Cabang", "Perusahaan", "Kontak"]); // termasuk modul hasil generate
     fireEvent.change(screen.getByLabelText("Jenis data"), { target: { value: "branches" } });
     await waitFor(() => expect(f.calls.filter((c) => c.key === LIST).length).toBe(2));
   });
@@ -55,7 +57,7 @@ describe("Recycle Bin", () => {
   it("pulihkan: konfirmasi lalu POST restore dan daftar dimuat ulang", async () => {
     let restored = false;
     const f = setup({
-      [LIST]: () => jsonResponse(200, { items: restored ? [] : [B1], page: 1, page_size: 50, has_more: false }),
+      [LIST]: () => jsonResponse(200, { items: restored ? [] : [B1], page: 1, page_size: 50, has_more: false, models: ["branches", "companies", "contacts"] }),
       [RESTORE]: () => {
         restored = true;
         return jsonResponse(200, { model: "branches", id: B1.id, restored: [{ model: "branches", id: B1.id }] });
@@ -73,7 +75,7 @@ describe("Recycle Bin", () => {
 
   it("restore bentrok (409) menampilkan pesan dan data tetap di daftar", async () => {
     setup({
-      [LIST]: () => jsonResponse(200, { items: [B1], page: 1, page_size: 50, has_more: false }),
+      [LIST]: () => jsonResponse(200, { items: [B1], page: 1, page_size: 50, has_more: false, models: ["branches", "companies", "contacts"] }),
       [RESTORE]: () => problem(409, "recycle.restore_conflict"),
     });
     render(<App />);
@@ -106,7 +108,7 @@ describe("Recycle Bin: konkurensi & error", () => {
       [LIST]: (async (req: Request) => {
         const model = new URL(req.url).searchParams.get("model");
         if (model === null && n++ > 0) await slow; // panggilan "semua" kedua tertahan
-        return jsonResponse(200, { items: model === "branches" ? [B1] : [C1], page: 1, page_size: 50, has_more: false });
+        return jsonResponse(200, { items: model === "branches" ? [B1] : [C1], page: 1, page_size: 50, has_more: false, models: ["branches", "companies", "contacts"] });
       }) as unknown as (r: Request) => Response,
     });
     render(<App />);
@@ -125,7 +127,7 @@ describe("Recycle Bin: konkurensi & error", () => {
     setup({
       [LIST]: () => {
         calls += 1;
-        return calls === 1 ? jsonResponse(200, { items: [B1], page: 1, page_size: 50, has_more: true }) : problem(500, "internal");
+        return calls === 1 ? jsonResponse(200, { items: [B1], page: 1, page_size: 50, has_more: true, models: ["branches"] }) : problem(500, "internal");
       },
     });
     render(<App />);

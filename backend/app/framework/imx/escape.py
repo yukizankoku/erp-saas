@@ -28,6 +28,13 @@ def escape_formula(value: str) -> str:
     return value
 
 
+def unescape_formula(value: str) -> str:
+    """Kebalikan `escape_formula`: `'+62811` hasil ekspor kembali menjadi `+62811` saat diimpor.
+    Kutip lain (mis. `'t Hart`) adalah isi dan tidak disentuh."""
+    bare = value[1:]
+    return bare if value.startswith("'") and escape_formula(bare) != bare else value
+
+
 def safe_cell(value: Any) -> Any:
     """String di-escape dan dibersihkan dari karakter kontrol; angka (termasuk negatif), bool, None,
     tanggal tetap; tipe lain → str."""

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Generator modul backend dari spesifikasi YAML (PRD §5.10 butir 6, ADR 0021).
 
-    uv run --project backend python scripts/new_module.py scripts/module_specs/contacts.example.yaml
+    uv run --project backend python scripts/new_module.py scripts/module_specs/demo.yaml
     uv run --project backend python scripts/new_module.py            # tulis ulang semua modul
     uv run --project backend python scripts/new_module.py --check    # CI: harus sama
 
@@ -68,6 +68,7 @@ class FieldSpec(_Strict):
     max: int = Field(default=200, ge=1, le=5000)
     options: dict[Name, Label] = Field(default_factory=dict)
     ref: str | None = Field(default=None, pattern=r"^[a-z][a-z0-9_]*\.[a-z][a-z0-9_]*$")
+    personal: bool = False  # data pribadi: nilainya tidak ditulis ke log audit (ADR 0010 §6)
 
     @model_validator(mode="after")
     def _consistent(self) -> Self:
@@ -325,6 +326,8 @@ def _model(spec: ModuleSpec, r: ResourceSpec, targets: dict[str, Target]) -> str
             f'\n    __approval__ = ApprovalSpec(document_type="{key}", context={context!r}, '
             f'link="{spec.route(r)}?id={{id}}", label_column="code")'
         )
+    if personal := ", ".join(repr(f.name) for f in r.fields if f.personal):
+        marks += f"\n    __audit_personal__: ClassVar[frozenset[str]] = frozenset({{{personal}}})"
     listed = ["code", *[f.name for f in r.fields if f.type != "long_text"][:5]]
     status = ["approval_status"] * bool(r.approval)
     return f"""
@@ -730,6 +733,7 @@ def i18n_keys(spec: ModuleSpec) -> dict[str, tuple[str, str]]:
     out = {f"{prefix}.{m}": (spec.label.id, spec.label.en) for prefix in ("module", "menu")}
     for r in spec.resources:
         key, pair = spec.key(r), (r.label.id, r.label.en)
+        out[f"audit.entity.{spec.table(r)}"] = pair  # Log Audit dan Recycle Bin memakai nama tabel
         out |= {f"menu.{key}": pair, key: pair, f"model.{key}": pair, f"model.{key}.plural": pair}
         out |= {f"field.{key}.{n}": label for n, label in labels_of(r).items()}
         for f in r.fields:

@@ -29,6 +29,9 @@ function splitCustom(changes: AuditEvent["changes"]): AuditEvent["changes"] {
   return rest;
 }
 
+/** Kolom sistem: perusahaan sudah tampil di atas halaman, dan hapus/pulihkan sudah disebut aksinya. */
+const HIDDEN = new Set(["company_id", "deleted_at", "deleted_by", "delete_batch_id"]);
+
 /** Pengajuan tanpa alur yang cocok (ADR 0021 §8). */
 const autoApproved = (i: AuditEvent) => i.action === "status_change" && i.changes?.approval === "not_required";
 
@@ -99,7 +102,7 @@ export function HistoryPanel({ model, can, entityType, id, row }: { model: Model
               </p>
               <ul>
                 {/* Company tidak pernah berubah dan sudah terlihat di bilah atas. */}
-                {changeRows(autoApproved(i) ? null : splitCustom(i.changes)).filter((r) => r.field !== "company_id").map((r) => {
+                {changeRows(autoApproved(i) ? null : splitCustom(i.changes)).filter((r) => !HIDDEN.has(r.field)).map((r) => {
                   const f = fields.get(r.field);
                   return (
                     <li key={r.field} className="break-words">

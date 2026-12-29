@@ -2,7 +2,7 @@ import { formatDateTime, startOfDay } from "@erp/i18n";
 import { Button, Input, Select, Table, Td, Th } from "@erp/ui";
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "react";
 
-import { AUDIT_ACTIONS, changeRows, createAuditApi } from "../audit/api";
+import { AUDIT_ACTIONS, changeRows, createAuditApi, entityName, namedEntities } from "../audit/api";
 import type { AuditEvent, Shown } from "../audit/api";
 import { useAuth } from "../auth/AuthProvider";
 import { isForbidden } from "../auth/errors";
@@ -10,13 +10,6 @@ import { useCompany } from "../company/CompanyContext";
 import { useI18n } from "../i18n-context";
 
 const PAGE_SIZE = 50;
-/** Jenis yang punya nama terjemahan; jenis lain tetap tampil dengan nama teknisnya. */
-const ENTITIES = [
-  "companies", "branches", "warehouses", "attachments", "iam_memberships", "iam_roles", "approval_flows", "approval_requests",
-  "number_series", "exchange_rates", "custom_field_definitions", "users", "tenant_plans", "tenant_modules", "iam_membership_roles",
-  "iam_membership_scopes", "approval_flow_versions", "approval_flow_routes", "approval_flow_levels", "notification_settings",
-  "notification_preferences",
-];
 const SOURCES = ["ui", "api", "sync", "import", "system"];
 const NO_FILTER = { action: "", entity: "", from: "", to: "" };
 
@@ -83,7 +76,8 @@ export default function AuditLog() {
   const set = (k: keyof typeof NO_FILTER) => (e: { target: { value: string } }) => setFilter((p) => ({ ...p, [k]: e.target.value }));
   const filtered = Object.values(filter).some(Boolean);
   const actionName = (a: string): string => (AUDIT_ACTIONS.includes(a) ? t(`audit.action.${a}`) : a);
-  const entityName = (e: string): string => (ENTITIES.includes(e) ? t(`audit.entity.${e}`) : e);
+  const nameOf = (e: string): string => entityName(e, t);
+  const entities = useMemo(() => namedEntities().map((e) => ({ key: e, name: entityName(e, t) })).sort((a, b) => a.name.localeCompare(b.name, locale)), [t, locale]);
   const value = (v: Shown) =>
     v.kind === "text" ? v.text : <span className="text-muted">{t(v.kind === "redacted" ? "audit.redacted" : "audit.empty_value")}</span>;
 
@@ -154,9 +148,9 @@ export default function AuditLog() {
           <label htmlFor="audit-entity">{t("audit.filter.entity")}</label>
           <Select id="audit-entity" value={filter.entity} onChange={set("entity")}>
             <option value="">{t("audit.filter.all")}</option>
-            {ENTITIES.map((e) => (
-              <option key={e} value={e}>
-                {entityName(e)}
+            {entities.map((e) => (
+              <option key={e.key} value={e.key}>
+                {e.name}
               </option>
             ))}
           </Select>
@@ -232,7 +226,7 @@ export default function AuditLog() {
                           {i.actor_name ?? (i.actor_user_id ? short(i.actor_user_id) : t("audit.system"))}
                         </Td>
                         <Td>{actionName(i.action)}</Td>
-                        <Td>{i.entity_type ? entityName(i.entity_type) : "—"}</Td>
+                        <Td>{i.entity_type ? nameOf(i.entity_type) : "—"}</Td>
                         <Td>{SOURCES.includes(i.source) ? t(`audit.source.${i.source}`) : i.source}</Td>
                         <Td>
                           <Button

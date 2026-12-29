@@ -21,6 +21,7 @@ class DeletedPage(BaseModel):
     page: int
     page_size: int
     has_more: bool
+    models: list[str]  # jenis yang boleh dilihat pemanggil, untuk pilihan filter
 
 
 class RestoredRef(BaseModel):

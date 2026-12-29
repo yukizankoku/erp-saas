@@ -2,6 +2,7 @@ import { formatDateTime } from "@erp/i18n";
 import { Button, Dialog, DialogClose, DialogContent, Select, Table, Td, Th } from "@erp/ui";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
+import { entityName } from "../audit/api";
 import { useAuth } from "../auth/AuthProvider";
 import { useErrorMessage } from "../auth/errors";
 import { useI18n } from "../i18n-context";
@@ -9,8 +10,6 @@ import { createRecycleApi, isForbidden } from "../recycle/api";
 import type { DeletedItem } from "../recycle/api";
 
 const PAGE_SIZE = 50;
-/** Jenis recyclable saat ini (opt-in backend); jenis lain tetap tampil dengan nama teknisnya. */
-const MODELS = ["companies", "branches", "warehouses"];
 const short = (id: string): string => id.slice(0, 8);
 
 export default function RecycleBin() {
@@ -20,6 +19,7 @@ export default function RecycleBin() {
   const api = useMemo(() => createRecycleApi(client), [client]);
   const [model, setModel] = useState("");
   const [items, setItems] = useState<DeletedItem[] | null>(null);
+  const [models, setModels] = useState<string[]>([]); // jenis yang boleh dilihat, dari server
   const [page, setPage] = useState(1);
   const [hasMore, setHasMore] = useState(false);
   const [state, setState] = useState<"ok" | "forbidden" | "error">("ok");
@@ -40,6 +40,7 @@ export default function RecycleBin() {
         setItems((prev) => (nextPage > 1 && prev ? [...prev, ...res.items] : res.items));
         setPage(nextPage);
         setHasMore(res.has_more);
+        setModels(res.models);
         setState("ok");
       } catch (e) {
         if (mine !== seq.current) return;
@@ -56,7 +57,7 @@ export default function RecycleBin() {
     void load(1);
   }, [load]);
 
-  const modelName = (m: string): string => (MODELS.includes(m) ? t(`recycle.model.${m}`) : m);
+  const modelName = (m: string): string => entityName(m, t);
   const labelOf = (i: DeletedItem): string => i.label ?? t("recycle.no_label");
 
   const confirm = async () => {
@@ -83,9 +84,9 @@ export default function RecycleBin() {
         <label htmlFor="recycle-model">{t("recycle.filter.model")}</label>
         <Select id="recycle-model" value={model} onChange={(e) => setModel(e.target.value)}>
           <option value="">{t("recycle.filter.all")}</option>
-          {MODELS.map((m) => (
+          {models.map((m) => (
             <option key={m} value={m}>
-              {t(`recycle.model.${m}`)}
+              {modelName(m)}
             </option>
           ))}
         </Select>

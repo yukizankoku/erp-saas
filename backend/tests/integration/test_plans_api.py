@@ -11,6 +11,7 @@ from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
 
 from app.core.ids import uuid7
 from app.core.plans.catalog import ENTITLEMENT_KEYS, PLANS
+from app.core.plans.generated_modules import GENERATED_MODULES
 from app.modules.iam.provisioning import provision_tenant
 from app.modules.iam.services import ScopeSpec
 from tests.integration.iam_helpers import (
@@ -152,7 +153,8 @@ async def test_unlimited_is_null(
     headers = await _hdr(app, client, admin_engine, world, [VIEW])
     body = (await client.get(URL, headers=headers)).json()
     assert (body["plan_code"], body["status"]) == ("enterprise", "active")
-    assert body["limits"] == {k: ([] if k == "modules" else None) for k in ENTITLEMENT_KEYS}
+    modules = sorted(GENERATED_MODULES)
+    assert body["limits"] == {k: (modules if k == "modules" else None) for k in ENTITLEMENT_KEYS}
 
 
 async def test_expired_trial_effective_status_and_overrides_not_exposed(

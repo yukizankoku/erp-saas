@@ -14,7 +14,8 @@ perubahan nyata tidak menghasilkan baris. Insert memakai Core `insert()` pada ta
 ORM) sehingga tidak memicu flush/listener lagi dan tak melalui filter ORM.
 
 Model dapat mengatur: `__audit_exclude__` (kolom dihilangkan), `__audit_redact__` (kolom
-diredaksi), `__audit_disabled__ = True` (model tidak diaudit sama sekali).
+diredaksi), `__audit_personal__` (data pribadi: diredaksi juga, tetapi tetap bisa diekspor),
+`__audit_disabled__ = True` (model tidak diaudit sama sekali).
 """
 
 import logging
@@ -52,6 +53,10 @@ def _model_set(entity: BaseRecord, name: str) -> frozenset[str]:
     return frozenset(getattr(type(entity), name, ()) or ())
 
 
+def _redacted(entity: BaseRecord) -> frozenset[str]:
+    return _model_set(entity, "__audit_redact__") | _model_set(entity, "__audit_personal__")
+
+
 def _column_keys(entity: BaseRecord) -> list[str]:
     return [a.key for a in inspect(entity).mapper.column_attrs]
 
@@ -63,7 +68,7 @@ def _skip(entity: BaseRecord) -> bool:
 def snapshot(entity: BaseRecord) -> dict[str, Any]:
     """Nilai kolom non-noise yang terisi (create/delete fisik); field sensitif diredaksi."""
     exclude = _model_set(entity, "__audit_exclude__")
-    redact = _model_set(entity, "__audit_redact__")
+    redact = _redacted(entity)
     state = inspect(entity)
     out: dict[str, Any] = {}
     for key in _column_keys(entity):
@@ -83,7 +88,7 @@ def diff(entity: BaseRecord) -> dict[str, dict[str, Any]]:
     Field sensitif: `old`/`new` = `[redacted]` (perubahan tercatat, nilainya tidak).
     """
     exclude = _model_set(entity, "__audit_exclude__")
-    redact = _model_set(entity, "__audit_redact__")
+    redact = _redacted(entity)
     state = inspect(entity)
     out: dict[str, dict[str, Any]] = {}
     for key in _column_keys(entity):

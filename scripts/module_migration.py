@@ -21,6 +21,9 @@ from app.modules.registry import registry
 
 TEMPLATE = '''"""Modul {module}: tabel, RLS, dan izin role Admin tenant lama (ADR 0021)
 
+Downgrade menghapus tabelnya beserta isinya. Izin role, log audit, lampiran, definisi field kustom,
+seri nomor, dan pengajuan milik modul ini tidak ikut dihapus.
+
 Revision ID: {revision}
 Revises: {down}
 """

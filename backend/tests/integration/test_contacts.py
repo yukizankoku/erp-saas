@@ -1,5 +1,5 @@
 # ruff: noqa: F811
-"""Uji modul contoh hasil generate; disalin ke `tests/integration/` pada salinan repo."""
+"""Modul contoh Kontak: semua fitur "di setiap menu" bekerja tanpa kode modul (#23, ADR 0021)."""
 
 import asyncio
 import io
@@ -21,7 +21,7 @@ from tests.integration.conftest import APP_TEST_ROLE
 from tests.integration.iam_helpers import World, add_member, tenant_headers
 from tests.integration.test_attachments import att_tables  # noqa: F401
 from tests.integration.test_auth import Factory, auth_tables  # noqa: F401
-from tests.integration.test_custom_fields import cf_tables  # noqa: F401
+from tests.integration.test_custom_fields import cf_tables, define  # noqa: F401
 from tests.integration.test_iam import app, client, iam_tables, world  # noqa: F401
 from tests.integration.test_org import org_tables  # noqa: F401
 from tests.integration.test_org_custom_fields_api import _branch, _code, _member, _owner, factory  # noqa: F401
@@ -57,7 +57,7 @@ async def test_crud_references_scope_and_files(
     record = created.json()
     assert record["credit_limit"] == "1500000.5000"
     assert (record["category_id_label"], record["branch_id_label"]) == ("Utama", "Cabang GX")
-    assert record["is_active"] is False
+    assert record["is_taxable"] is False
 
     for change in ({"branch_id": str(far)}, {"category_id": str(world.company_x)}):
         r = await client.post(f"{API}/contacts", headers=owner, json=body | {"code": "C2"} | change)
@@ -69,13 +69,13 @@ async def test_crud_references_scope_and_files(
 
     url, etag = f"{API}/contacts/{record['id']}", {"If-Match": created.headers["etag"]}
     changed = await client.patch(
-        url, headers=owner | etag, json={"credit_limit": None, "is_active": True}
+        url, headers=owner | etag, json={"credit_limit": None, "is_taxable": True}
     )
     assert changed.status_code == 200, changed.text
-    assert (changed.json()["credit_limit"], changed.json()["is_active"]) == (None, True)
+    assert (changed.json()["credit_limit"], changed.json()["is_taxable"]) == (None, True)
     assert (await client.patch(url, headers=owner | etag, json={"name": "X"})).status_code == 409
 
-    # Scope satu cabang: record cabang lain (dan tanpa cabang) tidak terlihat.
+    # Pengguna di company lain tidak melihat record ini.
     codes = [f"contacts.contact.{a}" for a in ("view", "create", "edit")]
     scopes = [ScopeSpec(company_id=world.company_y, branch_id=far)]
     other = await _member(app, client, admin_engine, world, codes, scopes)
@@ -109,6 +109,126 @@ async def test_crud_references_scope_and_files(
     latest = (await client.get(url, headers=owner)).headers["etag"]
     assert (await client.delete(url, headers=owner | {"If-Match": latest})).status_code == 204
     assert (await client.get(url, headers=owner)).status_code == 404
+
+
+async def test_one_branch_of_a_company_never_reaches_another(
+    app: Any, client: httpx.AsyncClient, admin_engine: AsyncEngine, world: World, factory: Factory,
+    ready: None,
+) -> None:  # fmt: skip
+    owner = await _owner(app, client, admin_engine, world)
+    own = await _branch(factory, world, world.company_x, "GX")
+    far = await _branch(factory, world, world.company_x, "GZ")
+    body = {"company_id": str(world.company_x), "name": "PT Satu", "kind": "customer"}
+    ids = {}
+    for code, branch in (("OWN", str(own)), ("FAR", str(far)), ("NONE", None)):
+        made = await client.post(
+            f"{API}/contacts", headers=owner, json=body | {"code": code, "branch_id": branch}
+        )
+        assert made.status_code == 201, made.text
+        ids[code] = made.json()["id"]
+    actions = ("view", "create", "edit", "delete", "export", "import")
+    who = await _member(
+        app, client, admin_engine, world,
+        [f"contacts.contact.{a}" for a in actions] + ["org.branch.view", "core.audit.view"],
+        [ScopeSpec(company_id=world.company_x, branch_id=own)],
+    )  # fmt: skip
+
+    listed = (await client.get(f"{API}/contacts", headers=who)).json()["items"]
+    assert [r["code"] for r in listed] == ["OWN"]
+    out = await client.get(
+        f"{API}/contacts/export", headers=who, params={"format": "csv", "columns": "code"}
+    )
+    assert "OWN" in out.text and "FAR" not in out.text and "NONE" not in out.text
+
+    tag = {"If-Match": '"1"'}
+    for code in ("FAR", "NONE"):
+        url = f"{API}/contacts/{ids[code]}"
+        for answer in (
+            await client.get(url, headers=who),
+            await client.patch(url, headers=who | tag, json={"name": "X"}),
+            await client.delete(url, headers=who | tag),
+            await client.post(f"{url}/submit", headers=who | tag),
+        ):
+            assert answer.status_code == 404, (code, answer.request.method, answer.text)
+        trail = await client.get(f"/api/v1/audit/records/contacts/{ids[code]}", headers=who)
+        assert trail.status_code == 404 or trail.json()["items"] == []
+    # Record sendiri tidak bisa dipindah ke cabang lain, dan yang baru tidak bisa dibuat di sana.
+    for branch in (str(far), None):
+        moved = await client.patch(
+            f"{API}/contacts/{ids['OWN']}", headers=who | tag, json={"branch_id": branch}
+        )
+        assert moved.status_code in (403, 422), moved.text
+        fresh = await client.post(
+            f"{API}/contacts", headers=who, json=body | {"code": "NEW", "branch_id": branch}
+        )
+        assert fresh.status_code in (403, 422), fresh.text
+    company = await _company_code(admin_engine, world)
+    sent = await client.post(
+        f"{API}/contacts/import",
+        headers=who | {"Content-Type": "application/octet-stream"},
+        params={"dry_run": "false"},
+        content=f"company_id,code,name,kind,branch_id\n{company},NEW,PT,customer,GZ\n",
+    )
+    assert sent.status_code != 200 or sent.json()["created"] == 0, sent.text
+    codes = {
+        r["code"] for r in (await client.get(f"{API}/contacts", headers=owner)).json()["items"]
+    }
+    assert codes == {"OWN", "FAR", "NONE"}
+
+
+async def test_personal_data_never_reaches_the_audit_log(
+    app: Any, client: httpx.AsyncClient, admin_engine: AsyncEngine, world: World, factory: Factory,
+    ready: None,
+) -> None:  # fmt: skip
+    """`personal: true`: log audit tidak bisa dihapus, jadi hanya mencatat bahwa isinya berubah."""
+    owner = await _owner(app, client, admin_engine, world)
+    personal = {
+        "email": "rahasia@contoh.test", "phone": "+62811000111",
+        "address": "Jalan Rahasia 1", "notes": "Catatan rahasia",
+    }  # fmt: skip
+    body = {"company_id": str(world.company_x), "code": "C1", "name": "PT Satu", "kind": "customer"}
+    made = await client.post(f"{API}/contacts", headers=owner, json=body | personal)
+    assert made.status_code == 201, made.text
+    assert {k: made.json()[k] for k in personal} == personal
+    url = f"{API}/contacts/{made.json()['id']}"
+
+    # Tetap bisa diekspor, dan nomor telepon kembali utuh saat berkasnya diimpor.
+    columns = "company_id,code,name,kind,phone,email"
+    out = await client.get(
+        f"{API}/contacts/export", headers=owner, params={"format": "csv", "columns": columns}
+    )
+    assert "rahasia@contoh.test" in out.text
+    back = await client.post(
+        f"{API}/contacts/import",
+        headers=owner | {"Content-Type": "application/octet-stream"},
+        params={"dry_run": "false"},
+        content=out.content,
+    )
+    assert back.status_code == 200, back.text
+    latest = await client.get(url, headers=owner)
+    assert latest.json()["phone"] == "+62811000111"
+
+    changed = await client.patch(
+        url,
+        headers=owner | {"If-Match": latest.headers["etag"]},
+        json={"email": "baru@contoh.test"},
+    )
+    tag = {"If-Match": changed.headers["etag"]}
+    assert (await client.delete(url, headers=owner | tag)).status_code == 204
+    purged = await client.delete(f"/api/v1/recycle-bin/contacts/{made.json()['id']}", headers=owner)
+    assert purged.status_code == 204, purged.text
+    async with admin_engine.connect() as conn:
+        rows = (
+            await conn.execute(
+                text("SELECT action, changes::text FROM audit_log WHERE entity_id = :i"),
+                {"i": made.json()["id"]},
+            )
+        ).all()
+    assert {"create", "update", "delete", "purge"} <= {r[0] for r in rows}
+    for action, changes in rows:
+        for value in (*personal.values(), "baru@contoh.test"):
+            assert value not in changes, (action, changes)
+    assert any("[redacted]" in r[1] for r in rows if r[0] == "update")
 
 
 async def test_codes_come_from_the_number_series(
@@ -348,6 +468,7 @@ async def test_submit_guards_races_module_rules_and_notifications(
 
 async def test_attachments_follow_the_approval_and_the_module(
     app: Any, client: httpx.AsyncClient, admin_engine: AsyncEngine, world: World, ready: None,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:  # fmt: skip
     storage = MemoryStorage(UrlSigner("test-secret-not-real-0123456789abcdef"))
     app.dependency_overrides[get_storage] = lambda: storage
@@ -369,14 +490,36 @@ async def test_attachments_follow_the_approval_and_the_module(
                 {"s": value, "i": record},
             )
 
-    assert (await put()).status_code == 200
+    # Konfirmasi yang sedang berjalan menahan pengajuan, jadi berkas tidak menyusul diam-diam.
+    reading, resume = asyncio.Event(), asyncio.Event()
+    read = storage.get
+
+    async def slow(key: str, **kw: Any) -> bytes:
+        reading.set()
+        await resume.wait()
+        return await read(key, **kw)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(storage, "get", slow)
+        confirming = asyncio.create_task(put())
+        await reading.wait()
+        submitting = asyncio.create_task(
+            client.post(f"{API}/contacts/{record}/submit", headers=owner | {"If-Match": '"1"'})
+        )
+        await asyncio.sleep(0.4)
+        assert not submitting.done()
+        resume.set()
+    assert (await confirming).status_code == 200
+    assert (await submitting).json()["approval_status"] == "approved"  # tanpa alur
+    assert await listed() == ["kontrak.pdf"]
+
     await status("pending")  # penyetuju menilai berkas yang sama dengan pengaju
     assert _code(await put()) == (409, "record.approval_pending")
     assert await listed() == ["kontrak.pdf"]
     await status("approved")
     assert (await put()).status_code == 200
     after = (await client.get(f"{API}/contacts/{record}", headers=owner)).json()
-    assert (after["approval_status"], after["version"]) == ("approved", 1)
+    assert (after["approval_status"], after["version"]) == ("approved", 2)  # versi dari pengajuan
 
     async with admin_engine.begin() as conn:
         await conn.execute(
@@ -385,6 +528,83 @@ async def test_attachments_follow_the_approval_and_the_module(
         )
     assert (await listed()).status_code == 404
     assert (await put()).status_code == 404
+
+
+async def test_custom_fields_history_and_recycle_bin(
+    app: Any, client: httpx.AsyncClient, admin_engine: AsyncEngine, world: World, factory: Factory,
+    ready: None,
+) -> None:  # fmt: skip
+    model = "contacts.contact"
+    await define(factory, world.tenant_id, "npwp", model_key=model, required=True, filterable=True)
+    await define(factory, world.tenant_id, "secret", model_key=model, visible_role_ids=[])
+    storage = MemoryStorage(UrlSigner("test-secret-not-real-0123456789abcdef"))
+    app.dependency_overrides[get_storage] = lambda: storage
+    owner = await _owner(app, client, admin_engine, world)
+    actions = ("view", "create", "edit", "delete", "export")
+    perms = [f"contacts.contact.{a}" for a in actions]
+    perms += ["core.audit.view", "core.recycle.view", "core.recycle.restore"]
+    perms += ["core.attachments.view", "core.attachments.create"]
+    who = await _member(app, client, admin_engine, world, perms)
+
+    meta = (await client.get(f"/api/v1/meta/models/{model}", headers=who)).json()
+    assert [f["key"] for f in meta["fields"] if f["key"].startswith("cf.")] == ["cf.npwp"]
+    assert {p["key"] for p in meta["panels"]} == {"audit", "attachments"}
+
+    body = {"company_id": str(world.company_x), "code": "C1", "name": "PT Satu"}
+    body |= {"kind": "customer"}
+    bare = await client.post(f"{API}/contacts", headers=who, json=body)
+    assert bare.status_code == 422, bare.text
+    made = await client.post(
+        f"{API}/contacts", headers=who, json=body | {"custom_fields": {"npwp": "01.234"}}
+    )
+    assert made.status_code == 201, made.text
+    url = f"{API}/contacts/{made.json()['id']}"
+    assert made.json()["custom_fields"] == {"npwp": "01.234"}
+    found = await client.get(
+        f"{API}/contacts", headers=who, params={"filter[cf.npwp][eq]": "01.234"}
+    )
+    assert [r["code"] for r in found.json()["items"]] == ["C1"]
+
+    # Field kustom adalah isi yang disetujui juga; field tersembunyi tidak hilang saat disimpan.
+    hidden = {"npwp": "01.234", "secret": "x"}
+    tag = {"If-Match": made.headers["etag"]}
+    filled = await client.patch(url, headers=owner | tag, json={"custom_fields": hidden})
+    assert filled.status_code == 200, filled.text
+    done = await client.post(f"{url}/submit", headers=owner | {"If-Match": filled.headers["etag"]})
+    assert done.json()["approval_status"] == "approved", done.text
+    changed = await client.patch(
+        url, headers=who | {"If-Match": done.headers["etag"]},
+        json={"custom_fields": {"npwp": "99.999"}},
+    )  # fmt: skip
+    assert changed.status_code == 200, changed.text
+    assert changed.json()["approval_status"] == "draft"
+    full = (await client.get(url, headers=owner)).json()["custom_fields"]
+    assert full == {"npwp": "99.999", "secret": "x"}
+
+    entity = meta["endpoints"]["audit_entity_type"]
+    events = await client.get(
+        f"/api/v1/audit/records/{entity}/{made.json()['id']}",
+        headers=who,
+    )
+    assert events.status_code == 200, events.text
+    assert {"create", "update"} <= {e["action"] for e in events.json()["items"]}
+
+    record = made.json()["id"]
+    sent = await attach(client, storage, world.tenant_id, who, model, record)
+    assert sent.status_code == 200, sent.text
+    tag = {"If-Match": changed.headers["etag"]}
+    assert (await client.delete(url, headers=who | tag)).status_code == 204
+    assert (await names(client, who, model, record)).status_code == 404
+    bin_url = "/api/v1/recycle-bin"
+    listing = (await client.get(bin_url, headers=who, params={"model": entity})).json()
+    (item,), viewable = listing["items"], listing["models"]
+    assert viewable == [entity]  # kategori kontak dan cabang butuh izin lihatnya sendiri
+    assert (item["model"], item["id"]) == (entity, record)
+    back = await client.post(f"{bin_url}/{entity}/{record}/restore", headers=who)
+    assert back.status_code == 200, back.text
+    again = (await client.get(url, headers=who)).json()
+    assert (again["code"], again["custom_fields"]) == ("C1", {"npwp": "99.999"})
+    assert await names(client, who, model, record) == ["kontrak.pdf"]
 
 
 async def _company_code(admin: AsyncEngine, world: World) -> str:
