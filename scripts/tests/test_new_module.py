@@ -72,6 +72,27 @@ def test_a_tenant_wide_record_cannot_point_into_one_company() -> None:
         new_module.check_targets(ModuleSpec.model_validate(data), TARGETS)
 
 
+def test_a_record_must_carry_the_branch_of_what_it_points_to() -> None:
+    """Tanpa `branch_id` sendiri, pengguna satu cabang membaca alamat pelanggan cabang lain."""
+    data = copy.deepcopy(EXAMPLE)
+    label = {"id": "X", "en": "X"}
+    fields = [
+        {"name": "name", "type": "text", "required": True, "label": label},
+        {"name": "contact_id", "type": "ref", "ref": "contacts.contact", "label": label},
+    ]
+    address = {"name": "address", "plural": "addresses", "label": label, "fields": fields}
+    data["resources"].append(address)
+    targets = TARGETS | {
+        "contacts.contact": TARGETS["contacts.contact"].model_copy(
+            update={"limited_by": frozenset({"branch"})}
+        )
+    }
+    with pytest.raises(SystemExit, match="limited by"):
+        new_module.check_targets(ModuleSpec.model_validate(data), targets)
+    fields.append({"name": "branch_id", "type": "ref", "ref": "org.branch", "label": label})
+    new_module.check_targets(ModuleSpec.model_validate(data), targets)
+
+
 def test_labels_are_only_ever_string_literals() -> None:
     hostile = "\"\"\"'); __import__('os').system('x') #{0}\\"
     spec = ModuleSpec.model_validate(

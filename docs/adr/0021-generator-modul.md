@@ -62,6 +62,9 @@ Modul pemilik mendaftarkan sumber dayanya sekali: `resources.register(Resource(k
 Pagar supaya modul baru tidak salah diam-diam:
 - Pendaftaran gagal saat startup bila kolom `company_id`, `branch_id`, atau `warehouse_id` tidak dipetakan ke scope, bila
   `company_id` bisa diubah, atau bila kolom FK yang bisa diisi tidak punya `ref`.
+- Startup gagal (`resources.check()`) bila rujukan menunjuk data yang dibatasi per cabang/gudang sedangkan record
+  perujuknya tidak, mis. alamat → pelanggan tanpa `branch_id` sendiri: pengguna satu cabang akan membaca data cabang lain.
+  Generator menolak spesifikasi seperti itu lebih awal.
 - Meta-test: setiap turunan `ResourceService` di `app` terdaftar, dan setiap kunci `ref` punya target.
 - `TenantRepository.update` menolak dokumen terposting (`record.posted_locked`), seperti `soft_delete`.
 - **Syarat sebelum modul dokumen pertama** (belum dikerjakan): `is_posted` hanya menilai baris itu sendiri. Baris anak

@@ -86,6 +86,20 @@ class ResourceRegistry:
     def __iter__(self) -> Iterator[str]:
         return iter(self._entries)
 
+    def check(self) -> None:
+        """Dipanggil sekali setelah semua modul terdaftar (startup): gagal keras bila sebuah rujukan
+        menunjuk data yang dibatasi per cabang/gudang, sedangkan record perujuknya tidak. Pengguna
+        satu cabang akan membaca nama dan mengubah record milik cabang lain."""
+        for key, resource in self._entries.items():
+            own = scope_columns(resource.model)
+            for column, target in references_of(resource.model).items():
+                finer = {"branch", "warehouse"} & set(scope_columns(self.require(target).model))
+                if finer and column not in own.values() and not finer & set(own):
+                    raise ValueError(
+                        f"{key}.{column}: {target!r} is limited by {sorted(finer)}, "
+                        f"so {key!r} needs a column in __scope_columns__ for it"
+                    )
+
 
 resources = ResourceRegistry()
 
@@ -102,9 +116,11 @@ def tenant_fk_columns(model: type[Any]) -> set[str]:
     if table is None:
         return set()
     return {
-        constraint.column_keys[-1]
+        column
         for constraint in table.foreign_key_constraints
         if "tenant_id" in constraint.column_keys
+        for column in constraint.column_keys
+        if column != "tenant_id"
     }
 
 

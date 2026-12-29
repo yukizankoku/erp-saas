@@ -108,6 +108,32 @@ def test_registry_rejects_unsafe_resources() -> None:
         registry.register(_resource())
 
 
+def test_a_reference_to_branch_data_needs_the_branch_scope() -> None:
+    """Berlaku juga untuk kolom cabang dengan nama lain, mis. `home_branch_id`."""
+
+    def add(registry: ResourceRegistry, key: str, scoped: dict[str, str], **refs: str) -> None:
+        ui = _ui(BaseModel, **{c: FieldUI(ref=target) for c, target in refs.items()})
+        ui.key = key
+        columns = dict.fromkeys(scoped.values()) | {"company_id": None}
+        registry.register(_resource(key, __ui__=ui, __scope_columns__=scoped, **columns))
+
+    company, branch = {"company": "company_id"}, {"branch": "branch_id"}
+    for scoped, column, accepted in (
+        (company, "customer_id", False),
+        (company, "home_branch_id", False),
+        (company | branch, "customer_id", True),
+        (company | {"branch": "home_branch_id"}, "home_branch_id", True),
+    ):
+        registry = ResourceRegistry()
+        add(registry, "test.customer", company | branch)
+        add(registry, "test.item", scoped, **{column: "test.customer"})
+        if accepted:
+            registry.check()
+        else:
+            with pytest.raises(ValueError, match="limited by"):
+                registry.check()
+
+
 async def test_reference_must_exist_and_share_the_company(monkeypatch: pytest.MonkeyPatch) -> None:
     ours, theirs = uuid4(), uuid4()
 

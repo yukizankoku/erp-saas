@@ -75,6 +75,9 @@ def _specs(resource: Resource) -> dict[RouteKey, IsolationSpec]:
         row = await _row(env.admin, table, made[-1])
         return row.version == 1 and row.deleted_at is None
 
+    async def changed(env: SeedEnv) -> bool:
+        return not await untouched(env)
+
     async def not_written(env: SeedEnv) -> bool:
         sql = f"SELECT count(*) FROM {table} WHERE tenant_id = :t AND code = :c"  # noqa: S608
         async with env.admin.connect() as conn:
@@ -133,14 +136,21 @@ def _specs(resource: Resource) -> dict[RouteKey, IsolationSpec]:
         ("PATCH", item): IsolationSpec(
             seed=one("PATCH", json={resource.ui.title_field: "Diubah"}, headers=HEADERS),
             intact=untouched,
+            effect=changed,
         ),
-        ("DELETE", item): IsolationSpec(seed=one("DELETE", headers=HEADERS), intact=untouched),
+        ("DELETE", item): IsolationSpec(
+            seed=one("DELETE", headers=HEADERS), intact=untouched, effect=changed
+        ),
         ("GET", f"{base}/export"): IsolationSpec(
             seed=exported, cross_tenant="file", extra_permissions=perms[:1]
         ),
         ("GET", f"{base}/import/template"): IsolationSpec(seed=template, cross_tenant="self"),
         ("POST", f"{base}/import"): IsolationSpec(
-            seed=imported, cross_tenant="self", intact=untouched, extra_permissions=perms
+            seed=imported,
+            cross_tenant="self",
+            intact=untouched,
+            effect=changed,
+            extra_permissions=perms,
         ),
     }
 

@@ -150,6 +150,7 @@ class Target(BaseModel):
     table: str
     in_company: bool
     module: str
+    limited_by: frozenset[str] = frozenset()  # dimensi scope cabang/gudang milik target
 
 
 def load(path: Path) -> ModuleSpec:
@@ -711,21 +712,31 @@ def known_targets(backend: Path, specs: list[ModuleSpec]) -> dict[str, Target]:
         "import json\nimport app.modules.org.services\n"
         "from app.framework.resource_registry import resources as r\n"
         "print(json.dumps({k: [r.require(k).model.__tablename__, "
-        "hasattr(r.require(k).model, 'company_id')] for k in r}))"
+        "hasattr(r.require(k).model, 'company_id'), "
+        "sorted({'branch', 'warehouse'} & set(r.require(k).model.__scope_columns__))] for k in r}))"
     )
     out = subprocess.run(  # noqa: S603  # perintah tetap
         [sys.executable, "-c", code], cwd=backend, check=True, capture_output=True, text=True
     ).stdout
     found = {
-        key: Target(table=table, in_company=scoped, module=key.split(".")[0])
-        for key, (table, scoped) in json.loads(out.splitlines()[-1]).items()
+        key: Target(
+            table=table, in_company=scoped, module=key.split(".")[0], limited_by=frozenset(finer)
+        )
+        for key, (table, scoped, finer) in json.loads(out.splitlines()[-1]).items()
     }
     for spec in specs:
         for r in spec.resources:
             found[spec.key(r)] = Target(
-                table=spec.table(r), in_company=r.in_company, module=spec.module
+                table=spec.table(r),
+                in_company=r.in_company,
+                module=spec.module,
+                limited_by=limits_of(r),
             )
     return found
+
+
+def limits_of(r: ResourceSpec) -> frozenset[str]:
+    return frozenset(SCOPE_REFS[f.ref] for f in r.fields if f.ref in SCOPE_REFS)
 
 
 def check_targets(spec: ModuleSpec, targets: dict[str, Target]) -> None:
@@ -739,6 +750,12 @@ def check_targets(spec: ModuleSpec, targets: dict[str, Target]) -> None:
                 raise SystemExit(
                     f"{spec.key(r)}.{f.name}: a tenant-wide record cannot point to {f.ref!r}, "
                     "which belongs to one company"
+                )
+            limits = targets[f.ref].limited_by
+            if limits and f.ref not in SCOPE_REFS and not limits & limits_of(r):
+                raise SystemExit(
+                    f"{spec.key(r)}.{f.name}: {f.ref!r} is limited by {sorted(limits)}; "
+                    "add a field that points to the same branch or warehouse"
                 )
 
 
