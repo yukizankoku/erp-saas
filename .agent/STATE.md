@@ -13,11 +13,11 @@
 - #71 lampiran via `require_permission` (PR #116); #87 GC lampiran; #88 prune throttles; #21 B1 saved view (PR #106);
   #17 B web notifikasi (PR #108); #18 B2 bahasa web (PR #103). Sisa #69: `stat`/HEAD storage. Status "Vercel" `pending` — abaikan.
 - **Merged PO 14 Des:** PR #74 (tenant di token, migrasi `0008`), #80 (Recycle Bin, migrasi `0012`), #97 (API org + `X-Company-Id`), #100 (API
-  menu/konfigurasi modul), #96 (pemilih tenant web). Head migrasi develop = Neon produksi = `0022` (disetujui PO, 28 Des).
+  menu/konfigurasi modul), #96 (pemilih tenant web). Neon produksi = `0022` (28 Des); head develop = `0023`, migrasi produksi menunggu OK PO.
 - #18 kurs & mata uang (PR #101/#118/#119, ADR 0016, migrasi `0014`), #17 A notifikasi (PR #104, ADR 0017, migrasi `0015`), #8 B menu web (PR #121).
 - #65 profil + #18 bahasa server (PR #122, merged 19 Des `5670b18`): `PATCH /api/v1/auth/me` (full_name NFC tanpa Cc/Cf/Zl/Zp,
   locale id|en, timezone IANA via dep `tzdata`; null = reset), migrasi `0016` (users.locale/timezone) → **head develop = `0016`**,
-  security_event `profile_updated`, web sinkron (antrean PATCH). Security PWN 2 putaran. #65 sisa: undangan, foto.
+  security_event `profile_updated`, web sinkron (antrean PATCH). Security PWN 2 putaran. #65 sisa: foto.
 - #16 approval bagian A (PR #123, merged 19 Des `8c63689`): ADR 0018, migrasi `0017` (6 tabel RLS FORCE, `approval_actions`
   append-only, `approval_requests` UPDATE per kolom), modul `approval/` tanpa HTTP, hook `__approval__` + `approval_status` milik
   engine (409 `record.approval_pending`). Default fail-closed: tak ada route cocok → 422 `approval.no_route` (auto-approve hanya bila
@@ -102,7 +102,7 @@
   #280 (web) `records/ImportDialog.tsx`. Daftar baru: tulis `ImportAdapter`, tiru `org/imports.py`. Berkas dari luar JANGAN dibaca dengan openpyxl (DoS memori): pakai `imx/reader.py`.
 ## Dalam review / menunggu
 - **#286/#285 merged** (panel Riwayat di `FormView`; lanjutan #287 p3; sisa UI-META-5: lampiran/approval/workflow/draf). **#288 merged** (#16 batal oleh pengelola alur).
-- **#65 undangan (backend + web, migrasi `0023`)**: PR #290, menunggu PO merge (model keamanan). Security PWN, sudah diperbaiki. #289 (`needs-po`): MFA pada email belum terbukti.
+- **#65 undangan (backend + web, migrasi `0023`)**: merged `6e43d90` (PR #290, disetujui PO 29 Des). Security PWN, sudah diperbaiki. #289 (`needs-po`): MFA pada email belum terbukti.
 - **#165 ADR 0020 Diterima** (PO 25 Des): Trial 30 hr (PO 26 Des, migrasi `0021`; awalnya 14)/5 user/1 co/2 cab/2 gdg/200 MB; tenant lama `business`; audit lihat 90 hr,
   simpan fisik min 1 thn; baca-saja +profil/password/MFA/paket; arsip 30 hr→purge manual; user suspend tak dihitung.
   Tugas 1–7, 8A, 9, 10A, 10B selesai (`lifecycle` belum terjadwal: butuh secret owner → PO). 8B, 11 belum ada issue. Job partisi audit (8) tak mendesak (partisi s.d. 2028-12; butuh jalur owner). Nit #171 masih terbuka.
