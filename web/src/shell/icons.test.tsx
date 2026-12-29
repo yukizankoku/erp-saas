@@ -16,6 +16,7 @@ const MANIFEST_ICONS = [
   "building",
   "trash",
   "gauge",
+  "sliders",
   "users",
 ];
 
