@@ -551,6 +551,7 @@
   "approvals.not_pending": "Permintaan ini sudah diputuskan; tidak ada aksi yang tersedia.",
   "approvals.note.label": "Alasan / komentar",
   "approvals.note.hint": "Wajib (min. 3 karakter) untuk Tolak dan Kembalikan; opsional untuk Setujui.",
+  "approvals.btn.submit": "Ajukan persetujuan",
   "approvals.btn.approve": "Setujui",
   "approvals.btn.reject": "Tolak",
   "approvals.btn.return": "Kembalikan",

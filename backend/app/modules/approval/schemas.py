@@ -253,6 +253,12 @@ class ActionResult(BaseModel):
     replayed: bool
 
 
+class DocumentTypeList(BaseModel):
+    """Jenis dokumen yang bisa diajukan untuk disetujui; nama tampil = `model.<kunci>`."""
+
+    items: list[str]
+
+
 class HistoryRead(BaseModel):
     document_type: str
     document_id: UUID

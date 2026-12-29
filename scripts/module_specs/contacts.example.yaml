@@ -15,6 +15,7 @@ resources:
     plural: contacts
     label: {id: Kontak, en: Contact}
     numbering: true  # kode kosong = nomor otomatis dari seri `contacts.contact`
+    approval: {amount: credit_limit}  # bisa diajukan; syarat alur `amount` = batas kredit
     fields:
       - {name: name, type: text, required: true, label: {id: Nama, en: Name}}
       - name: kind

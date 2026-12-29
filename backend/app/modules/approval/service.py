@@ -19,6 +19,7 @@ from sqlalchemy.orm.exc import StaleDataError
 from app.core.tenancy.context import current_user_id, get_context
 from app.core.tenancy.session import ensure_tenant_bound
 from app.framework.approval import (
+    SUBMITTABLE,
     ApprovalSpec,
     engine_transition,
     model_for,
@@ -78,7 +79,6 @@ from app.modules.notifications.service import NotificationService
 
 MIN_REASON = 3
 INBOX_SCAN_LIMIT = 1000
-SUBMITTABLE = ("draft", "returned")
 
 
 @dataclass(frozen=True, slots=True)

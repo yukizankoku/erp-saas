@@ -551,6 +551,7 @@
   "approvals.not_pending": "This request has been decided; no actions are available.",
   "approvals.note.label": "Reason / comment",
   "approvals.note.hint": "Required (min. 3 characters) for Reject and Return; optional for Approve.",
+  "approvals.btn.submit": "Submit for approval",
   "approvals.btn.approve": "Approve",
   "approvals.btn.reject": "Reject",
   "approvals.btn.return": "Return",

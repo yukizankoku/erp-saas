@@ -1220,6 +1220,10 @@ async def _apr_history(env: SeedEnv) -> Call:
     )
 
 
+async def _apr_document_types(env: SeedEnv) -> Call:
+    return Call("GET", f"{_APR}/document-types")
+
+
 _RSN = {"expected_level": 1, "reason": "alasan uji"}
 SPECS.update(
     {
@@ -1253,6 +1257,10 @@ SPECS.update(
             "POST", "/cancel", None, APPROVAL_VIEW, submitter_is_caller=True
         ),
         ("GET", f"{_APR}/history"): IsolationSpec(seed=_apr_history),
+        # Daftar tetap dari registry kode, tanpa baca data tenant.
+        ("GET", f"{_APR}/document-types"): IsolationSpec(
+            seed=_apr_document_types, cross_tenant="self"
+        ),
     }
 )
 

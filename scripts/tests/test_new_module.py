@@ -54,6 +54,7 @@ def test_the_repository_matches_its_specifications() -> None:
         (_spec(ref="org.branch"), "ref"),
         (_spec(required=False), "title"),
         (_spec(label={"id": "a\nb", "en": "x"}), "pattern"),
+        (_spec(name="approval_status"), "reserved"),
     ],
 )
 def test_bad_specifications_are_refused(data: dict[str, Any], message: str) -> None:

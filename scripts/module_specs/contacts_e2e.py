@@ -12,7 +12,7 @@ from sqlalchemy.ext.asyncio import AsyncEngine
 
 from app.modules.iam.services import ScopeSpec
 from tests.integration.conftest import APP_TEST_ROLE
-from tests.integration.iam_helpers import World
+from tests.integration.iam_helpers import World, add_member, tenant_headers
 from tests.integration.test_auth import Factory, auth_tables  # noqa: F401
 from tests.integration.test_custom_fields import cf_tables  # noqa: F401
 from tests.integration.test_iam import app, client, iam_tables, world  # noqa: F401
@@ -158,6 +158,109 @@ async def test_codes_come_from_the_number_series(
         )
         assert (await create(owner)).status_code == 409
     assert (await create(owner)).json()["code"] == "K-006"
+
+
+async def test_a_record_is_submitted_approved_and_reopened_by_a_change(
+    app: Any, client: httpx.AsyncClient, admin_engine: AsyncEngine, world: World, factory: Factory,
+    ready: None,
+) -> None:  # fmt: skip
+    owner = await _owner(app, client, admin_engine, world)
+    boss_id, email, _, role = await add_member(
+        admin_engine, world.tenant_id, scope_all=True,
+        permissions=["core.approval.view", "core.approval.approve", "contacts.contact.view"],
+    )  # fmt: skip
+    boss = await tenant_headers(app, client, boss_id, email, world.tenant_id)
+    types = await client.get("/api/v1/approval/document-types", headers=boss)
+    assert types.json() == {"items": ["contacts.contact"]}
+    meta = (await client.get("/api/v1/meta/models/contacts.contact", headers=owner)).json()
+    assert meta["workflow"]["field"] == "approval_status"
+    assert [(a["key"], a["from"], a["endpoint"]) for a in meta["workflow"]["actions"]] == [
+        ("submit", ["draft", "returned"], "submit")
+    ]
+    assert {"key": "approval"} in meta["panels"]
+
+    async def call(
+        method: str, url: str, etag: str | None = None, who: dict[str, str] = owner, **kw: Any
+    ) -> httpx.Response:
+        headers = who | ({"If-Match": etag} if etag else {})
+        return await client.request(method, url, headers=headers, **kw)
+
+    near = await _branch(factory, world, world.company_x, "GX")
+    body = {"company_id": str(world.company_x), "code": "C1", "name": "PT Satu"}
+    body |= {"kind": "customer", "credit_limit": "60000000", "branch_id": str(near)}
+    given = await call("POST", f"{API}/contacts", json=body | {"approval_status": "approved"})
+    assert given.status_code == 422  # status hanya milik engine
+    made = await call("POST", f"{API}/contacts", json=body)
+    assert (made.status_code, made.json()["approval_status"]) == (201, "draft")
+    url, submit = (f"{API}/contacts/{made.json()['id']}{s}" for s in ("", "/submit"))
+    tag = made.headers["etag"]
+
+    # Tanpa alur: langsung disetujui. Persetujuan gugur begitu isinya berubah, bukan sebelumnya.
+    done = await call("POST", submit, tag)
+    assert (done.status_code, done.json()["approval_status"]) == (200, "approved")
+    assert _code(await call("POST", submit, done.headers["etag"])) == (
+        409, "approval.not_submittable",
+    )  # fmt: skip
+    same = await call("PATCH", url, done.headers["etag"], json={"name": "PT Satu"})
+    assert same.json()["approval_status"] == "approved"
+    edited = await call("PATCH", url, same.headers["etag"], json={"name": "PT Dua"})
+    assert (edited.status_code, edited.json()["approval_status"]) == (200, "draft")
+    tag = edited.headers["etag"]
+
+    flows = "/api/v1/approval"
+    flow = await call(
+        "POST", f"{flows}/flows", json={"document_type": "contacts.contact", "name": "Kredit"}
+    )
+    version = await call("POST", f"{flows}/flows/{flow.json()['id']}/versions")
+    big = {"field": "amount", "op": "gt", "value": "50000000"}
+    for name, extra in (("Besar", {"priority": 1, "condition": big}), ("Biasa", {"priority": 9})):
+        route = await call(
+            "POST", f"{flows}/versions/{version.json()['id']}/routes", json={"name": name} | extra
+        )
+        level = {"level_no": 1, "name": "Atasan", "approver_type": "role", "role_id": str(role)}
+        added = await call("POST", f"{flows}/routes/{route.json()['id']}/levels", json=level)
+        assert added.status_code == 201, added.text
+    published = await call("POST", f"{flows}/versions/{version.json()['id']}/publish")
+    assert published.status_code == 200, published.text
+
+    # Izin, scope, dan versi diperiksa sebelum engine; yang diajukan = versi yang dilihat.
+    assert (await call("POST", submit, tag, boss)).status_code == 403
+    codes = [f"contacts.contact.{a}" for a in ("view", "edit")]
+    scopes = [ScopeSpec(company_id=world.company_y)]
+    outsider = await _member(app, client, admin_engine, world, codes, scopes)
+    assert (await call("POST", submit, tag, outsider)).status_code == 404
+    assert (await call("POST", submit)).status_code == 428
+    assert _code(await call("POST", submit, '"1"')) == (409, "record.version_conflict")
+    sent = await call("POST", submit, tag)
+    assert (sent.status_code, sent.json()["approval_status"]) == (200, "pending")
+    tag = sent.headers["etag"]
+    again = await call("POST", submit, tag)
+    assert (again.status_code, again.headers["etag"]) == (200, tag)
+    for method, kw in (("PATCH", {"json": {"name": "X"}}), ("DELETE", {})):
+        assert _code(await call(method, url, tag, **kw)) == (409, "record.approval_pending")
+
+    (item,) = (await call("GET", f"{flows}/inbox", who=boss)).json()["items"]
+    assert (item["document_label"], item["link"]) == (
+        "C1", f"/contacts/contacts?id={made.json()['id']}",
+    )  # fmt: skip
+    approved = await call(
+        "POST", f"{flows}/requests/{item['id']}/approve", who=boss, json={"expected_level": 1}
+    )
+    assert approved.status_code == 200, approved.text
+    query = {"filter[approval_status][eq]": "approved"}
+    assert len((await call("GET", f"{API}/contacts", params=query)).json()["items"]) == 1
+
+    # Impor adalah perubahan pengguna juga.
+    company = await _company_code(admin_engine, world)
+    imported = await client.post(
+        f"{API}/contacts/import",
+        headers=owner | {"Content-Type": "application/octet-stream"},
+        params={"dry_run": "false"},
+        content=f"company_id,code,credit_limit\n{company},C1,90000000\n",
+    )
+    assert imported.status_code == 200, imported.text
+    after = (await call("GET", url)).json()
+    assert (after["credit_limit"], after["approval_status"]) == ("90000000.0000", "draft")
 
 
 async def _company_code(admin: AsyncEngine, world: World) -> str:
