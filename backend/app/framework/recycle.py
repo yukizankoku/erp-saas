@@ -59,7 +59,7 @@ from app.framework.errors import (
     ScopeDenied,
     VersionConflict,
 )
-from app.framework.plan_quota import ensure_record_capacity
+from app.framework.plan_quota import ensure_record_capacity, prepare_quota_lock
 from app.framework.record import BaseRecord
 from app.framework.scope import (
     active_company_criteria,
@@ -629,6 +629,7 @@ class RecycleBinService:
         raise exc
 
     async def _ensure_parents_active(self, record: BaseRecord) -> None:
+        await prepare_quota_lock(self.session, "parent lock")
         for parent_model, fk_attr in _parents(type(record)):
             parent_id = getattr(record, fk_attr)
             if parent_id is None:
@@ -642,6 +643,8 @@ class RecycleBinService:
                     parent_model.deleted_at.is_(None),
                 ),
             )
+            # Penghapusan induk yang sedang berjalan ditunggu (`ResourceRepository.referenced`).
+            stmt = stmt.with_for_update(read=True, key_share=True)
             if (await self.session.scalar(stmt)) is None:
                 raise RestoreParentDeleted()
 

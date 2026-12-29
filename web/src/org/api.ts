@@ -28,7 +28,7 @@ export function createOrgApi(client: ApiClient["client"]) {
       });
       return data!; // non-2xx sudah dilempar klien
     },
-    /** Soft delete (masuk Recycle Bin); company dengan cabang/gudang aktif → 409 `org.in_use`. */
+    /** Soft delete (masuk Recycle Bin); yang masih dipakai data lain → 409 `record.in_use`. */
     async remove(row: CompanyRow): Promise<void> {
       await client.DELETE("/api/v1/org/companies/{company_id}", {
         params: { path: { company_id: row.id }, header: { "If-Match": String(row.version) } },

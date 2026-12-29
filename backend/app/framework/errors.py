@@ -574,15 +574,13 @@ _MESSAGES: dict[str, dict[str, tuple[str, str]]] = {
             "The record is still referenced by active records or by records still in retention.",
         ),
     },
-    "org.in_use": {
-        "id": (
-            "Data masih dipakai",
-            "Data tidak dapat dihapus karena masih memiliki cabang atau gudang aktif.",
-        ),
-        "en": (
-            "Record still in use",
-            "The record cannot be deleted because it still has active branches or warehouses.",
-        ),
+    "record.in_use": {
+        "id": ("Data masih dipakai", "Data tidak dapat dihapus karena masih dipakai data lain."),
+        "en": ("Record still in use", "The record cannot be deleted while other records use it."),
+    },
+    "record.in_use.item.used": {
+        "id": ("Masih dipakai", "Masih ada data aktif jenis ini yang memakainya."),
+        "en": ("Still in use", "Active records of this type still use it."),
     },
     "plan.limit_exceeded": {
         "id": (
@@ -1140,10 +1138,16 @@ class CodeConflict(RecordError):
 
 
 class RecordInUse(RecordError):
-    """Record induk tidak boleh dihapus selama masih punya anak aktif."""
+    """Record tidak boleh dihapus selama masih dirujuk data aktif; `errors[].loc` berakhir dengan
+    jenis datanya (nama tabel, sama dengan jenis di log audit dan Recycle Bin)."""
 
-    code = "org.in_use"
+    code = "record.in_use"
     status_code = 409
+    item_message_prefix = "record.in_use.item."
+
+    def __init__(self, used_by: Iterable[str]) -> None:
+        super().__init__(self.code)
+        self.errors = tuple({"loc": ("used_by", kind), "code": "used"} for kind in used_by)
 
 
 class ImxError(ProblemError):

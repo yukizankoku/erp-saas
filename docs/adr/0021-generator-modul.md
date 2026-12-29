@@ -49,7 +49,8 @@ sumber daya hasil generate. Rute tambahan yang ditulis tangan tetap wajib punya 
 - `scope: company` (default) menambah `company_id` wajib, FK komposit, dan unique per company; `scope: tenant` tanpa company.
   Karena unik per company, kode yang sudah dipakai di cabang yang tidak terlihat pengguna tetap ditolak (409).
 - `personal: true` WAJIB untuk field berisi data pribadi atau catatan bebas tentang orang: nilainya tidak ditulis ke log
-  audit, yang tidak bisa dihapus (ADR 0010 §6).
+  audit, yang tidak bisa dihapus (ADR 0010 §6). Setiap field teks harus menyatakan `personal`, `true` maupun `false`;
+  begitu juga tipe lain yang namanya lazim untuk data pribadi (tanggal lahir, gaji, agama, dst.).
 
 ### 4. Rujukan antar-modul, impor, dan ekspor
 Modul pemilik mendaftarkan sumber dayanya sekali: `resources.register(Resource(key, service, labels, examples))`
@@ -58,6 +59,12 @@ Modul pemilik mendaftarkan sumber dayanya sekali: `resources.register(Resource(k
   meng-query tabel modul lain. `ResourceService` memeriksa setiap rujukan sebelum `validate`: target harus terlihat dalam
   scope pemanggil dan milik company yang sama. Tak ada, terhapus, tenant lain, dan di luar scope = satu galat 422 yang sama.
   Record tanpa company tidak boleh menunjuk target ber-company, karena nama target akan terbaca pengguna company lain.
+- **Hapus.** Record yang masih dirujuk data aktif sumber daya mana pun tidak bisa dihapus: 409 `record.in_use`, dan
+  `errors[].loc` menyebut jenis datanya (#320). Pemeriksaannya mencakup seluruh tenant, juga data di luar scope pemanggil
+  dan modul yang sedang nonaktif. Relasi pada field kustom tidak dihitung: nilainya terbaca kosong setelah targetnya
+  dihapus. Tabel yang tidak terdaftar juga tidak; test menuntut setiap FK ke sumber daya terdaftar punya `ref` atau
+  alasan tertulis di daftar pengecualian. Penghapus mengunci barisnya `FOR UPDATE`, penulis rujukan `FOR KEY SHARE`, jadi
+  keduanya tidak bisa lolos bersamaan. Service tulisan tangan memanggil `used_by` sendiri (contoh: `CompanyService`).
 - **Nama target.** `read_records` mengisi `<kolom>_label` bila schema baca memintanya.
 - **Impor dan ekspor.** `ResourceImport` dan `export_resource` (`framework/resource_files.py`) berlaku untuk semua sumber
   daya terdaftar. Kunci pencocok impor = `code` (ditambah company bila ada).

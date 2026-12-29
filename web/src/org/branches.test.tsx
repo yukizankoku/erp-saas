@@ -123,14 +123,18 @@ describe("Cabang", () => {
     expect(f.seen.filter((s) => s.key === `DELETE ${BR}/${B1}`).map((s) => s.ifMatch)).toEqual(['"3"', '"4"']);
   });
 
-  it("hapus cabang yang masih punya gudang menampilkan pesan dan dialog tetap terbuka", async () => {
-    setup("/org/branches", { [`DELETE ${BR}/${B1}`]: () => problem(409, "org.in_use") });
+  it("hapus cabang yang masih dipakai menyebut jenis datanya dan dialog tetap terbuka", async () => {
+    const errors = ["warehouses", "contacts"].map((k) => ({ loc: ["used_by", k], code: "used", msg: "x" }));
+    setup("/org/branches", {
+      [`DELETE ${BR}/${B1}`]: () => jsonResponse(409, { code: "record.in_use", title: "x", errors }, "application/problem+json"),
+    });
     render(<App />);
     await screen.findByText("Jakarta");
     fireEvent.click(screen.getByRole("button", { name: "Hapus JKT" }));
     const dialog = await screen.findByRole("dialog");
     fireEvent.click(within(dialog).getByRole("button", { name: "Hapus" }));
-    expect(await within(dialog).findByRole("alert")).toHaveTextContent("masih memiliki cabang atau gudang aktif");
+    expect(await within(dialog).findByRole("alert")).toHaveTextContent("masih dipakai data berikut");
+    expect(within(dialog).getAllByRole("listitem").map((li) => li.textContent)).toEqual(["Gudang", "Kontak"]);
   });
 
   it("422 tampil per field dan 409 sebagai pesan", async () => {

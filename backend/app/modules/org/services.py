@@ -44,7 +44,7 @@ from app.framework.resource import (
     custom_values,
     saved,
 )
-from app.framework.resource_registry import Resource, resources
+from app.framework.resource_registry import Resource, resources, used_by
 from app.modules.org import custom_fields as _custom_fields  # noqa: F401  # registrasi model
 from app.modules.org.labels import EXAMPLES, FIELD_LABELS
 from app.modules.org.logo import (
@@ -158,8 +158,6 @@ class CompanyService:
         # Malas: storage hanya diperlukan operasi logo, bukan setiap operasi company.
         self.storage_provider = storage_provider
         self.companies = CompanyRepository(session)
-        self.branches = BranchRepository(session)
-        self.warehouses = WarehouseRepository(session)
 
     async def get(self, company_id: UUID) -> Company:
         company = await self.companies.get(company_id)
@@ -277,7 +275,7 @@ class CompanyService:
 
     async def soft_delete(self, company_id: UUID, *, expected_version: int) -> UUID:
         # Visibilitas & scope tulis dicek sebelum cek anak: tak terlihat → 404; scope cabang saja →
-        # 403 (bukan 409 `org.in_use`). Seperti `check_write_scope`: konteks tanpa DataScope
+        # 403 (bukan 409 `record.in_use`). Seperti `check_write_scope`: konteks tanpa DataScope
         # (job/seed internal) tidak dibatasi; HTTP selalu memasang scope (`require_permission`).
         await self.get(company_id)
         ctx = get_context()
@@ -288,10 +286,10 @@ class CompanyService:
             and company_id not in ctx.scope.full_companies
         ):
             raise ScopeDenied()
-        if await self.branches.has_any_for_company(
-            company_id
-        ) or await self.warehouses.has_any_for_company(company_id):
-            raise RecordInUse()
+        if await self.companies.locked(company_id, for_delete=True) is None:
+            raise RecordNotFound()  # dihapus transaksi lain selagi menunggu kunci
+        if kinds := await used_by(self.session, "org.company", company_id):
+            raise RecordInUse(kinds)
         return await self.companies.soft_delete(company_id, expected_version=expected_version)
 
     async def get_settings(self, company_id: UUID) -> dict[str, Any]:
@@ -322,10 +320,6 @@ class BranchService(ResourceService[Branch, BranchCreate, BranchUpdate]):
         self, company_id: UUID, *, page: int = 1, page_size: int = 50
     ) -> Page[Branch]:
         return await self.records.list_by_company(company_id, page=page, page_size=page_size)
-
-    async def before_delete(self, record: Branch) -> None:
-        if await WarehouseRepository(self.session).has_any_for_branch(record.id):
-            raise RecordInUse()
 
     async def effective_timezone(self, branch: Branch) -> str:
         """Zona waktu cabang; bila kosong, ikut company."""

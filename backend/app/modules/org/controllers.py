@@ -4,7 +4,7 @@ Setiap endpoint `require_permission` (membuka konteks tenant+scope; `X-Company-I
 company aktif membatasi list cabang/gudang, bukan list company). Update memakai `If-Match: <versi>`
 (optimistic locking, ADR 0004); respons membawa `ETag`. `DELETE` = soft delete (If-Match wajib,
 204); record masuk Recycle Bin, dipulihkan/dipurge lewat `/api/v1/recycle-bin`. Induk yang masih
-punya anak aktif → 409 `org.in_use`.
+punya anak aktif → 409 `record.in_use`.
 """
 
 from collections.abc import Callable

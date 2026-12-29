@@ -7,8 +7,10 @@ from typing import Any, cast
 from uuid import UUID
 
 import pytest
+from sqlalchemy import inspect as sa_inspect
 from sqlalchemy.orm import attributes
 
+import app.main  # noqa: F401  # memuat semua model
 from app.core.iam.registry import registry
 from app.core.ids import uuid7
 from app.core.ports.entitlements import Entitlements
@@ -22,6 +24,7 @@ from app.framework.audit.middleware import AuditContextMiddleware
 from app.framework.audit.models import ACTIONS, AuditLog
 from app.framework.audit.recorder import diff, snapshot
 from app.framework.audit.redaction import REDACTED, audit_value, is_sensitive_name, to_jsonable
+from app.framework.recycle import record_models
 from app.modules import registry as _registry  # noqa: F401
 from app.modules.audit.permissions import AUDIT_VIEW
 from app.modules.audit.services import (
@@ -268,3 +271,11 @@ async def test_retention_cutoff(days: int | None, expected: datetime | None) -> 
     entitlements = cast(Entitlements, _Limit(days))
     now = datetime(2027, 1, 1, tzinfo=UTC)
     assert await retention_cutoff(entitlements, now=now) == expected
+
+
+def test_redaction_lists_name_real_columns() -> None:
+    """Salah ketik di `__audit_redact__`/`__audit_personal__` = nilainya tercatat."""
+    for name, model in record_models().items():
+        columns = {a.key for a in sa_inspect(model).column_attrs}
+        for attr in ("__audit_redact__", "__audit_personal__", "__audit_exclude__"):
+            assert set(getattr(model, attr, ())) <= columns, (name, attr)

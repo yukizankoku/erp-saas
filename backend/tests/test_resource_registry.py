@@ -7,11 +7,13 @@ from uuid import UUID, uuid4
 
 import pytest
 from pydantic import BaseModel, ValidationError
+from sqlalchemy import inspect as sa_inspect
 from sqlalchemy.ext.asyncio import AsyncSession
 
 import app.main  # noqa: F401  # memuat semua modul
 from app.framework.approval import ApprovalSpec
 from app.framework.errors import RecordReferenceInvalid
+from app.framework.recycle import record_models
 from app.framework.resource import ResourceService
 from app.framework.resource_registry import (
     Resource,
@@ -42,6 +44,43 @@ def test_every_module_service_is_registered_and_its_references_resolve() -> None
             assert resources.require(target), f"{key}.{column}"
         if hasattr(resource.model, "company_id"):
             assert scope_columns(resource.model)["company"] == "company_id", key
+
+
+# FK ke sumber daya terdaftar yang sengaja tidak menahan penghapusan (`used_by`, #320): pengaturan,
+# yang diam selama targetnya di Recycle Bin dan berlaku lagi setelah dipulihkan.
+NOT_BLOCKING = {
+    ("approval_flows", "company_id"),
+    ("custom_field_definitions", "company_id"),
+    ("exchange_rates", "company_id"),
+    ("iam_membership_scopes", "branch_id"),
+    ("iam_membership_scopes", "company_id"),
+    ("iam_membership_scopes", "warehouse_id"),
+    ("number_series", "branch_id"),
+    ("number_series", "company_id"),
+    ("tenant_modules", "company_id"),
+    ("approval_requests", "company_id"),  # bukan pengaturan: tertahan lewat dokumennya sendiri
+}
+
+
+def test_every_reference_to_a_registered_record_blocks_its_deletion() -> None:
+    """Tabel dengan FK ke sumber daya terdaftar harus terdaftar juga, dengan `FieldUI(ref=...)`;
+    kalau tidak, datanya bisa menunjuk record yang sudah dihapus tanpa peringatan apa pun."""
+    keys = {resources.require(key).model.__tablename__: key for key in resources}
+    counted = {
+        (resources.require(key).model.__tablename__, column, target)
+        for key in resources
+        for column, target in references_of(resources.require(key).model).items()
+    }
+    unseen = {
+        (name, element.parent.name)
+        for name, model in record_models().items()
+        for constraint in sa_inspect(model).local_table.foreign_key_constraints
+        for element in constraint.elements
+        if constraint.referred_table.name in keys
+        and element.column.name == "id"
+        and (name, element.parent.name, keys[constraint.referred_table.name]) not in counted
+    }
+    assert unseen == NOT_BLOCKING
 
 
 def _ui(update: type[BaseModel], **fields: FieldUI) -> SimpleNamespace:
@@ -168,7 +207,7 @@ async def test_reference_must_exist_and_share_the_company(monkeypatch: pytest.Mo
     class Repository:
         def __init__(self, _: object) -> None: ...
 
-        async def get(self, target_id: UUID) -> Any:
+        async def referenced(self, target_id: UUID) -> Any:
             return found.get(target_id)
 
     target = SimpleNamespace(repository=Repository)
