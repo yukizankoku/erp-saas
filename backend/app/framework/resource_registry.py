@@ -24,7 +24,7 @@ FieldLabels = Mapping[str, tuple[str, str]]
 
 @dataclass(frozen=True, slots=True)
 class Resource:
-    """`service` punya atribut kelas `repository` (turunan `TenantRepository`) serta metode
+    """`service` punya atribut kelas `repository` (turunan `ResourceRepository`) serta metode
     `list/create/update` dengan bentuk `ResourceService`. Model wajib punya kolom `code`; bila
     punya `company_id`, wajib dibatasi scope company dan `company_id`-nya tidak bisa diubah."""
 
@@ -170,9 +170,36 @@ async def check_references(
         target_id = values.get(column)
         if target_id is None:
             continue
-        target = await resources.require(key).repository(session).get(target_id)
+        target = await resources.require(key).repository(session).referenced(target_id)
         if target is None or company_of(target, company_id) != company_id:
             raise RecordReferenceInvalid()
+
+
+async def used_by(session: AsyncSession, key: str, record_id: UUID) -> list[str]:
+    """Jenis data (nama tabel) aktif yang masih merujuk sebuah record, menurut `FieldUI(ref=...)`
+    semua sumber daya terdaftar. Sengaja SELURUH tenant: scope pemanggil atau `X-Company-Id` tidak
+    boleh menyembunyikan pemakainya. Anak yang ikut terhapus (`__recycle_children__`) tak dihitung.
+
+    Panggil setelah baris record dikunci `FOR UPDATE` (`ResourceRepository.locked`): penulis rujukan
+    memegang `FOR KEY SHARE` (`referenced`), jadi rujukan baru tidak lolos di antaranya."""
+    tenant_id = await ensure_tenant_bound(session)
+    target = resources.require(key).model
+    together = frozenset(getattr(target, "__recycle_children__", ()))
+    checks: list[tuple[str, sa.ColumnElement[bool]]] = []
+    for other in resources:
+        model = resources.require(other).model
+        columns = [column for column, ref in references_of(model).items() if ref == key]
+        if not columns or model.__tablename__ in together:
+            continue
+        users = [model.tenant_id == tenant_id, model.deleted_at.is_(None)]
+        if model is target:
+            users.append(model.id != record_id)
+        users.append(sa.or_(*(getattr(model, column) == record_id for column in columns)))
+        checks.append((model.__tablename__, sa.exists().where(*users)))
+    if not checks:
+        return []
+    found = (await session.execute(sa.select(*(check for _, check in checks)))).one()
+    return sorted(name for (name, _), used in zip(checks, found, strict=True) if used)
 
 
 async def reference_labels(

@@ -21,7 +21,7 @@ from app.framework.approval import reopen_on_change
 from app.framework.custom_fields.errors import NotFilterable
 from app.framework.custom_fields.service import CustomFieldService
 from app.framework.custom_fields.visibility import FieldAudience
-from app.framework.errors import CodeConflict, RecordNotFound, VersionConflict
+from app.framework.errors import CodeConflict, RecordInUse, RecordNotFound, VersionConflict
 from app.framework.list_query import (
     DEFAULT_LIST_PARAMS,
     ListParams,
@@ -37,6 +37,7 @@ from app.framework.resource_registry import (
     is_numbered,
     reference_labels,
     references_of,
+    used_by,
 )
 from app.framework.resource_schemas import RecordRead
 from app.framework.scope import scope_columns
@@ -203,13 +204,24 @@ class ResourceRepository[T: BaseRecord](TenantRepository[T]):
         )
         return await query.execute(self.session)
 
-    async def locked(self, record_id: UUID) -> T | None:
+    async def locked(self, record_id: UUID, *, for_delete: bool = False) -> T | None:
         """Baris terbaru yang terlihat pemanggil, dikunci sampai transaksi selesai. Tunggu dibatasi
-        (3 detik → 409); `key_share`: baris lain yang merujuknya (FK) tidak saling menunggu."""
+        (3 detik → 409); `key_share`: baris lain yang merujuknya (FK) tidak saling menunggu.
+        `for_delete`: penulis rujukan (`referenced`) justru ditunggu."""
         await ensure_tenant_bound(self.session)
         await prepare_quota_lock(self.session, "record lock")
-        stmt = self.select().where(self.model.id == record_id).with_for_update(key_share=True)
+        query = self.select().where(self.model.id == record_id)
+        stmt = query.with_for_update(key_share=not for_delete)
         rows = await self.session.scalars(stmt.execution_options(populate_existing=True))
+        return rows.one_or_none()
+
+    async def referenced(self, record_id: UUID) -> T | None:
+        """Target rujukan yang terlihat, dijaga dari penghapusan sampai transaksi selesai.
+        Penghapusan yang sedang berjalan ditunggu, lalu targetnya tidak ditemukan. Kuncinya sama
+        dengan kunci FK."""
+        await ensure_tenant_bound(self.session)
+        stmt = self.select().where(self.model.id == record_id)
+        rows = await self.session.scalars(stmt.with_for_update(read=True, key_share=True))
         return rows.one_or_none()
 
 
@@ -347,4 +359,12 @@ class ResourceService[T: BaseRecord, C: BaseModel, U: BaseModel]:
         record = await self.get(record_id)  # 404 bila di luar scope/tenant, sebelum aturan modul
         self.records.check_write_scope(lambda attr: getattr(record, attr))
         await self.before_delete(record)
+        await self.ensure_unused(record_id)
         return await self.records.soft_delete(record_id, expected_version=expected_version)
+
+    async def ensure_unused(self, record_id: UUID) -> None:
+        """Kunci baris untuk dihapus, lalu tolak (409) selama data aktif lain masih merujuknya."""
+        if await self.records.locked(record_id, for_delete=True) is None:
+            raise RecordNotFound()  # dihapus transaksi lain selagi menunggu kunci
+        if kinds := await used_by(self.session, self.model_key, record_id):
+            raise RecordInUse(kinds)

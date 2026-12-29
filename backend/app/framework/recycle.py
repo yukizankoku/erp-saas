@@ -642,6 +642,8 @@ class RecycleBinService:
                     parent_model.deleted_at.is_(None),
                 ),
             )
+            # Penghapusan induk yang sedang berjalan ditunggu (`ResourceRepository.referenced`).
+            stmt = stmt.with_for_update(read=True, key_share=True)
             if (await self.session.scalar(stmt)) is None:
                 raise RestoreParentDeleted()
 

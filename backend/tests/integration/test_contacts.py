@@ -4,18 +4,22 @@
 import asyncio
 import io
 from typing import Any
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import httpx
 import pytest
 from openpyxl import load_workbook
 from sqlalchemy import text
-from sqlalchemy.ext.asyncio import AsyncEngine
+from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
 
 from app.core.adapters.storage import MemoryStorage, UrlSigner
 from app.core.ports.providers import get_storage
-from app.framework.errors import RecordNotFound
+from app.core.tenancy.context import DataScope, tenant_context
+from app.framework.errors import RecordInUse, RecordNotFound, RecordReferenceInvalid
 from app.modules.approval.service import ApprovalService
+from app.modules.contacts.category_service import CategoryService
+from app.modules.contacts.contact_service import ContactService
+from app.modules.contacts.generated.schemas import ContactCreate
 from app.modules.iam.services import ScopeSpec
 from tests.integration.conftest import APP_TEST_ROLE
 from tests.integration.iam_helpers import World, add_member, tenant_headers
@@ -605,6 +609,99 @@ async def test_custom_fields_history_and_recycle_bin(
     again = (await client.get(url, headers=who)).json()
     assert (again["code"], again["custom_fields"]) == ("C1", {"npwp": "99.999"})
     assert await names(client, who, model, record) == ["kontrak.pdf"]
+
+
+def _users(response: httpx.Response) -> list[str]:
+    assert _code(response) == (409, "record.in_use"), response.text
+    return [e["loc"][-1] for e in response.json()["errors"]]
+
+
+async def test_a_record_in_use_cannot_be_deleted(
+    app: Any, client: httpx.AsyncClient, admin_engine: AsyncEngine, world: World, factory: Factory,
+    ready: None,
+) -> None:  # fmt: skip
+    """#320: aturan umum dari registry sumber daya, tanpa kode di modul Kontak maupun org."""
+    owner = await _owner(app, client, admin_engine, world)
+    org = "/api/v1/org"
+    company = await client.post(
+        f"{org}/companies", headers=owner, json={"code": "TUTUP", "legal_name": "PT Tutup"}
+    )
+    company_id = company.json()["id"]
+    branch = await _branch(factory, world, UUID(company_id), "GX")
+    category = await client.post(
+        f"{API}/categories", headers=owner, json={"code": "V", "name": "V"}
+    )
+    contact = await client.post(
+        f"{API}/contacts", headers=owner,
+        json={
+            "company_id": company_id, "code": "C1", "name": "PT", "kind": "customer",
+            "category_id": category.json()["id"], "branch_id": str(branch),
+        },
+    )  # fmt: skip
+    assert contact.status_code == 201, contact.text
+    category_url = f"{API}/categories/{category.json()['id']}"
+    company_url, branch_url = f"{org}/companies/{company_id}", f"{org}/branches/{branch}"
+
+    async def remove(url: str, **headers: str) -> httpx.Response:
+        tag = (await client.get(url, headers=owner)).headers["etag"]
+        return await client.delete(url, headers=owner | headers | {"If-Match": tag})
+
+    assert _users(await remove(category_url)) == ["contacts"]
+    # Company aktif lain, atau pengguna yang tidak melihat kontaknya: jawabannya sama.
+    assert _users(await remove(category_url, **{"X-Company-Id": str(world.company_y)})) == [
+        "contacts"
+    ]
+    who = await _member(
+        app, client, admin_engine, world,
+        ["contacts.category.view", "contacts.category.delete"],
+        [ScopeSpec(company_id=world.company_y)],
+    )  # fmt: skip
+    tag = {"If-Match": category.headers["etag"]}
+    assert _users(await client.delete(category_url, headers=who | tag)) == ["contacts"]
+    assert _users(await remove(branch_url)) == ["contacts"]
+    assert _users(await remove(company_url)) == ["branches", "contacts"]
+
+    contact_url = f"{API}/contacts/{contact.json()['id']}"
+    assert (await remove(contact_url)).status_code == 204
+    for url in (category_url, branch_url, company_url):
+        gone = await remove(url)
+        assert gone.status_code == 204, (url, gone.text)
+    # Kontak di Recycle Bin tidak bisa kembali sebelum yang dirujuknya kembali.
+    bin_url = f"/api/v1/recycle-bin/contacts/{contact.json()['id']}/restore"
+    assert (await client.post(bin_url, headers=owner)).status_code == 409
+
+
+@pytest.mark.parametrize("first", ["writer", "deleter"])
+async def test_deleting_and_referencing_at_the_same_time(
+    first: str, app: Any, client: httpx.AsyncClient, admin_engine: AsyncEngine, world: World,
+    factory: Factory, ready: None,
+) -> None:  # fmt: skip
+    """Yang kedua menunggu yang pertama, lalu ditolak: tidak pernah ada rujukan ke data terhapus."""
+    owner = await _owner(app, client, admin_engine, world)
+    made = await client.post(f"{API}/categories", headers=owner, json={"code": "V", "name": "V"})
+    category = UUID(made.json()["id"])
+
+    async def write(session: AsyncSession) -> None:
+        data = ContactCreate(
+            company_id=world.company_x, code="C1", name="PT", kind="customer", category_id=category
+        )
+        await ContactService(session).create(data)
+
+    async def delete(session: AsyncSession) -> None:
+        await CategoryService(session).soft_delete(category, expected_version=1)
+
+    one, two = (write, delete) if first == "writer" else (delete, write)
+    refused = RecordInUse if first == "writer" else RecordReferenceInvalid
+    with tenant_context(world.tenant_id, scope=DataScope(all=True)):
+        async with factory() as a, factory() as b:
+            await one(a)
+            waiting = asyncio.create_task(two(b))
+            await asyncio.sleep(0.3)
+            assert not waiting.done()
+            await a.commit()
+            with pytest.raises(refused):
+                await waiting
+            await b.rollback()
 
 
 async def _company_code(admin: AsyncEngine, world: World) -> str:

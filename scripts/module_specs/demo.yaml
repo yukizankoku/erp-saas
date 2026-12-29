@@ -34,4 +34,4 @@ resources:
       - {name: lines, type: integer, label: {id: Baris, en: Lines}}
       - {name: due, type: date, label: {id: Jatuh tempo, en: Due}}
       - {name: is_urgent, type: bool, label: {id: Mendesak, en: Urgent}}
-      - {name: notes, type: long_text, max: 2000, label: {id: Catatan, en: Notes}}
+      - {name: notes, type: long_text, max: 2000, personal: true, label: {id: Catatan, en: Notes}}

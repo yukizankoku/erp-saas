@@ -64,7 +64,7 @@
   "errors.company.access_denied": "Company tidak valid atau di luar akses Anda.",
   "errors.company.required": "Header X-Company-Id wajib diisi untuk permintaan ini.",
   "errors.scope.denied": "Data berada di luar cakupan akses Anda.",
-  "errors.org.in_use": "Data tidak dapat dihapus karena masih memiliki cabang atau gudang aktif.",
+  "errors.record.in_use": "Data tidak dapat dihapus karena masih dipakai data berikut.",
   "errors.plan.limit_exceeded": "Batas paket tercapai — upgrade paket atau kurangi pemakaian.",
   "errors.plan.limit_detail": "Batas paket untuk {resource} tercapai: {current} dari {limit} terpakai. Upgrade paket atau kurangi pemakaian.",
   "errors.plan.module_not_included": "Modul ini tidak termasuk dalam paket Anda. Upgrade paket untuk mengaktifkannya.",

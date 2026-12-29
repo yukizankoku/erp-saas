@@ -168,7 +168,7 @@ async def test_reference_must_exist_and_share_the_company(monkeypatch: pytest.Mo
     class Repository:
         def __init__(self, _: object) -> None: ...
 
-        async def get(self, target_id: UUID) -> Any:
+        async def referenced(self, target_id: UUID) -> Any:
             return found.get(target_id)
 
     target = SimpleNamespace(repository=Repository)

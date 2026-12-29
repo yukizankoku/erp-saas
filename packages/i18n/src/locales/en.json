@@ -64,7 +64,7 @@
   "errors.company.access_denied": "The company is invalid or outside your access.",
   "errors.company.required": "The X-Company-Id header is required for this request.",
   "errors.scope.denied": "The data is outside your access scope.",
-  "errors.org.in_use": "The record cannot be deleted because it still has active branches or warehouses.",
+  "errors.record.in_use": "This record cannot be deleted because it is still used by:",
   "errors.plan.limit_exceeded": "Plan limit reached — upgrade your plan or reduce usage.",
   "errors.plan.limit_detail": "Plan limit reached for {resource}: {current} of {limit} used. Upgrade your plan or reduce usage.",
   "errors.plan.module_not_included": "This module is not included in your plan. Upgrade your plan to enable it.",

@@ -35,6 +35,10 @@ FieldType = Literal[
     "text", "long_text", "integer", "quantity", "money", "rate", "date", "bool", "select", "ref"
 ]
 DECIMALS = {"quantity": 6, "money": 4, "rate": 10}  # CLAUDE.md butir 5: tanpa float
+# Nama yang hampir selalu berisi data pribadi: spesifikasinya wajib menyatakan `personal`.
+PERSONAL_NAME = re.compile(
+    r"(^|_)(e?mail|phone|mobile|whatsapp|fax|address|nik|npwp|ktp|passport|birth|notes?)(_|$)"
+)
 RESERVED = {
     *("id", "tenant_id", "company_id", "code", "version", "custom_fields", "metadata", "registry"),
     *("created_at", "created_by", "updated_at", "updated_by", "deleted_at", "deleted_by"),
@@ -68,7 +72,7 @@ class FieldSpec(_Strict):
     max: int = Field(default=200, ge=1, le=5000)
     options: dict[Name, Label] = Field(default_factory=dict)
     ref: str | None = Field(default=None, pattern=r"^[a-z][a-z0-9_]*\.[a-z][a-z0-9_]*$")
-    personal: bool = False  # data pribadi: nilainya tidak ditulis ke log audit (ADR 0010 §6)
+    personal: bool | None = None  # True = nilainya tidak ditulis ke log audit (ADR 0010 §6)
 
     @model_validator(mode="after")
     def _consistent(self) -> Self:
@@ -82,6 +86,8 @@ class FieldSpec(_Strict):
             raise ValueError(f"{self.name}: `options` is needed for type select, and only there")
         if self.type == "bool" and self.required:
             raise ValueError(f"{self.name}: a bool always has a value; remove `required`")
+        if self.personal is None and PERSONAL_NAME.search(self.name):
+            raise ValueError(f"{self.name}: state `personal: true` or `personal: false`")
         return self
 
 
