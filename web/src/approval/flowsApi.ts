@@ -17,10 +17,11 @@ const ifMatch = (row: { version: number }) => ({ "If-Match": `"${row.version}"` 
 
 export const APPROVER_TYPES: ApproverType[] = ["user", "role", "position", "supervisor"];
 
-/** Field form yang bisa ditandai dari kode error `approval.*` (422). */
+/** Field form yang bisa ditandai dari kode error `approval.*` (422, atau 409 untuk alur ganda). */
 export const CODE_FIELD: Record<string, string> = {
   "approval.condition_invalid": "condition",
   "approval.document_type_unknown": "document_type",
+  "approval.flow_exists": "document_type",
   "approval.approver_type_unavailable": "approver_type",
 };
 
@@ -37,7 +38,7 @@ export function createFlowsApi(client: ApiClient["client"]) {
       const { data } = await client.GET("/api/v1/approval/flows/{flow_id}", { params: { path: { flow_id: id } } });
       return data ?? null;
     },
-    /** Jenis dokumen yang dikenal aplikasi (saran isian; jenis lain tetap boleh diketik). */
+    /** Jenis dokumen yang dikenal aplikasi dan boleh dilihat pengguna. */
     async documentTypes(): Promise<string[]> {
       const { data } = await client.GET("/api/v1/approval/document-types");
       return data!.items;

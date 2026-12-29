@@ -4,6 +4,7 @@ import { Badge, Button, Table, Td, Th } from "@erp/ui";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { CancelRequestDialog } from "../approval/CancelRequestDialog";
+import { documentTypeName } from "../approval/documentType";
 import { createApprovalApi, isReasonValid, isStatus, newIdempotencyKey } from "../approval/api";
 import type { InboxItem, PendingItem, RequestDetail } from "../approval/api";
 import { createFlowsApi } from "../approval/flowsApi";
@@ -37,13 +38,9 @@ export default function Approvals() {
   const [items, setItems] = useState<(InboxItem | PendingItem)[] | null>(null);
   const [canManage, setCanManage] = useState(false);
   const [cancelling, setCancelling] = useState(false);
-  // Item inbox yang pernah dimuat: label & tautan dokumen tetap tampil setelah item keluar dari inbox (mis. sesudah approve).
-  const seen = useRef(new Map<string, InboxItem>());
-  const [detailMeta, setDetailMeta] = useState<InboxItem | null>(null);
-  const [typeInput, setTypeInput] = useState("");
   const [docType, setDocType] = useState("");
-  // Jenis dokumen dari alur approval yang boleh dilihat user; null = belum ada/gagal -> input teks bebas.
-  const [typeOptions, setTypeOptions] = useState<string[] | null>(null);
+  // Jenis dokumen dari alur approval yang boleh dilihat user; kosong = belum ada/gagal -> tanpa filter.
+  const [typeOptions, setTypeOptions] = useState<string[]>([]);
   const [page, setPage] = useState(1);
   const [hasMore, setHasMore] = useState(false);
   const [listState, setListState] = useState<"ok" | "forbidden" | "error">("ok");
@@ -64,7 +61,6 @@ export default function Approvals() {
         const res = all ? await api.pending(nextPage, PAGE_SIZE, docType) : await api.inbox(nextPage, PAGE_SIZE, docType);
         if (mine !== seq.current) return;
         setCanManage("can_manage" in res ? res.can_manage : true);
-        for (const it of res.items) seen.current.set(it.id, it);
         setItems((prev) => (nextPage > 1 && prev ? [...prev, ...res.items] : res.items));
         setPage(nextPage);
         setHasMore(res.has_more);
@@ -91,20 +87,15 @@ export default function Approvals() {
           for (const f of res.items) types.add(f.document_type);
           if (!res.has_more) break;
         }
-        if (alive && types.size > 0) setTypeOptions([...types].sort());
+        if (alive) setTypeOptions([...types]);
       } catch {
-        // Tanpa izin/gagal: tetap pakai input teks bebas.
+        // Tanpa izin/gagal: daftar tetap bisa dipakai tanpa filter.
       }
     })();
     return () => {
       alive = false;
     };
   }, [client]);
-
-  const clearFilter = () => {
-    setTypeInput("");
-    setDocType("");
-  };
 
   const loadDetail = useCallback(
     async (id: string) => {
@@ -113,7 +104,6 @@ export default function Approvals() {
         const d = await api.detail(id);
         if (mine !== dseq.current) return;
         setDetail(d);
-        setDetailMeta(seen.current.get(id) ?? null);
         setDetailState(d ? "ok" : "error");
       } catch (e) {
         if (mine !== dseq.current) return;
@@ -210,7 +200,11 @@ export default function Approvals() {
     await Promise.all([loadDetail(id), loadList(1)]);
   };
 
-  const metaFor = (id: string) => items?.find((i) => i.id === id) ?? (detailMeta?.id === id ? detailMeta : null);
+  const typeName = (code: string) => documentTypeName(t, code);
+  const docName = (r: InboxItem | PendingItem | RequestDetail) => r.document_label ?? `${typeName(r.document_type)} ${shortId(r.document_id)}`;
+  const types = (docType && !typeOptions.includes(docType) ? [docType, ...typeOptions] : typeOptions)
+    .map((code) => ({ code, name: typeName(code) }))
+    .sort((a, b) => a.name.localeCompare(b.name, locale));
   const pending = detail?.status === "pending";
   const canAct = pending && detail.can_decide && !actionForbidden;
   const canNote = canAct || (pending && detail.can_comment);
@@ -234,48 +228,23 @@ export default function Approvals() {
         </div>
       ) : null}
 
-      {listState !== "forbidden" && typeOptions ? (
+      {listState !== "forbidden" && types.length > 0 ? (
         <div className="my-2 flex flex-wrap items-center gap-2">
           <label htmlFor="appr-type">{t("approvals.filter.type")}</label>
           <select
             id="appr-type"
             className="rounded-md border border-border bg-surface p-2 text-fg"
             value={docType}
-            onChange={(e) => {
-              setTypeInput(e.target.value);
-              setDocType(e.target.value);
-            }}
+            onChange={(e) => setDocType(e.target.value)}
           >
             <option value="">{t("approvals.filter.all")}</option>
-            {(docType && !typeOptions.includes(docType) ? [docType, ...typeOptions] : typeOptions).map((o) => (
-              <option key={o} value={o}>
-                {o}
+            {types.map(({ code, name }) => (
+              <option key={code} value={code}>
+                {name}
               </option>
             ))}
           </select>
         </div>
-      ) : listState !== "forbidden" ? (
-        <form
-          className="my-2 flex flex-wrap items-center gap-2"
-          onSubmit={(e) => {
-            e.preventDefault();
-            setDocType(typeInput.trim());
-          }}
-        >
-          <label htmlFor="appr-type">{t("approvals.filter.type")}</label>
-          <input
-            id="appr-type"
-            type="text"
-            maxLength={100}
-            placeholder={t("approvals.filter.placeholder")}
-            className="rounded-md border border-border bg-surface p-2 text-fg"
-            value={typeInput}
-            onChange={(e) => setTypeInput(e.target.value)}
-          />
-          <Button type="submit" variant="secondary">
-            {t("approvals.filter.apply")}
-          </Button>
-        </form>
       ) : null}
       {listState === "error" ? (
         <div role="alert" className="my-2 flex items-center gap-2 text-danger">
@@ -297,7 +266,7 @@ export default function Approvals() {
         listState === "error" ? null : docType ? (
           <div className="flex flex-wrap items-center gap-2">
             <p className="text-muted">{t("approvals.filter.empty")}</p>
-            <Button variant="secondary" onClick={clearFilter}>
+            <Button variant="secondary" onClick={() => setDocType("")}>
               {t("approvals.filter.clear")}
             </Button>
           </div>
@@ -321,7 +290,7 @@ export default function Approvals() {
           <tbody>
             {items.map((r) => (
               <tr key={r.id} aria-current={r.id === selectedId ? "true" : undefined}>
-                <Td>{r.document_label ?? `${r.document_type} ${shortId(r.document_id)}`}</Td>
+                <Td>{docName(r)}</Td>
                 <Td>
                   {t("approvals.level_of", { level: r.current_level, total: r.level_count })}
                   {"has_approver" in r && !r.has_approver ? (
@@ -335,7 +304,7 @@ export default function Approvals() {
                 <Td title={r.submitted_by}>{r.submitted_by_name ?? shortId(r.submitted_by)}</Td>
                 <Td>{fmt(r.submitted_at)}</Td>
                 <Td>
-                  <Button variant="secondary" onClick={() => open(r.id, all)} aria-label={t("approvals.open_for", { doc: r.document_label ?? r.document_type })}>
+                  <Button variant="secondary" onClick={() => open(r.id, all)} aria-label={t("approvals.open_for", { doc: docName(r) })}>
                     {t("approvals.open")}
                   </Button>
                 </Td>
@@ -378,9 +347,9 @@ export default function Approvals() {
               <dl className="my-2 grid grid-cols-[max-content_1fr] gap-x-4 gap-y-1">
                 <dt className="text-muted">{t("approvals.col.document")}</dt>
                 <dd>
-                  {metaFor(detail.id)?.document_label ?? `${detail.document_type} ${shortId(detail.document_id)}`}
+                  {docName(detail)}
                   {(() => {
-                    const link = safeLink(metaFor(detail.id)?.link);
+                    const link = safeLink(detail.link);
                     return link ? (
                       <>
                         {" "}
@@ -475,7 +444,7 @@ export default function Approvals() {
               ) : null}
               {pending && detail.cancel_as && cancelling ? (
                 <CancelRequestDialog
-                  document={metaFor(detail.id)?.document_label ?? `${detail.document_type} ${shortId(detail.document_id)}`}
+                  document={docName(detail)}
                   reasonRequired={detail.cancel_as === "manager"}
                   onCancelRequest={(reason) => cancelRequest(detail.id, reason)}
                   onClose={() => setCancelling(false)}

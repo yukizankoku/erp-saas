@@ -24,6 +24,8 @@ const base = {
 const ITEM = { ...base, document_label: "SO-0001", link: "/sales/orders/1", submitted_by_name: "Budi Santoso" };
 const DETAIL = {
   ...base,
+  document_label: "SO-0001",
+  link: "/sales/orders/1",
   submitted_by_name: "Budi Santoso",
   can_decide: true,
   can_comment: true,
@@ -79,30 +81,49 @@ describe("Inbox approval", () => {
     expect(screen.getAllByText("0192a000").length).toBeGreaterThanOrEqual(2);
   });
 
-  it("filter jenis dokumen mengirim document_type ke inbox", async () => {
-    const f = setup();
+  it("tanpa alur yang bisa dibaca, filter jenis dokumen tidak ditampilkan", async () => {
+    setup();
     render(<App />);
     await screen.findByText("Oke level 1");
-    fireEvent.change(screen.getByLabelText("Jenis dokumen"), { target: { value: " sales.order " } });
-    fireEvent.click(screen.getByRole("button", { name: "Terapkan" }));
-    await waitFor(() => expect(f.calls.some((c) => c.key === INBOX && c.search.includes("document_type=sales.order"))).toBe(true));
-    expect(f.calls.filter((c) => c.key === INBOX)[0].search).not.toContain("document_type");
+    expect(screen.queryByLabelText("Jenis dokumen")).not.toBeInTheDocument();
+  });
+
+  it("detail lewat tautan memakai nama dan tautan dokumen, bukan kode", async () => {
+    setup({
+      [INBOX]: () => jsonResponse(200, { items: [], page: 1, page_size: 25, has_more: false }),
+      [DET]: () => jsonResponse(200, { ...DETAIL, document_type: "org.branch", status: "approved", can_decide: false, document_label: "CB-01", link: "/org/branches/1" }),
+    });
+    render(<App />);
+    expect(await screen.findByText("CB-01")).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Buka dokumen" })).toHaveAttribute("href", "/org/branches/1");
+  });
+
+  it("dokumen tanpa label memakai nama jenisnya", async () => {
+    const nameless = { document_type: "org.branch", document_label: null, link: null };
+    setup({
+      [INBOX]: () => jsonResponse(200, { items: [{ ...ITEM, ...nameless }], page: 1, page_size: 25, has_more: false }),
+      [DET]: () => jsonResponse(200, { ...DETAIL, ...nameless }),
+    });
+    render(<App />);
+    await screen.findByText("Oke level 1");
+    expect(screen.getAllByText("Cabang 0192a000")).toHaveLength(2);
+    expect(document.body).not.toHaveTextContent("org.branch");
   });
 
   it("filter berupa select dari jenis dokumen alur; hasil kosong menampilkan pesan khusus + hapus filter", async () => {
     const flow = (document_type: string) => ({ id: document_type, document_type, name: document_type, company_id: null, is_active: true });
     const f = setup({
-      "GET /api/v1/approval/flows": () => jsonResponse(200, { items: [flow("sales.order"), flow("purchasing.po"), flow("sales.order")], page: 1, page_size: 50, has_more: false }),
+      "GET /api/v1/approval/flows": () => jsonResponse(200, { items: [flow("org.warehouse"), flow("org.branch"), flow("org.warehouse"), flow("sales.order")], page: 1, page_size: 50, has_more: false }),
       [INBOX]: (r) =>
-        new URL(r.url).searchParams.get("document_type") === "purchasing.po"
+        new URL(r.url).searchParams.get("document_type") === "org.branch"
           ? jsonResponse(200, { items: [], page: 1, page_size: 25, has_more: false })
           : jsonResponse(200, { items: [ITEM], page: 1, page_size: 25, has_more: false }),
     });
     render(<App />);
     await screen.findByText("Oke level 1");
     const select = await screen.findByRole("combobox", { name: "Jenis dokumen" });
-    expect(within(select).getAllByRole("option").map((o) => o.textContent)).toEqual(["Semua jenis", "purchasing.po", "sales.order"]);
-    fireEvent.change(select, { target: { value: "purchasing.po" } });
+    expect(within(select).getAllByRole("option").map((o) => o.textContent)).toEqual(["Semua jenis", "Cabang", "Gudang", "sales.order"]);
+    fireEvent.change(select, { target: { value: "org.branch" } });
     expect(await screen.findByText("Tidak ada permintaan untuk jenis dokumen ini.")).toBeInTheDocument();
     expect(screen.queryByText("Tidak ada dokumen yang menunggu persetujuan Anda.")).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Hapus filter" }));

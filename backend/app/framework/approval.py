@@ -65,7 +65,8 @@ class ApprovalSpec:
     company_column: str = "company_id"
     # Templat path relatif untuk tautan notifikasi, mis. "/purchasing/orders/{id}".
     link: str | None = None
-    # Atribut yang ditampilkan sebagai nomor/label dokumen di notifikasi (opsional).
+    # Atribut yang ditampilkan sebagai nomor/label dokumen di notifikasi dan halaman Persetujuan
+    # (opsional). Terlihat tanpa izin melihat datanya: pakai nomor, bukan nama orang atau nominal.
     label_column: str | None = None
     # Izin melihat jenis data ini; kosong = diturunkan dari `__ui__`.
     view_permission: str | None = None

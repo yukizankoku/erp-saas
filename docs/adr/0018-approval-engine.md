@@ -252,6 +252,8 @@ Prefix `/api/v1/approval` (`controllers.py`, `schemas.py`; semua perintah lewat 
   dan memberi jenjang nomor yang sudah dipakai menukar keduanya, jadi urutan 1..n tetap utuh. Prioritas route atau nomor jenjang baru yang
   sudah dipakai = 409 `approval.position_taken`. Approver diganti utuh (tipe beserta sumbernya). Alur tidak masuk Recycle Bin: isi yang
   dihapus tidak bisa dipulihkan ke versi yang sudah terbit. Setelah draf terbit, role lama bebas dihapus bila tak ada dokumen menunggu.
+- **Nama, bukan kode (#327):** kedua halaman menampilkan jenis dokumen lewat kunci `model.<jenis>`; kode hanya cadangan. `GET /requests/{id}`
+  memuat `document_label` dan `link`, dengan syarat baca yang sama. Alur kedua untuk jenis dan cakupan yang sama = 409 `approval.flow_exists`.
 - **Pembatalan oleh pengelola alur (#16, Keputusan PO 29 Des 2026):** selain pengaju, pemegang `core.approval.configure` boleh membatalkan
   request `pending` yang dokumennya ada dalam scope-nya (di luar itu 404). Alasan wajib (≥ 3 karakter, masuk log aksi), pengaju diberi tahu
   (`approval.cancelled`), aksi tercatat di audit, dan dokumen kembali `draft`, tidak pernah `approved`. Bagi pengaju alasan opsional dan

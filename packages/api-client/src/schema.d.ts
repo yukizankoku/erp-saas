@@ -4230,6 +4230,8 @@ export interface components {
              * Format: uuid
              */
             document_id: string;
+            /** Document Label */
+            document_label?: string | null;
             /** Document Type */
             document_type: string;
             /**
@@ -4241,6 +4243,8 @@ export interface components {
             level_count: number;
             /** Levels */
             levels: components["schemas"]["LevelView"][];
+            /** Link */
+            link?: string | null;
             /** Status */
             status: string;
             /**

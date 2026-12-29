@@ -44,6 +44,15 @@ describe("Alur approval", () => {
     expect(await seriousViolations(document.body)).toEqual([]);
   });
 
+  it("daftar dan detail menyebut nama jenis dokumen, bukan kodenya", async () => {
+    const named = { ...FLOW, document_type: "org.branch" };
+    setup({ [LISTK]: () => jsonResponse(200, { ...LIST, items: [named] }), [DETK]: () => jsonResponse(200, { ...DETAIL, ...named }) }, `/settings/approval-flows?id=${FID}`);
+    render(<App />);
+    expect(await screen.findByRole("cell", { name: "Cabang" })).toBeInTheDocument();
+    expect(await screen.findByText(/\(Cabang\)/)).toBeInTheDocument();
+    expect(document.body).not.toHaveTextContent("org.branch");
+  });
+
   it("membuat alur mengirim body yang benar", async () => {
     const f = setup({
       "POST /api/v1/approval/flows": () => jsonResponse(201, FLOW),
@@ -51,13 +60,13 @@ describe("Alur approval", () => {
     });
     render(<App />);
     await screen.findByText("Alur Penjualan");
-    // Saran memakai nama data; jenis lain tetap boleh diketik.
-    await waitFor(() => expect(document.querySelector("#flow-document-types option")).toHaveTextContent("Cabang"));
-    type("Jenis dokumen", " sales.order ");
+    // Pilihan memakai nama data; yang dikirim tetap kodenya.
+    expect(await screen.findByRole("option", { name: "Cabang" })).toBeInTheDocument();
+    type("Jenis dokumen", "org.branch");
     type("Nama alur", "Alur Baru");
     fireEvent.click(screen.getByRole("button", { name: "Buat alur" }));
     expect(await screen.findByText("Alur dibuat.")).toBeInTheDocument();
-    expect(body(f, "POST /api/v1/approval/flows")).toEqual({ document_type: "sales.order", name: "Alur Baru" });
+    expect(body(f, "POST /api/v1/approval/flows")).toEqual({ document_type: "org.branch", name: "Alur Baru" });
   });
 
   it("422 ditampilkan per field (loc dan kode approval.*), tanpa teks server", async () => {
@@ -78,6 +87,20 @@ describe("Alur approval", () => {
     expect(screen.queryByText(/bad/)).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Buat alur" }));
     expect(await screen.findByText(/belum terdaftar untuk approval/)).toBeInTheDocument();
+    expect(screen.getByLabelText("Jenis dokumen")).toHaveAttribute("aria-invalid", "true");
+  });
+
+  it("jenis yang sudah punya alur ditolak dengan pesan di isian jenis dokumen", async () => {
+    setup({
+      "POST /api/v1/approval/flows": () => problem(409, "approval.flow_exists"),
+      "GET /api/v1/approval/document-types": () => jsonResponse(200, { items: ["org.branch"] }),
+    });
+    render(<App />);
+    await screen.findByRole("option", { name: "Cabang" });
+    type("Jenis dokumen", "org.branch");
+    type("Nama alur", "Alur kedua");
+    fireEvent.click(screen.getByRole("button", { name: "Buat alur" }));
+    expect(await screen.findByText(/sudah punya alur/)).toBeInTheDocument();
     expect(screen.getByLabelText("Jenis dokumen")).toHaveAttribute("aria-invalid", "true");
   });
 

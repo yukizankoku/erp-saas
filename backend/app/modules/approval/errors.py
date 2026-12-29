@@ -26,6 +26,7 @@ ApproverTypeUnavailable = _make(
     "ApproverTypeUnavailable", "approval.approver_type_unavailable", 422, "Tanpa resolver."
 )
 FlowInvalid = _make("FlowInvalid", "approval.flow_invalid", 422, "Definisi alur tak valid.")
+FlowExists = _make("FlowExists", "approval.flow_exists", 409, "Jenis dokumen sudah punya alur.")
 PositionTaken = _make("PositionTaken", "approval.position_taken", 409, "Urutan sudah dipakai.")
 ConditionInvalid = _make(
     "ConditionInvalid", "approval.condition_invalid", 422, "Kondisi cabang tak valid."
@@ -44,6 +45,7 @@ __all__ = [
     "CommentInvalid",
     "ConditionInvalid",
     "DocumentTypeUnknown",
+    "FlowExists",
     "FlowInvalid",
     "IdempotencyMismatch",
     "NoRoute",
