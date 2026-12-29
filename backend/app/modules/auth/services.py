@@ -233,15 +233,6 @@ async def is_email_verified(session: AsyncSession, user_id: UUID) -> bool:
     )
 
 
-async def mark_email_verified(session: AsyncSession, user_id: UUID) -> None:
-    """Dipanggil setelah user memakai token yang hanya dikirim ke emailnya. Tidak meng-commit."""
-    await session.execute(
-        update(User)
-        .where(User.id == user_id, User.email_verified_at.is_(None))
-        .values(email_verified_at=_now())
-    )
-
-
 async def remove_mfa(session: AsyncSession, user_id: UUID, now: datetime) -> bool:
     """Hapus faktor TOTP (juga setup yang belum diaktifkan) dan kode pemulihan; `True` bila MFA
     tadinya aktif. Pemanggil sudah mengunci baris user dan meng-commit."""
@@ -760,27 +751,30 @@ class AuthService:
             await self.session.commit()
             raise PasswordPolicyViolation() from None
         token_hash = hash_token(token) if len(token) <= 128 else None
-        usable = token_hash is not None and await self.session.scalar(
-            select(PasswordReset.id).where(
-                PasswordReset.token_hash == token_hash,
-                PasswordReset.used_at.is_(None),
-                PasswordReset.expires_at > now,
+        user_id: UUID | None = None
+        if token_hash is not None:
+            user_id = await self.session.scalar(
+                select(PasswordReset.user_id).where(
+                    PasswordReset.token_hash == token_hash,
+                    PasswordReset.used_at.is_(None),
+                    PasswordReset.expires_at > now,
+                )
             )
-        )
         # Transaksi 1 selesai sebelum Argon2; token dicek ulang dengan kunci di transaksi 2.
         await self.session.commit()
-        if not usable:
+        if user_id is None:
             raise InvalidResetToken()
         new_hash = await run_in_hasher(hash_password, new_password)
 
         now = _now()
+        # User dikunci lebih dulu, sama dengan `request_password_reset`: urutan terbalik = deadlock.
+        user = await self.session.get(User, user_id, with_for_update=True)
         row = await self.session.scalar(
             select(PasswordReset).where(PasswordReset.token_hash == token_hash).with_for_update()
         )
         if row is None or row.used_at is not None or row.expires_at <= now:
             await self.session.commit()
             raise InvalidResetToken()
-        user = await self.session.get(User, row.user_id, with_for_update=True)
         assert user is not None  # FK
         if not user.is_active:
             await self.session.commit()

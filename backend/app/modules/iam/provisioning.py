@@ -25,7 +25,7 @@ from app.modules.org.services import create_tenant
 
 
 class OwnerEmailUnverified(ValueError):
-    """Calon Owner belum membuktikan emailnya (terima undangan lewat email atau reset password)."""
+    """Calon Owner belum membuktikan emailnya (daftar lewat undangan email, atau reset password)."""
 
 
 async def install_role_templates(session: AsyncSession) -> dict[str, Role]:

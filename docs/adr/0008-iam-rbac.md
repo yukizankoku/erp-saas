@@ -405,7 +405,8 @@ Keputusan PO 29 Des 2026: undangan dikirim lewat **email dan/atau tautan yang di
   bergabung memakai alamat yang diundang selama akunnya belum ada. Audit mencatat jalurnya (`via`: `email`/`link`).
 - **Email terbukti (#289):** akun dari tautan salinan bertanda belum terbukti (ADR 0006 §6). Pemilik asli alamat itu bisa
   mengambil alih lewat reset password, yang juga melepas MFA. `provision_tenant` menolak Owner yang emailnya belum
-  terbukti (`OwnerEmailUnverified`); signup mandiri (#26) wajib lewat jalur itu.
+  terbukti (`OwnerEmailUnverified`); signup mandiri (#26) wajib lewat jalur itu. Undangan ber-role Owner ke tenant yang
+  sudah ada tidak dibatasi: hanya Owner tenant itu yang bisa membuatnya.
 - Sebelum #26: saring URL di nama tenant pada email, dan tampilkan nama pengundang di halaman undangan (nama tenant diisi
   pelanggan, jadi bisa meniru perusahaan lain).
 - Pengundang mengetahui apakah suatu email sudah menjadi member tenantnya; pemegang token mengetahui apakah emailnya punya

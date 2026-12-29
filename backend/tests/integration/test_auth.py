@@ -900,6 +900,36 @@ async def test_new_reset_request_invalidates_previous_token(
     assert (await client.post("/api/v1/auth/password-reset/confirm", json=body)).status_code == 204
 
 
+async def test_reset_confirmation_locks_the_user_before_the_token(
+    client: httpx.AsyncClient, factory: Factory, mailer: MemoryMailer, admin_engine: AsyncEngine
+) -> None:
+    """Permintaan reset mengunci user lalu token. Konfirmasi dengan urutan terbalik = deadlock."""
+    email = await _new_user(factory)
+    await client.post("/api/v1/auth/password-reset/request", json={"email": email})
+    await _flush(factory, mailer)
+    body = {"token": _token_from(mailer), "new_password": "kata sandi baru yang panjang"}
+    waiting = "SELECT count(*) FROM pg_stat_activity WHERE wait_event_type = 'Lock'"
+    async with admin_engine.connect() as watcher, admin_engine.begin() as conn:
+        user_id = await conn.scalar(
+            text("SELECT id FROM users WHERE email = :e FOR UPDATE"), {"e": email}
+        )
+        confirm = asyncio.create_task(client.post("/api/v1/auth/password-reset/confirm", json=body))
+        for _ in range(200):
+            if await watcher.scalar(text(waiting)):
+                break
+            await watcher.rollback()  # pg_stat_activity dibekukan per transaksi
+            await asyncio.sleep(0.02)
+        else:
+            raise AssertionError("konfirmasi tidak menunggu kunci user")
+        # Langkah kedua permintaan reset; harus langsung jalan karena token belum dikunci.
+        await conn.execute(text("SET LOCAL lock_timeout = '2s'"))
+        await conn.execute(
+            text("UPDATE auth_password_resets SET used_at = now() WHERE user_id = :u"),
+            {"u": user_id},
+        )
+    assert (await confirm).status_code == 400  # token sudah diganti permintaan baru
+
+
 async def test_expired_reset_token_is_rejected(
     client: httpx.AsyncClient, factory: Factory, mailer: MemoryMailer, admin_engine: AsyncEngine
 ) -> None:

@@ -567,7 +567,7 @@ async def test_lookup_does_not_wait_forever_for_an_admin_change(
     assert (await client.post(f"{API}/lookup", json={"token": token})).status_code == 200
 
 
-async def test_only_the_emailed_token_proves_the_address(
+async def test_only_registering_with_the_emailed_token_proves_the_address(
     app: Any, client: httpx.AsyncClient, world: World, owner: Headers, admin_engine: AsyncEngine
 ) -> None:
     """#289: tautan salinan bisa dipakai siapa pun, jadi email akunnya belum terbukti."""
@@ -589,7 +589,8 @@ async def test_only_the_emailed_token_proves_the_address(
     async with AsyncSession(admin_engine) as session:
         with pytest.raises(OwnerEmailUnverified):
             await provision_tenant(session, name="X", slug=_email(), owner_user_id=user_id)
-    # … sampai ia menerima undangan yang dikirim ke emailnya.
+    # … dan bergabung lewat undangan email pun tidak cukup: pembuat akunnya bisa masih tahu kata
+    # sandinya, lalu memasang MFA yang tidak lagi lepas saat reset.
     other = await build_world(admin_engine)
     sql = "SELECT email FROM users WHERE id = :u"
     other_owner = await _scalar(admin_engine, sql, u=other.owner_id)
@@ -603,4 +604,4 @@ async def test_only_the_emailed_token_proves_the_address(
         f"{API}/accept", json={"token": token}, headers={"Authorization": f"Bearer {access}"}
     )
     assert joined.status_code == 200, joined.text
-    assert await _scalar(admin_engine, proven, e=by_link["email"]) is True
+    assert await _scalar(admin_engine, proven, e=by_link["email"]) is False
