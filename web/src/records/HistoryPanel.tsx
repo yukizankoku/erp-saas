@@ -35,6 +35,10 @@ const HIDDEN = new Set(["company_id", "deleted_at", "deleted_by", "delete_batch_
 /** Pengajuan tanpa alur yang cocok (ADR 0021 §8). */
 const autoApproved = (i: AuditEvent) => i.action === "status_change" && i.changes?.approval === "not_required";
 
+const fileDeleted = (i: AuditEvent) => i.changes?.attachment === "deleted";
+/** Peristiwa yang judulnya sendiri sudah lengkap, tanpa rincian perubahan. */
+const eventTitle = (i: AuditEvent) => (autoApproved(i) ? "records.approval.auto" : fileDeleted(i) ? "records.attachments.deleted" : null);
+
 export function HistoryPanel({ model, can, entityType, id, row }: { model: ModelMeta; can: Can; entityType: string; id: string; row: Row }) {
   const { t, locale, timeZone } = useI18n();
   const { api: client } = useAuth();
@@ -94,7 +98,7 @@ export function HistoryPanel({ model, can, entityType, id, row }: { model: Model
         <ol className="space-y-3">
           {items.map((i) => (
             <li key={i.id} className="border-b border-border pb-2 last:border-b-0">
-              <p className="font-medium">{autoApproved(i) ? t("records.approval.auto") : AUDIT_ACTIONS.includes(i.action) ? t(`audit.action.${i.action}`) : i.action}</p>
+              <p className="font-medium">{t(eventTitle(i) ?? (AUDIT_ACTIONS.includes(i.action) ? `audit.action.${i.action}` : i.action))}</p>
               <p className="text-muted">
                 {i.actor_name ?? (i.actor_user_id ? i.actor_user_id.slice(0, 8) : t("audit.system"))}
                 {" · "}
@@ -102,7 +106,7 @@ export function HistoryPanel({ model, can, entityType, id, row }: { model: Model
               </p>
               <ul>
                 {/* Company tidak pernah berubah dan sudah terlihat di bilah atas. */}
-                {changeRows(autoApproved(i) ? null : splitCustom(i.changes)).filter((r) => !HIDDEN.has(r.field)).map((r) => {
+                {changeRows(eventTitle(i) ? null : splitCustom(i.changes)).filter((r) => !HIDDEN.has(r.field)).map((r) => {
                   const f = fields.get(r.field);
                   return (
                     <li key={r.field} className="break-words">

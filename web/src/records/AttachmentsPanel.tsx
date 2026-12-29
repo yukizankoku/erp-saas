@@ -1,7 +1,7 @@
-/** Panel samping "Lampiran" (CORE-ATT-01, ADR 0009): daftar, unduh, dan unggah banyak berkas. */
+/** Panel samping "Lampiran" (CORE-ATT-01/02, ADR 0009): daftar, unggah banyak berkas, unduh, pratinjau, dan hapus. */
 import type { components } from "@erp/api-client";
 import { formatBytes, formatDateTime } from "@erp/i18n";
-import { Button } from "@erp/ui";
+import { Badge, Button } from "@erp/ui";
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import type { ChangeEvent } from "react";
 
@@ -9,6 +9,7 @@ import { useAuth } from "../auth/AuthProvider";
 import { useErrorMessage } from "../auth/errors";
 import { useI18n } from "../i18n-context";
 import { companyHeaders } from "./api";
+import { DeleteFileDialog, PreviewDialog, previewKind } from "./AttachmentDialogs";
 import { openDownload } from "./download";
 
 type Attachment = components["schemas"]["AttachmentOut"];
@@ -19,12 +20,15 @@ interface Props {
   id: string;
   companyId: string;
   canAttach: boolean;
+  canDelete: boolean;
+  /** Status persetujuan datanya; kosong bila modelnya tanpa persetujuan. */
+  approval?: string;
 }
 
 /** Berkas tidak sampai ke penyimpanan (bukan jawaban API, jadi tanpa kode galat). */
 class SendFailed extends Error {}
 
-export function AttachmentsPanel({ parentModel, id, companyId, canAttach }: Props) {
+export function AttachmentsPanel({ parentModel, id, companyId, canAttach, canDelete, approval }: Props) {
   const { t, locale, timeZone } = useI18n();
   const { api: client } = useAuth();
   const errorMessage = useErrorMessage();
@@ -35,6 +39,7 @@ export function AttachmentsPanel({ parentModel, id, companyId, canAttach }: Prop
   const [sending, setSending] = useState<string | null>(null);
   const [errors, setErrors] = useState<string[]>([]);
   const [done, setDone] = useState(0);
+  const [open, setOpen] = useState<{ file: Attachment; action: "preview" | "delete" } | null>(null);
   const live = useRef(true);
 
   const api = useMemo(() => {
@@ -55,6 +60,14 @@ export function AttachmentsPanel({ parentModel, id, companyId, canAttach }: Prop
       async url(attachmentId: string): Promise<string> {
         const params = { path: { attachment_id: attachmentId } };
         return (await client.GET("/api/v1/attachments/{attachment_id}/download-url", { params, headers })).data!.url;
+      },
+      async read(attachmentId: string, signal: AbortSignal): Promise<Blob> {
+        const answer = await fetch(await this.url(attachmentId), { credentials: "omit", cache: "no-store", signal });
+        if (!answer.ok) throw new Error(String(answer.status));
+        return answer.blob();
+      },
+      async remove(attachmentId: string): Promise<void> {
+        await client.DELETE("/api/v1/attachments/{attachment_id}", { params: { path: { attachment_id: attachmentId } }, headers });
       },
     };
   }, [client, companyId, parentModel, id]);
@@ -116,6 +129,17 @@ export function AttachmentsPanel({ parentModel, id, companyId, canAttach }: Prop
     }
   };
 
+  const remove = async (file: Attachment) => {
+    setDone(0);
+    try {
+      await api.remove(file.id);
+      if (live.current) setOpen(null);
+    } finally {
+      if (live.current) void load(1); // ditolak pun daftarnya mungkin sudah berubah
+    }
+  };
+  const close = () => setOpen(null);
+
   return (
     <aside aria-labelledby={`${uid}-title`} aria-busy={sending !== null} className="min-w-0 rounded-lg border border-border p-3">
       <h3 id={`${uid}-title`} className="mb-2 font-semibold">{t("records.side.attachments")}</h3>
@@ -132,7 +156,21 @@ export function AttachmentsPanel({ parentModel, id, companyId, canAttach }: Prop
               <p className="text-muted">
                 {formatBytes(file.size_bytes, locale)}{" · "}
                 <time dateTime={file.created_at}>{formatDateTime(file.created_at, timeZone, locale)}</time>
+                {file.uploaded_by_name && <>{" · "}{file.uploaded_by_name}</>}
               </p>
+              {file.added_after_approval && <Badge tone="warning">{t("records.attachments.late")}</Badge>}
+              <div className="-ml-3 flex">
+                {previewKind(file.content_type) && (
+                  <Button variant="ghost" aria-label={t("records.attachments.preview_of", { name: file.filename })} onClick={() => setOpen({ file, action: "preview" })}>
+                    {t("records.attachments.preview")}
+                  </Button>
+                )}
+                {canDelete && approval !== "approved" && (
+                  <Button variant="ghost" aria-label={t("records.attachments.delete_of", { name: file.filename })} onClick={() => setOpen({ file, action: "delete" })}>
+                    {t("records.attachments.delete")}
+                  </Button>
+                )}
+              </div>
             </li>
           ))}
         </ul>
@@ -149,7 +187,11 @@ export function AttachmentsPanel({ parentModel, id, companyId, canAttach }: Prop
           {/* Input berkas bawaan browser juga menerima berkas yang diseret. */}
           <input id={`${uid}-file`} type="file" multiple disabled={sending !== null} onChange={(e) => void choose(e)} aria-describedby={`${uid}-hint`}
             className="w-full rounded-md border border-dashed border-border p-3" />
-          <span id={`${uid}-hint`} className="text-muted">{t("records.attachments.hint")}</span>
+          <div id={`${uid}-hint`} className="space-y-1 text-muted">
+            <p>{t("records.attachments.hint")}</p>
+            {approval === "approved" && <p>{t("records.attachments.approved_note")}</p>}
+            {approval && <p>{t("records.attachments.approver_note")}</p>}
+          </div>
         </div>
       )}
       <p role="status" className="mt-2 break-words text-muted empty:hidden">
@@ -160,6 +202,10 @@ export function AttachmentsPanel({ parentModel, id, companyId, canAttach }: Prop
           {errors.map((message, i) => <li key={i}>{message}</li>)}
         </ul>
       )}
+      {open?.action === "preview" && (
+        <PreviewDialog name={open.file.filename} type={open.file.content_type!} load={(signal) => api.read(open.file.id, signal)} onDownload={() => void download(open.file)} onClose={close} />
+      )}
+      {open?.action === "delete" && <DeleteFileDialog name={open.file.filename} approval={!!approval} onConfirm={() => remove(open.file)} onClose={close} />}
     </aside>
   );
 }

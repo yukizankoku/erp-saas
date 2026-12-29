@@ -14,18 +14,19 @@ const LIST = "GET /api/v1/attachments";
 const TICKET = "POST /api/v1/attachments/uploads";
 const MENU = [{ key: "demo.item", label: "menu.org.warehouse", module: "demo", icon: "box", order: 1, route: "/demo/items", model: "demo.item", children: [] }];
 const page = (items: unknown[]) => jsonResponse(200, { items, page: 1, page_size: 50, has_more: false, total: items.length });
-const file = (id: string, filename: string) => ({
-  id, filename, parent_model: "demo.item", parent_id: R1, size_bytes: 2048, content_type: "application/pdf", sha256: "x", status: "ready", uploaded_by: "u1", created_at: "2026-12-29T03:00:00Z",
+const file = (id: string, filename: string, extra: object = {}) => ({
+  uploaded_by_name: "Budi", added_after_approval: false, id, filename, parent_model: "demo.item", parent_id: R1, size_bytes: 2048, content_type: "application/pdf", sha256: "x", status: "ready", uploaded_by: "u1", created_at: "2026-12-29T03:00:00Z", ...extra,
 });
+const workflow = { field: "approval_status", states: ["draft", "approved"].map((value) => ({ value, labelKey: `approvals.status.${value}`, tone: "neutral" })), actions: [] };
 
-function setup(panel: object | null, handlers: Record<string, (r: Request) => Response | Promise<Response>> = {}) {
+function setup(panel: object | null, handlers: Record<string, (r: Request) => Response | Promise<Response>> = {}, status?: string) {
   const f = mockApi({
     "POST /api/v1/auth/refresh": () => jsonResponse(200, TOKEN),
     "GET /api/v1/modules/menu": () => jsonResponse(200, MENU),
     "GET /api/v1/org/companies": () => page([COMPANY]),
-    "GET /api/v1/meta/models/demo.item": () => jsonResponse(200, { ...warehouseMeta(true), key: "demo.item", endpoints: { base: "/demo/items" }, panels: panel ? [panel] : [] }),
+    "GET /api/v1/meta/models/demo.item": () => jsonResponse(200, { ...warehouseMeta(true), key: "demo.item", endpoints: { base: "/demo/items" }, panels: panel ? [panel] : [], ...(status && { workflow }) }),
     "GET /api/v1/demo/items": () => page([ROW]),
-    [`GET /api/v1/demo/items/${R1}`]: () => jsonResponse(200, ROW),
+    [`GET /api/v1/demo/items/${R1}`]: () => jsonResponse(200, { ...ROW, approval_status: status }),
     ...handlers,
   });
   vi.stubGlobal("fetch", f);
@@ -66,6 +67,7 @@ describe("Panel lampiran", () => {
     fireEvent.change(side.getByLabelText("Tambah lampiran"), { target: { files } });
     expect(await side.findByText("Berkas terlampir: 1.")).toBeInTheDocument();
     expect(await side.findByRole("button", { name: "Unduh a.pdf" })).toBeInTheDocument();
+    expect(side.queryByRole("button", { name: /^Hapus/ })).not.toBeInTheDocument(); // izin mengunggah saja tidak cukup
     const failures = within(side.getByRole("alert")).getAllByRole("listitem").map((li) => li.textContent);
     expect(failures).toEqual([
       "besar.pdf: Ukuran berkas melebihi batas per berkas.",
@@ -88,6 +90,7 @@ describe("Panel lampiran", () => {
     fireEvent.click(await side.findByRole("button", { name: "Unduh kontrak.pdf" }));
     await vi.waitFor(() => expect(opened).toEqual(["https://store.test/f1?sig=1"]));
     expect(side.queryByLabelText("Tambah lampiran")).not.toBeInTheDocument(); // tanpa izin unggah
+    expect(side.queryByRole("button", { name: /^Hapus/ })).not.toBeInTheDocument();
   });
 
   it("gagal memuat bisa dicoba lagi; tanpa panel di metadata tidak ada permintaan", async () => {
@@ -97,6 +100,84 @@ describe("Panel lampiran", () => {
     expect(await side.findByText("Lampiran gagal dimuat.")).toBeInTheDocument();
     fireEvent.click(side.getByRole("button", { name: "Coba lagi" }));
     expect(await side.findByText("a.pdf")).toBeInTheDocument();
+  });
+
+  it("pratinjau memakai tipe hasil deteksi server; gambar di dialog, PDF di tab baru, selain itu tidak ada", async () => {
+    const made: Blob[] = [];
+    vi.stubGlobal("URL", Object.assign(URL, { createObjectURL: (b: Blob) => `blob:${made.push(b)}`, revokeObjectURL: () => undefined }));
+    const link = (id: string) => ({ [`GET /api/v1/attachments/${id}/download-url`]: () => jsonResponse(200, { url: `/store/${id}`, expires_at: "", filename: id }) });
+    const f = setup({ key: "attachments", upload: false }, {
+      [LIST]: () => jsonResponse(200, [
+        file("f1", "foto.png", { content_type: "image/png" }), file("f2", "kontrak.pdf"), file("f3", "rusak.png", { content_type: "image/png" }),
+        file("f4", "halaman.pdf", { content_type: "text/html" }), file("f5", "x", { content_type: "constructor" }), file("f6", "y", { content_type: null }),
+      ]),
+      ...link("f1"), ...link("f2"), ...link("f3"),
+      // Penyimpanan selalu menjawab tipe opak; isinya tidak menentukan tipe tampilan.
+      "GET /store/f1": () => new Response("<script>", { headers: { "Content-Type": "text/html" } }),
+      "GET /store/f2": () => new Response("isi"),
+      "GET /store/f3": () => new Response(null, { status: 403 }),
+    });
+    const side = await panel();
+    expect((await side.findAllByRole("button", { name: /^Pratinjau/ })).map((b) => b.getAttribute("aria-label"))).toEqual(["Pratinjau foto.png", "Pratinjau kontrak.pdf", "Pratinjau rusak.png"]);
+    const open = async (name: string) => {
+      fireEvent.click(side.getByRole("button", { name: `Pratinjau ${name}` }));
+      return within(await screen.findByRole("dialog", { name }));
+    };
+
+    let dialog = await open("foto.png");
+    const image = await dialog.findByRole("img", { name: "foto.png" });
+    expect([image.getAttribute("src"), made[0]?.type]).toEqual(["blob:1", "image/png"]);
+    expect(await seriousViolations(f.container)).toEqual([]);
+    fireEvent.error(image); // isi berkasnya tidak bisa digambar
+    expect(dialog.getByRole("alert")).toHaveTextContent("Pratinjau gagal dimuat.");
+    fireEvent.click(dialog.getByRole("button", { name: "Tutup" }));
+
+    dialog = await open("kontrak.pdf");
+    const pdf = await dialog.findByRole("link", { name: "Buka PDF di tab baru" });
+    expect([pdf.getAttribute("href"), pdf.getAttribute("target"), made[1]?.type]).toEqual(["blob:2", "_blank", "application/pdf"]);
+    fireEvent.click(dialog.getByRole("button", { name: "Tutup" }));
+
+    dialog = await open("rusak.png");
+    expect(await dialog.findByRole("alert")).toHaveTextContent("Pratinjau gagal dimuat.");
+    expect(made).toHaveLength(2);
+  });
+
+  it("menghapus berkas setelah konfirmasi; yang ditolak server disebut alasannya", async () => {
+    let files = [file("f1", "a.pdf"), file("f2", "b.pdf")];
+    let refuse = true;
+    const f = setup({ key: "attachments", upload: true, delete: true }, {
+      [LIST]: () => jsonResponse(200, files),
+      "DELETE /api/v1/attachments/f1": () => {
+        if (refuse) return problem(409, "attachment.parent_approved");
+        files = files.slice(1);
+        return new Response(null, { status: 204 });
+      },
+    });
+    const side = await panel();
+    expect(await side.findAllByText(/Budi$/)).toHaveLength(2);
+    const remove = () => f.calls.filter((c) => c.key.startsWith("DELETE")).length;
+    fireEvent.click(side.getByRole("button", { name: "Hapus a.pdf" }));
+    const dialog = within(await screen.findByRole("dialog", { name: "Hapus a.pdf?" }));
+    expect(dialog.queryByText(/tidak bisa menyetujui/)).not.toBeInTheDocument(); // model tanpa persetujuan
+    expect(remove()).toBe(0);
+    fireEvent.click(dialog.getByRole("button", { name: "Hapus berkas" }));
+    expect(await dialog.findByRole("alert")).toHaveTextContent("Berkas pada data yang sudah disetujui tidak bisa dihapus.");
+    refuse = false;
+    fireEvent.click(dialog.getByRole("button", { name: "Hapus berkas" }));
+    await vi.waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+    await vi.waitFor(() => expect(side.queryByRole("button", { name: "Unduh a.pdf" })).not.toBeInTheDocument());
+    expect(side.getByRole("button", { name: "Unduh b.pdf" })).toBeInTheDocument();
+    expect(remove()).toBe(2);
+  });
+
+  it.each([["draft", true], ["approved", false]])("data berpersetujuan (%s): tanda berkas susulan dan peringatan penyetuju", async (status, deletable) => {
+    setup({ key: "attachments", upload: true, delete: true }, { [LIST]: () => jsonResponse(200, [file("f1", "a.pdf"), file("f2", "b.pdf", { added_after_approval: true })]) }, status);
+    const side = await panel();
+    const rows = await side.findAllByRole("listitem");
+    expect(rows.map((li) => within(li).queryByText("Ditambah setelah persetujuan terakhir") !== null)).toEqual([false, true]);
+    expect(side.queryAllByRole("button", { name: /^Hapus/ })).toHaveLength(deletable ? 2 : 0);
+    expect(side.queryByText(/berkas yang ada tidak bisa dihapus/) === null).toBe(deletable);
+    expect(side.getByText(/Anda tidak bisa menyetujui data ini/)).toBeInTheDocument();
   });
 
   it("tidak tampil tanpa izin", async () => {

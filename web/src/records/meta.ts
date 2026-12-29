@@ -135,6 +135,7 @@ export interface ModelMeta {
   panels?: PanelKey[];
   /** Boleh menambah lampiran; hanya petunjuk UI. */
   canAttach?: boolean;
+  canDeleteFiles?: boolean;
 }
 
 /** Label terjemahan: label kustom sesuai locale, selain itu `t(labelKey)`. */

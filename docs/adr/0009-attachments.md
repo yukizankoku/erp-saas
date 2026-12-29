@@ -25,7 +25,8 @@ akses lintas tenant, dan penyalahgunaan penyimpanan.
    allowlist): `Content-Disposition: attachment; filename="..."; filename*=UTF-8''...` SELALU, `Content-Type:
    application/octet-stream`, `X-Content-Type-Options: nosniff`. Adapter yang tak bisa memaksakannya wajib menolak.
    CSP web (`vercel.json`, #291) hanya mengizinkan origin sendiri: saat adapter storage nyata dipilih, tambahkan host-nya
-   ke `connect-src` (unggah langsung) dan `img-src` (logo).
+   ke `connect-src` (unggah langsung dan pratinjau) dan `img-src` (logo), sebagai host persis tanpa wildcard, dan izinkan
+   GET serta PUT dari origin web di CORS bucket.
 5. **Akses induk:** `ParentAccessRegistry` (deny-by-default: model tak terdaftar = `attachment.parent_forbidden` 403).
    Checker memuat induk lewat repository tenant-scoped (induk tak ada / tenant lain / soft-deleted = 404). Contoh:
    `org.company` (`app/modules/org/attachments.py`). Izin induk: lihat Addendum #71.

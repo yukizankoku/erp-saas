@@ -428,4 +428,5 @@ Keputusan PO 29 Des 2026: undangan dikirim lewat **email dan/atau tautan yang di
   dalam tabel atau data scan; isinya selalu dikirim sebagai `image/jpeg` dengan `nosniff`, jadi tidak bisa dijalankan.
 - **Hapus = benar-benar dihapus.** Log keamanan mencatat `profile_updated` dengan nama field saja. Batas: 20 unggahan per jam per akun,
   termasuk yang ditolak.
-- **Tanpa mengubah CSP.** Web mengambil foto lewat API ber-token lalu menggambarnya di `<canvas>`, jadi `img-src 'self'` tetap.
+- **Tanpa mengubah CSP.** Web mengambil foto lewat API ber-token lalu menggambarnya di `<canvas>`. (`img-src` baru
+  mengizinkan `blob:` sejak pratinjau lampiran, ADR 0009 addendum #319.)

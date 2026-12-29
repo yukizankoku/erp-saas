@@ -12,7 +12,7 @@ const PAGE_CSP = [
   "default-src 'self'",
   "script-src 'self'",
   "style-src 'self'",
-  "img-src 'self'",
+  "img-src 'self' blob:", // pratinjau gambar lampiran (#319)
   "connect-src 'self'",
   "object-src 'none'",
   "base-uri 'none'",

@@ -188,7 +188,8 @@ function ApiForm({ record, model, can, onSaved, onConflict, forbiddenMessage, ex
     <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_20rem]">
       {form}
       <div className="flex min-w-0 flex-col gap-4 self-start">
-        {attachments && <AttachmentsPanel parentModel={model.key} id={id} companyId={record.companyId} canAttach={model.canAttach === true && !locked} />}
+        {attachments && <AttachmentsPanel parentModel={model.key} id={id} companyId={record.companyId} canAttach={model.canAttach === true && !locked} canDelete={model.canDeleteFiles === true && !locked}
+          approval={wf?.field === "approval_status" ? String(row[wf.field]) : undefined} />}
         {/* Versi baru = riwayat dimuat ulang. */}
         {entityType && <HistoryPanel key={`${id}:${String(row.version)}`} model={model} can={can} entityType={entityType} id={id} row={row} />}
       </div>
