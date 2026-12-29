@@ -239,10 +239,12 @@ async def test_checks_run_in_order_scope_version_then_reference(
     for data_scope, call, kw, error in (
         (read_only, "update", {"data": to_missing, "expected_version": stale}, ScopeDenied),
         (read_only, "soft_delete", {"expected_version": stale}, ScopeDenied),
+        (read_only, "prepare_submit", {"expected_version": stale}, ScopeDenied),
         (one_branch, "update", {"data": to_missing, "expected_version": wh.version}, ScopeDenied),
         (one_branch, "create", {"data": create}, ScopeDenied),
         (everything, "update", {"data": to_missing, "expected_version": stale}, VersionConflict),
         (everything, "soft_delete", {"expected_version": stale}, VersionConflict),
+        (everything, "prepare_submit", {"expected_version": stale}, VersionConflict),
         (
             everything,
             "update",

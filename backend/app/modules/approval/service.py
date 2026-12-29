@@ -32,6 +32,7 @@ from app.framework.errors import (
     RecordConflict,
     RecordNotFound,
 )
+from app.framework.plan_quota import prepare_quota_lock
 from app.framework.record import BaseRecord
 from app.framework.repository import TenantRepository
 from app.modules.approval import events as ev
@@ -144,11 +145,13 @@ class _DocumentRepository(TenantRepository[Any]):
         self.model = model
 
     async def locked(self, document_id: UUID) -> Any | None:
+        """Sama dengan `ResourceRepository.locked`: tunggu paling lama 3 detik, lalu 409."""
         await ensure_tenant_bound(self.session)
+        await prepare_quota_lock(self.session, "document lock")
         stmt = (
             self.select()
             .where(self.model.id == document_id)
-            .with_for_update()
+            .with_for_update(key_share=True)
             .execution_options(populate_existing=True)
         )
         return (await self.session.scalars(stmt)).one_or_none()
@@ -520,10 +523,11 @@ class ApprovalService:
             await record_event(
                 self.session,
                 "status_change",
-                entity_type=document_type,
+                entity_type=type(doc).__tablename__,  # tanpa request: tampil di riwayat record-nya
                 entity_id=document_id,
                 company_id=company_id,
-                details={"approval": "not_required", "approval_action": "submit"},
+                changes={"approval": "not_required"},  # `details` tidak ditampilkan ke pengguna
+                details={"approval_action": "submit"},
             )
             return ApprovalOutcome(None, "approved")
         version, route, levels, context = picked
@@ -682,6 +686,7 @@ class ApprovalService:
         actor: UUID,
         level_no: int,
         comment: str | None,
+        document_status: str,
     ) -> ApprovalOutcome | None:
         if key is None:
             return None
@@ -696,7 +701,8 @@ class ApprovalService:
             or (prior.comment or None) != comment
         ):
             raise IdempotencyMismatch()
-        return ApprovalOutcome(request, request_document_status(request), replayed=True)
+        # Status dokumen saat ini: bisa sudah berubah lagi sejak aksi pertama.
+        return ApprovalOutcome(request, document_status, replayed=True)
 
     async def _authorize_actor(
         self,
@@ -748,7 +754,8 @@ class ApprovalService:
     ) -> ApprovalOutcome:
         actor = _actor()
         request, doc, spec = await self._open(request_id)
-        replay = await self._replay(key, request, action, actor, expected_level, comment)
+        status = getattr(doc, spec.status_column)
+        replay = await self._replay(key, request, action, actor, expected_level, comment, status)
         if replay is not None:
             return replay
         if request.status != "pending":

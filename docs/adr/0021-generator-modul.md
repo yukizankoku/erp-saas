@@ -112,11 +112,13 @@ Pagar supaya modul baru tidak salah diam-diam:
   dengan jenis dokumen = kunci model. Cabang record ikut menjadi syarat alur. Hanya untuk data per company.
 - Controller hasil generate mendapat `POST /{id}/submit`: izin `edit` modul itu (ADR 0018 §8) dan `If-Match`. Urutannya
   terlihat (404) → scope tulis (403) → versi (409) → kait `before_submit(record)` → engine. Baris dikunci lebih dulu,
-  jadi yang diajukan persis versi yang dilihat pengaju. Endpoint tulisan tangan memakai `approval/submission.py` yang sama.
+  jadi yang diajukan persis versi yang dilihat pengaju. Tunggu kunci paling lama 3 detik, lalu 409; `before_submit` tidak
+  boleh mengunci dokumen lain atau mengambil nomor. Endpoint tulisan tangan memakai `approval/submission.py` yang sama.
 - **Persetujuan hanya berlaku untuk isi yang disetujui.** Record `approved` yang diubah lewat `ResourceService.update` (form,
   API, atau impor) kembali ke `draft` dan harus diajukan lagi. Simpan tanpa perubahan tidak menggugurkannya. Tanpa aturan
   ini, nominal bisa dinaikkan setelah disetujui. Kode modul yang menulis lewat repository (mis. posting) tidak
   menggugurkannya, jadi service seperti itu tidak boleh meneruskan isian pengguna.
+- Tanpa alur yang cocok, record langsung disetujui dan peristiwanya tercatat di riwayat audit record itu.
 - Registry menolak saat startup bila jenis dokumen tidak sama dengan kunci, bila record tanpa company, atau bila schema tulis
   memuat kolom status. `GET /approval/document-types` memberi saran jenis dokumen untuk form alur.
 

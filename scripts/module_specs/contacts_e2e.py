@@ -1,8 +1,10 @@
 # ruff: noqa: F811
 """Uji modul contoh hasil generate; disalin ke `tests/integration/` pada salinan repo."""
 
+import asyncio
 import io
 from typing import Any
+from uuid import uuid4
 
 import httpx
 import pytest
@@ -10,6 +12,8 @@ from openpyxl import load_workbook
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
 
+from app.framework.errors import RecordNotFound
+from app.modules.approval.service import ApprovalService
 from app.modules.iam.services import ScopeSpec
 from tests.integration.conftest import APP_TEST_ROLE
 from tests.integration.iam_helpers import World, add_member, tenant_headers
@@ -243,10 +247,10 @@ async def test_a_record_is_submitted_approved_and_reopened_by_a_change(
     assert (item["document_label"], item["link"]) == (
         "C1", f"/contacts/contacts?id={made.json()['id']}",
     )  # fmt: skip
-    approved = await call(
-        "POST", f"{flows}/requests/{item['id']}/approve", who=boss, json={"expected_level": 1}
-    )
-    assert approved.status_code == 200, approved.text
+    approve = f"{flows}/requests/{item['id']}/approve"
+    keyed = boss | {"Idempotency-Key": str(uuid4())}
+    approved = await call("POST", approve, who=keyed, json={"expected_level": 1})
+    assert approved.json()["document_status"] == "approved", approved.text
     query = {"filter[approval_status][eq]": "approved"}
     assert len((await call("GET", f"{API}/contacts", params=query)).json()["items"]) == 1
 
@@ -261,6 +265,80 @@ async def test_a_record_is_submitted_approved_and_reopened_by_a_change(
     assert imported.status_code == 200, imported.text
     after = (await call("GET", url)).json()
     assert (after["credit_limit"], after["approval_status"]) == ("90000000.0000", "draft")
+    replay = await call("POST", approve, who=keyed, json={"expected_level": 1})
+    assert (replay.json()["replayed"], replay.json()["document_status"]) == (True, "draft")
+
+
+async def test_submit_guards_races_module_rules_and_notifications(
+    app: Any, client: httpx.AsyncClient, admin_engine: AsyncEngine, world: World, ready: None,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:  # fmt: skip
+    owner = await _owner(app, client, admin_engine, world)
+    boss_id, email, _, role = await add_member(
+        admin_engine, world.tenant_id, scope_all=True,
+        permissions=["core.approval.approve", "contacts.contact.view", "core.notifications.view"],
+    )  # fmt: skip
+    boss = await tenant_headers(app, client, boss_id, email, world.tenant_id)
+
+    async def post(url: str, **json: Any) -> httpx.Response:
+        return await client.post(url, headers=owner, json=json)
+
+    flows = "/api/v1/approval"
+    flow = await post(f"{flows}/flows", document_type="contacts.contact", name="Kredit")
+    version = await post(f"{flows}/flows/{flow.json()['id']}/versions")
+    route = await post(f"{flows}/versions/{version.json()['id']}/routes", name="Umum", priority=1)
+    level = {"level_no": 1, "name": "Atasan", "approver_type": "role", "role_id": str(role)}
+    assert (await post(f"{flows}/routes/{route.json()['id']}/levels", **level)).status_code == 201
+    assert (await post(f"{flows}/versions/{version.json()['id']}/publish")).status_code == 200
+
+    async def contact(code: str) -> str:
+        body = {"company_id": str(world.company_x), "code": code, "name": "PT Satu"}
+        made = await post(f"{API}/contacts", kind="customer", **body)
+        assert made.status_code == 201, made.text
+        return str(made.json()["id"])
+
+    async def submit(record: str, tag: int = 1) -> httpx.Response:
+        url, etag = f"{API}/contacts/{record}/submit", f'"{tag}"'
+        return await client.post(url, headers=owner | {"If-Match": etag})
+
+    first = await contact("C1")
+    # Perubahan yang sedang berjalan ditunggu, lalu pengajuan versi lama ditolak.
+    row = {"i": first}
+    async with admin_engine.begin() as conn:
+        await conn.execute(
+            text("UPDATE contacts SET name = 'PT Lain', version = version + 1 WHERE id = :i"), row
+        )
+        waiting = asyncio.create_task(submit(first))
+        await asyncio.sleep(0.4)
+        assert not waiting.done()
+    assert _code(await waiting) == (409, "record.version_conflict")
+    # Yang terlalu lama ditunggu menjadi 409; baris yang hanya dirujuk (FK) tidak menahan.
+    async with admin_engine.begin() as conn:
+        await conn.execute(text("SELECT 1 FROM contacts WHERE id = :i FOR UPDATE"), row)
+        assert (await submit(first, 2)).status_code == 409
+    async with admin_engine.begin() as conn:
+        await conn.execute(text("SELECT 1 FROM contacts WHERE id = :i FOR KEY SHARE"), row)
+        sent = await submit(first, 2)
+    assert (sent.status_code, sent.json()["approval_status"]) == (200, "pending")
+    (note,) = (await client.get("/api/v1/notifications", headers=boss)).json()["items"]
+    assert note["event_type"] == "approval.requested"
+
+    # Aturan modul menolak sebelum status berubah; notifikasi yang gagal tidak membatalkan.
+    second = await contact("C2")
+
+    async def refuse(self: object, record: object) -> None:
+        raise RecordNotFound()
+
+    async def broken(self: object, outcome: object) -> None:
+        raise RuntimeError("down")
+
+    with monkeypatch.context() as patch:
+        patch.setattr("app.modules.contacts.contact_service.ContactService.before_submit", refuse)
+        assert (await submit(second)).status_code == 404
+    kept = (await client.get(f"{API}/contacts/{second}", headers=owner)).json()
+    assert (kept["version"], kept["approval_status"]) == (1, "draft")
+    monkeypatch.setattr(ApprovalService, "dispatch", broken)
+    assert (await submit(second)).json()["approval_status"] == "pending"
 
 
 async def _company_code(admin: AsyncEngine, world: World) -> str:

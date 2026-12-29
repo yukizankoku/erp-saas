@@ -204,9 +204,11 @@ class ResourceRepository[T: BaseRecord](TenantRepository[T]):
         return await query.execute(self.session)
 
     async def locked(self, record_id: UUID) -> T | None:
-        """Baris terbaru yang terlihat pemanggil, dikunci sampai transaksi selesai."""
+        """Baris terbaru yang terlihat pemanggil, dikunci sampai transaksi selesai. Tunggu dibatasi
+        (3 detik → 409); `key_share`: baris lain yang merujuknya (FK) tidak saling menunggu."""
         await ensure_tenant_bound(self.session)
-        stmt = self.select().where(self.model.id == record_id).with_for_update()
+        await prepare_quota_lock(self.session, "record lock")
+        stmt = self.select().where(self.model.id == record_id).with_for_update(key_share=True)
         rows = await self.session.scalars(stmt.execution_options(populate_existing=True))
         return rows.one_or_none()
 
@@ -231,7 +233,8 @@ class ResourceService[T: BaseRecord, C: BaseModel, U: BaseModel]:
         """Aturan modul sebelum soft delete, mis. tolak selama masih dipakai."""
 
     async def before_submit(self, record: T) -> None:
-        """Aturan modul sebelum diajukan untuk disetujui, mis. dokumen wajib punya baris."""
+        """Aturan modul sebelum diajukan untuk disetujui, mis. dokumen wajib punya baris. Baris
+        `record` sudah dikunci: jangan mengunci dokumen lain atau mengambil nomor seri di sini."""
 
     async def prepare_submit(self, record_id: UUID, *, expected_version: int) -> T:
         """Syarat pengajuan (404 → 403 → 409 → aturan modul). Baris dikunci, jadi yang diajukan
