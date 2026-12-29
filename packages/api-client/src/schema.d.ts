@@ -2893,6 +2893,8 @@ export interface components {
             key: string;
             /** Label */
             label: string;
+            /** Model */
+            model?: string | null;
             /** Module */
             module: string;
             /** Order */

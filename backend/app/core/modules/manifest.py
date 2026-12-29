@@ -17,6 +17,8 @@ class MenuItem:
     order: int = 0
     route: str | None = None
     permission: str | None = None
+    # Kunci model `__ui__`: web membuka halaman daftar + form generik untuk rute ini (ADR 0021 §6).
+    model: str | None = None
     children: tuple["MenuItem", ...] = ()
 
     def walk(self) -> Iterator["MenuItem"]:

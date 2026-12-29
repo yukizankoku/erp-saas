@@ -132,7 +132,7 @@ async def test_menu_hides_disabled_modules_and_items_without_view_permission(
     node = (await client.get(f"{API}/menu", headers=only_sales)).json()[0]
     assert node == {
         "key": "sales.m", "label": "sales", "module": "sales", "icon": "i", "order": 1,
-        "route": "/sales", "children": [],
+        "route": "/sales", "model": None, "children": [],
     }  # fmt: skip
 
 

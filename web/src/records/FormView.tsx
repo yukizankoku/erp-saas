@@ -182,7 +182,7 @@ function ApiForm({ record, model, can, onSaved, onConflict, forbiddenMessage, ex
     <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_20rem]">
       {form}
       {/* Versi baru = riwayat dimuat ulang. */}
-      <HistoryPanel key={`${id}:${String(row.version)}`} model={model} can={can} entityType={entityType} id={id} />
+      <HistoryPanel key={`${id}:${String(row.version)}`} model={model} can={can} entityType={entityType} id={id} row={row} />
     </div>
   );
 }

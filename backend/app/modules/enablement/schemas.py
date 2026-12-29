@@ -16,6 +16,7 @@ class MenuNodeRead(BaseModel):
     icon: str
     order: int
     route: str | None
+    model: str | None = None  # halaman generik (ADR 0021 §6)
     children: list["MenuNodeRead"]
 
     @classmethod
@@ -27,6 +28,7 @@ class MenuNodeRead(BaseModel):
             icon=node.icon,
             order=node.order,
             route=node.route,
+            model=node.model,
             children=[cls.from_node(c) for c in node.children],
         )
 

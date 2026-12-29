@@ -81,7 +81,16 @@ Pagar supaya modul baru tidak salah diam-diam:
 - **B** (selesai): registry sumber daya, pemeriksaan rujukan, impor, dan ekspor generik.
 - **C** (selesai): `scripts/new_module.py` untuk backend, contoh spesifikasi, dan `scripts/check_generator.sh` (CI) yang
   meng-generate modul di salinan repo lalu menjalankan lint, mypy, migrasi, dan test hasilnya.
-- **D**: halaman web, penomoran, dan approval dari spesifikasi. Sesudah itu #23 (modul contoh).
+- **D**: D-1 halaman web generik (selesai, §6), D-2 penomoran, D-3 approval dari spesifikasi. Sesudah itu #23 (modul contoh).
+
+### 6. Halaman web tanpa kode per modul
+- `MenuItem.model` menyebut kunci model `__ui__`. `GET /modules/menu` meneruskannya, dan `MenuRoute` membuka halaman
+  `ModelRecords` untuk model itu: daftar, cari, filter, kelompok, impor, ekspor, tambah, ubah, riwayat, dan hapus.
+  Kolom, isian, dan tombol berasal dari metadata (ADR 0019); server tetap yang memutuskan izin.
+- Record dibuka lewat `?id=<uuid>` (`?id=new` = tambah), jadi bisa ditautkan dari notifikasi dan email. Daftar tetap
+  terpasang di belakang form, sehingga posisi gulir dan filter bertahan.
+- Modul yang butuh layar khusus mendaftarkan rutenya di `web/src/routes.tsx`; rute itu menang atas halaman generik.
+- Test backend memastikan setiap `MenuItem.model` punya metadata dan memakai izin `view` yang sama.
 
 ## Konsekuensi
 - Perbaikan di `ResourceService` berlaku ke semua modul sekaligus; sebaliknya, regresi di sana juga. Karena itu perubahan
@@ -96,3 +105,5 @@ Pagar supaya modul baru tidak salah diam-diam:
   tidak lagi terlihat di test isolasi per rute (ADR 0019 menolaknya dengan alasan sama).
 - **Penanda "area generate" di dalam satu berkas**: rapuh saat digabung git; pemisahan berkas lebih jelas.
 - **Mesin template (Jinja)**: dependensi baru untuk teks yang cukup dibuat dengan f-string.
+- **Meng-generate halaman React per modul**: setiap perbaikan tampilan harus diulang di semua modul, dan ukuran bundle
+  naik per modul.

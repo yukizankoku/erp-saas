@@ -17,6 +17,8 @@ export function useApiLookupSource(target: string, companyId: string): ApiLookup
 }
 
 const PRELOAD = 200;
+/** Tetap identitasnya: array baru tiap render akan memicu efek pemanggil tanpa henti. */
+const NONE: { value: string; label: string }[] = [];
 const PARALLEL = 4;
 
 /** Label untuk id yang tampil di list: satu halaman awal, sisanya diambil per id (bukan semua record). */
@@ -49,7 +51,7 @@ export function useRefLabels(source: ApiLookupSource | null, ids: string[]): { v
     };
   }, [source, cache, wanted]);
 
-  return source ? options : [];
+  return source ? options : NONE;
 }
 
 export type ApiLookupProps = Omit<LookupProps, "source" | "label"> & {

@@ -10,8 +10,16 @@ export interface Money {
 }
 export const asMoney = (v: unknown): Money | null => (typeof v === "object" && v !== null && "amount" in v ? (v as Money) : null);
 
-/** `custom_fields: {k}` → `cf.k` untuk semua field di metadata; yang tak terisi eksplisit `undefined` agar `rebase` melihatnya. */
-export function flattenCustom(row: Row, meta: ModelMeta): Row {
+/** `1500000.5000` → `1500000.5`: nol di belakang berasal dari presisi kolom, bukan isian pengguna. */
+const trimZeros = (v: unknown) => (typeof v === "string" && /^-?\d+\.\d+$/.test(v) ? v.replace(/\.?0+$/, "") : v);
+
+/**
+ * Baris API → baris tampilan. `custom_fields: {k}` → `cf.k` untuk semua field di metadata; yang tak terisi
+ * eksplisit `undefined` agar `rebase` melihatnya. Desimal kolom dirapikan.
+ */
+export function flattenCustom(source: Row, meta: ModelMeta): Row {
+  const decimals = meta.fields.filter((f) => !f.custom && (f.type === "number" || f.type === "money"));
+  const row = decimals.length ? { ...source, ...Object.fromEntries(decimals.map((f) => [f.key, trimZeros(source[f.key])])) } : source;
   const values = (row.custom_fields ?? {}) as Row;
   const own = meta.fields.filter((f) => f.custom).map((f) => [f.key, values[f.key.slice(CUSTOM_PREFIX.length)]]);
   return own.length ? { ...row, ...Object.fromEntries(own) } : row;

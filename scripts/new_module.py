@@ -263,6 +263,7 @@ def _model(spec: ModuleSpec, r: ResourceSpec, targets: dict[str, Target]) -> str
     ui = {"company_id": 'FieldUI(ref="org.company")'} if r.in_company else {}
     ui |= {f.name: f'FieldUI(ref="{f.ref}")' for f in refs}
     ui |= {f.name: 'FieldUI(widget="textarea")' for f in r.fields if f.type == "long_text"}
+    ui |= {f.name: 'FieldUI(type="money")' for f in r.fields if f.type == "money"}
     args = [f'custom_fields_gin("{table}")']
     if r.in_company:
         args.append('tenant_fk("companies", "company_id", ondelete="RESTRICT")')
@@ -592,7 +593,7 @@ def render_manifest(spec: ModuleSpec) -> str:
     m = spec.module
     items = "".join(
         f'MenuItem(key="{spec.key(r)}", label="menu.{spec.key(r)}", order={n * 10}, '
-        f'route="{spec.route(r)}", permission="{spec.key(r)}.view"),'
+        f'route="{spec.route(r)}", permission="{spec.key(r)}.view", model="{spec.key(r)}"),'
         for n, r in enumerate(spec.resources, 1)
     )
     needs = {str(f.ref).split(".")[0] for r in spec.resources for f in r.fields if f.ref} | {"org"}

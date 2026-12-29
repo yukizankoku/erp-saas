@@ -40,6 +40,13 @@ describe("sanitizeMenu", () => {
     expect(sanitizeMenu(undefined)).toEqual([]);
   });
 
+  it("model halaman generik diterima hanya pada daun dan bila bentuknya kunci", () => {
+    const leaf = { key: "a.b", label: "menu.a.b", module: "a", icon: "box", order: 1, route: "/a/b", children: [] };
+    expect(sanitizeMenu([{ ...leaf, model: "a.b" }])[0]!.model).toBe("a.b");
+    for (const model of ["../secret", 1, null]) expect(sanitizeMenu([{ ...leaf, model }])[0]!.model).toBeUndefined();
+    expect(sanitizeMenu([{ ...leaf, route: null, model: "a.b", children: [leaf] }])[0]!.model).toBeUndefined();
+  });
+
   it("membatasi kedalaman", () => {
     let node: Record<string, unknown> = { key: "leaf", label: "menu.leaf", module: "m", icon: "box", order: 0, route: "/leaf", children: [] };
     for (let i = 0; i < 6; i++) node = { key: `g${i}`, label: "menu.g", module: "m", icon: "box", order: 0, route: null, children: [node] };
