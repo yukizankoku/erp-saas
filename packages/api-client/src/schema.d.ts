@@ -495,6 +495,28 @@ export interface paths {
         patch: operations["update_me_api_v1_auth_me_patch"];
         trace?: never;
     };
+    "/api/v1/auth/me/photo": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** My Photo */
+        get: operations["my_photo_api_v1_auth_me_photo_get"];
+        /**
+         * Set My Photo
+         * @description Pasang/ganti foto profil sendiri: JPEG ≤ 100 KB dan ≤ 512 px per sisi (body mentah).
+         */
+        put: operations["set_my_photo_api_v1_auth_me_photo_put"];
+        post?: never;
+        /** Remove My Photo */
+        delete: operations["remove_my_photo_api_v1_auth_me_photo_delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/auth/mfa/recovery-codes/regenerate": {
         parameters: {
             query?: never;
@@ -999,6 +1021,23 @@ export interface paths {
         };
         /** Get Member */
         get: operations["get_member_api_v1_iam_members__membership_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/iam/members/{membership_id}/photo": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Member Photo */
+        get: operations["get_member_photo_api_v1_iam_members__membership_id__photo_get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -2735,6 +2774,8 @@ export interface components {
              * Format: uuid
              */
             id: string;
+            /** Photo Updated At */
+            photo_updated_at: string | null;
             /** Roles */
             roles: components["schemas"]["MemberRoleRead"][];
             /** Scope All */
@@ -3767,6 +3808,8 @@ export interface components {
             id: string;
             /** Locale */
             locale?: string | null;
+            /** Photo Updated At */
+            photo_updated_at?: string | null;
             /** Timezone */
             timezone?: string | null;
         };
@@ -4941,6 +4984,70 @@ export interface operations {
             };
         };
     };
+    my_photo_api_v1_auth_me_photo_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "image/jpeg": string;
+                };
+            };
+        };
+    };
+    set_my_photo_api_v1_auth_me_photo_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "image/jpeg": string;
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UserOut"];
+                };
+            };
+        };
+    };
+    remove_my_photo_api_v1_auth_me_photo_delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UserOut"];
+                };
+            };
+        };
+    };
     mfa_regenerate_recovery_codes_api_v1_auth_mfa_recovery_codes_regenerate_post: {
         parameters: {
             query?: never;
@@ -5861,6 +5968,39 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["MemberRead"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_member_photo_api_v1_iam_members__membership_id__photo_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                "X-Company-Id"?: string | null;
+            };
+            path: {
+                membership_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "image/jpeg": string;
                 };
             };
             /** @description Validation Error */

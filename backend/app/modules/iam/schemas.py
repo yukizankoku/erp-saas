@@ -194,6 +194,7 @@ class MemberRead(BaseModel):
     scope_all: bool
     scopes: list[MemberScope]
     roles: list[MemberRoleRead]
+    photo_updated_at: datetime | None  # None = belum ada foto (`…/photo`)
     created_at: datetime
     updated_at: datetime
     # Naik juga saat role atau scope member berubah (`If-Match`).

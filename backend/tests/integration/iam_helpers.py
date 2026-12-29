@@ -6,6 +6,7 @@ from typing import Any
 from uuid import UUID
 
 import httpx
+from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
 
 from app.core.ids import uuid7
@@ -153,3 +154,14 @@ async def add_member(
             member_id = membership.id
         await session.commit()
     return user_id, email, member_id, role_id
+
+
+async def add_photo(admin: AsyncEngine, user_id: UUID, data: bytes) -> None:
+    async with admin.begin() as conn:
+        await conn.execute(
+            text("INSERT INTO user_photos (user_id, data) VALUES (:u, :d)"),
+            {"u": user_id, "d": data},
+        )
+        await conn.execute(
+            text("UPDATE users SET photo_updated_at = now() WHERE id = :u"), {"u": user_id}
+        )

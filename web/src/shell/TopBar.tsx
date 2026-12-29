@@ -4,6 +4,7 @@ import { SUPPORTED_LOCALES } from "@erp/i18n";
 import type { Locale } from "@erp/i18n";
 import { useState } from "react";
 
+import { UserPhoto } from "../account/UserPhoto";
 import { useCompany } from "../company/CompanyContext";
 import { useOptionalAuth } from "../auth/AuthProvider";
 import { useErrorMessage } from "../auth/errors";
@@ -123,7 +124,10 @@ export function TopBar({ prefs, onOpenMenu, onOpenPalette }: Props) {
 
         <NotificationBell />
 
-        <Popover label={t("shell.profile")} trigger={<Icon name="user" />}>
+        <Popover
+          label={t("shell.profile")}
+          trigger={auth?.user?.photo_updated_at ? <UserPhoto name={auth.user.full_name} version={auth.user.photo_updated_at} load={auth.loadPhoto} className="size-8 text-sm" /> : <Icon name="user" />}
+        >
           <p className="mb-3 font-semibold">{auth?.user?.full_name ?? "Budi Santoso"}</p>
           <div className="space-y-3">
             <label className="flex items-center justify-between gap-3">
@@ -153,6 +157,7 @@ export function TopBar({ prefs, onOpenMenu, onOpenPalette }: Props) {
           </div>
           {auth?.status === "authenticated" ? (
             <div className="mt-3 flex flex-col gap-2 border-t border-border pt-3">
+              <Link to="/account/profile" className="text-primary underline">{t("account.profile.title")}</Link>
               <Link to="/account/sessions" className="text-primary underline">{t("auth.sessions.link")}</Link>
               <button type="button" className="text-left text-primary underline" onClick={() => void auth.logout()}>{t("auth.logout")}</button>
             </div>

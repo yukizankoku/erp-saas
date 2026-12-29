@@ -2,6 +2,7 @@ import { ApiError } from "@erp/api-client";
 import { Badge, Button, Dialog, DialogContent, Input, Select, Table, Td, Th } from "@erp/ui";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
+import { UserPhoto } from "../account/UserPhoto";
 import { useAuth } from "../auth/AuthProvider";
 import { isForbidden, useErrorMessage } from "../auth/errors";
 import { createIamApi } from "../iam/api";
@@ -262,6 +263,7 @@ function MemberDetail({ api, id }: { api: IamApi; id: string }) {
         <div className="flex flex-col gap-6">
           <div className="flex flex-col gap-2">
             <p className="flex flex-wrap items-center gap-2">
+              <UserPhoto name={member.full_name} version={member.photo_updated_at} load={() => api.photo(member.id)} className="size-12 text-lg" />
               <span className="text-muted">{member.email}</span>
               <StatusBadge status={member.status} />
             </p>

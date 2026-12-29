@@ -46,6 +46,7 @@ _AUTH_TABLES = (
     "auth_refresh_tokens",
     "auth_password_resets",
     "auth_throttles",
+    "user_photos",
     "security_events",
     "email_outbox",
     "user_mfa",
@@ -64,11 +65,12 @@ def _grants_sql(pattern: str, role: str) -> str:
 
 
 def _auth_grants_sql(role: str) -> list[str]:
-    # 0003 (auth) + 0004 (email_outbox) + 0005 (MFA): grants persis seperti migrasi.
+    # 0003 (auth) + 0004 (email_outbox) + 0005 (MFA) + 0025 (foto): grants persis seperti migrasi.
     return [
         _grants_sql("*_0003_auth.py", role),
         _grants_sql("*_0004_email_outbox.py", role),
         _grants_sql("*_0005_mfa_totp.py", role),
+        _grants_sql("*_0025_user_photos.py", role),
     ]
 
 
@@ -1037,6 +1039,7 @@ async def test_provisioning_script_keeps_auth_grants_minimal(
         "auth_refresh_tokens": {"SELECT", "INSERT", "UPDATE"},
         "auth_password_resets": {"SELECT", "INSERT", "UPDATE"},
         "auth_throttles": {"SELECT", "INSERT", "UPDATE", "DELETE"},
+        "user_photos": {"SELECT", "INSERT", "UPDATE", "DELETE"},
         "security_events": {"SELECT", "INSERT"},
         "email_outbox": {"SELECT", "INSERT", "UPDATE"},
         "user_mfa": {"SELECT", "INSERT", "UPDATE"},

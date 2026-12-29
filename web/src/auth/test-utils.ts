@@ -21,7 +21,7 @@ export function mockApi(handlers: Record<string, Handler>) {
     const req = input instanceof Request ? input : new Request(new URL(String(input), window.location.origin), init);
     const key = `${req.method} ${new URL(req.url).pathname}`;
     const text = await req.clone().text();
-    calls.push({ key, body: text ? JSON.parse(text) : null, auth: req.headers.get("authorization"), lang: req.headers.get("accept-language"), ifMatch: req.headers.get("if-match"), search: new URL(req.url).search });
+    calls.push({ key, body: !text ? null : req.headers.get("content-type")?.startsWith("image/") ? text : JSON.parse(text), auth: req.headers.get("authorization"), lang: req.headers.get("accept-language"), ifMatch: req.headers.get("if-match"), search: new URL(req.url).search });
     const h = handlers[key] ?? (key === "GET /api/v1/auth/tenants" ? () => jsonResponse(200, []) : undefined);
     return h ? h(req) : jsonResponse(404, { code: "not_found" }, "application/problem+json");
   });

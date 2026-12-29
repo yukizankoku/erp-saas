@@ -48,6 +48,9 @@ export interface AuthValue {
   switchTenant: (tenantId: string) => Promise<void>;
   cancelMfa: () => void;
   logout: () => Promise<void>;
+  /** Profil sendiri berubah: pakai jawaban server tanpa memuat ulang sesi. */
+  updateUser: (user: AuthUser) => void;
+  loadPhoto: () => Promise<Blob>;
 }
 
 /** Satu-satunya tempat payload login dibentuk. */
@@ -351,6 +354,8 @@ export function AuthProvider({ children, fetchFn }: { children: ReactNode; fetch
       switchTenant,
       cancelMfa: () => setMfaToken(null),
       logout,
+      updateUser: setUser,
+      loadPhoto: async () => (await api.client.GET("/api/v1/auth/me/photo", { parseAs: "blob" })).data as Blob,
     }),
     [status, user, api, mfaToken, sessionExpired, tenants, activeTenantId, tenantResolved, tenantSelectionRequired, tenantEpoch, tenantChangedNotice, tenantLoadFailed, retryTenants, login, verifyMfa, switchTenant, logout],
   );

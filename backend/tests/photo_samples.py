@@ -1,0 +1,39 @@
+"""JPEG kecil (16 x 12 piksel) untuk test foto profil: baseline dan progresif."""
+
+import base64
+
+BASELINE = base64.b64decode(
+    "/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAA0JCgsKCA0LCgsODg0PEyAVExISEyccHhcgLikxMC4pLSwzOko+MzZG"
+    "NywtQFdBRkxOUlNSMj5aYVpQYEpRUk//2wBDAQ4ODhMREyYVFSZPNS01T09PT09PT09PT09PT09PT09PT09PT09P"
+    "T09PT09PT09PT09PT09PT09PT09PT09PT0//wAARCAAMABADASIAAhEBAxEB/8QAFQABAQAAAAAAAAAAAAAAAAAA"
+    "BQb/xAAaEAACAgMAAAAAAAAAAAAAAAAABAMiBSEx/8QAFQEBAQAAAAAAAAAAAAAAAAAAAgP/xAAZEQACAwEAAAAA"
+    "AAAAAAAAAAAAAgMEBSH/2gAMAwEAAhEDEQA/AJxbFcqLLYrlRpZaLVRZZaLVQz3mI5ei/D//2Q=="
+)
+PROGRESSIVE = base64.b64decode(
+    "/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAA0JCgsKCA0LCgsODg0PEyAVExISEyccHhcgLikxMC4pLSwzOko+MzZG"
+    "NywtQFdBRkxOUlNSMj5aYVpQYEpRUk//2wBDAQ4ODhMREyYVFSZPNS01T09PT09PT09PT09PT09PT09PT09PT09P"
+    "T09PT09PT09PT09PT09PT09PT09PT09PT0//wgARCAAMABADASIAAhEBAxEB/8QAFQABAQAAAAAAAAAAAAAAAAAA"
+    "BAX/xAAVAQEBAAAAAAAAAAAAAAAAAAABAv/aAAwDAQACEAMQAAABmrasj//EABcQAQEBAQAAAAAAAAAAAAAAAAIA"
+    "AQP/2gAIAQEAAQUCPKPKJyJy/8QAFhEBAQEAAAAAAAAAAAAAAAAABAAB/9oACAEDAQE/ASo2/8QAFxEAAwEAAAAA"
+    "AAAAAAAAAAAAAAECA//aAAgBAgEBPwG92f/EABQQAQAAAAAAAAAAAAAAAAAAACD/2gAIAQEABj8CH//EABYQAQEB"
+    "AAAAAAAAAAAAAAAAAABRYf/aAAgBAQABPyHBggQP/9oADAMBAAIAAwAAABDz/8QAFREBAQAAAAAAAAAAAAAAAAAA"
+    "ACH/2gAIAQMBAT8Qjf/EABQRAQAAAAAAAAAAAAAAAAAAAAD/2gAIAQIBAT8QT//EABYQAQEBAAAAAAAAAAAAAAAA"
+    "AAAhMf/aAAgBAQABPxDMzJyc/9k="
+)
+GPS = b"LOKASI-GPS-RAHASIA"
+
+
+def segment(marker: int, payload: bytes) -> bytes:
+    return bytes((0xFF, marker)) + (len(payload) + 2).to_bytes(2) + payload
+
+
+def with_metadata(jpeg: bytes) -> bytes:
+    """EXIF + komentar sesudah SOI, dan data tambahan sesudah EOI."""
+    extra = segment(0xE1, b"Exif\x00\x00" + GPS) + segment(0xFE, GPS)
+    return jpeg[:2] + extra + jpeg[2:] + GPS
+
+
+def with_frame(jpeg: bytes, height: int, width: int) -> bytes:
+    """Ukuran di segmen SOF diganti, isinya tetap."""
+    at = next(i for i in range(len(jpeg)) if jpeg[i] == 0xFF and jpeg[i + 1] in (0xC0, 0xC2))
+    return jpeg[: at + 5] + height.to_bytes(2) + width.to_bytes(2) + jpeg[at + 9 :]

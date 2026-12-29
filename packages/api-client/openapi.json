@@ -2663,6 +2663,18 @@
             "title": "Id",
             "type": "string"
           },
+          "photo_updated_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Photo Updated At"
+          },
           "roles": {
             "items": {
               "$ref": "#/components/schemas/MemberRoleRead"
@@ -2709,6 +2721,7 @@
           "scope_all",
           "scopes",
           "roles",
+          "photo_updated_at",
           "created_at",
           "updated_at",
           "version"
@@ -5341,6 +5354,18 @@
               }
             ],
             "title": "Locale"
+          },
+          "photo_updated_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Photo Updated At"
           },
           "timezone": {
             "anyOf": [
@@ -8068,6 +8093,93 @@
         ]
       }
     },
+    "/api/v1/auth/me/photo": {
+      "delete": {
+        "operationId": "remove_my_photo_api_v1_auth_me_photo_delete",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UserOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Remove My Photo",
+        "tags": [
+          "auth"
+        ]
+      },
+      "get": {
+        "operationId": "my_photo_api_v1_auth_me_photo_get",
+        "responses": {
+          "200": {
+            "content": {
+              "image/jpeg": {
+                "schema": {
+                  "format": "binary",
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "My Photo",
+        "tags": [
+          "auth"
+        ]
+      },
+      "put": {
+        "description": "Pasang/ganti foto profil sendiri: JPEG ≤ 100 KB dan ≤ 512 px per sisi (body mentah).",
+        "operationId": "set_my_photo_api_v1_auth_me_photo_put",
+        "requestBody": {
+          "content": {
+            "image/jpeg": {
+              "schema": {
+                "format": "binary",
+                "type": "string"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UserOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Set My Photo",
+        "tags": [
+          "auth"
+        ]
+      }
+    },
     "/api/v1/auth/mfa/recovery-codes/regenerate": {
       "post": {
         "operationId": "mfa_regenerate_recovery_codes_api_v1_auth_mfa_recovery_codes_regenerate_post",
@@ -9778,6 +9890,71 @@
           }
         ],
         "summary": "Get Member",
+        "tags": [
+          "iam"
+        ]
+      }
+    },
+    "/api/v1/iam/members/{membership_id}/photo": {
+      "get": {
+        "operationId": "get_member_photo_api_v1_iam_members__membership_id__photo_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "membership_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Membership Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Company-Id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Company-Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "image/jpeg": {
+                "schema": {
+                  "format": "binary",
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Get Member Photo",
         "tags": [
           "iam"
         ]

@@ -121,6 +121,10 @@ export function createIamApi(client: ApiClient["client"]) {
       });
       return data!;
     },
+    async photo(id: string): Promise<Blob> {
+      const { data } = await client.GET("/api/v1/iam/members/{membership_id}/photo", { params: { path: { membership_id: id } }, parseAs: "blob" });
+      return data as Blob;
+    },
     async suspend(id: string): Promise<void> {
       await client.POST("/api/v1/iam/members/{membership_id}/suspend", { params: { path: { membership_id: id } } });
     },

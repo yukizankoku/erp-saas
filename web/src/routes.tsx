@@ -22,6 +22,7 @@ const authPages: Record<string, LazyExoticComponent<ComponentType>> = {
   "/accept-invite": lazy(() => import("./pages/auth/AcceptInvite")),
 };
 const SelectTenant = lazy(() => import("./pages/auth/SelectTenant"));
+const Profile = lazy(() => import("./pages/auth/Profile"));
 const Sessions = lazy(() => import("./pages/auth/Sessions"));
 const Notifications = lazy(() => import("./pages/Notifications"));
 const NotificationPreferences = lazy(() => import("./pages/NotificationPreferences"));
@@ -53,6 +54,7 @@ export function renderRoute(path: string): ReactElement {
   const Auth = authPages[path];
   if (Auth) return <Auth />;
   if (path === "/select-tenant") return <SelectTenant />;
+  if (path === "/account/profile") return <Profile />;
   if (path === "/account/sessions") return <Sessions />;
   if (path === "/notifications") return <Notifications />;
   if (path === "/approvals") return <Approvals />;

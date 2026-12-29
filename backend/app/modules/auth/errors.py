@@ -40,6 +40,23 @@ class PasswordPolicyViolation(AuthError):
     status_code = 422
 
 
+class PhotoTooLarge(AuthError):
+    code = "auth.photo_too_large"
+    status_code = 413
+
+
+class PhotoInvalid(AuthError):
+    """Bukan JPEG utuh, sisi melebihi batas, atau kiriman terputus."""
+
+    code = "auth.photo_invalid"
+    status_code = 422
+
+
+class PhotoNotFound(AuthError):
+    code = "auth.photo_not_found"
+    status_code = 404
+
+
 class CsrfHeaderMissing(AuthError):
     code = "auth.csrf_header_missing"
     status_code = 403

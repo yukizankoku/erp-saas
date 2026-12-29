@@ -6,6 +6,7 @@ Admin ber-scope terbatas hanya melihat member yang **seluruh** scope-nya di dala
 
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
+from datetime import datetime
 from uuid import UUID
 
 import sqlalchemy as sa
@@ -18,9 +19,12 @@ from app.framework.errors import RecordNotFound
 from app.framework.list_query import like_pattern
 from app.framework.repository import Page
 from app.modules.auth.models import User
+from app.modules.auth.services import read_photo
 from app.modules.iam.access import AccessContext
 from app.modules.iam.models import Membership, MembershipRole, MembershipScope, Role
 from app.modules.iam.services import MembershipScopeRepository
+
+ACTIVE = "active"
 
 
 @dataclass(frozen=True, slots=True)
@@ -43,6 +47,7 @@ class Member:
     full_name: str
     email: str
     roles: list[Role]
+    photo_updated_at: datetime | None
 
 
 def visible_to(viewer: Viewer) -> sa.ColumnElement[bool]:
@@ -73,11 +78,13 @@ def visible_to(viewer: Viewer) -> sa.ColumnElement[bool]:
 
 async def _members(
     session: AsyncSession, viewer: Viewer, *criteria: sa.ColumnElement[bool]
-) -> sa.Select[Membership, UUID, str, str]:
+) -> sa.Select[Membership, UUID, str, str, datetime | None]:
     """Undangan yang belum diterima tidak punya user, jadi tidak ikut (`invitations.py`)."""
     tenant_id = await ensure_tenant_bound(session)
+    # Foto mengikuti akun: yang sudah keluar tidak lagi memperlihatkan fotonya di tenant ini.
+    photo_updated_at = sa.case((Membership.status == ACTIVE, User.photo_updated_at))
     return (
-        sa.select(Membership, User.id, User.full_name, User.email)
+        sa.select(Membership, User.id, User.full_name, User.email, photo_updated_at)
         .join(User, User.id == Membership.user_id)
         .where(
             Membership.tenant_id == tenant_id,
@@ -142,8 +149,21 @@ async def list_members(
     found = (await session.execute(stmt)).all()
     rows = found[:page_size]
     roles = await roles_of(session, [row[0].id for row in rows], contents=False)
-    items = [Member(m, uid, name, email, roles.get(m.id, [])) for m, uid, name, email in rows]
+    items = [
+        Member(m, uid, name, email, roles.get(m.id, []), photo_at)
+        for m, uid, name, email, photo_at in rows
+    ]
     return Page(items, page, page_size, has_more=len(found) > page_size)
+
+
+async def member_photo(session: AsyncSession, viewer: Viewer, membership_id: UUID) -> bytes:
+    """Foto akun member aktif; hanya bila membernya sendiri terlihat oleh pemanggil."""
+    active = Membership.status == ACTIVE
+    stmt = await _members(session, viewer, Membership.id == membership_id, active)
+    row = (await session.execute(stmt)).one_or_none()
+    if row is None:
+        raise RecordNotFound()
+    return await read_photo(session, row[1])
 
 
 async def get_member(
@@ -154,7 +174,7 @@ async def get_member(
     row = (await session.execute(stmt)).one_or_none()
     if row is None:
         raise RecordNotFound()
-    membership, user_id, name, email = row
-    roles = await roles_of(session, [membership_id], contents=True)
+    membership, user_id, name, email, photo_updated_at = row
+    roles = (await roles_of(session, [membership_id], contents=True)).get(membership_id, [])
     scopes = await MembershipScopeRepository(session).for_membership(membership_id)
-    return Member(membership, user_id, name, email, roles.get(membership_id, [])), scopes
+    return Member(membership, user_id, name, email, roles, photo_updated_at), scopes

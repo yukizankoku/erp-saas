@@ -6,13 +6,15 @@ SameSite=Strict` ber-path `/api/v1/auth`. Endpoint yang membaca cookie mewajibka
 Mobile (`client=mobile` / body `refresh_token`): refresh token di body, tanpa cookie.
 """
 
+import asyncio
 import ipaddress
-from typing import Annotated
+from typing import Annotated, Any
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, Request, Response, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from sqlalchemy.ext.asyncio import AsyncSession
+from starlette.requests import ClientDisconnect
 
 from app.core.config import Settings, get_settings
 from app.core.db import get_session
@@ -22,8 +24,15 @@ from app.core.security.field_crypto import FieldCipher
 from app.core.security.tokens import AccessTokenCodec
 from app.framework.errors import preferred_language
 from app.modules.auth import jobs as _jobs  # noqa: F401  (mendaftarkan job auth.*)
-from app.modules.auth.errors import CsrfHeaderMissing, MfaSetupRequired, Unauthenticated
+from app.modules.auth.errors import (
+    CsrfHeaderMissing,
+    MfaSetupRequired,
+    PhotoInvalid,
+    PhotoTooLarge,
+    Unauthenticated,
+)
 from app.modules.auth.mfa_service import MfaService
+from app.modules.auth.photos import MAX_PHOTO_BYTES, photo_response
 from app.modules.auth.ports import TenantAccessPort, get_tenant_access
 from app.modules.auth.schemas import (
     AccessTokenResponse,
@@ -49,14 +58,21 @@ from app.modules.auth.schemas import (
     UserProfileUpdate,
 )
 from app.modules.auth.services import (
+    PHOTO_PER_USER,
     IssuedTokens,
     MfaChallengeIssued,
     Principal,
     RequestMeta,
+    read_photo,
 )
 
 REFRESH_COOKIE = "refresh_token"
 CSRF_HEADER = "X-CSRF-Protection"
+
+PHOTO_UPLOAD_SECONDS = 10
+_JPEG: dict[str, Any] = {"image/jpeg": {"schema": {"type": "string", "format": "binary"}}}
+PHOTO_BODY: dict[str, Any] = {"requestBody": {"required": True, "content": _JPEG}}
+PHOTO_CONTENT: dict[int | str, dict[str, Any]] = {200: {"content": _JPEG}}
 
 router = APIRouter(prefix="/auth", tags=["auth"])
 _bearer = HTTPBearer(auto_error=False)
@@ -242,6 +258,47 @@ async def update_me(
     """Ubah profil sendiri (nama, bahasa, zona waktu); tanpa parameter id → hanya diri sendiri."""
     user = await service.update_profile(principal, body.model_dump(exclude_unset=True), meta)
     return UserOut.model_validate(user)
+
+
+async def _photo_body(request: Request) -> bytes:
+    """Body mentah, dihentikan begitu melewati batas atau terlalu lama."""
+    data = bytearray()
+    try:
+        async with asyncio.timeout(PHOTO_UPLOAD_SECONDS):
+            async for chunk in request.stream():
+                data += chunk
+                if len(data) > MAX_PHOTO_BYTES:
+                    raise PhotoTooLarge()
+    except (TimeoutError, ClientDisconnect):
+        raise PhotoInvalid() from None
+    return bytes(data)
+
+
+@router.get(
+    "/me/photo", response_class=Response, responses=PHOTO_CONTENT,
+    dependencies=[Depends(authenticated_only)],
+)  # fmt: skip
+async def my_photo(principal: CurrentPrincipal, service: Service) -> Response:
+    return photo_response(await read_photo(service.session, principal.user_id))
+
+
+@router.put(
+    "/me/photo", response_model=UserOut, openapi_extra=PHOTO_BODY,
+    dependencies=[Depends(authenticated_only)],
+)  # fmt: skip
+async def set_my_photo(
+    request: Request, principal: CurrentPrincipal, service: Service, meta: Meta
+) -> UserOut:
+    """Pasang/ganti foto profil sendiri: JPEG ≤ 100 KB dan ≤ 512 px per sisi (body mentah)."""
+    # Dihitung dan di-commit sebelum body dibaca: kiriman lambat tidak menahan koneksi database.
+    await service.enforce_rate("photo-user", str(principal.user_id), PHOTO_PER_USER)
+    user = await service.set_photo(principal, await _photo_body(request), meta)
+    return UserOut.model_validate(user)
+
+
+@router.delete("/me/photo", response_model=UserOut, dependencies=[Depends(authenticated_only)])
+async def remove_my_photo(principal: CurrentPrincipal, service: Service, meta: Meta) -> UserOut:
+    return UserOut.model_validate(await service.remove_photo(principal, meta))
 
 
 @router.post(

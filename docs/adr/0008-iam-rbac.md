@@ -413,3 +413,19 @@ Keputusan PO 29 Des 2026: undangan dikirim lewat **email dan/atau tautan yang di
   pelanggan, jadi bisa meniru perusahaan lain).
 - Pengundang mengetahui apakah suatu email sudah menjadi member tenantnya; pemegang token mengetahui apakah emailnya punya
   akun.
+
+## 12. Addendum: foto profil (29 Des 2026, #65)
+
+- **Milik akun, bukan tenant.** Sama seperti nama, foto melekat pada `users` dan terlihat di semua tenant tempat orang itu
+  menjadi anggota aktif. Yang boleh melihatnya: pemiliknya, dan pemanggil yang boleh melihat member itu (`iam.member.view` +
+  cakupan §9). Member nonaktif tidak lagi memperlihatkan fotonya di tenant itu.
+- **Disimpan di database (`user_photos`), bukan `ObjectStorage`.** Kunci objek wajib berawalan tenant (ADR 0009), sedangkan akun
+  tidak bertenant; kalau disimpan di prefiks satu tenant, fotonya ikut hilang saat tenant itu dibersihkan. Ukurannya dibatasi
+  100 KB per akun (CHECK di tabel). Tinjau ulang bila adapter S3 sudah ada dan ukuran database menjadi masalah.
+- **Hanya JPEG, maksimal 512 px per sisi.** Web memotong foto menjadi persegi 256 px sebelum mengirim. Server menelusuri struktur
+  berkas tanpa men-decode gambar (tanpa dependensi baru), membuang semua metadata (EXIF bisa memuat lokasi GPS) dan data di
+  belakang gambar, serta menolak berkas terpotong atau ber-scan berlebihan. Tanpa decode, byte sembarang masih bisa terselip di
+  dalam tabel atau data scan; isinya selalu dikirim sebagai `image/jpeg` dengan `nosniff`, jadi tidak bisa dijalankan.
+- **Hapus = benar-benar dihapus.** Log keamanan mencatat `profile_updated` dengan nama field saja. Batas: 20 unggahan per jam per akun,
+  termasuk yang ditolak.
+- **Tanpa mengubah CSP.** Web mengambil foto lewat API ber-token lalu menggambarnya di `<canvas>`, jadi `img-src 'self'` tetap.

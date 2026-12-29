@@ -17,6 +17,8 @@ from app.core.iam.markers import allow_when_read_only
 from app.core.iam.registry import registry
 from app.framework.errors import InvalidInput
 from app.framework.http_version import IfMatch, set_etag
+from app.modules.auth.controllers import PHOTO_CONTENT
+from app.modules.auth.photos import photo_response
 from app.modules.iam import members, services
 from app.modules.iam.access import AccessContext, require_permission
 from app.modules.iam.invitation_controllers import router as invitation_router
@@ -86,6 +88,7 @@ async def _member_read(
         scope_all=m.scope_all,
         scopes=[MemberScope.model_validate(scope) for scope in scopes],
         roles=[MemberRoleRead.model_validate(role) for role in member.roles],
+        photo_updated_at=member.photo_updated_at,
         created_at=m.created_at,
         updated_at=m.updated_at,
         version=m.version,
@@ -132,6 +135,12 @@ async def get_member(
     membership_id: UUID, access: MemberViewer, session: Session, response: Response
 ) -> MemberRead:
     return await _member_read(session, access, membership_id, response)
+
+
+@router.get("/members/{membership_id}/photo", response_class=Response, responses=PHOTO_CONTENT)
+async def get_member_photo(membership_id: UUID, access: MemberViewer, session: Session) -> Response:
+    viewer = members.Viewer.of(access)
+    return photo_response(await members.member_photo(session, viewer, membership_id))
 
 
 @router.put("/members/{membership_id}/roles", response_model=MemberRead)

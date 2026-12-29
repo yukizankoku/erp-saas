@@ -113,6 +113,22 @@ describe("Detail anggota", () => {
     expect(await seriousViolations(f.view.container)).toEqual([]);
   });
 
+  it("foto anggota dimuat dari endpoint anggota itu; tanpa foto tampil inisial", async () => {
+    vi.stubGlobal("createImageBitmap", async () => ({ width: 1, height: 1, close: vi.fn() }));
+    const PHOTO = `GET ${API}/${M1}/photo`;
+    const f = setup({
+      [`GET ${API}/${M1}`]: () => jsonResponse(200, { ...MEMBER, photo_updated_at: "2026-12-29T10:00:00Z" }),
+      [PHOTO]: () => new Response("jpeg", { status: 200, headers: { "content-type": "image/jpeg" } }),
+    });
+    await screen.findByText("budi@example.com");
+    await waitFor(() => expect(f.of(PHOTO)).toHaveLength(1));
+    await waitFor(() => expect(screen.queryByText("BS")).toBeNull());
+    f.view.unmount();
+    const plain = setup();
+    expect(await screen.findByText("BS")).toBeInTheDocument();
+    expect(plain.of(PHOTO)).toHaveLength(0);
+  });
+
   it("mengganti peran dengan If-Match dan menampilkan isi tiap pilihan", async () => {
     const f = setup({ [`PUT ${API}/${M1}/roles`]: () => jsonResponse(200, { ...MEMBER, roles: [ADMIN], version: 4 }) });
     await press("Ubah peran anggota");
