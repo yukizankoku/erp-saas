@@ -5,7 +5,7 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
-    "build": "tsc -b && vite build && node ../scripts/check-bundle-size.mjs dist",
+    "build": "tsc -b && vite build && node ../scripts/check-bundle-size.mjs dist && node ../scripts/check-web-headers.mjs dist",
     "preview": "vite preview",
     "lint": "eslint . && tsc -b --noEmit",
     "test": "vitest run"

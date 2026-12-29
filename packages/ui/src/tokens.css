@@ -105,5 +105,6 @@
 
 @layer base {
   body { background: var(--c-bg); color: var(--c-fg); font-family: var(--font-sans); font-size: var(--text-base); }
+  html:has([data-dialog-overlay]) { overflow: hidden; }
   :focus-visible { outline: 2px solid var(--c-focus); outline-offset: 2px; }
 }

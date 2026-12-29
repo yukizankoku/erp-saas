@@ -84,7 +84,10 @@ export function DialogContent({
 } & Omit<DialogPrimitive.DialogContentProps, "title">) {
   return (
     <DialogPrimitive.Portal>
-      <DialogPrimitive.Overlay className="fixed inset-0 z-50 bg-black/50" />
+      {/* Bukan DialogPrimitive.Overlay: ia mengunci gulir dengan menyisipkan <style>, yang diblokir
+          CSP (`style-src 'self'`, vercel.json). Kuncinya ada di tokens.css; Radix tetap menutup
+          dialog saat area di luar isinya diklik. */}
+      <div aria-hidden="true" data-dialog-overlay="" className="pointer-events-auto fixed inset-0 z-50 bg-black/50" />
       <DialogPrimitive.Content
         className={cx(
           "fixed left-1/2 top-[10vh] z-50 w-[calc(100vw-2rem)] max-w-lg -translate-x-1/2 rounded-lg border border-border bg-surface text-fg shadow-lg",

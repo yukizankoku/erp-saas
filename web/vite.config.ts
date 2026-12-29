@@ -3,6 +3,14 @@ import react from "@vitejs/plugin-react";
 import { defineConfig, loadEnv } from "vite";
 import { VitePWA } from "vite-plugin-pwa";
 
+import vercel from "../vercel.json";
+
+// `vite preview` memakai header produksi yang sama, jadi pelanggaran CSP terlihat sebelum deploy.
+// Aturan halaman ada paling akhir di vercel.json, jadi CSP-nya menang atas CSP `/api/`.
+const headers = Object.fromEntries(
+  vercel.headers.flatMap((rule) => rule.headers.map((h) => [h.key, h.value])),
+);
+
 export default defineConfig(({ mode }) => {
   const env = loadEnv(mode, process.cwd(), "VITE_");
   const appName = env.VITE_APP_NAME || "[APP_NAME]";
@@ -28,6 +36,7 @@ export default defineConfig(({ mode }) => {
         },
       }),
     ],
+    preview: { headers },
     server: {
       proxy: {
         "/api": "http://localhost:8000",
