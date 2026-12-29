@@ -68,6 +68,9 @@ isolasi tenant.
   options, ref{model,labelField}, listDefault, searchable, sortable, filterable{ops}, groupable, tab, widget,
   custom`), `workflow`, `actions` (CRUD: `create/edit/delete/export/import/print` → boolean milik user),
   `panels[]`, `endpoints`.
+- **Workflow persetujuan** diturunkan dari `__approval__`: status = opsi `approval_status`, `locked: true` pada status yang
+  mengunci isi record, dan satu aksi `submit` dengan `endpoint` (sufiks di bawah `endpoints.base/{id}`). Keputusan approver
+  ada di kotak masuk, bukan di record. Panel `approval` muncul bila pengguna punya `core.approval.view`.
 - **Filter per user:** aksi workflow yang permission-nya tidak dimiliki **dihapus** (bukan `disabled`); aksi CRUD
   dihitung dari `AccessContext.permissions`; field bertanda `read_perm` (lihat §6) dihapus bila user tak berhak;
   `writePerm` tak dimiliki → `readOnly: true`. Panel hanya muncul bila model mendukung **dan** user punya permission

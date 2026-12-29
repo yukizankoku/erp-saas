@@ -17,6 +17,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.tenancy.context import get_context
 from app.core.tenancy.session import ensure_tenant_bound
+from app.framework.approval import engine_transition, spec_of
 from app.framework.custom_fields.errors import NotFilterable
 from app.framework.custom_fields.service import CustomFieldService
 from app.framework.custom_fields.visibility import FieldAudience
@@ -202,6 +203,15 @@ class ResourceRepository[T: BaseRecord](TenantRepository[T]):
         )
         return await query.execute(self.session)
 
+    async def locked(self, record_id: UUID) -> T | None:
+        """Baris terbaru yang terlihat pemanggil, dikunci sampai transaksi selesai. Tunggu dibatasi
+        (3 detik → 409); `key_share`: baris lain yang merujuknya (FK) tidak saling menunggu."""
+        await ensure_tenant_bound(self.session)
+        await prepare_quota_lock(self.session, "record lock")
+        stmt = self.select().where(self.model.id == record_id).with_for_update(key_share=True)
+        rows = await self.session.scalars(stmt.execution_options(populate_existing=True))
+        return rows.one_or_none()
+
 
 class ResourceService[T: BaseRecord, C: BaseModel, U: BaseModel]:
     """Subclass: `class ContactService(ResourceService[Contact, ContactCreate, ContactUpdate])`
@@ -221,6 +231,32 @@ class ResourceService[T: BaseRecord, C: BaseModel, U: BaseModel]:
 
     async def before_delete(self, record: T) -> None:
         """Aturan modul sebelum soft delete, mis. tolak selama masih dipakai."""
+
+    async def before_submit(self, record: T) -> None:
+        """Aturan modul sebelum diajukan untuk disetujui, mis. dokumen wajib punya baris. Baris
+        `record` sudah dikunci: jangan mengunci dokumen lain atau mengambil nomor seri di sini."""
+
+    async def prepare_submit(self, record_id: UUID, *, expected_version: int) -> T:
+        """Syarat pengajuan (404 → 403 → 409 → aturan modul). Baris dikunci, jadi yang diajukan
+        persis versi yang dilihat pengaju. Status diubah engine (`approval.submission`)."""
+        record = await self.records.locked(record_id)
+        if record is None:
+            raise RecordNotFound()
+        self.records.check_write_scope(lambda attr: getattr(record, attr))
+        if record.version != expected_version:
+            raise VersionConflict()
+        await self.before_submit(record)
+        return record
+
+    async def _reopen(self, record: T) -> None:
+        """Persetujuan hanya berlaku untuk isi yang disetujui: record `approved` yang diubah
+        pengguna kembali ke `draft` dan harus diajukan lagi (ADR 0021 §8). Penulisan oleh kode modul
+        lewat repository (mis. posting) tidak melewati jalur ini."""
+        spec = spec_of(record)
+        if spec is not None and getattr(record, spec.status_column) == "approved":
+            with engine_transition():
+                setattr(record, spec.status_column, "draft")
+                await self.session.flush()
 
     async def _next_code(self, values: Mapping[str, Any]) -> str:
         """Kode dari seri penomoran milik model ini (`__numbered__`, ADR 0021 §7). Diambil terakhir
@@ -311,9 +347,12 @@ class ResourceService[T: BaseRecord, C: BaseModel, U: BaseModel]:
             lambda attr: values[attr] if attr in values else getattr(record, attr)
         )
         await self._check(values, record)
-        return await saved(
+        record = await saved(
             self.records.update(record_id, values | custom, expected_version=expected_version)
         )
+        if record.version != expected_version:  # ada kolom yang benar-benar berubah
+            await self._reopen(record)
+        return record
 
     async def soft_delete(self, record_id: UUID, *, expected_version: int) -> UUID:
         record = await self.get(record_id)  # 404 bila di luar scope/tenant, sebelum aturan modul

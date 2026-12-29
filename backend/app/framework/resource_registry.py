@@ -13,6 +13,7 @@ import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.tenancy.session import ensure_tenant_bound
+from app.framework.approval import spec_of
 from app.framework.errors import RecordReferenceInvalid
 from app.framework.scope import scope_columns
 from app.framework.ui_meta import ModelUI
@@ -79,6 +80,11 @@ class ResourceRegistry:
             code = resource.ui.create_schema.model_fields.get("code")
             if code is None or code.is_required():
                 raise ValueError(f"{resource.key!r}: `code` must be optional in the create schema")
+        if (spec := spec_of(resource.model)) is not None:
+            if spec.document_type != resource.key or "company" not in scoped:
+                raise ValueError(f"{resource.key!r}: approval needs its own key and a company")
+            if spec.status_column in written:
+                raise ValueError(f"{resource.key!r}: only the approval engine sets the status")
         if resource.key in self._entries:
             raise ValueError(f"resource {resource.key!r} is already registered")
         self._entries[resource.key] = resource
@@ -118,6 +124,11 @@ def is_numbered(model: type[Any]) -> bool:
 
 def numbered_keys() -> list[str]:
     return sorted(key for key in resources if is_numbered(resources.require(key).model))
+
+
+def approval_keys() -> list[str]:
+    """Sumber daya yang bisa diajukan untuk disetujui (`__approval__`, ADR 0021 §8)."""
+    return sorted(key for key in resources if spec_of(resources.require(key).model) is not None)
 
 
 def references_of(model: type[Any]) -> dict[str, str]:

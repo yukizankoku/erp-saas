@@ -13,6 +13,7 @@ from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
 
 from app.core.ids import uuid7
 from app.core.tenancy.context import tenant_context
+from app.framework.approval import spec_of
 from app.framework.resource_registry import Resource, references_of, resources
 from app.modules.generated import GENERATED_MODULES
 from tests.isolation.harness import Call, IsolationSpec, RouteKey, SeedEnv
@@ -90,6 +91,9 @@ def _specs(resource: Resource) -> dict[RouteKey, IsolationSpec]:
 
         return seed
 
+    async def submitted(env: SeedEnv) -> Call:
+        return Call("POST", f"{base}/{await fresh(env)}/submit", headers=HEADERS)
+
     async def listed(env: SeedEnv) -> Call:
         return Call("GET", base, ids=(str(await fresh(env)),))
 
@@ -124,7 +128,12 @@ def _specs(resource: Resource) -> dict[RouteKey, IsolationSpec]:
     )
     item = f"{base}/{{{menu}_id}}"
     perms = tuple(f"{module}.{menu}.{a}" for a in ("view", "create", "edit"))
-    return {
+    submit: dict[RouteKey, IsolationSpec] = {}
+    if spec_of(resource.model) is not None:
+        submit["POST", f"{item}/submit"] = IsolationSpec(
+            seed=submitted, intact=untouched, effect=changed
+        )
+    return submit | {
         ("GET", base): IsolationSpec(seed=listed, cross_tenant="empty"),
         ("POST", base): IsolationSpec(
             seed=created,

@@ -1296,6 +1296,23 @@
         "title": "DocTypeList",
         "type": "object"
       },
+      "DocumentTypeList": {
+        "description": "Jenis dokumen yang bisa diajukan untuk disetujui; nama tampil = `model.<kunci>`.",
+        "properties": {
+          "items": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Items",
+            "type": "array"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "title": "DocumentTypeList",
+        "type": "object"
+      },
       "DownloadResponse": {
         "properties": {
           "expires_at": {
@@ -5807,6 +5824,61 @@
   },
   "openapi": "3.1.0",
   "paths": {
+    "/api/v1/approval/document-types": {
+      "get": {
+        "description": "Bantuan mengisi `document_type` alur: hanya data yang boleh dilihat pemanggil.",
+        "operationId": "list_document_types_api_v1_approval_document_types_get",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "X-Company-Id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Company-Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DocumentTypeList"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "List Document Types",
+        "tags": [
+          "approval"
+        ]
+      }
+    },
     "/api/v1/approval/flows": {
       "get": {
         "operationId": "list_flows_api_v1_approval_flows_get",

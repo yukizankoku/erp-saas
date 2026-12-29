@@ -38,13 +38,14 @@ DECIMALS = {"quantity": 6, "money": 4, "rate": 10}  # CLAUDE.md butir 5: tanpa f
 RESERVED = {
     *("id", "tenant_id", "company_id", "code", "version", "custom_fields", "metadata", "registry"),
     *("created_at", "created_by", "updated_at", "updated_by", "deleted_at", "deleted_by"),
-    *("delete_batch_id", "is_posted", "nullable"),
+    *("delete_batch_id", "is_posted", "nullable", "approval_status", "approval_context"),
 }
 # Rujukan yang juga dimensi scope: pengguna ber-scope cabang/gudang hanya melihat miliknya.
 SCOPE_REFS = {"org.branch": "branch", "org.warehouse": "warehouse"}
 SYSTEM_LABELS = {
     "company_id": ("Perusahaan", "Company"),
     "code": ("Kode", "Code"),
+    "approval_status": ("Status persetujuan", "Approval status"),
     "created_at": ("Dibuat", "Created"),
     "updated_at": ("Diubah", "Updated"),
 }
@@ -83,6 +84,10 @@ class FieldSpec(_Strict):
         return self
 
 
+class ApprovalOptions(_Strict):
+    amount: Name | None = None  # field `money` yang dinilai sebagai nominal oleh syarat alur
+
+
 class ResourceSpec(_Strict):
     name: Name
     plural: Name
@@ -90,6 +95,7 @@ class ResourceSpec(_Strict):
     scope: Literal["company", "tenant"] = "company"
     title: Name = "name"
     numbering: bool = False  # `code` kosong = nomor dari seri penomoran `<modul>.<sumber daya>`
+    approval: ApprovalOptions | None = None  # `{}` = bisa diajukan, tanpa nominal
     fields: tuple[FieldSpec, ...] = Field(min_length=1, max_length=60)
 
     @model_validator(mode="after")
@@ -104,6 +110,12 @@ class ResourceSpec(_Strict):
             raise ValueError(f"{self.name}: name must differ from plural and not be a keyword")
         if self.numbering and not self.in_company:
             raise ValueError(f"{self.name}: numbering needs scope company")
+        if self.approval is not None:
+            if not self.in_company:
+                raise ValueError(f"{self.name}: approval needs scope company")
+            amount = self.approval.amount
+            if amount and amount not in {f.name for f in self.fields if f.type == "money"}:
+                raise ValueError(f"{self.name}: approval amount {amount!r} must be a money field")
         scoped = [f.ref for f in self.fields if f.ref in SCOPE_REFS]
         if len(set(scoped)) != len(scoped):
             raise ValueError(f"{self.name}: at most one field may point to each of {scoped}")
@@ -253,7 +265,7 @@ class {r.cls}Update(PatchInput):
 
 class {r.cls}Read(RecordRead):
 {company}    code: str
-{chr(10).join(_read(f) for f in r.fields)}
+{chr(10).join([_read(f) for f in r.fields] + ["    approval_status: str"] * bool(r.approval))}
 
 
 class {r.cls}Page(ListPage):
@@ -303,13 +315,23 @@ def _model(spec: ModuleSpec, r: ResourceSpec, targets: dict[str, Target]) -> str
     for f in r.fields:
         annotation, column = _column(f)
         columns_sql.append(f"    {f.name}: Mapped[{annotation}] = {column}")
-    numbered = "\n    __numbered__ = True" if r.numbering else ""
+    marks = "\n    __numbered__ = True" if r.numbering else ""
+    if r.approval is not None:
+        args.append(f'Index("ix_{table}_approval_status", {prefix}, "approval_status")')
+        columns_sql.append("    approval_status: Mapped[str] = approval_status_column()")
+        branch = {"branch_id": scope["branch"]} if "branch" in scope else {}
+        context = ({"amount": r.approval.amount} if r.approval.amount else {}) | branch
+        marks += (
+            f'\n    __approval__ = ApprovalSpec(document_type="{key}", context={context!r}, '
+            f'link="{spec.route(r)}?id={{id}}", label_column="code")'
+        )
     listed = ["code", *[f.name for f in r.fields if f.type != "long_text"][:5]]
+    status = ["approval_status"] * bool(r.approval)
     return f"""
 class {r.cls}(BaseRecord, Base):
     __tablename__ = "{table}"
     __custom_fields_model__: ClassVar[str] = "{key}"
-    __recyclable__ = True{numbered}
+    __recyclable__ = True{marks}
     __recycle_search__ = ("code", "{r.title}")
     __recycle_permissions__: ClassVar[dict[str, str]] = {{
         "view": "{key}.view", "delete": "{key}.delete",
@@ -322,10 +344,10 @@ class {r.cls}(BaseRecord, Base):
         update_schema=schemas.{r.cls}Update,
         endpoints=Endpoints(base="{spec.route(r)}"),
         title_field="{r.title}",
-        list_columns={_tuple(dict.fromkeys(["code", r.title, *listed]))},
+        list_columns={_tuple(dict.fromkeys(["code", r.title, *listed, *status]))},
         searchable=("code", "{r.title}"),
         sortable=("code",),
-        filterable={_tuple([*company, *(f.name for f in refs)])},
+        filterable={_tuple([*company, *(f.name for f in refs), *status])},
         fields={{{", ".join(f"{k!r}: {v}" for k, v in ui.items())}}},
     )
     __table_args__ = ({", ".join(args)},)
@@ -348,6 +370,7 @@ def render_models(spec: ModuleSpec, targets: dict[str, Target]) -> str:
         "from uuid import UUID\n\nfrom sqlalchemy import (Boolean, CheckConstraint, Date, "
         "ForeignKeyConstraint, Index, Integer, Numeric, String, Text, UniqueConstraint, text)\n"
         "from sqlalchemy.orm import Mapped, mapped_column\n\nfrom app.core.db import Base\n"
+        "from app.framework.approval import ApprovalSpec, approval_status_column\n"
         "from app.framework.record import (NOT_DELETED, BaseRecord, custom_fields_gin, tenant_fk, "
         "tenant_fk_column)\nfrom app.framework.ui_meta import Endpoints, FieldUI, ModelUI\n"
         f"{imports}from app.modules.{spec.module}.generated import schemas\n"
@@ -382,6 +405,7 @@ from app.framework.list_import import (IMPORT_BODY, IMPORT_RESPONSES, TEMPLATE_R
 from app.framework.list_query import ListParams, list_params_dependency
 from app.framework.resource import page_meta, read_records
 from app.framework.resource_files import ResourceImport, export_resource
+from app.modules.approval.submission import Approvals, commit_and_notify, submit_record
 from app.modules.enablement.guard import require_module
 from app.modules.iam.access import AccessContext, match_active_company, require_permission
 from app.modules.{spec.module}.generated import resources as _resources  # noqa: F401
@@ -530,6 +554,28 @@ async def delete_{one}(
     await {cls}Service(session).soft_delete({one}_id, expected_version=version)
     await session.commit()
     return Response(status_code=status.HTTP_204_NO_CONTENT)
+{_submit_route(key, cls, one, path) if r.approval is not None else ""}"""
+
+
+def _submit_route(key: str, cls: str, one: str, path: str) -> str:
+    return f"""
+
+@router.post("{path}/{{{one}_id}}/submit", response_model={cls}Read)
+async def submit_{one}(
+    {one}_id: UUID,
+    access: Annotated[AccessContext, _perm("{key}.edit")],
+    _module: Module,
+    version: IfMatch,
+    session: Session,
+    approvals: Approvals,
+    response: Response,
+) -> {cls}Read:
+    service = {cls}Service(session)
+    outcome = await submit_record(service, approvals, {one}_id, expected_version=version)
+    (out,) = await read_records({cls}Read, [await service.get({one}_id)], session, access)
+    await commit_and_notify(approvals, outcome)
+    set_etag(response, out.version)
+    return out
 """
 
 
@@ -537,7 +583,8 @@ def labels_of(r: ResourceSpec) -> dict[str, tuple[str, str]]:
     names = (["company_id"] if r.in_company else []) + ["code"]
     out = {n: SYSTEM_LABELS[n] for n in names}
     out |= {f.name: (f.label.id, f.label.en) for f in r.fields}
-    return out | {n: SYSTEM_LABELS[n] for n in ("created_at", "updated_at")}
+    status = ["approval_status"] * bool(r.approval)
+    return out | {n: SYSTEM_LABELS[n] for n in (*status, "created_at", "updated_at")}
 
 
 def example_of(f: FieldSpec) -> str | None:
@@ -609,6 +656,7 @@ def render_manifest(spec: ModuleSpec) -> str:
     )
     needs = {str(f.ref).split(".")[0] for r in spec.resources for f in r.fields if f.ref} | {"org"}
     needs |= {"numbering"} if any(r.numbering for r in spec.resources) else set()
+    needs |= {"approval"} if any(r.approval for r in spec.resources) else set()
     return f"""{HEADER}from app.core.modules.manifest import MenuItem, ModuleManifest
 
 manifest = ModuleManifest(

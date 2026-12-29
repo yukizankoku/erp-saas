@@ -10,6 +10,7 @@ from pydantic import BaseModel, ValidationError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 import app.main  # noqa: F401  # memuat semua modul
+from app.framework.approval import ApprovalSpec
 from app.framework.errors import RecordReferenceInvalid
 from app.framework.resource import ResourceService
 from app.framework.resource_registry import (
@@ -103,7 +104,20 @@ def test_registry_rejects_unsafe_resources() -> None:
     ResourceRegistry().register(
         _resource(__ui__=_ui(Links, parent_id=FieldUI(ref="test.item")), __table__=link)
     )
-    registry.register(_resource())
+    # Persetujuan: kunci dan company pasti, status hanya ditulis engine.
+    own, other = ApprovalSpec("test.item"), ApprovalSpec("test.other")
+
+    class Status(BaseModel):
+        approval_status: str | None = None
+
+    for bad in (
+        {"__approval__": other},
+        {"__approval__": own, "company": False, "__scope_columns__": {}},
+        {"__approval__": own, "__ui__": _ui(Status)},
+    ):
+        with pytest.raises(ValueError, match="approval"):
+            registry.register(_resource(**bad))
+    registry.register(_resource(__approval__=own))
     with pytest.raises(ValueError, match="already registered"):
         registry.register(_resource())
 

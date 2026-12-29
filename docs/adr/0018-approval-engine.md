@@ -214,7 +214,7 @@ Prefix `/api/v1/approval` (`controllers.py`, `schemas.py`; semua perintah lewat 
 
 | Endpoint | Permission |
 |---|---|
-| `GET /flows`, `GET /flows/{id}` (versi + route + level) | `core.approval.view` |
+| `GET /flows`, `GET /flows/{id}` (versi + route + level), `GET /document-types` | `core.approval.view` |
 | `POST /flows`, `POST /flows/{id}/versions`, `POST /versions/{id}/routes`, `POST /routes/{id}/levels`, `PATCH`/`DELETE /routes/{id}` dan `/levels/{id}`, `POST /versions/{id}/publish` | `core.approval.configure` |
 | `GET /inbox`, `GET /requests/{id}`, `GET /history?document_type&document_id`, `POST /requests/{id}/comment`, `POST /requests/{id}/cancel` | `core.approval.view` |
 | `POST /requests/{id}/approve`, `/reject`, `/return` | `core.approval.approve` |
@@ -222,6 +222,7 @@ Prefix `/api/v1/approval` (`controllers.py`, `schemas.py`; semua perintah lewat 
 
 - **Submit tidak diekspos** sebagai endpoint generik: pengajuan dilakukan modul dokumen pemilik lewat
   `ApprovalService.submit` di dalam transaksinya sendiri (menjaga hak "ajukan" dan validasi dokumen di satu tempat).
+  Sumber daya CRUD memakai `approval/submission.py`; perubahan setelah disetujui menggugurkan persetujuan (ADR 0021 §8).
 - **Concurrency/idempotensi:** `expected_level` di body (pengganti `If-Match`; basi = 409 `approval.stale_level`),
   `Idempotency-Key` (UUID) opsional pada approve/reject/return; ulang kunci sama = 200 `replayed=true`.
 - **Scope konfigurasi:** `FlowRepository`/`RequestRepository` memakai visibilitas company ala kurs (company NULL

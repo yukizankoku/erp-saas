@@ -21,7 +21,7 @@ from pydantic import BaseModel
 from pydantic.fields import FieldInfo
 
 from app.core.iam.registry import registry as permission_registry
-from app.framework.approval import APPROVAL_STATUSES, spec_of
+from app.framework.approval import APPROVAL_STATUSES, PENDING, SUBMITTABLE, spec_of
 from app.framework.audit.redaction import is_sensitive_name
 from app.framework.record import SYSTEM_COLUMNS, BaseRecord
 from app.framework.recycle import module_of, record_models
@@ -79,6 +79,7 @@ class StateUI:
     value: str
     label_key: str
     tone: str = "neutral"
+    locked: bool = False  # isi record tidak bisa diubah selama berstatus ini
 
 
 @dataclass(frozen=True, slots=True)
@@ -89,7 +90,7 @@ class ActionUI:
     to: str
     label_key: str | None = None  # default `action.<model key>.<key>`
     risky: bool = False
-    endpoint: str | None = None  # sufiks path di bawah `endpoints.base`
+    endpoint: str | None = None  # sufiks path di bawah `endpoints.base`/{id}
 
 
 @dataclass(frozen=True, slots=True)
@@ -169,9 +170,16 @@ def _column(model: type, name: str) -> sa.Column[Any] | None:
     return cols[0] if cols else None
 
 
+def _is_approval_status(model: type, name: str) -> bool:
+    spec = spec_of(model)
+    return spec is not None and spec.status_column == name
+
+
 def _check_options(model: type, column: sa.Column[Any]) -> list[str] | None:
     if isinstance(column.type, sa.Enum):
         return list(column.type.enums)
+    if _is_approval_status(model, column.name):
+        return list(APPROVAL_STATUSES)
     table = _table(model)
     for con in table.constraints:
         if not isinstance(con, sa.CheckConstraint):
@@ -326,9 +334,10 @@ def _field_meta(
         out["maxLength"] = length
     if typ == "select":
         values = _check_options(model, col) if col is not None else None
-        out["options"] = [
-            {"value": v, "labelKey": f"enum.{ui.key}.{name}.{v}"} for v in (values or [])
-        ]
+        prefix = f"enum.{ui.key}.{name}"
+        if _is_approval_status(model, name):
+            prefix = "approvals.status"
+        out["options"] = [{"value": v, "labelKey": f"{prefix}.{v}"} for v in (values or [])]
     if (ref := _ref_meta(ui, name, fui)) is not None:
         out["ref"] = ref
     if fui is not None:
@@ -347,17 +356,22 @@ def _workflow_from_approval(ui: ModelUI, model: type) -> WorkflowUI | None:
     spec = spec_of(model)
     if spec is None:
         return None
-    states = tuple(StateUI(s, f"approvals.status.{s}", _TONES[s]) for s in APPROVAL_STATUSES)
-    edit = permission_code(ui, "edit")
-    approve = "core.approval.approve"
+    # Keputusan (setujui/tolak/kembalikan) milik kotak masuk persetujuan, bukan halaman record.
+    submit = ActionUI(
+        "submit",
+        permission_code(ui, "edit"),
+        SUBMITTABLE,
+        PENDING,
+        label_key="approvals.btn.submit",
+        endpoint="submit",
+    )
     return WorkflowUI(
         field=spec.status_column,
-        states=states,
-        actions=(
-            ActionUI("submit", edit, ("draft", "returned", "rejected"), "pending"),
-            ActionUI("approve", approve, ("pending",), "approved", risky=True),
-            ActionUI("reject", approve, ("pending",), "rejected", risky=True),
+        states=tuple(
+            StateUI(s, f"approvals.status.{s}", _TONES[s], locked=s == PENDING)
+            for s in APPROVAL_STATUSES
         ),
+        actions=(submit,),
     )
 
 
@@ -382,7 +396,11 @@ def _workflow_meta(ui: ModelUI, model: type, perms: frozenset[str]) -> dict[str,
         actions.append(item)
     return {
         "field": wf.field,
-        "states": [{"value": s.value, "labelKey": s.label_key, "tone": s.tone} for s in wf.states],
+        "states": [
+            {"value": s.value, "labelKey": s.label_key, "tone": s.tone}
+            | ({"locked": True} if s.locked else {})
+            for s in wf.states
+        ],
         "actions": actions,
     }
 
@@ -419,6 +437,8 @@ def _build(ui: ModelUI, model: type, permissions: frozenset[str]) -> dict[str, A
         out["panels"] = [{"key": "audit"}]
         # = `audit_log.entity_type` (nama tabel, lihat `framework.audit.recorder`).
         out["endpoints"]["audit_entity_type"] = model.__tablename__  # type: ignore[attr-defined]
+    if "core.approval.view" in permissions and spec_of(model) is not None:
+        out.setdefault("panels", []).append({"key": "approval"})
     return out
 
 
@@ -452,7 +472,7 @@ def _all_perms(ui: ModelUI) -> frozenset[str]:
     perms = {permission_code(ui, a) for a in ("view", "create", "edit", "delete", "export")}
     if ui.workflow:
         perms |= {a.perm for a in ui.workflow.actions}
-    perms |= {"core.approval.approve", "core.audit.view"}
+    perms |= {"core.approval.view", "core.audit.view"}
     perms |= {p for f in ui.fields.values() for p in (f.read_perm, f.write_perm) if p}
     return frozenset(perms)
 

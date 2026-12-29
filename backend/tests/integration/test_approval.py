@@ -582,8 +582,8 @@ async def test_no_matching_flow_auto_approves_with_audit(env: Setup) -> None:
     assert outcome.request is None and outcome.document_status == "approved"
     assert await env.doc_status(doc_id) == "approved"
     detail = await env.scalar(
-        "SELECT details->>'approval' FROM audit_log WHERE tenant_id = :t AND entity_id = :i "
-        "AND details ? 'approval'",
+        "SELECT changes->>'approval' FROM audit_log WHERE tenant_id = :t AND entity_id = :i "
+        "AND entity_type = 'rls_test_approval_docs' AND changes ? 'approval'",
         i=doc_id,
     )
     assert detail == "not_required"

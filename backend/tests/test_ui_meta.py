@@ -118,6 +118,13 @@ def test_output_matches_model_meta_contract(key: str) -> None:
             assert set(f["ref"]) == {"model", "labelField"}
         if f["type"] == "select":
             assert all(set(o) == {"value", "labelKey"} for o in f["options"])
+    if workflow := meta.get("workflow"):
+        assert workflow["field"] in {f["key"] for f in meta["fields"] if f["readOnly"]}
+        for state in workflow["states"]:
+            assert {"value", "labelKey", "tone"} <= set(state) <= {
+                "value", "labelKey", "tone", "locked",
+            }  # fmt: skip
+        assert all(a["endpoint"] for a in workflow["actions"])  # tombolnya selalu bisa dijalankan
 
 
 # ------------------------------------------------------------------ meta-test model terdaftar

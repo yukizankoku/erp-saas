@@ -21,6 +21,7 @@ from app.framework.record import SYSTEM_COLUMNS, BaseRecord
 
 APPROVAL_STATUSES = ("draft", "pending", "approved", "rejected", "returned")
 PENDING = "pending"
+SUBMITTABLE = ("draft", "returned")  # `rejected` final (ADR 0018 §5)
 
 
 @dataclass(frozen=True, slots=True)

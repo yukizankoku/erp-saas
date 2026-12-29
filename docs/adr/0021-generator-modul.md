@@ -70,6 +70,7 @@ Pagar supaya modul baru tidak salah diam-diam:
 - **Syarat sebelum modul dokumen pertama** (belum dikerjakan): `is_posted` hanya menilai baris itu sendiri. Baris anak
   dokumen terposting masih bisa ditambah, diubah, dihapus, atau dipulihkan; perubahan atribut ORM langsung juga lolos.
   Perlu pemeriksaan induk di keempat jalur itu dan listener `before_flush`, dengan pengecualian sempit untuk jurnal balik.
+  Hal yang sama berlaku untuk persetujuan (§8): baris anak belum ikut terkunci atau menggugurkan persetujuan induknya.
 - Modul hasil generate adalah modul non-core: setiap rute memakai `require_module`, dan modul otomatis masuk paket Starter,
   Business, dan Enterprise, tidak Trial. Pembagian modul per paket perlu keputusan PO sebelum modul pertama dirilis.
 - Migrasi modul memberi izin barunya ke role Admin tenant lama (`app/core/iam/admin_sync.py`, Keputusan PO 10 di ADR 0020).
@@ -81,7 +82,8 @@ Pagar supaya modul baru tidak salah diam-diam:
 - **B** (selesai): registry sumber daya, pemeriksaan rujukan, impor, dan ekspor generik.
 - **C** (selesai): `scripts/new_module.py` untuk backend, contoh spesifikasi, dan `scripts/check_generator.sh` (CI) yang
   meng-generate modul di salinan repo lalu menjalankan lint, mypy, migrasi, dan test hasilnya.
-- **D**: D-1 halaman web generik (selesai, §6), D-2 penomoran (selesai, §7), D-3 approval dari spesifikasi. Sesudah itu #23 (modul contoh).
+- **D**: D-1 halaman web generik (selesai, §6), D-2 penomoran (selesai, §7), D-3 approval (backend selesai, §8;
+  tombol dan riwayat di halaman generik menyusul). Sesudah itu #23 (modul contoh).
 
 ### 6. Halaman web tanpa kode per modul
 - `MenuItem.model` menyebut kunci model `__ui__`. `GET /modules/menu` meneruskannya, dan `MenuRoute` membuka halaman
@@ -104,6 +106,21 @@ Pagar supaya modul baru tidak salah diam-diam:
   keputusan admin; `GET /numbering/doc-types` memberi saran jenis dokumennya.
 - Impor tetap mewajibkan `code`, karena kolom itu kunci pencocoknya. Dokumen yang nomornya tidak boleh diketik (faktur,
   jurnal) menolak `code` di `validate`; opsi khususnya ditambahkan bersama modul dokumen pertama.
+
+### 8. Persetujuan dari spesifikasi
+- `approval: {amount: <field money>}` (atau `{}` tanpa nominal) memberi model `__approval__` dan kolom `approval_status`,
+  dengan jenis dokumen = kunci model. Cabang record ikut menjadi syarat alur. Hanya untuk data per company.
+- Controller hasil generate mendapat `POST /{id}/submit`: izin `edit` modul itu (ADR 0018 §8) dan `If-Match`. Urutannya
+  terlihat (404) → scope tulis (403) → versi (409) → kait `before_submit(record)` → engine. Baris dikunci lebih dulu,
+  jadi yang diajukan persis versi yang dilihat pengaju. Tunggu kunci paling lama 3 detik, lalu 409; `before_submit` tidak
+  boleh mengunci dokumen lain atau mengambil nomor. Endpoint tulisan tangan memakai `approval/submission.py` yang sama.
+- **Persetujuan hanya berlaku untuk isi yang disetujui.** Record `approved` yang diubah lewat `ResourceService.update` (form,
+  API, atau impor) kembali ke `draft` dan harus diajukan lagi. Simpan tanpa perubahan tidak menggugurkannya. Tanpa aturan
+  ini, nominal bisa dinaikkan setelah disetujui. Kode modul yang menulis lewat repository (mis. posting) tidak
+  menggugurkannya, jadi service seperti itu tidak boleh meneruskan isian pengguna.
+- Tanpa alur yang cocok, record langsung disetujui dan peristiwanya tercatat di riwayat audit record itu.
+- Registry menolak saat startup bila jenis dokumen tidak sama dengan kunci, bila record tanpa company, atau bila schema tulis
+  memuat kolom status. `GET /approval/document-types` memberi saran jenis dokumen untuk form alur.
 
 ## Konsekuensi
 - Perbaikan di `ResourceService` berlaku ke semua modul sekaligus; sebaliknya, regresi di sana juga. Karena itu perubahan

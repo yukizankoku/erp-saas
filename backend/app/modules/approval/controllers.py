@@ -3,12 +3,11 @@
 Permission: konfigurasi alur `core.approval.configure` (baca flow `core.approval.view`); inbox,
 detail, riwayat, comment, cancel = `view`; approve/reject/return = `approve` (keabsahan per
 dokumen tetap dari resolver approver + empat mata di service). `submit` TIDAK diekspos: diajukan
-oleh modul dokumen pemilik lewat `ApprovalService.submit`. Setiap aksi: service -> commit ->
+oleh modul dokumen pemilik lewat `approval.submission`. Setiap aksi: service -> commit ->
 `dispatch(outcome)` (notifikasi pasca-commit, ADR 0017) -> commit. Gagal kirim notifikasi tidak
 membatalkan keputusan yang sudah commit (dicatat di log).
 """
 
-import logging
 from collections.abc import Sequence
 from typing import Annotated
 from uuid import UUID
@@ -17,10 +16,8 @@ from fastapi import APIRouter, Depends, Header, Query, Response
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.db import get_session
-from app.core.ports.jobs import JobQueue
-from app.core.ports.providers import get_job_queue, get_realtime
-from app.core.ports.realtime import Realtime
 from app.framework.http_version import IfMatch, set_etag
+from app.framework.resource_registry import approval_keys
 from app.modules.approval.models import (
     ApprovalAction,
     ApprovalFlowLevel,
@@ -36,6 +33,7 @@ from app.modules.approval.schemas import (
     CancelBody,
     CommentBody,
     DecisionBody,
+    DocumentTypeList,
     FlowCreate,
     FlowDetail,
     FlowPage,
@@ -57,11 +55,9 @@ from app.modules.approval.schemas import (
     VersionRead,
 )
 from app.modules.approval.service import ApprovalOutcome, ApprovalService, FlowTree
+from app.modules.approval.submission import Approvals, commit_and_notify
 from app.modules.iam.access import AccessContext, match_active_company, require_permission
 from app.modules.iam.services import member_display_names
-from app.modules.notifications.service import NotificationService
-
-logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/approval", tags=["approval"])
 
@@ -74,15 +70,7 @@ Configure = Annotated[AccessContext, Depends(require_permission(APPROVAL_CONFIGU
 IdempotencyKey = Annotated[UUID | None, Header(alias="Idempotency-Key")]
 
 
-async def get_service(
-    session: Session,
-    jobs: Annotated[JobQueue, Depends(get_job_queue)],
-    realtime: Annotated[Realtime, Depends(get_realtime)],
-) -> ApprovalService:
-    return ApprovalService(session, NotificationService(session, jobs, realtime))
-
-
-Service = Annotated[ApprovalService, Depends(get_service)]
+Service = Approvals
 
 
 def _request_read(row: ApprovalRequest) -> RequestRead:
@@ -155,7 +143,6 @@ def _flow_detail(tree: FlowTree, *, show_approvers: bool) -> FlowDetail:
 
 async def _finish(service: ApprovalService, outcome: ApprovalOutcome) -> ActionResult:
     """Commit aksi, lalu kirim notifikasi pasca-commit (kegagalan notifikasi tidak membatalkan)."""
-    session = service.session
     request = outcome.request
     result = ActionResult(
         request_id=request.id if request else None,
@@ -164,17 +151,17 @@ async def _finish(service: ApprovalService, outcome: ApprovalOutcome) -> ActionR
         document_status=outcome.document_status,
         replayed=outcome.replayed,
     )
-    await session.commit()
-    try:
-        await service.dispatch(outcome)
-        await session.commit()
-    except Exception:
-        await session.rollback()
-        logger.exception("approval notification dispatch failed")
+    await commit_and_notify(service, outcome)
     return result
 
 
 # ------------------------------------------------------------------ konfigurasi alur
+@router.get("/document-types", response_model=DocumentTypeList)
+async def list_document_types(access: View) -> DocumentTypeList:
+    """Bantuan mengisi `document_type` alur: hanya data yang boleh dilihat pemanggil."""
+    return DocumentTypeList(items=[k for k in approval_keys() if f"{k}.view" in access.permissions])
+
+
 @router.get("/flows", response_model=FlowPage)
 async def list_flows(
     _: View, service: Service, page: PageNo = 1, page_size: PageSize = 50

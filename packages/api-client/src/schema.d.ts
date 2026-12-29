@@ -4,6 +4,26 @@
  */
 
 export interface paths {
+    "/api/v1/approval/document-types": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Document Types
+         * @description Bantuan mengisi `document_type` alur: hanya data yang boleh dilihat pemanggil.
+         */
+        get: operations["list_document_types_api_v1_approval_document_types_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/approval/flows": {
         parameters: {
             query?: never;
@@ -2288,6 +2308,14 @@ export interface components {
             /** Items */
             items: string[];
         };
+        /**
+         * DocumentTypeList
+         * @description Jenis dokumen yang bisa diajukan untuk disetujui; nama tampil = `model.<kunci>`.
+         */
+        DocumentTypeList: {
+            /** Items */
+            items: string[];
+        };
         /** DownloadResponse */
         DownloadResponse: {
             /**
@@ -3988,6 +4016,37 @@ export interface components {
 }
 export type $defs = Record<string, never>;
 export interface operations {
+    list_document_types_api_v1_approval_document_types_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                "X-Company-Id"?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DocumentTypeList"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     list_flows_api_v1_approval_flows_get: {
         parameters: {
             query?: {
