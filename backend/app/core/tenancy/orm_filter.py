@@ -130,10 +130,9 @@ _DML = (Insert, Update, Delete)
 def _is_record_table(target: Any) -> bool:
     while isinstance(target, AliasedReturnsRows):
         target = target.element
-    return target in _RECORD_TABLES or (
-        isinstance(target, TableClause)
-        and not isinstance(target, Table)
-        and any(target.name == table.name for table in _RECORD_TABLES)
+    # Menurut nama: `sa.table("nama")` dan `Table` dari metadata lain menunjuk tabel yang sama.
+    return isinstance(target, TableClause) and any(
+        target.name == table.name for table in _RECORD_TABLES
     )
 
 

@@ -105,11 +105,13 @@ def engine_transition() -> Iterator[None]:
 
 @contextmanager
 def reopen_on_change() -> Iterator[None]:
-    """Perubahan pengguna: dokumen `approved` yang isinya berubah kembali ke `draft`."""
-    token = _reopen.set(True)
+    """Perubahan pengguna: dokumen `approved` yang isinya berubah kembali ke `draft`, juga di dalam
+    `keep_approval` (konteks terdalam yang menang)."""
+    token, kept = _reopen.set(True), _kept.set(())
     try:
         yield
     finally:
+        _kept.reset(kept)
         _reopen.reset(token)
 
 

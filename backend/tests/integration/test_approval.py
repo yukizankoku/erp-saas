@@ -891,6 +891,16 @@ async def test_keeping_an_approval_covers_one_saved_document(env: Setup) -> None
             with pytest.raises(UnguardedDocumentWrite):
                 await s.flush()
         await s.rollback()
+        posted = await s.get_one(ApprovalDoc, ids[0])
+        with keep_approval(posted):
+            posted.number = f"{posted.number}-T"
+            await s.flush()
+            assert posted.approval_status == "approved"
+            with reopen_on_change():  # isian pengguna menggugurkan, di mana pun dipanggil
+                posted.title = "isian pengguna"
+                await s.flush()
+            assert posted.approval_status == "draft"
+        await s.rollback()
 
 
 @pytest.mark.parametrize("submitted", [True, False])

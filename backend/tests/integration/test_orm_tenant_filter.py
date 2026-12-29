@@ -499,6 +499,7 @@ async def test_core_table_dml_rejected(
                 sa.insert(table).values(id=new_id, tenant_id=tenant_b, name="evil"),
                 sa.update(table.alias()).values(name="pwned"),
                 sa.update(sa.table(table.name, sa.column("name"))).values(name="pwned"),
+                sa.delete(sa.Table(table.name, sa.MetaData())),
             ):
                 with pytest.raises(TenantMismatchError):
                     await session.execute(stmt)
