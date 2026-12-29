@@ -1,7 +1,7 @@
 # STATE — status terkini proyek
 > Diperbarui setiap checkpoint oleh PM Agent. Maks. 150 baris; ganti isi lama, jangan menumpuk riwayat.
 
-**Diperbarui:** 2026-12-30 WIB (run 2026-12-30T0155 manual; field kustom #318, unggahan = mengubah isi #325)
+**Diperbarui:** 2026-12-30 WIB (run 2026-12-30T0241 manual; lampiran #319 dan #335, nama jenis dokumen #327)
 **Fase aktif:** 1 — Platform Inti · **Mode:** active
 **Batas pemakaian:** berhenti bila mingguan ≥ 65% Sen–Jum; Sab–Min WIB s.d. 100% (keputusan PO 25 Nov). Terakhir: mingguan 6% (30 Nov 20:42 WIB).
 
@@ -13,7 +13,7 @@
 - #71 lampiran via `require_permission` (PR #116); #87 GC lampiran; #88 prune throttles; #21 B1 saved view (PR #106);
   #17 B web notifikasi (PR #108); #18 B2 bahasa web (PR #103). Sisa #69: `stat`/HEAD storage. Status "Vercel" `pending` — abaikan.
 - **Merged PO 14 Des:** PR #74 (tenant di token, migrasi `0008`), #80 (Recycle Bin, migrasi `0012`), #97 (API org + `X-Company-Id`), #100 (API
-  menu/konfigurasi modul), #96 (pemilih tenant web). Head migrasi develop = `0028`; Neon produksi = `0025`, `0026`+`0027` menunggu Approve PO (run 52590835774).
+  menu/konfigurasi modul), #96 (pemilih tenant web). Head migrasi develop = `0029`; Neon produksi = `0025`, `0026`–`0028` menunggu Approve PO (run 52598921083).
 - #18 kurs & mata uang (PR #101/#118/#119, ADR 0016, migrasi `0014`), #17 A notifikasi (PR #104, ADR 0017, migrasi `0015`), #8 B menu web (PR #121).
 - #65 profil + #18 bahasa server (PR #122): `PATCH /api/v1/auth/me`, migrasi `0016`, security_event `profile_updated`.
 - #16 approval bagian A (PR #123, ADR 0018, migrasi `0017`: 6 tabel RLS FORCE, `approval_actions` append-only): hook `__approval__` + `approval_status` milik
@@ -22,9 +22,7 @@
 - **19–21 Des:** #124/#129 Recycle Bin + purge lampiran, #127–#137 approval API/inbox/alur (#16; level draf belum bisa diedit/hapus), #130/#131/#134
   (**#18 ditutup**), #136 `/settings/modules`, #138 pemilih company (`X-Company-Id` hanya origin sendiri), #140–#144 halaman org + ADR 0019,
   #146 UI-META-1, #149 UI-META-3. Detail: git log/ADR.
-- **22–25 Des:** #153 (#9 B) audit `login` per tenant (ADR 0010 addendum C); #155 log JSON; #158 GC logo lama; #159 logo company presign;
-  #162 route dev `/_local-storage/{key}` (hanya local/test, ADR 0009); #163 hapus company/cabang/gudang (409 `org.in_use`). Detail: git log/ADR.
-  Sisa: Sentry (PO), GC unggahan logo yatim.
+- **22–25 Des:** #153 audit `login` per tenant (ADR 0010 addendum C), #155, #158, #159, #162 route dev `/_local-storage/{key}` (ADR 0009), #163. Sisa: Sentry (PO), GC unggahan logo yatim.
 - **Run 0011 (26 Des):** #168/#170 ADR 0020 tugas 1–2 (katalog `app/core/plans/catalog.py`, `EntitlementService` fail-closed). Detail: ADR 0020.
   Catatan: signup #26 wajib bind konteks dulu; cache paket tak dibuang saat ROLLBACK TO SAVEPOINT.
 - **26 Des (run 0511/1011/1511):** #174 halaman paket, #175 cache entitlement savepoint, #177 `scripts/plan.py`, #181 aksesibilitas TopBar,
@@ -38,12 +36,8 @@
   (`0019 → 0013 → 0020`). #195 (#72 butir 4 ditutup): batas scope aktor saat memberi akses (assign/scope/aktifkan ulang/
   tambah izin role/undangan). Security 2 putaran (FAIL → PWN). Issue baru: #192 (UI-META-2 sambung field kustom), #194 (p1).
   Neon produksi `0012 → 0020` sukses (run 51932135871). PR #196 (`7f0c5f5`): trial 30 hari (migrasi `0021`) → produksi `0021`.
-- **Run 2026-12-26T1755 (manual, PO "lanjutkan"):** #198 (`fbaae3c`, #194 ditutup) non-Owner hanya mengubah role/scope/status member
-  yang seluruh scope-nya ⊆ scope aktor; ubah izin role butuh semua pemegang ⊆ scope; guard sebelum no-op; aktor tanpa membership ditolak.
-  Sec PWN (temuan 3 bawaan → #201). #199 (`179c700`, #189 ditutup) re-auth MFA cek ulang sesi pemanggil di bawah kunci user
-  (401 + `mfa.reauth_aborted`), tantangan MFA sebelum `password_changed_at` ditolak, halaman Sesi tanpa galat palsu. Sec PWN, temuan
-  diperbaiki. #200 (`dd6e94f`, #190 butir 1–3): NUL di teks/kondisi approval → 422, `between` terbalik ditolak backend & editor, peringatan
-  nominal "1.500" di mode JSON. Sisa #190: tipe campuran `in`, pemilih cabang/company. Tanpa migrasi.
+- **Run 2026-12-26T1755:** #198 (#194) non-Owner hanya mengubah member yang seluruh scope-nya ⊆ scope aktor; #199 (#189) re-auth MFA cek ulang sesi
+  pemanggil; #200 (#190 butir 1–3) validasi kondisi approval. Detail: git log/ADR.
 - **Run 2026-12-26T1852 (manual, PO "lanjutkan"):** #203 (`3e11cd8`, #201 ditutup) semua penulis IAM (termasuk `create_role`/`update_role`)
   ambil advisory lock `iam_authz:<tenant>` PERTAMA; `lock_timeout` 3s bila kosong; tolak isolasi > READ COMMITTED; `_lock_target`
   `populate_existing`. Sec 2 putaran PWN. #204 (`e4ff3d9`, #190 ditutup) pemilih company/cabang by nama + daftar nominal campuran.
@@ -102,12 +96,17 @@
   #326 (`a2d9572`, #310 ditutup, PO) penyunting tidak bisa menyetujui (`approval_editors`, migrasi `0027`); riwayat approval butuh izin lihat datanya (ADR 0018 §6).
 - **Run 2026-12-30T0155:** **#318 ditutup** (#329 `805f73c` API `/api/v1/fields`, migrasi `0028`; #331 `b4672bf` halaman `/settings/custom-fields`). Aturan (ADR 0014 §14): field terbatas hanya diatur
   Owner/pemegang peran pengisinya; tanda `personal` satu arah dan menyamarkan audit. **#325 ditutup** (#332 `0b1c5ee`): pengunggah lampiran masuk `approval_editors` tanpa menaikkan `version`.
+- **Run 2026-12-30T0241:** **#319 ditutup** (#334 `2df292d`, #336 `b5ca035`; ADR 0009 addendum #319): hapus satu lampiran lewat izin baru `core.attachments.delete`
+  (migrasi `0029`; ditolak saat menunggu/disetujui), pratinjau gambar/PDF lewat `blob:` (CSP `img-src 'self' blob:`), tanda "Ditambah setelah persetujuan terakhir" dihitung saat dibaca.
+  Izin inti baru WAJIB migrasi `grant_to_admin_roles` + didaftarkan di `test_admin_sync_migration.py`.
+  **#327 ditutup** (#338 `081f1ed`): halaman Persetujuan memakai `documentTypeName`, bukan kode; alur ganda = 409 `approval.flow_exists`.
+  **#335 ditutup** (#340 `fb7dc63`): berkas dokumen terposting tak bisa dihapus (422); `files_deleted` di detail pengajuan; pemeriksa lampiran tanpa model = startup gagal.
 - **#165 ADR 0020 Diterima** (PO 25 Des): Trial 30 hr (PO 26 Des, migrasi `0021`; awalnya 14)/5 user/1 co/2 cab/2 gdg/200 MB; tenant lama `business`; audit lihat 90 hr,
   simpan fisik min 1 thn; baca-saja +profil/password/MFA/paket; arsip 30 hr→purge manual; user suspend tak dihitung. Tugas 1–7, 8A, 9, 10A, 10B selesai (`lifecycle` belum terjadwal: butuh secret owner → PO). 8B, 11 belum ada issue. Job partisi audit (8) tak mendesak (partisi s.d. 2028-12; butuh jalur owner). Nit #171 masih terbuka.
 ## Berikutnya (urutan)
 0. Pekerja job (`get_job_runner`) belum ada di deployment: pengingat, purge, dan GC hanya mengantre (#248 butir 3, #247).
-1. **#319** pratinjau/hapus lampiran + tanda berkas susulan (wajib sebelum dokumen keuangan). #23 terbuka hanya untuk menutup milestone Fase 1.
-   Syarat sebelum modul dokumen: #319 dan jaga baris anak dokumen terposting (ADR 0021 §4). Kecil: #327, #330.
+1. **Syarat sebelum modul dokumen keuangan:** jaga baris anak dokumen terposting (#341; ADR 0021 §4).
+   Kecil: #323, #324, #330, #337, #339. #23 terbuka hanya untuk menutup milestone Fase 1.
    Lalu 8B job `audit.prune_partitions` (jalur owner; tak mendesak s.d. 2027). Penulis IAM baru WAJIB `_serialize_authz_changes` pertama (ADR 0008);
    penambahan record ber-kuota hanya lewat repository/`ensure_capacity` (guard flush menolak selain itu, ADR 0020 §5 + catatan #217).
 2. #16 sisa: tautan email, HR. Sebelum signup #26: saring URL di nama tenant & tampilkan nama pengundang (ADR 0008 §11). Detail undangan: ADR 0008 addendum.
@@ -130,7 +129,7 @@
 - Tenant/company aktif (#3 B): **tenant dikunci di access token** (dipilih saat login / endpoint ganti tenant → token
   baru, cek keanggotaan); **company aktif lewat header `X-Company-Id`** divalidasi ke hak akses user tiap request.
 - Penyedia email production: **Resend** → #59. `db-production` Required reviewers aktif.
-## Menunggu PO: Approve migrasi produksi `0026`+`0027`; izin untuk `0028`; rilis ke `main`. HOLD (jangan diingatkan): Resend (domain, secret, `MAILER_BACKEND`, `OUTBOX_DISPATCH_SECRET`) & penjadwal outbox.
+## Menunggu PO: Approve migrasi produksi `0026`–`0028` (run 52598921083); izin untuk `0029`; rilis ke `main`. HOLD (jangan diingatkan): Resend (domain, secret, `MAILER_BACKEND`, `OUTBOX_DISPATCH_SECRET`) & penjadwal outbox.
 ## Catatan teknis
 - Uji web yang memicu muat ulang `ListView`: bungkus pengecekan jumlah GET dengan `waitFor` (CI #230 sempat gagal).
 - **Suite backend terbagi (#292, PR #296):** `uv run pytest --shard 1/3` per file, tiap bagian butuh cluster PostgreSQL sendiri (lokal: `PG_DEV_PORT`/`PG_DEV_DIR` berbeda). CI ±6 mnt; check `test` = gabungan
