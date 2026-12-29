@@ -108,7 +108,7 @@
   Tugas 1–7, 8A, 9, 10A, 10B selesai (`lifecycle` belum terjadwal: butuh secret owner → PO). 8B, 11 belum ada issue. Job partisi audit (8) tak mendesak (partisi s.d. 2028-12; butuh jalur owner). Nit #171 masih terbuka.
 ## Berikutnya (urutan)
 0. Pekerja job (`get_job_runner`) belum ada di deployment: pengingat, purge, dan GC hanya mengantre (#248 butir 3, #247).
-1. **#22 bagian D** (web, penomoran, approval dari spesifikasi) → #23 modul contoh. Syarat sebelum modul dokumen: jaga baris anak dokumen terposting (ADR 0021 §4).
+1. **#22 bagian D** (web, penomoran, approval dari spesifikasi) → #23 modul contoh. Syarat sebelum modul dokumen: jaga baris anak dokumen terposting (ADR 0021 §4). Tanya PO sebelum #23: paket mana dapat modul baru (kini Starter ke atas, bukan Trial).
    Lalu 8B job `audit.prune_partitions` (jalur owner; tak mendesak s.d. 2027). Penulis IAM baru WAJIB `_serialize_authz_changes` pertama (ADR 0008);
    penambahan record ber-kuota hanya lewat repository/`ensure_capacity` (guard flush menolak selain itu, ADR 0020 §5 + catatan #217).
 2. #16 sisa: tautan email, HR. Sebelum signup #26: saring URL di nama tenant & tampilkan nama pengundang (ADR 0008 §11). Detail undangan: ADR 0008 addendum.
