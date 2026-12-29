@@ -1,7 +1,7 @@
 # STATE — status terkini proyek
 > Diperbarui setiap checkpoint oleh PM Agent. Maks. 150 baris; ganti isi lama, jangan menumpuk riwayat.
 
-**Diperbarui:** 2026-12-29 WIB (run 2026-12-29T0156 manual; PR #288 batal approval oleh pengelola, PR undangan anggota)
+**Diperbarui:** 2026-12-29 WIB (run 2026-12-29T1518 manual; CI backend terbagi, header keamanan web, PR #289 menunggu PO)
 **Fase aktif:** 1 — Platform Inti · **Mode:** active
 **Batas pemakaian:** berhenti bila mingguan ≥ 65% Sen–Jum; Sab–Min WIB s.d. 100% (keputusan PO 25 Nov). Terakhir: mingguan 6% (30 Nov 20:42 WIB).
 
@@ -27,7 +27,7 @@
   #146 UI-META-1, #149 UI-META-3. Detail: git log/ADR.
 - **22–25 Des:** #153 (#9 B) audit `login` per tenant (ADR 0010 addendum C); #155 log JSON; #158 GC logo lama; #159 logo company presign;
   #162 route dev `/_local-storage/{key}` (hanya local/test, ADR 0009); #163 hapus company/cabang/gudang (409 `org.in_use`). Detail: git log/ADR.
-  Sisa: Sentry (PO), GC unggahan logo yatim, UI `settings` company, pemilih cabang aktif.
+  Sisa: Sentry (PO), GC unggahan logo yatim.
 - **Run 0011 (26 Des):** #168/#170 ADR 0020 tugas 1–2 (katalog `app/core/plans/catalog.py`, `EntitlementService` fail-closed). Detail: ADR 0020.
   Catatan: signup #26 wajib bind konteks dulu; cache paket tak dibuang saat ROLLBACK TO SAVEPOINT.
 - **26 Des (run 0511/1011/1511):** #174 halaman paket, #175 cache entitlement savepoint, #177 `scripts/plan.py`, #181 aksesibilitas TopBar,
@@ -101,8 +101,9 @@
   (`framework/list_import.py`, `org/imports.py`; simulasi = eksekusi + ROLLBACK; ADR 0015 B2), migrasi `0022` (izin `org.*.import` untuk Admin lama).
   #280 (web) `records/ImportDialog.tsx`. Daftar baru: tulis `ImportAdapter`, tiru `org/imports.py`. Berkas dari luar JANGAN dibaca dengan openpyxl (DoS memori): pakai `imx/reader.py`.
 ## Dalam review / menunggu
-- **#286/#285 merged** (panel Riwayat di `FormView`; lanjutan #287 p3; sisa UI-META-5: lampiran/approval/workflow/draf). **#288 merged** (#16 batal oleh pengelola alur).
-- **#65 undangan (backend + web, migrasi `0023`)**: merged `6e43d90` (PR #290, disetujui PO 29 Des). Security PWN, sudah diperbaiki. #289 (`needs-po`): MFA pada email belum terbukti.
+- **#286/#285 merged** (panel Riwayat di `FormView`; lanjutan #287 p3; sisa UI-META-5: lampiran/approval/workflow/draf). **#288 merged** (#16 batal oleh pengelola alur). #65 undangan merged (PR #290).
+- **Menunggu PO: PR penutup #289** (branch `claude/fervent-carson-9sabb0`, label `needs-po`): `users.email_verified_at`, migrasi `0024`; reset pertama melepas MFA bila email belum terbukti.
+  Security 2 putaran PWN. Setelah merge: migrasi produksi `0023 → 0024` SEBELUM rilis kode. Jangan timpa branch itu selama PR terbuka: pakai branch lain.
 - **#165 ADR 0020 Diterima** (PO 25 Des): Trial 30 hr (PO 26 Des, migrasi `0021`; awalnya 14)/5 user/1 co/2 cab/2 gdg/200 MB; tenant lama `business`; audit lihat 90 hr,
   simpan fisik min 1 thn; baca-saja +profil/password/MFA/paket; arsip 30 hr→purge manual; user suspend tak dihitung.
   Tugas 1–7, 8A, 9, 10A, 10B selesai (`lifecycle` belum terjadwal: butuh secret owner → PO). 8B, 11 belum ada issue. Job partisi audit (8) tak mendesak (partisi s.d. 2028-12; butuh jalur owner). Nit #171 masih terbuka.
@@ -110,21 +111,19 @@
 0. Pekerja job (`get_job_runner`) belum ada di deployment: pengingat, purge, dan GC hanya mengantre (#248 butir 3, #247).
 1. 8B job `audit.prune_partitions` (jalur owner). Penulis IAM baru WAJIB `_serialize_authz_changes` pertama (ADR 0008);
    penambahan record ber-kuota hanya lewat repository/`ensure_capacity` (guard flush menolak selain itu, ADR 0020 §5 + catatan #217).
-2. #16 sisa: tautan email, HR. #65 sisa: foto profil. #291 header keamanan web (CSP/HSTS). #292 bagi suite backend CI (p2; batas job kini 25 mnt). Detail undangan: ADR 0008 addendum.
+2. #16 sisa: tautan email, HR. #65 sisa: foto profil. Sebelum signup #26: saring URL di nama tenant & tampilkan nama pengundang (ADR 0008 §11). Detail undangan: ADR 0008 addendum.
 3. Adapter storage nyata (S3-kompatibel; biaya/layanan → PO; prasyarat #247); route local-storage dev selesai (#162). Frontend: UI `settings` company. Pemilih cabang
    butuh desain konteks cabang di backend (belum ada `X-Branch-Id`) — perlu architect dulu.
 4. #21: UI-META-5 (panel samping, workflow; label kustom wajib teks — ADR 0019); #26 signup; #22/#23 generator (#14 kini merged).
 ## Keputusan PO (26 Des 2026, chat)
 - Merge PR #82, #94, #98, #128 (perilaku Owner/last-owner/anti-eskalasi disetujui) & #151 (fingerprint `.gitleaksignore`).
 - #72 (4): scope target saat memberi role/scope ⊆ scope aktor (Opsi A). Perubahan member di luar scope aktor juga dibatasi → #194.
-- Tenant baru dari provisioning: Trial 14 hari; pilot buatan platform → Business lewat `scripts/plan.py`.
 - Role Admin template tenant lama disamakan ke template (tambah saja, tanpa purge; risiko izin yang sengaja dicabut kembali diterima).
 - Angka Starter (10 user/1 co/5 cab/5 gdg/2 GB/audit 180 hr/import 5.000) & Business (50/5/20/20/10 GB/365 hr/10.000) disetujui.
-- Trial 30 hari (bukan 14): katalog + migrasi `0021` (baris trial lama tidak diperpanjang). Migrasi Neon produksi `0012 → 0021` disetujui & sukses 26 Des.
+- Trial 30 hari untuk tenant baru: katalog + migrasi `0021` (baris trial lama tidak diperpanjang); pilot buatan platform → Business lewat `scripts/plan.py`.
 ## Keputusan PO (4 Des 2026, chat)
 - #64: **larangan eskalasi — ya** (aktor non-Owner hanya memberi permission yang ia pegang).
 - Email production (Resend, #59 setup, penjadwal outbox): **HOLD** — jangan diminta/diingatkan sampai PO membuka lagi.
-- Migrasi Neon produksi `0003 → 0006`: dijalankan & disetujui PO (selesai).
 - Repo sengaja **public** (Vercel Hobby; menyimpang dari Keputusan #7 PRD) → ditinjau ulang bersama Keputusan #4 sebelum trial publik.
 ## Keputusan PO (1 Des 2026, chat)
 - #50 NPWP company: **Opsi B** — NPWP badan tanpa enkripsi level field (data publik), disamarkan di UI; enkripsi
@@ -135,7 +134,8 @@
 ## Menunggu PO — HOLD (jangan diingatkan): Resend (domain, secret, `MAILER_BACKEND`, `OUTBOX_DISPATCH_SECRET`) & penjadwal outbox.
 ## Catatan teknis
 - Uji web yang memicu muat ulang `ListView`: bungkus pengecekan jumlah GET dengan `waitFor` (CI #230 sempat gagal).
-- Uji backend penuh bisa dipecah ke 3–4 cluster `dev_pg.sh` (`PG_DEV_PORT`/`PG_DEV_DIR` berbeda; ±4 mnt vs 5,5), tetapi 5 test gagal grant bila filenya terpisah (#224).
+- **Suite backend terbagi (#292, PR #296):** `uv run pytest --shard 1/3` per file, tiap bagian butuh cluster PostgreSQL sendiri (lokal: `PG_DEV_PORT`/`PG_DEV_DIR` berbeda). CI ±6 mnt; check `test` = gabungan
+  `suite` + `checks`. File sangat lambat: tambahkan bobotnya di `tests/sharding.py` (`HEAVY`).
 - Uji backend akhir di DB **baru** dengan `CI=true` (grant sisa DB lokal menutupi fixture yang kurang).
 - Tenant test tanpa baris paket = fail-closed (batas 0, baca-saja): fixture pakai `unlimited_plan` (conftest) kecuali menguji paket.
 - Sesi agent cloud tidak bisa TCP ke Postgres Neon (hanya HTTPS); uji Neon lewat GitHub Actions (`neon-smoke`).
@@ -145,6 +145,6 @@
   (izinnya berkala kembali ke 700 → server crash).
 - GitHub **tidak menjalankan workflow `pull_request` bila PR konflik** (`mergeable_state: dirty`) → selesaikan konflik
   (merge develop ke branch), bukan close/reopen.
-- CI `backend`: uji migrasi naik/turun memakai DB bersih `erp_migrate` (data test berisi user ber-MFA membuat
-  downgrade `0005` menolak, sesuai ADR 0007). Uji lokal juga di DB bersih.
+- **Header keamanan web (#291, PR #297):** `vercel.json` harus persis sama dengan `scripts/check-web-headers.mjs` (dicek saat build). Skrip/gaya inline diblokir CSP; `vite preview` memakai header itu.
+- Uji migrasi naik/turun hanya di DB bersih: user ber-MFA dari data test membuat downgrade `0005` menolak (ADR 0007).
 - Operasi agent: lihat `.agent/ROUTINES.md`.
