@@ -1,7 +1,7 @@
 # STATE — status terkini proyek
 > Diperbarui setiap checkpoint oleh PM Agent. Maks. 150 baris; ganti isi lama, jangan menumpuk riwayat.
 
-**Diperbarui:** 2026-12-29 WIB (run 2026-12-29T1644 manual; foto profil, generator modul backend #22 A–C)
+**Diperbarui:** 2026-12-29 WIB (run 2026-12-29T1808 manual; generator modul #22 selesai: halaman web, penomoran, approval)
 **Fase aktif:** 1 — Platform Inti · **Mode:** active
 **Batas pemakaian:** berhenti bila mingguan ≥ 65% Sen–Jum; Sab–Min WIB s.d. 100% (keputusan PO 25 Nov). Terakhir: mingguan 6% (30 Nov 20:42 WIB).
 
@@ -13,7 +13,7 @@
 - #71 lampiran via `require_permission` (PR #116); #87 GC lampiran; #88 prune throttles; #21 B1 saved view (PR #106);
   #17 B web notifikasi (PR #108); #18 B2 bahasa web (PR #103). Sisa #69: `stat`/HEAD storage. Status "Vercel" `pending` — abaikan.
 - **Merged PO 14 Des:** PR #74 (tenant di token, migrasi `0008`), #80 (Recycle Bin, migrasi `0012`), #97 (API org + `X-Company-Id`), #100 (API
-  menu/konfigurasi modul), #96 (pemilih tenant web). Head migrasi develop = `0025`; Neon produksi = `0024`, run Actions 52497354547 (`0025`) menunggu approve PO.
+  menu/konfigurasi modul), #96 (pemilih tenant web). Head migrasi develop = `0025`; Neon produksi = `0025` (run Actions 52497354547).
 - #18 kurs & mata uang (PR #101/#118/#119, ADR 0016, migrasi `0014`), #17 A notifikasi (PR #104, ADR 0017, migrasi `0015`), #8 B menu web (PR #121).
 - #65 profil + #18 bahasa server (PR #122): `PATCH /api/v1/auth/me` (full_name NFC tanpa Cc/Cf/Zl/Zp, locale id|en, timezone IANA via dep
   `tzdata`; null = reset), migrasi `0016`, security_event `profile_updated`, web sinkron (antrean PATCH).
@@ -100,15 +100,15 @@
 ## Dalam review / menunggu
 - **#286/#285 merged** (panel Riwayat di `FormView`; lanjutan #287 p3; sisa UI-META-5: lampiran/approval/workflow/draf). **#288 merged** (#16 batal oleh pengelola alur). #65 undangan merged (PR #290).
 - **#289 merged** `8877a7e` (PR #300, disetujui PO 29 Des): `users.email_verified_at`, migrasi `0024`; reset pertama melepas MFA bila email belum terbukti (ADR 0006 §6).
-  `provision_tenant` menolak Owner yang emailnya belum terbukti. **#302 merged** `ac90a39` → **#65 ditutup**: foto profil di DB (`user_photos`, migrasi `0025`, ADR 0008 §12). Migrasi produksi `0025` harus jalan SEBELUM kode dirilis ke `main`.
-- **#22 A–C merged** (#303 `dd5a212`, #304 `98b6d7d`, #305 `fc63850`; ADR 0021): `ResourceService`, registry sumber daya, impor/ekspor generik, `scripts/new_module.py`.
-  Modul CRUD baru = tulis `module.yaml`, JANGAN tulis tangan.
+  `provision_tenant` menolak Owner yang emailnya belum terbukti. **#302 merged** `ac90a39` → **#65 ditutup**: foto profil di DB (`user_photos`, migrasi `0025`, ADR 0008 §12).
+- **#22 ditutup** (#303–#305, #308, #309, #312, #313; ADR 0021): `scripts/new_module.py` dari YAML → backend + halaman web generik (`pages/ModelRecords.tsx`), nomor otomatis,
+  approval. Modul CRUD baru = tulis `module.yaml`, JANGAN tulis tangan. Record disetujui yang diubah kembali ke draf. Lanjutan approval: #310 (PO), #311 (sebelum modul dokumen).
 - **#165 ADR 0020 Diterima** (PO 25 Des): Trial 30 hr (PO 26 Des, migrasi `0021`; awalnya 14)/5 user/1 co/2 cab/2 gdg/200 MB; tenant lama `business`; audit lihat 90 hr,
   simpan fisik min 1 thn; baca-saja +profil/password/MFA/paket; arsip 30 hr→purge manual; user suspend tak dihitung.
   Tugas 1–7, 8A, 9, 10A, 10B selesai (`lifecycle` belum terjadwal: butuh secret owner → PO). 8B, 11 belum ada issue. Job partisi audit (8) tak mendesak (partisi s.d. 2028-12; butuh jalur owner). Nit #171 masih terbuka.
 ## Berikutnya (urutan)
 0. Pekerja job (`get_job_runner`) belum ada di deployment: pengingat, purge, dan GC hanya mengantre (#248 butir 3, #247).
-1. **#22 bagian D** (web, penomoran, approval dari spesifikasi) → #23 modul contoh. Syarat sebelum modul dokumen: jaga baris anak dokumen terposting (ADR 0021 §4). Tanya PO sebelum #23: paket mana dapat modul baru (kini Starter ke atas, bukan Trial).
+1. **#23 modul contoh** (setelah PO menjawab paketnya). Syarat sebelum modul dokumen: #311 dan jaga baris anak dokumen terposting (ADR 0021 §4).
    Lalu 8B job `audit.prune_partitions` (jalur owner; tak mendesak s.d. 2027). Penulis IAM baru WAJIB `_serialize_authz_changes` pertama (ADR 0008);
    penambahan record ber-kuota hanya lewat repository/`ensure_capacity` (guard flush menolak selain itu, ADR 0020 §5 + catatan #217).
 2. #16 sisa: tautan email, HR. Sebelum signup #26: saring URL di nama tenant & tampilkan nama pengundang (ADR 0008 §11). Detail undangan: ADR 0008 addendum.
@@ -131,7 +131,7 @@
 - Tenant/company aktif (#3 B): **tenant dikunci di access token** (dipilih saat login / endpoint ganti tenant → token
   baru, cek keanggotaan); **company aktif lewat header `X-Company-Id`** divalidasi ke hak akses user tiap request.
 - Penyedia email production: **Resend** → #59. `db-production` Required reviewers aktif.
-## Menunggu PO — HOLD (jangan diingatkan): Resend (domain, secret, `MAILER_BACKEND`, `OUTBOX_DISPATCH_SECRET`) & penjadwal outbox.
+## Menunggu PO: #310 (penyunting sebagai penyetuju; izin lihat riwayat approval); paket mana dapat modul baru (kini Starter ke atas, bukan Trial; sebelum #23). HOLD (jangan diingatkan): Resend (domain, secret, `MAILER_BACKEND`, `OUTBOX_DISPATCH_SECRET`) & penjadwal outbox.
 ## Catatan teknis
 - Uji web yang memicu muat ulang `ListView`: bungkus pengecekan jumlah GET dengan `waitFor` (CI #230 sempat gagal).
 - **Suite backend terbagi (#292, PR #296):** `uv run pytest --shard 1/3` per file, tiap bagian butuh cluster PostgreSQL sendiri (lokal: `PG_DEV_PORT`/`PG_DEV_DIR` berbeda). CI ±6 mnt; check `test` = gabungan
