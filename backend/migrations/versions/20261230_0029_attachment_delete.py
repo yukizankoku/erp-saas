@@ -19,6 +19,8 @@ down_revision: str | None = "0028"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
+ADMIN_PERMISSIONS = ("core.attachments.delete",)
+
 
 def upgrade() -> None:
     for column in ("confirmed_at", "objects_deleted_at"):
@@ -30,7 +32,7 @@ def upgrade() -> None:
         postgresql_where=sa.text("status = 'rejected' AND objects_deleted_at IS NULL"),
     )
     if not op.get_context().as_sql:
-        grant_to_admin_roles(op.get_bind(), ["core.attachments.delete"], source="migration:0029")
+        grant_to_admin_roles(op.get_bind(), ADMIN_PERMISSIONS, source="migration:0029")
 
 
 def downgrade() -> None:

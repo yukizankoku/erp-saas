@@ -32,18 +32,20 @@ def _migration(name: str) -> ModuleType:
 
 MIGRATION = _migration("20261226_0020_sync_admin_template_permissions")
 IMPORT = _migration("20261228_0022_admin_import_permissions")
+ATTACHMENTS = _migration("20261230_0029_attachment_delete")
 CODES: tuple[str, ...] = MIGRATION.ADMIN_PERMISSIONS
 
 
 def test_frozen_lists_cover_the_admin_template() -> None:
     """Izin yang terdaftar sesudahnya butuh migrasi sinkronisasi baru (lihat docstring 0020)."""
     admin = next(t for t in TEMPLATES if t.key == "admin")
-    for codes in (CODES, IMPORT.ADMIN_PERMISSIONS):
+    lists = (CODES, IMPORT.ADMIN_PERMISSIONS, ATTACHMENTS.ADMIN_PERMISSIONS)
+    for codes in lists:
         assert list(codes) == sorted(set(codes))
         assert not any(code.endswith(".purge") for code in codes)
     # Modul hasil generate membawa sinkronisasinya sendiri di migrasi modulnya (ADR 0021).
     by_hand = {c for c in admin.expand(registry) if c.split(".")[0] not in GENERATED_MODULES}
-    assert {*CODES, *IMPORT.ADMIN_PERMISSIONS} == by_hand
+    assert {code for codes in lists for code in codes} == by_hand
 
 
 def test_every_module_migration_syncs_the_admin_role() -> None:
