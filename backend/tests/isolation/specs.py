@@ -56,7 +56,7 @@ from app.modules.org.schemas import (
 from app.modules.org.services import BranchService, CompanyService, WarehouseService
 from app.modules.registry import MANIFESTS
 from tests.integration.iam_helpers import add_member, add_photo, new_user, tenant_session
-from tests.integration.models import ApprovalDoc, ApprovalDocRepository
+from tests.integration.models import DOC_VIEW, ApprovalDoc, ApprovalDocRepository
 from tests.isolation.generated import generated_specs
 from tests.isolation.harness import Call, IsolationSpec, RouteKey, SeedEnv
 
@@ -1256,7 +1256,7 @@ SPECS.update(
         ("POST", f"{_APR}/requests/{{request_id}}/cancel"): _apr_request_spec(
             "POST", "/cancel", None, APPROVAL_VIEW, submitter_is_caller=True
         ),
-        ("GET", f"{_APR}/history"): IsolationSpec(seed=_apr_history),
+        ("GET", f"{_APR}/history"): IsolationSpec(seed=_apr_history, extra_permissions=(DOC_VIEW,)),
         # Daftar tetap dari registry kode, tanpa baca data tenant.
         ("GET", f"{_APR}/document-types"): IsolationSpec(
             seed=_apr_document_types, cross_tenant="self"

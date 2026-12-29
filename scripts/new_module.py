@@ -44,6 +44,7 @@ RESERVED = {
     *("id", "tenant_id", "company_id", "code", "version", "custom_fields", "metadata", "registry"),
     *("created_at", "created_by", "updated_at", "updated_by", "deleted_at", "deleted_by"),
     *("delete_batch_id", "is_posted", "nullable", "approval_status", "approval_context"),
+    "approval_editors",
 }
 # Rujukan yang juga dimensi scope: pengguna ber-scope cabang/gudang hanya melihat miliknya.
 SCOPE_REFS = {"org.branch": "branch", "org.warehouse": "warehouse"}
@@ -328,6 +329,7 @@ def _model(spec: ModuleSpec, r: ResourceSpec, targets: dict[str, Target]) -> str
     if r.approval is not None:
         args.append(f'Index("ix_{table}_approval_status", {prefix}, "approval_status")')
         columns_sql.append("    approval_status: Mapped[str] = approval_status_column()")
+        columns_sql.append("    approval_editors: Mapped[list[UUID]] = approval_editors_column()")
         branch = {"branch_id": scope["branch"]} if "branch" in scope else {}
         context = ({"amount": r.approval.amount} if r.approval.amount else {}) | branch
         marks += (
@@ -382,7 +384,8 @@ def render_models(spec: ModuleSpec, targets: dict[str, Target]) -> str:
         "from uuid import UUID\n\nfrom sqlalchemy import (Boolean, CheckConstraint, Date, "
         "ForeignKeyConstraint, Index, Integer, Numeric, String, Text, UniqueConstraint, text)\n"
         "from sqlalchemy.orm import Mapped, mapped_column\n\nfrom app.core.db import Base\n"
-        "from app.framework.approval import ApprovalSpec, approval_status_column\n"
+        "from app.framework.approval import (ApprovalSpec, approval_editors_column, "
+        "approval_status_column)\n"
         "from app.framework.record import (NOT_DELETED, BaseRecord, custom_fields_gin, tenant_fk, "
         "tenant_fk_column)\nfrom app.framework.ui_meta import Endpoints, FieldUI, ModelUI\n"
         f"{imports}from app.modules.{spec.module}.generated import schemas\n"

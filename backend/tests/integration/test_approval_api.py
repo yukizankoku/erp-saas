@@ -16,7 +16,12 @@ from app.modules.approval.service import ApprovalService
 from app.modules.iam import services as iam
 from app.modules.iam.services import ScopeSpec
 from tests.integration.iam_helpers import World, add_member, new_user, tenant_headers
-from tests.integration.models import ApprovalDoc, ApprovalDocBRepository, ApprovalDocRepository
+from tests.integration.models import (
+    DOC_VIEW,
+    ApprovalDoc,
+    ApprovalDocBRepository,
+    ApprovalDocRepository,
+)
 from tests.integration.test_approval import DOC, Factory, act, adm
 from tests.integration.test_auth import auth_tables  # noqa: F401
 from tests.integration.test_iam import app, client, iam_tables, world  # noqa: F401
@@ -194,14 +199,15 @@ async def test_big_amount_needs_two_levels_via_inbox(cast: Cast) -> None:
     again = await cast.post(cast.director_h, f"/requests/{big_req}/approve", {"expected_level": 2})
     assert (again.status_code, again.json()["code"]) == (409, "approval.not_pending")
 
-    detail = (await c.get(f"{API}/requests/{big_req}", headers=cast.submitter_h)).json()
+    viewer = (await cast.member([VIEW, DOC_VIEW]))[1]
+    detail = (await c.get(f"{API}/requests/{big_req}", headers=viewer)).json()
     assert detail["status"] == "approved" and len(detail["levels"]) == 2
     assert [a["action"] for a in detail["actions"]] == ["submit", "approve", "approve"]
     assert "membership_id" not in str(detail["levels"])
     hist = await c.get(
         f"{API}/history",
         params={"document_type": DOC, "document_id": str(big_doc)},
-        headers=cast.submitter_h,
+        headers=viewer,
     )
     assert [a["action"] for a in hist.json()["actions"]] == ["submit", "approve", "approve"]
 
@@ -288,12 +294,16 @@ async def test_history_requires_visible_document(cast: Cast) -> None:
     params = {"document_type": DOC, "document_id": str(doc)}
     c = cast.client
     assert (await c.get(f"{API}/history", params=params)).status_code == 401
-    ok = await c.get(f"{API}/history", params=params, headers=cast.stranger_h)
-    assert ok.status_code == 200  # view + dokumen terlihat (scope penuh)
-    none = await c.get(
-        f"{API}/history", params={**params, "document_id": str(uuid4())}, headers=cast.stranger_h
-    )
+    viewer = (await cast.member([VIEW, DOC_VIEW]))[1]
+    ok = await c.get(f"{API}/history", params=params, headers=viewer)
+    assert ok.status_code == 200  # view + izin lihat datanya + dokumen terlihat (scope penuh)
+    missing = {**params, "document_id": str(uuid4())}
+    none = await c.get(f"{API}/history", params=missing, headers=viewer)
     assert none.status_code == 404
+    # Tanpa izin lihat jenis datanya: 403 yang sama untuk dokumen yang ada maupun tidak (#310).
+    for query in (params, missing):
+        denied = await c.get(f"{API}/history", params=query, headers=cast.stranger_h)
+        assert denied.status_code == 403
     unknown = await c.get(
         f"{API}/history", params={**params, "document_type": "no.such"}, headers=cast.stranger_h
     )
@@ -303,6 +313,26 @@ async def test_history_requires_visible_document(cast: Cast) -> None:
     assert (
         await c.get(f"{API}/history", params=params, headers=approve_only[1])
     ).status_code == 403
+
+
+async def test_a_request_is_shown_to_those_involved_or_allowed_to_see_the_document(
+    cast: Cast,
+) -> None:
+    await cast.configure()
+    req, _ = await cast.submit(Decimal("10"))
+    viewer = (await cast.member([VIEW, DOC_VIEW]))[1]
+
+    async def seen() -> list[int]:
+        people = (viewer, cast.submitter_h, cast.mgr1_h, cast.mgr2_h, cast.admin_h, cast.stranger_h)
+        url = f"{API}/requests/{req}"
+        return [(await cast.client.get(url, headers=h)).status_code for h in people]
+
+    assert await seen() == [200, 200, 200, 200, 200, 404]
+    said = await cast.post(cast.mgr2_h, f"/requests/{req}/comment", {"text": "sudah dicek"})
+    done = await cast.post(cast.mgr1_h, f"/requests/{req}/approve", {"expected_level": 1})
+    assert (said.status_code, done.status_code) == (200, 200), done.text
+    # Selesai: semua butuh izin lihat datanya, juga yang pernah bertindak.
+    assert await seen() == [200, 404, 404, 404, 404, 404]
 
 
 async def _scoped(cast: Cast, company_id: UUID, perms: list[str]) -> dict[str, str]:
@@ -365,7 +395,7 @@ async def test_cross_company_scope_on_configuration(cast: Cast) -> None:
 async def test_cross_company_scope_on_requests(cast: Cast) -> None:
     await cast.configure()
     req, doc = await cast.submit(Decimal("10"))  # dokumen company X
-    y = await _scoped(cast, cast.world.company_y, [VIEW, APPROVE])
+    y = await _scoped(cast, cast.world.company_y, [VIEW, APPROVE, DOC_VIEW])
     c = cast.client
     assert (await c.get(f"{API}/requests/{req}", headers=y)).status_code == 404
     params = {"document_type": DOC, "document_id": str(doc)}
@@ -394,17 +424,18 @@ async def test_detail_history_names_and_non_member_none(cast: Cast) -> None:
     outsider, _ = await new_user(cast.admin)  # bukan member tenant ini
     out_req, out_doc = await cast.submit(Decimal("10"), creator=outsider)
     c = cast.client
-    detail = (await c.get(f"{API}/requests/{req}", headers=cast.admin_h)).json()
+    viewer = (await cast.member([VIEW, DOC_VIEW]))[1]
+    detail = (await c.get(f"{API}/requests/{req}", headers=viewer)).json()
     assert detail["submitted_by_name"] == "U"
     assert [a["actor_name"] for a in detail["actions"]] == ["U"]
     params = {"document_type": DOC, "document_id": str(doc)}
-    hist = (await c.get(f"{API}/history", params=params, headers=cast.admin_h)).json()
+    hist = (await c.get(f"{API}/history", params=params, headers=viewer)).json()
     assert [a["actor_name"] for a in hist["actions"]] == ["U"]
     odetail = (await c.get(f"{API}/requests/{out_req}", headers=cast.admin_h)).json()
     assert odetail["submitted_by_name"] is None
     assert [a["actor_name"] for a in odetail["actions"]] == [None]
     oparams = {"document_type": DOC, "document_id": str(out_doc)}
-    ohist = (await c.get(f"{API}/history", params=oparams, headers=cast.admin_h)).json()
+    ohist = (await c.get(f"{API}/history", params=oparams, headers=viewer)).json()
     assert [a["actor_name"] for a in ohist["actions"]] == [None]
 
 

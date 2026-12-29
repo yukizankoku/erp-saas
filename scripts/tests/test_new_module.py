@@ -60,6 +60,7 @@ def test_the_check_only_module_is_not_released() -> None:
         (_spec(required=False), "title"),
         (_spec(label={"id": "a\nb", "en": "x"}), "pattern"),
         (_spec(name="approval_status"), "reserved"),
+        (_spec(name="approval_editors"), "reserved"),
         (_spec(personal=None), "state `personal: true`"),
         (_spec(name="birth_date", type="date", personal=None), "state `personal: true`"),
     ],

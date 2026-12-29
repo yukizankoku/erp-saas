@@ -79,7 +79,7 @@ menolak menulisnya (create hanya `draft`/NULL) dan listener `before_flush` menol
 luar `engine_transition()` (422 `record.approval_status_protected`); dokumen `pending` menolak ubah kolom bisnis
 walau di dalam engine; status tak termuat + ada perubahan = ditolak. (b) Akses approver dicocokkan dengan scope DOKUMEN
 (`scope_all`, company penuh, atau cabang/gudang dokumen), juga untuk penerima `approval.requested`; `history()` memeriksa
-visibilitas dokumen lebih dulu. (c) Baris versi dikunci `FOR UPDATE` saat ubah/publish; publish bersamaan → 409.
+izin lihat jenis datanya, lalu visibilitas dokumen, lebih dulu. (c) Baris versi dikunci `FOR UPDATE` saat ubah/publish; publish bersamaan → 409.
 (d) `approval_requests`: `app_runtime` hanya UPDATE kolom keputusan (status, current_level, decided_at + kolom sistem);
 FK komposit `(tenant_id, flow_version_id, route_id) → routes(tenant_id, version_id, id)`. (e) Komentar hanya saat `pending`;
 publish menolak approver user/role tak aktif/terhapus.
@@ -134,9 +134,14 @@ document_id)` (APV-05 riwayat).
   `approval.idempotency_mismatch`. Dicek setelah kunci request diambil (tanpa balapan).
 - **Otorisasi aksi:** aktor harus approver sah level berjalan saat itu (§4) → selain itu 403
   `approval.not_approver` (tanpa membedakan "bukan approver" dan "request tak terlihat"; request tenant/company
-  lain = 404). **Larangan self-approval:** `submitted_by` dan `created_by` dokumen tidak boleh approve/reject/
-  return → 403 `approval.self_approval`; user yang sudah approve satu level tidak boleh approve level lain di
-  request yang sama (empat mata). Bila tidak ada approver sah tersisa, request tetap `pending` sampai dibatalkan
+  lain = 404). **Larangan self-approval:** pengaju, pembuat, dan semua yang mengubah isi dokumen sejak terakhir
+  disetujui orang tidak boleh approve/reject/return → 403 `approval.self_approval`; user yang sudah approve satu level tidak
+  boleh approve level lain di request yang sama (empat mata). Penyunting dicatat `before_flush` di kolom
+  `approval_editors` (`approval_editors_column()`, wajib pada model ber-`__approval__`); hanya listener itu yang
+  mengisinya, dan hanya persetujuan final oleh orang yang mengosongkannya; persetujuan otomatis tidak (Keputusan PO 30
+  Des 2026, #310). Dokumen tidak boleh ditulis dengan SQL mentah, dan job yang bertindak untuk pengguna wajib mengisi
+  pelakunya di konteks tenant: keduanya melewati catatan ini. Mengunggah lampiran belum dihitung sebagai mengubah isi
+  (#325, sebelum dokumen keuangan pertama). Bila tidak ada approver sah tersisa, request tetap `pending` sampai dibatalkan
   submitter/admin (delegasi & eskalasi = APV-09, P2).
 - **Audit:** setiap aksi → `record_event(session, action, entity_type=<document_type>, entity_id=document_id,
   company_id, details={request_id, level_no, approval_action, comment_len})` dengan `approve`/`reject` memakai aksi
@@ -248,12 +253,15 @@ Prefix `/api/v1/approval` (`controllers.py`, `schemas.py`; semua perintah lewat 
   tanpa notifikasi. `GET /requests` menampilkan semua yang menunggu dalam scope (terlama dulu, batas pindai sama dengan inbox);
   `has_approver=false` menandai yang macet. `GET /requests/{id}` memuat `can_decide`, `can_comment`, dan `cancel_as` sebagai petunjuk UI.
 - **Inbox:** request `pending` yang user boleh putuskan pada level berjalan, memakai aturan yang sama dengan aksi
-  (resolver saat aksi, bukan pengaju/pembuat, empat mata); disaring di SQL (company aktif/scope, status) sebelum batas,
+  (resolver saat aksi, bukan pengaju/pembuat/penyunting, empat mata); disaring di SQL (company aktif/scope, status) sebelum batas,
   dokumen dan log aksi dimuat sekali (tanpa N+1); dokumen di luar scope dilewati; paginasi `page/page_size`;
   pemindaian dibatasi 1000 request pending terlama (sisanya tak tampil; fail-closed). Perlu indeks/kolom hasil
   resolusi bila volume membesar.
-- **Riwayat & detail request:** tanpa mekanisme izin-lihat dokumen induk lintas modul, aksesnya `view` + dokumen induk
-  ter-resolve lewat repository ber-scope (tenant, `X-Company-Id`, DataScope), fail-closed 404 seragam. Snapshot
+- **Riwayat & detail request:** `core.approval.view`, dokumen induk ter-resolve lewat repository ber-scope (tenant,
+  `X-Company-Id`, DataScope; selain itu 404 seragam), dan izin lihat jenis datanya dengan modul yang aktif (Keputusan PO
+  30 Des 2026, #310). Izin itu diambil dari `__ui__` atau `ApprovalSpec.view_permission`; tanpa keduanya ditolak. Riwayat
+  menjawab 403 sebelum dokumennya dimuat. Selama masih menunggu, detail juga terbuka bagi yang harus menanganinya:
+  pengaju, penyetuju, dan pengelola alur; selain itu 404. Snapshot
   level di request tidak memuat id membership/role approver. Jenis dokumen tak terdaftar = 422.
 - Error: 404 (tak ada/tenant lain/di luar scope), 403 (bukan approver, self-approval), 409 (stale/not pending/versi
   terbit/duplikat), 422 (alasan wajib, alur tak valid).

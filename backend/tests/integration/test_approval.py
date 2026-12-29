@@ -35,7 +35,7 @@ from app.modules.approval.service import ApprovalOutcome, ApprovalService
 from app.modules.iam import services as iam
 from app.modules.notifications.service import NotificationService
 from tests.integration.iam_helpers import World, add_member, build_world, new_user
-from tests.integration.models import ApprovalDoc, ApprovalDocRepository
+from tests.integration.models import DOC_VIEW, ApprovalDoc, ApprovalDocRepository
 from tests.integration.test_auth import auth_tables  # noqa: F401
 from tests.integration.test_iam import iam_tables  # noqa: F401
 from tests.integration.test_org import org_tables  # noqa: F401
@@ -377,7 +377,7 @@ async def test_every_action_is_audited_and_notifies(env: Setup) -> None:
     assert changes >= 2
     history = None
     async with act(env.factory, env.tenant_id, env.submitter) as s:
-        history = await ApprovalService(s).history(DOC, doc_id)
+        history = await ApprovalService(s).history(DOC, doc_id, [DOC_VIEW])
     assert [a.action for a in history] == ["submit", "comment", "approve", "approve"]
 
 
@@ -459,6 +459,93 @@ async def test_unauthorized_actors_and_self_approval(env: Setup) -> None:
         await env.decide(env.mgr1, rid, expected_level=2)
     done = await env.decide(env.mgr2, rid, expected_level=2)
     assert done.document_status == "approved"
+
+
+async def test_whoever_changed_the_content_cannot_decide_it(env: Setup) -> None:
+    async def change(user: UUID, amount: str) -> None:
+        async with act(env.factory, env.tenant_id, user) as s:
+            repo = ApprovalDocRepository(s)
+            row = await repo.get(doc_id)
+            assert row is not None
+            with reopen_on_change():
+                await repo.update(
+                    doc_id, {"total_amount": Decimal(amount)}, expected_version=row.version
+                )
+            await s.commit()
+
+    async def submitted() -> UUID:
+        outcome = await env.submit(doc_id)
+        assert outcome.request is not None
+        await env.dispatch(outcome, env.submitter)
+        return outcome.request.id
+
+    await env.flow()
+    doc_id = await env.doc(Decimal("1"))
+    await change(env.mgr1, "2")
+    first = await submitted()  # orang lain yang mengajukan perubahan mgr1
+    assert await self_notified(env, "approval.requested") == {env.mgr2}
+    with pytest.raises(err.SelfApproval):
+        await env.decide(env.mgr1, first)
+    async with act(env.factory, env.tenant_id, env.mgr1) as s:
+        assert (await ApprovalService(s).inbox(page=1, page_size=9))[0] == []
+
+    # Dikembalikan lalu diubah orang lain: perubahan mgr1 tetap belum pernah disetujui.
+    await env.decide(env.mgr2, first, "return", reason="periksa lagi")
+    await change(env.submitter, "3")
+    second = await submitted()
+    with pytest.raises(err.SelfApproval):
+        await env.decide(env.mgr1, second)
+    assert (await env.decide(env.mgr2, second)).document_status == "approved"
+
+    # Setelah disetujui, hanya perubahan berikutnya yang dihitung: giliran mgr2 yang ditolak.
+    # Dibatalkan lalu diajukan ulang tidak menghapus catatannya.
+    await change(env.mgr2, "4")
+    cancelled = await submitted()
+    async with act(env.factory, env.tenant_id, env.submitter) as s:
+        await ApprovalService(s).cancel(cancelled)
+        await s.commit()
+    third = await submitted()
+    with pytest.raises(err.SelfApproval):
+        await env.decide(env.mgr2, third)
+    async with act(env.factory, env.tenant_id, env.submitter) as s:
+        ((pending,), _) = await ApprovalService(s).pending(page=1, page_size=9)
+        assert pending.has_approver
+        repo, row = ApprovalDocRepository(s), await s.get(ApprovalDoc, doc_id)
+        assert row is not None and row.approval_editors == [env.mgr2]
+        with pytest.raises(ValueError, match="approval_editors"):
+            await repo.update(doc_id, {"approval_editors": []}, expected_version=row.version)
+        row.approval_editors = []
+        with pytest.raises(ApprovalStatusProtected):
+            await s.flush()
+        await s.rollback()
+    assert (await env.decide(env.mgr1, third)).document_status == "approved"
+
+
+async def test_changes_nobody_reviewed_still_count(env: Setup) -> None:
+    """Disetujui otomatis (belum ada alur), atau diubah kode modul: belum ada orang yang menilai."""
+    doc_id = await env.doc(Decimal("1"))
+
+    async def change(user: UUID, guard: Any) -> None:
+        async with act(env.factory, env.tenant_id, user) as s:
+            row = await s.get_one(ApprovalDoc, doc_id)
+            with guard(row):
+                row.title = f"{row.title}+"
+                await s.flush()
+            await s.commit()
+
+    await change(env.mgr1, lambda row: reopen_on_change())
+    assert (await env.submit(doc_id)).document_status == "approved"
+    await change(env.mgr2, keep_approval)
+    await change(env.submitter, lambda row: reopen_on_change())
+    async with act(env.factory, env.tenant_id, env.submitter) as s:
+        row = await s.get_one(ApprovalDoc, doc_id)
+        assert row.approval_editors == [env.submitter, env.mgr1, env.mgr2]
+    await env.flow()
+    sent = await env.submit(doc_id)
+    assert sent.request is not None
+    for user in (env.mgr1, env.mgr2):
+        with pytest.raises(err.SelfApproval):
+            await env.decide(user, sent.request.id)
 
 
 async def test_inactive_member_and_revoked_role_lose_approval_right(env: Setup) -> None:
@@ -1045,17 +1132,19 @@ async def test_history_requires_document_visibility(env: Setup) -> None:
     doc_id = await env.doc(Decimal("1"), branch_id=w.branch_a)
     await env.submit(doc_id)
     async with act(env.factory, env.tenant_id, env.mgr1) as s:
-        assert [a.action for a in await ApprovalService(s).history(DOC, doc_id)] == ["submit"]
+        assert [a.action for a in await ApprovalService(s).history(DOC, doc_id, [DOC_VIEW])] == [
+            "submit"
+        ]
         with pytest.raises(RecordNotFound):
-            await ApprovalService(s).history(DOC, uuid4())
+            await ApprovalService(s).history(DOC, uuid4(), [DOC_VIEW])
     async with factory_scope(env, DataScope.from_rows([(w.company_y, None, None)])) as s:
         with pytest.raises(RecordNotFound):
-            await ApprovalService(s).history(DOC, doc_id)
+            await ApprovalService(s).history(DOC, doc_id, [DOC_VIEW])
     async with factory_scope(env, DataScope.from_rows([(w.company_x, w.branch_b, None)])) as s:
         with pytest.raises(RecordNotFound):
-            await ApprovalService(s).history(DOC, doc_id)
+            await ApprovalService(s).history(DOC, doc_id, [DOC_VIEW])
     async with factory_scope(env, DataScope.from_rows([(w.company_x, None, None)])) as s:
-        assert len(await ApprovalService(s).history(DOC, doc_id)) == 1
+        assert len(await ApprovalService(s).history(DOC, doc_id, [DOC_VIEW])) == 1
 
 
 @asynccontextmanager

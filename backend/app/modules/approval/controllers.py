@@ -365,8 +365,9 @@ async def list_pending(
 
 @router.get("/requests/{request_id}", response_model=RequestDetail)
 async def get_request(request_id: UUID, access: View, service: Service) -> RequestDetail:
-    """Detail + log aksi. Syarat: permission view dan dokumen induk terlihat (tenant/scope)."""
-    request, actions = await service.get_request(request_id)
+    """Detail + log aksi. Syarat: `core.approval.view`, dokumen induk dalam scope, dan izin lihat
+    jenis datanya. Selama menunggu, pengaju, penyetuju, dan pengelola alur tidak butuh izin itu."""
+    request, actions = await service.get_request(request_id, access.permissions)
     can = await service.abilities(request, actions, manage=APPROVAL_CONFIGURE in access.permissions)
     names = await member_display_names(service.session, [request.submitted_by])
     return RequestDetail(
@@ -430,15 +431,17 @@ async def cancel(
 
 # ------------------------------------------------------------------ riwayat
 @router.get("/history", response_model=HistoryRead)
-async def history(_: View, service: Service, document_type: str, document_id: UUID) -> HistoryRead:
+async def history(
+    access: View, service: Service, document_type: str, document_id: UUID
+) -> HistoryRead:
     """Riwayat aksi per dokumen.
 
-    Pilihan akses (fail-closed): tidak ada mekanisme "izin lihat dokumen induk" generik lintas
-    modul, jadi syaratnya permission `core.approval.view` DAN dokumen induk ter-resolve lewat
-    repository ber-scope (tenant, company aktif `X-Company-Id`, DataScope user). Dokumen di luar
-    itu = 404 seragam (sama dengan tidak ada/tenant lain). Jenis dokumen tak terdaftar = 422.
+    Syarat (fail-closed): `core.approval.view`, izin lihat jenis datanya dengan modul yang aktif
+    (selain itu 403, sebelum dokumennya dimuat), dan dokumen induk ter-resolve lewat repository
+    ber-scope (tenant, company aktif `X-Company-Id`, DataScope user). Dokumen di luar itu = 404
+    seragam (sama dengan tidak ada/tenant lain). Jenis dokumen tak terdaftar = 422.
     """
-    rows = await service.history(document_type, document_id)
+    rows = await service.history(document_type, document_id, access.permissions)
     return HistoryRead(
         document_type=document_type,
         document_id=document_id,

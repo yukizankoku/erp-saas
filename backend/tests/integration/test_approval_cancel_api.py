@@ -7,6 +7,7 @@ from uuid import UUID, uuid4
 from sqlalchemy import text
 
 from tests.integration.iam_helpers import World  # noqa: F401
+from tests.integration.models import DOC_VIEW
 from tests.integration.test_approval import DOC
 from tests.integration.test_approval_api import (  # noqa: F401
     API,
@@ -65,7 +66,8 @@ async def test_manager_cancels_with_reason(cast: Cast) -> None:
     assert await _status(cast, doc) == "draft"
     assert await _notified(cast, "approval.cancelled") == [cast.submitter]
 
-    detail = (await cast.client.get(f"{API}/requests/{req}", headers=cast.submitter_h)).json()
+    viewer = (await cast.member([VIEW, DOC_VIEW]))[1]
+    detail = (await cast.client.get(f"{API}/requests/{req}", headers=viewer)).json()
     last = detail["actions"][-1]
     assert (last["action"], last["comment"]) == ("cancel", "Approver sudah keluar")
     assert last["actor_user_id"] == str(cast.admin_user)
@@ -87,7 +89,8 @@ async def test_submitter_cancels_without_reason_or_notification(cast: Cast) -> N
     req2, _ = await cast.submit(Decimal("10"))
     ok = await cast.post(cast.submitter_h, f"/requests/{req2}/cancel", {"reason": "salah"})
     assert ok.status_code == 200
-    detail = (await cast.client.get(f"{API}/requests/{req2}", headers=cast.submitter_h)).json()
+    viewer = (await cast.member([VIEW, DOC_VIEW]))[1]
+    detail = (await cast.client.get(f"{API}/requests/{req2}", headers=viewer)).json()
     assert detail["actions"][-1]["comment"] == "salah"
     assert await _notified(cast, "approval.cancelled") == []
 
@@ -156,7 +159,7 @@ async def test_detail_tells_what_the_caller_can_do(cast: Cast) -> None:
 
     assert await can(cast.submitter_h) == (False, True, "submitter")
     assert await can(cast.mgr1_h) == (True, True, None)
-    assert await can(cast.stranger_h) == (False, False, None)
+    assert await can((await cast.member([VIEW, DOC_VIEW]))[1]) == (False, False, None)
     assert await can(cast.admin_h) == (False, False, "manager")
     # approver sah tetapi tanpa izin `approve`: tombol keputusan tidak ditawarkan
     async with cast.admin.begin() as conn:
@@ -166,5 +169,5 @@ async def test_detail_tells_what_the_caller_can_do(cast: Cast) -> None:
     assert (
         await cast.post(cast.admin_h, f"/requests/{req}/cancel", {"reason": "alasan"})
     ).status_code == 200
-    assert await can(cast.admin_h) == (False, False, None)
+    assert await can((await cast.member([VIEW, CONF, DOC_VIEW]))[1]) == (False, False, None)
     assert (await cast.post(cast.admin_h, f"/requests/{uuid4()}/cancel")).status_code == 404

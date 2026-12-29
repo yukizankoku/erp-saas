@@ -61,7 +61,10 @@ def test_base_record_columns_and_mapper_args() -> None:
         assert table.c[name].nullable is True, name
     for name in ("created_at", "updated_at", "deleted_at"):
         assert table.c[name].type.timezone is True, name  # type: ignore[attr-defined]
-    assert {c.name for c in table.c} - {"id", "name", "custom_fields"} == SYSTEM_COLUMNS
+    documents_only = {"approval_editors"}  # hanya model ber-`__approval__`
+    assert {c.name for c in table.c} - {"id", "name", "custom_fields"} == (
+        SYSTEM_COLUMNS - documents_only
+    )
 
 
 def test_tenant_id_default_requires_context() -> None:

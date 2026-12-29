@@ -123,7 +123,7 @@ Pagar supaya modul baru tidak salah diam-diam:
   jurnal) menolak `code` di `validate`; opsi khususnya ditambahkan bersama modul dokumen pertama.
 
 ### 8. Persetujuan dari spesifikasi
-- `approval: {amount: <field money>}` (atau `{}` tanpa nominal) memberi model `__approval__` dan kolom `approval_status`,
+- `approval: {amount: <field money>}` (atau `{}` tanpa nominal) memberi model `__approval__` serta kolom `approval_status` dan `approval_editors` (ADR 0018 §6),
   dengan jenis dokumen = kunci model. Cabang record ikut menjadi syarat alur. Hanya untuk data per company.
 - Controller hasil generate mendapat `POST /{id}/submit`: izin `edit` modul itu (ADR 0018 §8) dan `If-Match`. Urutannya
   terlihat (404) → scope tulis (403) → versi (409) → kait `before_submit(record)` → engine. Baris dikunci lebih dulu,

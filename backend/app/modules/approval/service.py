@@ -5,7 +5,7 @@ aksi mengembalikan `ApprovalOutcome`; pemanggil memanggil `await service.dispatc
 sesudah commit (ADR 0017). Urutan kunci baris tetap: dokumen -> request.
 """
 
-from collections.abc import Mapping
+from collections.abc import Collection, Mapping
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from decimal import Decimal
@@ -19,8 +19,10 @@ from sqlalchemy.orm.exc import StaleDataError
 from app.core.tenancy.context import current_user_id, get_context
 from app.core.tenancy.session import ensure_tenant_bound
 from app.framework.approval import (
+    EDITORS_COLUMN,
     SUBMITTABLE,
     ApprovalSpec,
+    content_editors,
     engine_transition,
     model_for,
     spec_of,
@@ -35,6 +37,7 @@ from app.framework.errors import (
 from app.framework.plan_quota import prepare_quota_lock
 from app.framework.record import BaseRecord
 from app.framework.repository import TenantRepository
+from app.framework.ui_meta import ModelUI, permission_code
 from app.modules.approval import events as ev
 from app.modules.approval import resolvers
 from app.modules.approval.conditions import condition_fields, evaluate, validate_condition
@@ -63,6 +66,7 @@ from app.modules.approval.models import (
     ApprovalFlowVersion,
     ApprovalRequest,
 )
+from app.modules.approval.permissions import APPROVAL_CONFIGURE
 from app.modules.approval.repositories import (
     ActionRepository,
     FlowRepository,
@@ -71,6 +75,7 @@ from app.modules.approval.repositories import (
     RouteRepository,
     VersionRepository,
 )
+from app.modules.enablement.service import module_enabled
 from app.modules.iam.services import (
     active_user_of_membership,
     lock_active_roles,
@@ -718,7 +723,7 @@ class ApprovalService:
         )
         if actor not in approvers:
             raise NotApprover()
-        if actor in (request.submitted_by, getattr(doc, "created_by", None)):
+        if actor == request.submitted_by or actor in content_editors(doc):
             raise SelfApproval()
         if prior_actions is None:
             prior_actions = await self.actions.for_request(request.id)
@@ -772,6 +777,7 @@ class ApprovalService:
             if level_no >= request.level_count:
                 request.status = "approved"
                 request.decided_at = now
+                setattr(doc, EDITORS_COLUMN, [])  # isinya sudah dinilai orang (#310)
                 await self._set_status(doc, spec, "approved")
                 outcome.document_status = "approved"
                 await self._notify_submitter(outcome, ev.APPROVED, request, spec, doc, actor)
@@ -884,18 +890,45 @@ class ApprovalService:
             versions.append(VersionTree(version, routes))
         return FlowTree(flow, versions)
 
-    async def get_request(self, request_id: UUID) -> tuple[ApprovalRequest, list[ApprovalAction]]:
-        """Request + log aksi. Dokumen induk wajib terlihat bagi aktor (tenant/company/scope)."""
+    async def get_request(
+        self, request_id: UUID, permissions: Collection[str]
+    ) -> tuple[ApprovalRequest, list[ApprovalAction]]:
+        """Request + log aksi. Dokumen induk wajib dalam scope aktor, dan aktor berizin melihat
+        jenis datanya (#310). Selama masih menunggu, juga yang harus menanganinya: pengaju,
+        penyetuju, dan pengelola alur (untuk membatalkan, #16). Selain itu 404 yang sama dengan
+        request yang tidak ada."""
         request = await self.requests.get(request_id)
         if request is None:
             raise RecordNotFound()
         model = model_for(request.document_type)
-        if (
-            model is None
-            or await _DocumentRepository(self.session, model).get(request.document_id) is None
-        ):
+        spec = spec_of(model)
+        if model is None or spec is None:
             raise RecordNotFound()
-        return request, await self.actions.for_request(request.id)
+        doc = await _DocumentRepository(self.session, model).get(request.document_id)
+        if doc is None:
+            raise RecordNotFound()
+        actions = await self.actions.for_request(request.id)
+        allowed = await self._may_view(request.document_type, permissions)
+        if not allowed and request.status == "pending":
+            allowed = APPROVAL_CONFIGURE in permissions or await self._may_comment(
+                request, doc, spec, _actor(), actions
+            )
+        if not allowed:
+            raise RecordNotFound()
+        return request, actions
+
+    async def _may_view(self, document_type: str, permissions: Collection[str]) -> bool:
+        """Izin lihat jenis data itu, dan modulnya aktif. Jenis data yang tidak menyatakan izin
+        lihatnya (`view_permission` atau `__ui__`) ditolak."""
+        model = model_for(document_type)
+        spec = spec_of(model)
+        ui: ModelUI | None = getattr(model, "__ui__", None)
+        needed = spec.view_permission if spec else None
+        if needed is None and ui is not None:
+            needed = permission_code(ui, "view")
+        if needed is None or needed not in permissions:
+            return False
+        return await module_enabled(self.session, needed.split(".")[0])
 
     async def abilities(
         self, request: ApprovalRequest, prior: list[ApprovalAction], *, manage: bool
@@ -994,7 +1027,7 @@ class ApprovalService:
             self.session, level, self._doc_scope(spec, doc)
         )
         approved = {a.actor_user_id for a in prior if a.action == "approve"}
-        return set(approvers) - approved - {request.submitted_by, getattr(doc, "created_by", None)}
+        return set(approvers) - approved - {request.submitted_by} - content_editors(doc)
 
     async def inbox(
         self, *, page: int, page_size: int, document_type: str | None = None
@@ -1020,10 +1053,15 @@ class ApprovalService:
         start = (page - 1) * page_size
         return found[start : start + page_size], len(found) > start + page_size
 
-    async def history(self, document_type: str, document_id: UUID) -> list[ApprovalAction]:
+    async def history(
+        self, document_type: str, document_id: UUID, permissions: Collection[str]
+    ) -> list[ApprovalAction]:
         model = model_for(document_type)
         if model is None:
             raise DocumentTypeUnknown()
+        # Sebelum memuat dokumennya: jawabannya sama untuk id yang ada maupun tidak (#310).
+        if not await self._may_view(document_type, permissions):
+            raise PermissionDenied()
         # Visibilitas aktor (tenant/company/scope) atas dokumen dicek lebih dulu.
         if await _DocumentRepository(self.session, model).get(document_id) is None:
             raise RecordNotFound()
@@ -1141,11 +1179,8 @@ class ApprovalService:
         approvers = await resolvers.resolve_approvers(
             self.session, level, self._doc_scope(spec, doc)
         )
-        # Submitter/pembuat dilarang memutuskan -> tak perlu diminta menyetujui.
-        approvers -= {request.submitted_by}
-        creator = getattr(doc, "created_by", None)
-        if creator is not None:
-            approvers.discard(creator)
+        # Pengaju dan penyunting dilarang memutuskan -> tak perlu diminta menyetujui.
+        approvers -= {request.submitted_by} | content_editors(doc)
         await self._push(outcome, ev.REQUESTED, approvers, request, spec, doc, actor)
 
     async def dispatch(self, outcome: ApprovalOutcome) -> None:

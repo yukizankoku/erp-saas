@@ -10,6 +10,9 @@ Persetujuan hanya berlaku untuk isi yang disetujui (#311). Mengubah isi dokumen 
 memilih: `reopen_on_change()` (perubahan pengguna: status kembali `draft` di flush yang sama) atau
 `keep_approval(record)` (langkah lanjutan oleh kode modul, mis. posting). Tanpa pilihan, dan untuk
 semua INSERT/UPDATE/DELETE ORM massal, `UnguardedDocumentWrite`: galat program, fail closed.
+
+`approval_editors` (`approval_editors_column()`) mencatat siapa yang membuat atau mengubah isinya
+sejak terakhir disetujui orang; mereka tidak boleh menyetujuinya (Keputusan PO 30 Des 2026, #310).
 """
 
 from collections.abc import Iterator, Mapping
@@ -17,10 +20,12 @@ from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass, field
 from typing import Any
+from uuid import UUID
 
-from sqlalchemy import String, event, inspect, text
+from sqlalchemy import ARRAY, String, Uuid, event, inspect, text
 from sqlalchemy.orm import Mapped, Mapper, ORMExecuteState, Session, mapped_column
 
+from app.core.tenancy.context import current_user_id
 from app.framework.errors import ApprovalStatusProtected, RecordApprovalPending
 from app.framework.record import SYSTEM_COLUMNS, BaseRecord
 
@@ -28,6 +33,7 @@ APPROVAL_STATUSES = ("draft", "pending", "approved", "rejected", "returned")
 PENDING = "pending"
 APPROVED = "approved"
 SUBMITTABLE = ("draft", "returned")  # `rejected` final (ADR 0018 §5)
+EDITORS_COLUMN = "approval_editors"
 
 
 @dataclass(frozen=True, slots=True)
@@ -42,11 +48,18 @@ class ApprovalSpec:
     link: str | None = None
     # Atribut yang ditampilkan sebagai nomor/label dokumen di notifikasi (opsional).
     label_column: str | None = None
+    # Izin melihat jenis data ini; kosong = diturunkan dari `__ui__`.
+    view_permission: str | None = None
 
 
 def approval_status_column() -> Mapped[str]:
     """Kolom `approval_status` denormalisasi (draft|pending|approved|rejected|returned)."""
     return mapped_column(String(16), nullable=False, server_default=text("'draft'"))
+
+
+def approval_editors_column() -> Mapped[list[UUID]]:
+    """Kolom `approval_editors`: pengguna yang mengubah isi sejak terakhir disetujui orang."""
+    return mapped_column(ARRAY(Uuid), nullable=False, server_default=text("'{}'::uuid[]"))
 
 
 _REGISTRY: dict[str, type[BaseRecord]] = {}
@@ -80,6 +93,8 @@ def _register_approval_model(mapper: Mapper[Any], class_: type) -> None:
     existing = _REGISTRY.get(spec.document_type)
     if existing is not None and existing is not class_:
         raise RuntimeError(f"duplicate approval document_type: {spec.document_type!r}")
+    if not hasattr(class_, EDITORS_COLUMN):
+        raise RuntimeError(f"{class_.__name__} needs {EDITORS_COLUMN} = approval_editors_column()")
     _REGISTRY[spec.document_type] = class_
 
 
@@ -136,6 +151,21 @@ def ensure_not_approval_locked(record: BaseRecord) -> None:
         raise RecordApprovalPending()
 
 
+def content_editors(record: BaseRecord) -> set[UUID]:
+    """Pembuat dan semua pengubah isi sejak terakhir disetujui: tidak boleh memutuskannya."""
+    editors = {*getattr(record, EDITORS_COLUMN), record.created_by}
+    return {user for user in editors if user is not None}
+
+
+def _note_editor(record: BaseRecord) -> None:
+    """Tambahkan pelaku ke `approval_editors`; hanya persetujuan final oleh orang yang
+    mengosongkannya (engine), bukan persetujuan otomatis tanpa alur."""
+    before: list[UUID] = getattr(record, EDITORS_COLUMN) or []  # baris baru: None
+    actor = current_user_id()  # None = sistem
+    if actor is not None and actor not in before:
+        setattr(record, EDITORS_COLUMN, [*before, actor])
+
+
 def _changed_columns(state: Any) -> set[str]:
     return {a.key for a in state.attrs if a.history.has_changes()}
 
@@ -151,6 +181,8 @@ def _guard_documents(session: Session, flush_context: Any, instances: Any) -> No
             continue
         if getattr(obj, spec.status_column, None) not in (None, "draft"):
             raise ApprovalStatusProtected()
+        setattr(obj, EDITORS_COLUMN, [])
+        _note_editor(obj)
     for obj in session.deleted:
         spec = spec_of(obj)
         if spec is not None and getattr(obj, spec.status_column, None) == PENDING:
@@ -170,13 +202,14 @@ def _guard_documents(session: Session, flush_context: Any, instances: Any) -> No
         business = changed - (SYSTEM_COLUMNS - {"deleted_at"}) - {spec.status_column}
         if loaded == PENDING and business:
             raise RecordApprovalPending()  # berlaku juga di dalam engine
-        if spec.status_column in changed and not in_engine:
+        if {EDITORS_COLUMN, spec.status_column} & changed and not in_engine:
             raise ApprovalStatusProtected()
         if spec.status_column in changed and business:  # engine memutuskan isi yang sudah tersimpan
             raise UnguardedDocumentWrite(f"{spec.document_type} changed together with its status")
-        if loaded != APPROVED or not business - {"deleted_at"}:  # hapus/pulih tidak mengubah isi
+        if not business - {"deleted_at"}:  # hapus/pulih tidak mengubah isi
             continue
-        if any(obj is kept for kept in _kept.get()):
+        _note_editor(obj)
+        if loaded != APPROVED or any(obj is kept for kept in _kept.get()):
             continue
         if not _reopen.get():
             raise UnguardedDocumentWrite(f"approved {spec.document_type} changed")

@@ -62,6 +62,7 @@ SYSTEM_COLUMNS: frozenset[str] = frozenset(
         "deleted_by",
         "delete_batch_id",
         "version",
+        "approval_editors",  # dokumen ber-`__approval__` saja; diisi `framework.approval`
     }
 )
 

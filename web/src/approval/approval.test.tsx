@@ -186,6 +186,23 @@ describe("Inbox approval", () => {
     expect(count(f, INBOX)).toBe(2);
   });
 
+  it("setelah memutuskan tanpa izin lihat datanya: hasil tetap disebut, bukan galat", async () => {
+    let decided = false;
+    setup({
+      [act("approve")]: () => {
+        decided = true;
+        return jsonResponse(200, { ...RESULT, request_status: "approved", document_status: "approved" });
+      },
+      [DET]: () => (decided ? problem(404, "record.not_found") : jsonResponse(200, DETAIL)),
+    });
+    render(<App />);
+    await screen.findByText("Oke level 1");
+    fireEvent.click(screen.getByRole("button", { name: "Setujui" }));
+    expect(await screen.findByText(/sudah selesai dan Anda tidak berizin/)).toBeInTheDocument();
+    expect(screen.getByText("Permintaan disetujui.")).toBeInTheDocument();
+    expect(screen.queryByText("Gagal memuat detail permintaan.")).toBeNull();
+  });
+
   it("403 aksi menyembunyikan tombol keputusan", async () => {
     setup({ [act("approve")]: () => problem(403, "approval.not_approver") });
     render(<App />);
