@@ -154,7 +154,8 @@ async def test_config_permissions_and_detail(cast: Cast) -> None:
     assert version["status"] == "published" and len(version["routes"]) == 2
     assert sorted(len(r["levels"]) for r in version["routes"]) == [1, 2]
     # duplikat flow = 409; jenis dokumen tak dikenal / body liar = 422; publish ulang = 409
-    assert (await cast.post(cast.admin_h, "/flows", body)).status_code == 409
+    twice = await cast.post(cast.admin_h, "/flows", body)
+    assert (twice.status_code, twice.json()["code"]) == (409, "approval.flow_exists")
     bad = await cast.post(cast.admin_h, "/flows", {"document_type": "x.y", "name": "N"})
     assert (bad.status_code, bad.json()["code"]) == (422, "approval.document_type_unknown")
     assert (await cast.post(cast.admin_h, "/flows", {**body, "zzz": 1})).status_code == 422
@@ -202,6 +203,11 @@ async def test_big_amount_needs_two_levels_via_inbox(cast: Cast) -> None:
     viewer = (await cast.member([VIEW, DOC_VIEW]))[1]
     detail = (await c.get(f"{API}/requests/{big_req}", headers=viewer)).json()
     assert detail["status"] == "approved" and len(detail["levels"]) == 2
+    # Sudah keluar dari inbox: nama dan tautan dokumennya tetap ada di detail (#327).
+    assert (detail["document_label"], detail["link"]) == (
+        inbox["items"][0]["document_label"],
+        inbox["items"][0]["link"],
+    )
     assert [a["action"] for a in detail["actions"]] == ["submit", "approve", "approve"]
     assert "membership_id" not in str(detail["levels"])
     hist = await c.get(

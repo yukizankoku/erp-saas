@@ -5883,6 +5883,17 @@
             "title": "Document Id",
             "type": "string"
           },
+          "document_label": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Document Label"
+          },
           "document_type": {
             "title": "Document Type",
             "type": "string"
@@ -5902,6 +5913,17 @@
             },
             "title": "Levels",
             "type": "array"
+          },
+          "link": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Link"
           },
           "status": {
             "title": "Status",

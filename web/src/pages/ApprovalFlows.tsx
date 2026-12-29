@@ -9,6 +9,7 @@ import { ApproverChoicesProvider, approverLabel, useApproverChoices } from "../a
 import { ConditionChoicesProvider, useConditionChoices } from "../approval/choices";
 import { describe, draftOf, emptyDraft, parseCondition, parseText, serialize, validate } from "../approval/condition";
 import type { RowErrors } from "../approval/condition";
+import { documentTypeName } from "../approval/documentType";
 import { APPROVER_TYPES, CODE_FIELD, createFlowsApi, isApiStatus } from "../approval/flowsApi";
 import type { ApproverType, FlowDetail, Flow, FlowsApi, LevelRead, LevelUpdate, RouteRead, RouteUpdate, VersionRead } from "../approval/flowsApi";
 import { useAuth } from "../auth/AuthProvider";
@@ -43,7 +44,7 @@ function useSubmitter(fields: string[], onForbidden: () => void, t: (k: string) 
       if (isForbidden(err)) {
         onForbidden();
         setFormError(t("approval_flows.forbidden_write"));
-      } else if (err instanceof ApiError && err.status === 422) {
+      } else if (err instanceof ApiError && (err.status === 422 || (err.code && CODE_FIELD[err.code]))) {
         const byField: Errors = {};
         for (const fe of err.fieldErrors) {
           const k = fe.loc[fe.loc.length - 1] ?? "";
@@ -240,7 +241,7 @@ function ApprovalFlowsPage() {
               <tbody>
                 {items.map((f) => (
                   <tr key={f.id}>
-                    <Td>{f.document_type}</Td>
+                    <Td>{documentTypeName(t, f.document_type)}</Td>
                     <Td>{f.name}</Td>
                     <Td>
                       <Badge tone={f.is_active ? "success" : "warning"}>{f.is_active ? t("common.yes") : t("common.no")}</Badge>
@@ -279,7 +280,7 @@ function ApprovalFlowsPage() {
           ) : (
             <div className="flex flex-col gap-4">
               <p>
-                <strong>{detail.name}</strong> ({detail.document_type}) — {t("approval_flows.published_version")}:{" "}
+                <strong>{detail.name}</strong> ({documentTypeName(t, detail.document_type)}) — {t("approval_flows.published_version")}:{" "}
                 {publishedNo(detail) ?? t("approval_flows.none")}
               </p>
               <p className="text-muted">{t("approval_flows.immutable_note")}</p>
@@ -349,7 +350,7 @@ function CreateFlowForm({ api, onForbidden, onDone }: { api: FlowsApi; onForbidd
   const [types, setTypes] = useState<string[]>([]);
   useEffect(() => {
     let live = true;
-    api.documentTypes().then((d) => live && setTypes(d), () => undefined); // hanya saran
+    api.documentTypes().then((d) => live && setTypes(d), () => undefined); // gagal: ketik kodenya
     return () => {
       live = false;
     };
@@ -373,11 +374,17 @@ function CreateFlowForm({ api, onForbidden, onDone }: { api: FlowsApi; onForbidd
         {t("approval_flows.create.title")}
       </h2>
       <Field id="flow-document_type" label={t("approval_flows.create.document_type")} error={s.errors.document_type}>
-        {(p) => <Input {...p} autoComplete="off" list="flow-document-types" value={form.document_type} onChange={(e) => setForm((f) => ({ ...f, document_type: e.target.value }))} />}
+        {(p) =>
+          types.length > 0 ? (
+            <Select {...p} value={form.document_type} onChange={(e) => setForm((f) => ({ ...f, document_type: e.target.value }))}>
+              <option value="">{t("approval_flows.create.pick_type")}</option>
+              {types.map((d) => <option key={d} value={d}>{documentTypeName(t, d)}</option>)}
+            </Select>
+          ) : (
+            <Input {...p} autoComplete="off" value={form.document_type} onChange={(e) => setForm((f) => ({ ...f, document_type: e.target.value }))} />
+          )
+        }
       </Field>
-      <datalist id="flow-document-types">
-        {types.map((d) => <option key={d} value={d}>{t(`model.${d}`)}</option>)}
-      </datalist>
       <Field id="flow-name" label={t("approval_flows.create.name")} error={s.errors.name}>
         {(p) => <Input {...p} autoComplete="off" value={form.name} onChange={(e) => setForm((f) => ({ ...f, name: e.target.value }))} />}
       </Field>

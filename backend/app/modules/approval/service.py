@@ -45,6 +45,7 @@ from app.modules.approval.errors import (
     ApproverTypeUnavailable,
     CommentInvalid,
     DocumentTypeUnknown,
+    FlowExists,
     FlowInvalid,
     IdempotencyMismatch,
     NoRoute,
@@ -113,6 +114,16 @@ class PendingRequest:
     label: str | None
     link: str | None
     has_approver: bool
+
+
+@dataclass(frozen=True, slots=True)
+class RequestView:
+    """Satu request beserta log aksinya, serta nama dan tautan dokumennya."""
+
+    request: ApprovalRequest
+    actions: list[ApprovalAction]
+    label: str | None
+    link: str | None
 
 
 @dataclass(frozen=True, slots=True)
@@ -211,7 +222,7 @@ class ApprovalService:
         self._check_write_scope(company_id)
         for existing in await self.flows.candidates(document_type, company_id):
             if existing.company_id == company_id:
-                raise RecordConflict()
+                raise FlowExists()
         # Flow nonaktif tetap menempati slot unik; cek lewat DB bila ada.
         try:
             return await self.flows.create(
@@ -223,7 +234,7 @@ class ApprovalService:
                 }
             )
         except IntegrityError as exc:
-            raise RecordConflict() from exc
+            raise FlowExists() from exc
 
     async def create_draft_version(self, flow_id: UUID) -> ApprovalFlowVersion:
         """Draf baru (satu draf per flow), disalin dari versi terbit terakhir bila ada."""
@@ -890,9 +901,7 @@ class ApprovalService:
             versions.append(VersionTree(version, routes))
         return FlowTree(flow, versions)
 
-    async def get_request(
-        self, request_id: UUID, permissions: Collection[str]
-    ) -> tuple[ApprovalRequest, list[ApprovalAction]]:
+    async def get_request(self, request_id: UUID, permissions: Collection[str]) -> RequestView:
         """Request + log aksi. Dokumen induk wajib dalam scope aktor, dan aktor berizin melihat
         jenis datanya (#310). Selama masih menunggu, juga yang harus menanganinya: pengaju,
         penyetuju, dan pengelola alur (untuk membatalkan, #16). Selain itu 404 yang sama dengan
@@ -915,7 +924,7 @@ class ApprovalService:
             )
         if not allowed:
             raise RecordNotFound()
-        return request, actions
+        return RequestView(request, actions, _doc_label(doc, spec), _doc_link(doc, spec))
 
     async def _may_view(self, document_type: str, permissions: Collection[str]) -> bool:
         """Izin lihat jenis data itu, dan modulnya aktif. Jenis data yang tidak menyatakan izin

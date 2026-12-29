@@ -963,6 +963,17 @@ _MESSAGES: dict[str, dict[str, tuple[str, str]]] = {
             "Position/supervisor approvers are not available yet. Use a user or a role.",
         ),
     },
+    "approval.flow_exists": {
+        "id": (
+            "Alur sudah ada",
+            "Jenis dokumen ini sudah punya alur persetujuan. Buka alur itu lalu buat versi baru.",
+        ),
+        "en": (
+            "Flow already exists",
+            "This document type already has an approval flow. Open that flow and create a new "
+            "version.",
+        ),
+    },
     "approval.position_taken": {
         "id": (
             "Urutan sudah dipakai",

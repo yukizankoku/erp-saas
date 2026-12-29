@@ -368,11 +368,14 @@ async def list_pending(
 async def get_request(request_id: UUID, access: View, service: Service) -> RequestDetail:
     """Detail + log aksi. Syarat: `core.approval.view`, dokumen induk dalam scope, dan izin lihat
     jenis datanya. Selama menunggu, pengaju, penyetuju, dan pengelola alur tidak butuh izin itu."""
-    request, actions = await service.get_request(request_id, access.permissions)
+    view = await service.get_request(request_id, access.permissions)
+    request, actions = view.request, view.actions
     can = await service.abilities(request, actions, manage=APPROVAL_CONFIGURE in access.permissions)
     names = await member_display_names(service.session, [request.submitted_by])
     return RequestDetail(
         **_request_read(request).model_dump(),
+        document_label=view.label,
+        link=view.link,
         actions=await _actions(service.session, actions),
         submitted_by_name=names.get(request.submitted_by) or None,
         can_decide=can.can_decide and APPROVAL_APPROVE in access.permissions,
