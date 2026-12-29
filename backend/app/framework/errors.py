@@ -497,11 +497,12 @@ _MESSAGES: dict[str, dict[str, tuple[str, str]]] = {
     "record.posted_locked": {
         "id": (
             "Dokumen sudah diposting",
-            "Dokumen yang sudah diposting tidak dapat dihapus. Batalkan atau balik dokumen ini.",
+            "Dokumen yang sudah diposting tidak dapat diubah atau dihapus. "
+            "Batalkan atau balik dokumen ini.",
         ),
         "en": (
             "Document already posted",
-            "A posted document cannot be deleted. Cancel or reverse it instead.",
+            "A posted document cannot be changed or deleted. Cancel or reverse it instead.",
         ),
     },
     "recycle.entity_unknown": {
@@ -1165,7 +1166,8 @@ class PlanReadOnly(RecordError):
 
 
 class RecordPostedLocked(RecordError):
-    """Record bertanda terposting (`__posted_statuses__`) tidak boleh dihapus (PRD §7.7 REC-06)."""
+    """Record bertanda terposting (`__posted_statuses__`) tidak boleh diubah atau dihapus
+    (PRD §7.7 REC-06)."""
 
     code = "record.posted_locked"
     status_code = 422

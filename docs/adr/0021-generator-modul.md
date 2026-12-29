@@ -46,14 +46,27 @@ Spesifikasi disimpan di `app/modules/<modul>/module.yaml` dan menjadi sumber keb
   angka mengikuti CLAUDE.md butir 5; tidak ada float.
 - `scope: company` (default) menambah `company_id` wajib, FK komposit, dan unique per company; `scope: tenant` tanpa company.
 
-### 4. Rujukan antar-modul
-Field `ref` tidak boleh meng-query tabel modul lain. Modul pemilik mendaftarkan **target rujukan** (`exists`, `labels`,
-`lookup` untuk impor) di framework; modul pemakai hanya menyebut kuncinya, mis. `org.company`. `exists` memakai scope
-pemanggil, jadi data di luar scope sama dengan tidak ada. Pola ini sama dengan `customizable` dan `parent_access`.
+### 4. Rujukan antar-modul, impor, dan ekspor
+Modul pemilik mendaftarkan sumber dayanya sekali: `resources.register(Resource(key, service, labels, examples))`
+(`framework/resource_registry.py`). Dari pendaftaran itu framework menyediakan:
+- **Rujukan.** Field `ref` cukup menyebut kunci target, mis. `FieldUI(ref="org.company")`; modul pemakai tidak pernah
+  meng-query tabel modul lain. `ResourceService` memeriksa setiap rujukan sebelum `validate`: target harus terlihat dalam
+  scope pemanggil dan milik company yang sama. Tak ada, terhapus, tenant lain, dan di luar scope = satu galat 422 yang sama.
+  Record tanpa company tidak boleh menunjuk target ber-company, karena nama target akan terbaca pengguna company lain.
+- **Nama target.** `read_records` mengisi `<kolom>_label` bila schema baca memintanya.
+- **Impor dan ekspor.** `ResourceImport` dan `export_resource` (`framework/resource_files.py`) berlaku untuk semua sumber
+  daya terdaftar. Kunci pencocok impor = `code` (ditambah company bila ada).
+
+Pagar supaya modul baru tidak salah diam-diam:
+- Pendaftaran gagal saat startup bila model ber-`company_id` tidak dibatasi scope company, atau `company_id` bisa diubah.
+- Meta-test: setiap turunan `ResourceService` di `app` terdaftar, dan setiap kunci `ref` punya target.
+- `TenantRepository.update` menolak dokumen terposting (`record.posted_locked`), seperti `soft_delete`.
+- Generator (tahap C) wajib mengirim `access` di setiap panggilan create/update/list. Tanpa `access`, service menganggapnya
+  penulisan sistem dan tidak menegakkan field kustom wajib.
 
 ### 5. Tahapan
 - **A** (PR ini): lapisan bersama di framework; `org` pindah ke sana tanpa mengubah kontrak API.
-- **B**: target rujukan, impor, dan ekspor generik (sekarang masih khusus `org`).
+- **B**: registry sumber daya, pemeriksaan rujukan, impor, dan ekspor generik.
 - **C**: `scripts/new_module.py` untuk backend, contoh spesifikasi, dan test yang meng-generate modul lalu menjalankan
   lint, mypy, migrasi, dan test hasilnya.
 - **D**: halaman web, penomoran, dan approval dari spesifikasi. Sesudah itu #23 (modul contoh).

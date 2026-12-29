@@ -181,6 +181,25 @@ async def test_restore_child_requires_active_parent(session_factory: Factory) ->
                 await service.restore("rls_test_recycle_lines", items[0].id)
 
 
+async def test_posted_record_cannot_be_edited(
+    session_factory: Factory, admin_engine: AsyncEngine
+) -> None:
+    tenant = uuid7()
+    draft = await _doc(session_factory, tenant, "DRAFT")
+    posted = await _doc(session_factory, tenant, "POSTED", status="posted")
+    async with session_factory() as session:
+        with tenant_context(tenant):
+            repo = RecycleDocRepository(session)
+            assert (await repo.update(draft, {"title": "baru"}, expected_version=1)).version == 2
+            # Juga tidak bisa "dibuka" dulu dengan mengembalikan statusnya.
+            for values in ({"title": "ubah"}, {"status": "draft"}):
+                with pytest.raises(RecordPostedLocked):
+                    await repo.update(posted, values, expected_version=1)
+            await session.commit()
+    title = "SELECT title || '/' || status || '/' || version FROM rls_test_recycle_docs WHERE id=:i"
+    assert await _scalar(admin_engine, title, i=posted) == "/posted/1"
+
+
 async def test_posted_record_cannot_be_deleted(
     session_factory: Factory, admin_engine: AsyncEngine
 ) -> None:

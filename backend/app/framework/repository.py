@@ -35,13 +35,14 @@ from app.framework.custom_fields.validated import ValidatedCustomFields
 from app.framework.errors import (
     RecordConflict,
     RecordNotFound,
+    RecordPostedLocked,
     RecordReferenceInvalid,
     ScopeDenied,
     VersionConflict,
 )
 from app.framework.plan_quota import ensure_record_capacity
 from app.framework.record import SYSTEM_COLUMNS, BaseRecord
-from app.framework.recycle import collect_cascade, ensure_deletable, mark_deleted
+from app.framework.recycle import collect_cascade, ensure_deletable, is_posted, mark_deleted
 from app.framework.scope import active_company_criteria, row_in_scope, scope_criteria
 
 DEFAULT_PAGE_SIZE = 50
@@ -147,10 +148,13 @@ class TenantRepository[T: BaseRecord]:
         return record
 
     async def update(self, id: UUID, values: Mapping[str, Any], *, expected_version: int) -> T:
-        """Ubah record bila versinya masih `expected_version` (If-Match); versi lalu naik 1."""
+        """Ubah record bila versinya masih `expected_version` (If-Match); versi lalu naik 1.
+        Record terposting ditolak (`RecordPostedLocked`, 422)."""
         self._check_values(values, allow_id=False)
         ensure_status_not_written(self.model, values, creating=False)
         record = await self._get_for_write(id, expected_version)
+        if is_posted(record):  # dikoreksi lewat jurnal balik, tidak pernah diedit
+            raise RecordPostedLocked()
         self.check_write_scope(
             lambda attr: values[attr] if attr in values else getattr(record, attr)
         )
