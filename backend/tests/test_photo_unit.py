@@ -3,7 +3,9 @@
 import time
 
 import pytest
+from fastapi import Request
 
+from app.modules.auth.controllers import _photo_body
 from app.modules.auth.errors import PhotoInvalid, PhotoTooLarge
 from app.modules.auth.photos import MAX_PHOTO_BYTES, MAX_PHOTO_SIDE, clean_photo
 from tests.photo_samples import BASELINE, GPS, PROGRESSIVE, segment, with_frame, with_metadata
@@ -34,6 +36,7 @@ def test_side_limit_is_inclusive() -> None:
 
 
 _FRAME = BASELINE.index(b"\xff\xc0")
+_FRAME_END = _FRAME + 2 + 17
 _SCAN = BASELINE.index(SOS)
 
 
@@ -53,6 +56,11 @@ _SCAN = BASELINE.index(SOS)
         BASELINE[:_FRAME] + BASELINE[_SCAN:],  # scan tanpa frame
         BASELINE[:_SCAN] + BASELINE[_FRAME:],  # dua frame
         BASELINE[:-2] + BASELINE[_SCAN:-2] * 20 + BASELINE[-2:],  # terlalu banyak scan
+        BASELINE[:-2] + BASELINE[_FRAME:_FRAME_END] + BASELINE[-2:],  # frame kedua setelah scan
+        BASELINE[:_FRAME]
+        + segment(0xC0, BASELINE[_FRAME + 4 : _FRAME_END] + b"\x00")
+        + BASELINE[_FRAME_END:],  # panjang frame tidak cocok dengan komponennya
+        BASELINE[:_SCAN] + segment(0xDA, b"") + BASELINE[-2:],  # header scan kosong
         BASELINE.replace(b"\xff\xc0\x00\x11\x08", b"\xff\xc0\x00\x11\x0c"),  # 12 bit
     ],
 )
@@ -70,3 +78,16 @@ def test_size_limit_and_worst_case_time() -> None:
         assert time.perf_counter() - started < 1  # linear, bukan kuadratik
     with pytest.raises(PhotoTooLarge):
         clean_photo(BASELINE + bytes(padding + 1))
+
+
+async def test_dropped_connection_is_an_invalid_photo_not_a_server_error() -> None:
+    messages = [
+        {"type": "http.request", "body": BASELINE[:10], "more_body": True},
+        {"type": "http.disconnect"},
+    ]
+
+    async def receive() -> dict[str, object]:
+        return messages.pop(0)
+
+    with pytest.raises(PhotoInvalid):
+        await _photo_body(Request({"type": "http", "method": "PUT", "headers": []}, receive))

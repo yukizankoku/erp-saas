@@ -109,6 +109,27 @@ async def test_rejected_uploads_change_nothing(
         assert (await client.request(method, PHOTO, content=BASELINE)).status_code == 401
 
 
+async def test_session_revoked_during_upload_changes_nothing(
+    app: Any, client: httpx.AsyncClient, world: World, admin_engine: AsyncEngine
+) -> None:
+    headers, user_id, _ = await _login(app, client, admin_engine, world.tenant_id)
+
+    async def body() -> Any:
+        yield BASELINE[:10]
+        async with admin_engine.begin() as conn:
+            await conn.execute(
+                text(
+                    "UPDATE auth_sessions SET revoked_at = now(), revoked_reason = 'revoked' "
+                    "WHERE user_id = :u"
+                ),
+                {"u": user_id},
+            )
+        yield BASELINE[10:]
+
+    assert (await client.put(PHOTO, headers=headers, content=body())).status_code == 401
+    assert not await _rows(admin_engine, "SELECT 1 FROM user_photos WHERE user_id = :u", user_id)
+
+
 async def test_uploads_are_rate_limited_per_user_even_when_invalid(
     app: Any, client: httpx.AsyncClient, world: World, admin_engine: AsyncEngine
 ) -> None:
@@ -151,3 +172,10 @@ async def test_member_photo_follows_member_visibility(
     assert await code(admin_x, member_y) == 404  # member di luar cakupan
     assert await code(admin_x, uuid4()) == 404
     assert await code(plain, member_x) == 403  # tanpa izin melihat member
+    # Member yang dinonaktifkan tidak lagi memperlihatkan foto akunnya.
+    async with admin_engine.begin() as conn:
+        sql = "UPDATE iam_memberships SET status = 'inactive' WHERE id = :m"
+        await conn.execute(text(sql), {"m": member_x})
+    detail = (await client.get(f"{MEMBERS}/{member_x}", headers=admin_x)).json()
+    assert detail["status"] == "inactive" and detail["photo_updated_at"] is None
+    assert await code(admin_x, member_x) == 404

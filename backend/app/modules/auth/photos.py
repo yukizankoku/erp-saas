@@ -36,7 +36,7 @@ def clean_photo(data: bytes) -> bytes:
         while data[pos : pos + 2] == b"\xff\xff":  # byte pengisi sebelum penanda
             pos += 1
         if data[pos : pos + 2] == _EOI:
-            if not scans:
+            if frames != 1 or not scans:
                 raise PhotoInvalid()
             return bytes(out + _EOI)  # apa pun sesudahnya dibuang
         if len(data) < pos + 4 or data[pos] != 0xFF:
@@ -52,7 +52,9 @@ def clean_photo(data: bytes) -> bytes:
         elif marker == _SOS:
             scans += 1
             found = _NEXT_MARKER.search(data, end)
-            if frames != 1 or scans > _MAX_SCANS or found is None:
+            # Header scan: FF DA, panjang(2), jumlah komponen(1), 2 byte per komponen, 3 byte.
+            bad_header = len(segment) < 5 or len(segment) != 8 + 2 * segment[4]
+            if bad_header or frames != 1 or scans > _MAX_SCANS or found is None:
                 raise PhotoInvalid()
             end = found.start()
             segment = data[pos:end]
@@ -64,8 +66,11 @@ def clean_photo(data: bytes) -> bytes:
 
 
 def _check_frame(segment: bytes) -> None:
-    """Segmen SOF: FF Cx, panjang(2), presisi(1), tinggi(2), lebar(2), jumlah komponen(1), …"""
+    """Segmen SOF: FF Cx, panjang(2), presisi(1), tinggi(2), lebar(2), jumlah komponen(1), lalu
+    3 byte per komponen."""
     if len(segment) < 10 or segment[4] != 8 or segment[9] not in (1, 3):
+        raise PhotoInvalid()
+    if len(segment) != 10 + 3 * segment[9]:
         raise PhotoInvalid()
     height, width = int.from_bytes(segment[5:7]), int.from_bytes(segment[7:9])
     if not (1 <= height <= MAX_PHOTO_SIDE and 1 <= width <= MAX_PHOTO_SIDE):

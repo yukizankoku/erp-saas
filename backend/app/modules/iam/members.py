@@ -24,6 +24,8 @@ from app.modules.iam.access import AccessContext
 from app.modules.iam.models import Membership, MembershipRole, MembershipScope, Role
 from app.modules.iam.services import MembershipScopeRepository
 
+ACTIVE = "active"
+
 
 @dataclass(frozen=True, slots=True)
 class Viewer:
@@ -79,8 +81,10 @@ async def _members(
 ) -> sa.Select[Membership, UUID, str, str, datetime | None]:
     """Undangan yang belum diterima tidak punya user, jadi tidak ikut (`invitations.py`)."""
     tenant_id = await ensure_tenant_bound(session)
+    # Foto mengikuti akun: yang sudah keluar tidak lagi memperlihatkan fotonya di tenant ini.
+    photo_updated_at = sa.case((Membership.status == ACTIVE, User.photo_updated_at))
     return (
-        sa.select(Membership, User.id, User.full_name, User.email, User.photo_updated_at)
+        sa.select(Membership, User.id, User.full_name, User.email, photo_updated_at)
         .join(User, User.id == Membership.user_id)
         .where(
             Membership.tenant_id == tenant_id,
@@ -153,8 +157,9 @@ async def list_members(
 
 
 async def member_photo(session: AsyncSession, viewer: Viewer, membership_id: UUID) -> bytes:
-    """Foto akun member; hanya bila membernya sendiri terlihat oleh pemanggil."""
-    stmt = await _members(session, viewer, Membership.id == membership_id)
+    """Foto akun member aktif; hanya bila membernya sendiri terlihat oleh pemanggil."""
+    active = Membership.status == ACTIVE
+    stmt = await _members(session, viewer, Membership.id == membership_id, active)
     row = (await session.execute(stmt)).one_or_none()
     if row is None:
         raise RecordNotFound()

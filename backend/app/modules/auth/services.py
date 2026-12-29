@@ -583,8 +583,21 @@ class AuthService:
         return await self._photo_changed(user, None, principal, meta)
 
     async def _own_user_locked(self, principal: Principal) -> User:
-        user = await self.session.get(User, principal.user_id, with_for_update=True)
-        if user is None:
+        # NO KEY UPDATE: tidak memblokir INSERT ber-FK ke `users` (mis. login).
+        user = await self.session.scalar(
+            select(User)
+            .where(User.id == principal.user_id)
+            .with_for_update(key_share=True)
+            .execution_options(populate_existing=True)
+        )
+        # Dicek ulang: sesi bisa dicabut selagi foto masih dikirim.
+        live = await self.session.scalar(
+            select(AuthSession.id).where(
+                AuthSession.id == principal.session_id, AuthSession.revoked_at.is_(None)
+            )
+        )
+        if user is None or not user.is_active or live is None:
+            await self.session.commit()
             raise Unauthenticated()
         return user
 

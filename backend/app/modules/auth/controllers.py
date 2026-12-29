@@ -14,6 +14,7 @@ from uuid import UUID
 from fastapi import APIRouter, Depends, Request, Response, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from sqlalchemy.ext.asyncio import AsyncSession
+from starlette.requests import ClientDisconnect
 
 from app.core.config import Settings, get_settings
 from app.core.db import get_session
@@ -268,7 +269,7 @@ async def _photo_body(request: Request) -> bytes:
                 data += chunk
                 if len(data) > MAX_PHOTO_BYTES:
                     raise PhotoTooLarge()
-    except TimeoutError:
+    except (TimeoutError, ClientDisconnect):
         raise PhotoInvalid() from None
     return bytes(data)
 
