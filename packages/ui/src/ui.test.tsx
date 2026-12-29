@@ -42,6 +42,21 @@ describe("komponen dasar", () => {
     expect(screen.getByRole("button", { name: "Simpan" })).toHaveAttribute("type", "button");
     expect(screen.getByText("Disetujui")).toBeInTheDocument();
   });
+  it("Dialog tidak menyisipkan <style> (CSP style-src 'self') dan menutup saat latar diklik", async () => {
+    render(
+      <Dialog defaultOpen>
+        <DialogContent title="Judul">isi</DialogContent>
+      </Dialog>,
+    );
+    expect(screen.getByRole("dialog", { name: "Judul" })).toBeInTheDocument();
+    expect(document.querySelectorAll("style")).toHaveLength(0);
+    const overlay = document.querySelector("[data-dialog-overlay]")!;
+    await new Promise((r) => setTimeout(r)); // Radix memasang pendengar klik luar pada tick berikutnya
+    fireEvent.pointerDown(overlay);
+    fireEvent.click(overlay);
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+  });
+
   it("Dialog terbuka dari trigger dan menutup dengan Esc", () => {
     render(
       <Dialog>

@@ -11,6 +11,8 @@ on:
       - "pnpm-lock.yaml"
       - "pnpm-workspace.yaml"
       - "scripts/check-bundle-size.mjs"
+      - "scripts/check-web-headers.mjs"
+      - "vercel.json"
       - ".github/workflows/web.yml"
   push:
     branches: [main]
@@ -23,6 +25,8 @@ on:
       - "pnpm-lock.yaml"
       - "pnpm-workspace.yaml"
       - "scripts/check-bundle-size.mjs"
+      - "scripts/check-web-headers.mjs"
+      - "vercel.json"
       - ".github/workflows/web.yml"
   workflow_dispatch:
 
@@ -57,5 +61,5 @@ jobs:
         run: pnpm -r lint
       - name: Test
         run: pnpm -r test
-      - name: Build + anggaran bundle (≤ 200 KB gzip)
+      - name: Build + anggaran bundle (≤ 200 KB gzip) + header keamanan
         run: pnpm --filter web build

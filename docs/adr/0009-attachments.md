@@ -24,6 +24,8 @@ akses lintas tenant, dan penyalahgunaan penyimpanan.
 4. **Unduh aman:** URL GET bertanda tangan membawa `response_headers` (port `ObjectStorage.presigned_download_url`,
    allowlist): `Content-Disposition: attachment; filename="..."; filename*=UTF-8''...` SELALU, `Content-Type:
    application/octet-stream`, `X-Content-Type-Options: nosniff`. Adapter yang tak bisa memaksakannya wajib menolak.
+   CSP web (`vercel.json`, #291) hanya mengizinkan origin sendiri: saat adapter storage nyata dipilih, tambahkan host-nya
+   ke `connect-src` (unggah langsung) dan `img-src` (logo).
 5. **Akses induk:** `ParentAccessRegistry` (deny-by-default: model tak terdaftar = `attachment.parent_forbidden` 403).
    Checker memuat induk lewat repository tenant-scoped (induk tak ada / tenant lain / soft-deleted = 404). Contoh:
    `org.company` (`app/modules/org/attachments.py`). Izin induk: lihat Addendum #71.
