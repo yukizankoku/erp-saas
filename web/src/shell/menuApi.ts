@@ -61,6 +61,7 @@ function sanitizeNode(raw: unknown, depth: number, budget: { left: number }): Me
     icon: typeof icon === "string" && KEY_RE.test(icon) ? icon : "box",
     order: typeof order === "number" && Number.isFinite(order) ? order : 0,
     route: children.length ? null : route,
+    ...(typeof r.model === "string" && KEY_RE.test(r.model) && !children.length ? { model: r.model } : {}),
     children,
   };
 }

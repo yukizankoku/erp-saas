@@ -7,6 +7,8 @@ export interface MenuNode {
   icon: string;
   order: number;
   route: string | null;
+  /** Kunci model: rute ini memakai halaman daftar + form generik (`ModelRecords`). */
+  model?: string;
   children: MenuNode[];
 }
 

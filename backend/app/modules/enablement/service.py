@@ -45,6 +45,7 @@ class MenuNode:
     order: int
     route: str | None
     children: tuple["MenuNode", ...] = ()
+    model: str | None = None
 
 
 def resolve_enabled(
@@ -258,7 +259,17 @@ def build_menu(
                     MenuNode(item.key, item.label, module, icon, item.order, None, children)
                 )
             elif item.permission in permissions:
-                nodes.append(MenuNode(item.key, item.label, module, icon, item.order, item.route))
+                nodes.append(
+                    MenuNode(
+                        item.key,
+                        item.label,
+                        module,
+                        icon,
+                        item.order,
+                        item.route,
+                        model=item.model,
+                    )
+                )
         return nodes
 
     roots: list[MenuNode] = []

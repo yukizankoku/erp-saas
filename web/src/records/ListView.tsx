@@ -68,7 +68,7 @@ export interface ListViewProps {
   reloadKey?: number;
   /** Baris yang sedang ada di memori. */
   onRows?: (rows: Row[]) => void;
-  /** Company aktif: label & filter relasi field kustom diambil lewat API model target. */
+  /** Mode API (company aktif, "" = tanpa company): label & filter relasi diambil lewat API model target. */
   companyId?: string;
   /** Dipanggil setelah impor menyimpan data; daftar ini sudah memuat ulang sendiri. */
   onImported?: () => void;
@@ -82,16 +82,17 @@ export interface FieldOptions {
   lookup?: LookupSource;
 }
 
-/** Tanpa tampilan: melaporkan label & sumber pencarian satu relasi field kustom ke daftar. */
-function CustomRef({ field, companyId, ids, onOptions }: { field: FieldMeta; companyId: string; ids: string[]; onOptions: (key: string, o: FieldOptions) => void }) {
+/** Tanpa tampilan: melaporkan label & sumber pencarian satu relasi ke daftar. */
+function ApiRef({ field, companyId, ids, onOptions }: { field: FieldMeta; companyId: string; ids: string[]; onOptions: (key: string, o: FieldOptions) => void }) {
   const source = useApiLookupSource(field.ref!.model, companyId);
-  const labels = useRefLabels(source, ids);
+  // Label biasanya sudah ada di baris (`<field>_label`): target hanya dibaca bila ada yang kurang.
+  const labels = useRefLabels(ids.length ? source : null, ids);
   useEffect(() => {
     if (source) onOptions(field.key, { options: labels, lookup: source });
   }, [source, labels, field.key, onOptions]);
   return null;
 }
-const isCustomRef = (f: FieldMeta) => f.custom === true && f.type === "reference";
+const isRef = (f: FieldMeta) => f.type === "reference" && f.ref !== undefined;
 
 type Item =
   | { kind: "group"; key: string; label: string; count: number; collapsed: boolean }
@@ -242,8 +243,8 @@ export function ListView({
   // Header hanya untuk hasil yang memang diminta dengan groupBy ini (hindari header di data basi saat loading).
   const groupField = groupBy && view.groupBy === groupBy ? readable.find((f) => f.key === groupBy) : undefined;
   const cellText = (f: FieldMeta, r: Row): string => {
-    // Relasi kustom: `ref.labelField` milik model target, bukan kolom baris ini.
-    const known = fieldOptions?.[f.key] ?? (isCustomRef(f) ? { options: [] } : undefined);
+    // Relasi dari API: `ref.labelField` milik model target, bukan kolom baris ini.
+    const known = fieldOptions?.[f.key] ?? (isRef(f) && companyId !== undefined ? { options: [] } : undefined);
     if (!known) return formatCell(f, r, t, locale, timeZone);
     const v = r[f.key] === null || r[f.key] === undefined ? "" : String(r[f.key]);
     return known.options.find((o) => o.value === v)?.label ?? (r[`${f.key}_label`] as string | undefined) ?? shortId(v);
@@ -294,9 +295,12 @@ export function ListView({
 
   return (
     <div className="space-y-3">
-      {companyId !== undefined && readable.filter((f) => isCustomRef(f) && f.ref && (f.filterable || visible.includes(f.key))).map((f) => (
-        <CustomRef key={f.key} field={f} companyId={companyId} onOptions={onOptions}
-          ids={visible.includes(f.key) ? loadedRows.flatMap((r) => (r[f.key] ? [String(r[f.key])] : [])) : []} />
+      {companyId !== undefined && readable.filter((f) => isRef(f) && !pageOptions?.[f.key] && (f.filterable || visible.includes(f.key))).map((f) => (
+        <ApiRef key={f.key} field={f} companyId={companyId} onOptions={onOptions}
+          ids={[
+            ...(visible.includes(f.key) ? loadedRows.flatMap((r) => (r[f.key] && !r[`${f.key}_label`] ? [String(r[f.key])] : [])) : []),
+            ...(filters[f.key] && !picked[f.key] ? [filters[f.key]!] : []),
+          ]} />
       ))}
       <div className="flex flex-wrap items-end gap-2">
         <div className="min-w-48 flex-1">

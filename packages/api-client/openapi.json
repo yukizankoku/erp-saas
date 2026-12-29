@@ -2946,6 +2946,17 @@
             "title": "Label",
             "type": "string"
           },
+          "model": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Model"
+          },
           "module": {
             "title": "Module",
             "type": "string"

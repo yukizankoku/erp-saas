@@ -11,7 +11,8 @@ export function formatValue(f: FieldMeta, v: unknown, t: (k: string) => string, 
   switch (f.type) {
     case "money": {
       const m = asMoney(v);
-      const digits = { minimumFractionDigits: m ? f.scale : undefined, maximumFractionDigits: f.scale ?? 2 };
+      // 4 = presisi kolom uang (NUMERIC(20,4)): nilai tersimpan tidak boleh tampak dibulatkan.
+      const digits = { minimumFractionDigits: m ? f.scale : undefined, maximumFractionDigits: f.scale ?? 4 };
       // String diterima apa adanya (tanpa pembulatan float) oleh Intl modern.
       const text = new Intl.NumberFormat(tag(locale), digits).format((m ? m.amount : v) as number);
       return m ? `${m.currency} ${text}` : text;

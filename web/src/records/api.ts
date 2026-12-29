@@ -218,8 +218,12 @@ export interface RecordSource {
   update(id: string, version: unknown, body: Row): Promise<Row>;
 }
 
-/** GET satu / POST / PATCH (`If-Match`) pada `endpoints.base` model. Field kustom memakai key `cf.*`. */
-export function createApiRecordSource({ client, meta, companyId }: Omit<ApiListOptions, "minQ">): RecordSource {
+export interface ApiRecordSource extends RecordSource {
+  remove(id: string, version: unknown): Promise<void>;
+}
+
+/** GET satu / POST / PATCH / DELETE (`If-Match`) pada `endpoints.base` model. Field kustom memakai key `cf.*`. */
+export function createApiRecordSource({ client, meta, companyId }: Omit<ApiListOptions, "minQ">): ApiRecordSource {
   const base = `/api/v1${meta.endpoints?.base}`;
   const one = (id: string) => `${base}/${encodeURIComponent(id)}` as "/api/v1/org/branches/{branch_id}";
   const headers = companyHeaders(companyId);
@@ -236,6 +240,9 @@ export function createApiRecordSource({ client, meta, companyId }: Omit<ApiListO
     async update(id, version, body) {
       const { data } = await client.PATCH(one(id), { headers: { ...headers, "If-Match": `"${String(version)}"` }, body: nestCustom(body) } as never);
       return flattenCustom(data as unknown as Row, meta);
+    },
+    async remove(id, version) {
+      await client.DELETE(one(id), { headers: { ...headers, "If-Match": `"${String(version)}"` } } as never);
     },
   };
 }

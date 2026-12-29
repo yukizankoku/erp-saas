@@ -8,8 +8,10 @@ from fastapi import APIRouter, Depends, FastAPI
 from app.core.iam.registry import registry as permission_registry
 from app.core.modules.manifest import MenuItem, ModuleManifest
 from app.core.modules.registry import ManifestError, ModuleRegistry
+from app.framework.ui_meta import permission_code, ui_models
 from app.main import create_app
 from app.modules.enablement.guard import MODULE_ATTR, require_module
+from app.modules.enablement.schemas import MenuNodeRead
 from app.modules.enablement.service import build_menu
 from app.modules.generated import GENERATED_MODULES
 from app.modules.iam.access import require_permission
@@ -105,6 +107,22 @@ def test_real_menu_permissions_exist_in_catalog() -> None:
             if item.permission:
                 assert permission_registry.is_registered(item.permission)
                 assert item.permission.endswith(".view")
+
+
+def test_menu_models_have_metadata_and_the_same_view_permission() -> None:
+    """Halaman generik memuat metadata model: menu tanpa pasangan itu hanya membuka pesan galat."""
+    models = ui_models()
+    for manifest in module_registry.manifests():
+        for item in manifest.menu_items():
+            if item.model:
+                ui, _ = models[item.model]
+                assert item.permission == permission_code(ui, "view")
+
+
+def test_menu_passes_the_page_model_to_the_client() -> None:
+    leaf = MenuItem(key="a.x", label="l", route="/x", permission="a.x.view", model="a.x")
+    (node,) = build_menu(build(mf("a", menu=(leaf,))), {"a"}, {"a.x.view"})
+    assert MenuNodeRead.from_node(node).model == "a.x"
 
 
 def tree() -> ModuleRegistry:

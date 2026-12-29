@@ -198,6 +198,7 @@ class _Plan:
 _META_TYPES: dict[str, ColumnType] = {
     "text": "text",
     "number": "int",
+    "money": "decimal",
     "date": "date",
     "select": "choice",
     "boolean": "bool",

@@ -8,8 +8,9 @@ import type { AuditEvent, Shown } from "../audit/api";
 import { useAuth } from "../auth/AuthProvider";
 import { isForbidden } from "../auth/errors";
 import { useI18n } from "../i18n-context";
-import { labelText, readableFields } from "./meta";
-import type { Can, ModelMeta } from "./meta";
+import { formatValue } from "./format";
+import { labelText, readableFields, shortId } from "./meta";
+import type { Can, FieldMeta, ModelMeta, Row } from "./meta";
 
 const isObj = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
 
@@ -28,7 +29,7 @@ function splitCustom(changes: AuditEvent["changes"]): AuditEvent["changes"] {
   return rest;
 }
 
-export function HistoryPanel({ model, can, entityType, id }: { model: ModelMeta; can: Can; entityType: string; id: string }) {
+export function HistoryPanel({ model, can, entityType, id, row }: { model: ModelMeta; can: Can; entityType: string; id: string; row: Row }) {
   const { t, locale, timeZone } = useI18n();
   const { api: client } = useAuth();
   const api = useMemo(() => createAuditApi(client), [client]);
@@ -69,12 +70,14 @@ export function HistoryPanel({ model, can, entityType, id }: { model: ModelMeta;
     };
   }, [load]);
 
-  const labels = useMemo(
-    () => new Map(readableFields(model, can).map((f) => [f.key, labelText(f, t, locale)])),
-    [model, can, t, locale],
-  );
-  const value = (v: Shown) =>
-    v.kind === "text" ? v.text : <span className="text-muted">{t(v.kind === "redacted" ? "audit.redacted" : "audit.empty_value")}</span>;
+  const fields = useMemo(() => new Map(readableFields(model, can).map((f) => [f.key, f])), [model, can]);
+  const text = (f: FieldMeta | undefined, v: string) => {
+    if (f?.type !== "reference") return f ? formatValue(f, v, t, locale, timeZone) : v;
+    // Audit hanya mencatat id; labelnya diketahui bila rujukan itu masih terpasang.
+    return row[f.key] === v && row[`${f.key}_label`] ? String(row[`${f.key}_label`]) : shortId(v);
+  };
+  const value = (f: FieldMeta | undefined, v: Shown) =>
+    v.kind === "text" ? text(f, v.text) : <span className="text-muted">{t(v.kind === "redacted" ? "audit.redacted" : "audit.empty_value")}</span>;
 
   return (
     <aside aria-labelledby={titleId} aria-busy={busy} className="min-w-0 self-start rounded-lg border border-border p-3">
@@ -92,12 +95,16 @@ export function HistoryPanel({ model, can, entityType, id }: { model: ModelMeta;
                 <time dateTime={i.occurred_at}>{formatDateTime(i.occurred_at, timeZone, locale)}</time>
               </p>
               <ul>
-                {changeRows(splitCustom(i.changes)).map((r) => (
-                  <li key={r.field} className="break-words">
-                    {labels.get(r.field) ?? r.field}: {r.diff && <>{r.old ? value(r.old) : "—"} → </>}
-                    {value(r.new)}
-                  </li>
-                ))}
+                {/* Company tidak pernah berubah dan sudah terlihat di bilah atas. */}
+                {changeRows(splitCustom(i.changes)).filter((r) => r.field !== "company_id").map((r) => {
+                  const f = fields.get(r.field);
+                  return (
+                    <li key={r.field} className="break-words">
+                      {f ? labelText(f, t, locale) : r.field}: {r.diff && <>{r.old ? value(f, r.old) : "—"} → </>}
+                      {value(f, r.new)}
+                    </li>
+                  );
+                })}
               </ul>
             </li>
           ))}
