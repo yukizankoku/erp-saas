@@ -1,7 +1,7 @@
 # STATE — status terkini proyek
 > Diperbarui setiap checkpoint oleh PM Agent. Maks. 150 baris; ganti isi lama, jangan menumpuk riwayat.
 
-**Diperbarui:** 2026-12-29 WIB (run 2026-12-29T1518 manual; CI backend terbagi, header keamanan web, #289 merged)
+**Diperbarui:** 2026-12-29 WIB (run 2026-12-29T1644 manual; foto profil, generator modul backend #22 A–C)
 **Fase aktif:** 1 — Platform Inti · **Mode:** active
 **Batas pemakaian:** berhenti bila mingguan ≥ 65% Sen–Jum; Sab–Min WIB s.d. 100% (keputusan PO 25 Nov). Terakhir: mingguan 6% (30 Nov 20:42 WIB).
 
@@ -13,15 +13,13 @@
 - #71 lampiran via `require_permission` (PR #116); #87 GC lampiran; #88 prune throttles; #21 B1 saved view (PR #106);
   #17 B web notifikasi (PR #108); #18 B2 bahasa web (PR #103). Sisa #69: `stat`/HEAD storage. Status "Vercel" `pending` — abaikan.
 - **Merged PO 14 Des:** PR #74 (tenant di token, migrasi `0008`), #80 (Recycle Bin, migrasi `0012`), #97 (API org + `X-Company-Id`), #100 (API
-  menu/konfigurasi modul), #96 (pemilih tenant web). Head migrasi develop = `0024`; Neon produksi = `0023`, run Actions 52492866218 (`0024`) menunggu approve PO.
+  menu/konfigurasi modul), #96 (pemilih tenant web). Head migrasi develop = `0025`; Neon produksi = `0024`, run Actions 52497354547 (`0025`) menunggu approve PO.
 - #18 kurs & mata uang (PR #101/#118/#119, ADR 0016, migrasi `0014`), #17 A notifikasi (PR #104, ADR 0017, migrasi `0015`), #8 B menu web (PR #121).
-- #65 profil + #18 bahasa server (PR #122, merged 19 Des `5670b18`): `PATCH /api/v1/auth/me` (full_name NFC tanpa Cc/Cf/Zl/Zp,
-  locale id|en, timezone IANA via dep `tzdata`; null = reset), migrasi `0016` (users.locale/timezone) → **head develop = `0016`**,
-  security_event `profile_updated`, web sinkron (antrean PATCH). Security PWN 2 putaran. #65 sisa: foto.
-- #16 approval bagian A (PR #123, merged 19 Des `8c63689`): ADR 0018, migrasi `0017` (6 tabel RLS FORCE, `approval_actions`
-  append-only, `approval_requests` UPDATE per kolom), modul `approval/` tanpa HTTP, hook `__approval__` + `approval_status` milik
+- #65 profil + #18 bahasa server (PR #122): `PATCH /api/v1/auth/me` (full_name NFC tanpa Cc/Cf/Zl/Zp, locale id|en, timezone IANA via dep
+  `tzdata`; null = reset), migrasi `0016`, security_event `profile_updated`, web sinkron (antrean PATCH).
+- #16 approval bagian A (PR #123, ADR 0018, migrasi `0017`: 6 tabel RLS FORCE, `approval_actions` append-only): hook `__approval__` + `approval_status` milik
   engine (409 `record.approval_pending`). Default fail-closed: tak ada route cocok → 422 `approval.no_route` (auto-approve hanya bila
-  tak ada flow), self-approval dilarang + empat mata, jabatan/atasan → 422. **Head develop = `0017`**. Sisa #16: bagian B (HTTP, email, HR).
+  tak ada flow), self-approval dilarang + empat mata, jabatan/atasan → 422. Sisa #16: email, HR.
 - **19–21 Des:** #124/#129 Recycle Bin + purge lampiran, #127–#137 approval API/inbox/alur (#16; level draf belum bisa diedit/hapus), #130/#131/#134
   (**#18 ditutup**), #136 `/settings/modules`, #138 pemilih company (`X-Company-Id` hanya origin sendiri), #140–#144 halaman org + ADR 0019,
   #146 UI-META-1, #149 UI-META-3. Detail: git log/ADR.
@@ -94,27 +92,29 @@
 - **Run 28 Des (0011 terjadwal, 1626 manual PO):** #266 (`c8da03c`, #265 ditutup) web `/iam/roles`; #269 (`e58bbd3`, #268 ditutup) web `/iam/members`: daftar,
   isi role, akses data, suspend/aktifkan (dicoba di browser + backend lokal); izin tulis & paket baca-saja lewat probe `memberAccess`. #270 (`4522a55`, #260
   butir 1 & 3): guard IAM menganggap user nonaktif tanpa izin/scope, suspend cek ulang izin (butir 2 dibiarkan: melonggarkan guard). #272 (#257 ditutup): maks. 50 galat per 422.
-  #275 (#13 bagian B1): ekspor xlsx/csv daftar org + tombol di `ListView` (`framework/list_export.py`, `org/exports.py`); daftar baru: tiru `org/exports.py`,
-  tandai `allow_when_archived`; kolom redaksi = `exportable: false`. #276 (#273 ditutup): `export_slot` = 1 ekspor/pengguna, 2/tenant, 3/proses, 10/menit; koneksi DB dilepas saat menulis.
+  #275 (#13 bagian B1): ekspor xlsx/csv + tombol di `ListView` (`framework/list_export.py`); rute ditandai `allow_when_archived`; kolom redaksi = `exportable: false`. #276 (#273 ditutup): `export_slot` = 1 ekspor/pengguna, 2/tenant, 3/proses, 10/menit; koneksi DB dilepas saat menulis.
   #278 (#271 ditutup, disetujui PO): `DELETE /iam/roles/{id}` + tombol web; 409 selama dipakai anggota/approval/field kustom. Modul yang menyimpan `role_id`: `register_role_usage` + `lock_active_roles`.
 - **Run 2026-12-28T1814 (manual, PO "lanjutkan"):** #13 bagian B2 → **#13 ditutup**, ADR 0020 tugas 9 selesai. #279 (backend) `POST <list>/import` + template
-  (`framework/list_import.py`, `org/imports.py`; simulasi = eksekusi + ROLLBACK; ADR 0015 B2), migrasi `0022` (izin `org.*.import` untuk Admin lama).
-  #280 (web) `records/ImportDialog.tsx`. Daftar baru: tulis `ImportAdapter`, tiru `org/imports.py`. Berkas dari luar JANGAN dibaca dengan openpyxl (DoS memori): pakai `imx/reader.py`.
+  (`framework/list_import.py`; simulasi = eksekusi + ROLLBACK; ADR 0015 B2), migrasi `0022` (izin `org.*.import` untuk Admin lama).
+  #280 (web) `records/ImportDialog.tsx`. Daftar baru: pakai `ResourceImport`/`export_resource` (ADR 0021 §4). Berkas dari luar JANGAN dibaca dengan openpyxl (DoS memori): pakai `imx/reader.py`.
 ## Dalam review / menunggu
 - **#286/#285 merged** (panel Riwayat di `FormView`; lanjutan #287 p3; sisa UI-META-5: lampiran/approval/workflow/draf). **#288 merged** (#16 batal oleh pengelola alur). #65 undangan merged (PR #290).
 - **#289 merged** `8877a7e` (PR #300, disetujui PO 29 Des): `users.email_verified_at`, migrasi `0024`; reset pertama melepas MFA bila email belum terbukti (ADR 0006 §6).
-  Migrasi produksi `0024` harus jalan SEBELUM kode dirilis ke `main`. `provision_tenant` menolak Owner yang emailnya belum terbukti.
+  `provision_tenant` menolak Owner yang emailnya belum terbukti. **#302 merged** `ac90a39` → **#65 ditutup**: foto profil di DB (`user_photos`, migrasi `0025`, ADR 0008 §12). Migrasi produksi `0025` harus jalan SEBELUM kode dirilis ke `main`.
+- **#22 A–C merged** (#303 `dd5a212`, #304 `98b6d7d`, #305 `fc63850`; ADR 0021): `ResourceService`, registry sumber daya, impor/ekspor generik, `scripts/new_module.py`.
+  Modul CRUD baru = tulis `module.yaml`, JANGAN tulis tangan.
 - **#165 ADR 0020 Diterima** (PO 25 Des): Trial 30 hr (PO 26 Des, migrasi `0021`; awalnya 14)/5 user/1 co/2 cab/2 gdg/200 MB; tenant lama `business`; audit lihat 90 hr,
   simpan fisik min 1 thn; baca-saja +profil/password/MFA/paket; arsip 30 hr→purge manual; user suspend tak dihitung.
   Tugas 1–7, 8A, 9, 10A, 10B selesai (`lifecycle` belum terjadwal: butuh secret owner → PO). 8B, 11 belum ada issue. Job partisi audit (8) tak mendesak (partisi s.d. 2028-12; butuh jalur owner). Nit #171 masih terbuka.
 ## Berikutnya (urutan)
 0. Pekerja job (`get_job_runner`) belum ada di deployment: pengingat, purge, dan GC hanya mengantre (#248 butir 3, #247).
-1. 8B job `audit.prune_partitions` (jalur owner). Penulis IAM baru WAJIB `_serialize_authz_changes` pertama (ADR 0008);
+1. **#22 bagian D** (web, penomoran, approval dari spesifikasi) → #23 modul contoh. Syarat sebelum modul dokumen: jaga baris anak dokumen terposting (ADR 0021 §4).
+   Lalu 8B job `audit.prune_partitions` (jalur owner; tak mendesak s.d. 2027). Penulis IAM baru WAJIB `_serialize_authz_changes` pertama (ADR 0008);
    penambahan record ber-kuota hanya lewat repository/`ensure_capacity` (guard flush menolak selain itu, ADR 0020 §5 + catatan #217).
-2. #16 sisa: tautan email, HR. #65 sisa: foto profil. Sebelum signup #26: saring URL di nama tenant & tampilkan nama pengundang (ADR 0008 §11). Detail undangan: ADR 0008 addendum.
+2. #16 sisa: tautan email, HR. Sebelum signup #26: saring URL di nama tenant & tampilkan nama pengundang (ADR 0008 §11). Detail undangan: ADR 0008 addendum.
 3. Adapter storage nyata (S3-kompatibel; biaya/layanan → PO; prasyarat #247); route local-storage dev selesai (#162). Frontend: UI `settings` company. Pemilih cabang
    butuh desain konteks cabang di backend (belum ada `X-Branch-Id`) — perlu architect dulu.
-4. #21: UI-META-5 (panel samping, workflow; label kustom wajib teks — ADR 0019); #26 signup; #22/#23 generator (#14 kini merged).
+4. #21: UI-META-5 (panel samping, workflow; label kustom wajib teks — ADR 0019); #26 signup.
 ## Keputusan PO (26 Des 2026, chat)
 - Merge PR #82, #94, #98, #128 (perilaku Owner/last-owner/anti-eskalasi disetujui) & #151 (fingerprint `.gitleaksignore`).
 - #72 (4): scope target saat memberi role/scope ⊆ scope aktor (Opsi A). Perubahan member di luar scope aktor juga dibatasi → #194.
