@@ -48,7 +48,7 @@ export default function Approvals() {
   const [hasMore, setHasMore] = useState(false);
   const [listState, setListState] = useState<"ok" | "forbidden" | "error">("ok");
   const [detail, setDetail] = useState<RequestDetail | null>(null);
-  const [detailState, setDetailState] = useState<"loading" | "ok" | "forbidden" | "error">("loading");
+  const [detailState, setDetailState] = useState<"loading" | "ok" | "forbidden" | "gone" | "error">("loading");
   const [note, setNote] = useState("");
   const [noteError, setNoteError] = useState<string | null>(null);
   const [actionForbidden, setActionForbidden] = useState(false);
@@ -118,7 +118,7 @@ export default function Approvals() {
       } catch (e) {
         if (mine !== dseq.current) return;
         setDetail(null);
-        setDetailState(isForbidden(e) ? "forbidden" : "error");
+        setDetailState(isForbidden(e) ? "forbidden" : isStatus(e, 404) ? "gone" : "error");
       }
     },
     [api],
@@ -214,6 +214,11 @@ export default function Approvals() {
   const pending = detail?.status === "pending";
   const canAct = pending && detail.can_decide && !actionForbidden;
   const canNote = canAct || (pending && detail.can_comment);
+  const notice = message ? (
+    <p role={message.tone === "error" ? "alert" : "status"} className={message.tone === "error" ? "text-danger" : "text-success"}>
+      {message.text}
+    </p>
+  ) : null;
 
   return (
     <div>
@@ -358,6 +363,12 @@ export default function Approvals() {
             <p role="alert" className="text-danger">
               {t("approvals.forbidden")}
             </p>
+          ) : detailState === "gone" ? (
+            // Setelah diputuskan, detail butuh izin melihat datanya (#310): hasil aksinya tetap disebut.
+            <>
+              {notice}
+              <p className="text-muted">{t("approvals.detail.gone")}</p>
+            </>
           ) : detailState === "error" || !detail ? (
             <p role="alert" className="text-danger">
               {t("approvals.detail.error")}
@@ -407,11 +418,7 @@ export default function Approvals() {
                 </ol>
               )}
 
-              {message ? (
-                <p role={message.tone === "error" ? "alert" : "status"} className={message.tone === "error" ? "text-danger" : "text-success"}>
-                  {message.text}
-                </p>
-              ) : null}
+              {notice}
               {!pending ? <p className="text-muted">{t("approvals.not_pending")}</p> : null}
               {canNote ? (
                 <div className="mt-3 flex flex-col gap-1">

@@ -20,7 +20,7 @@ from sqlalchemy import (
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.core.db import Base
-from app.framework.approval import ApprovalSpec, approval_status_column
+from app.framework.approval import ApprovalSpec, approval_editors_column, approval_status_column
 from app.framework.record import (
     NOT_DELETED,
     BaseRecord,
@@ -169,3 +169,4 @@ class Contact(BaseRecord, Base):
     is_taxable: Mapped[bool] = mapped_column(Boolean, server_default=text("false"))
     notes: Mapped[str | None] = mapped_column(Text)
     approval_status: Mapped[str] = approval_status_column()
+    approval_editors: Mapped[list[UUID]] = approval_editors_column()

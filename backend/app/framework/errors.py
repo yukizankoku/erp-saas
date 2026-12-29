@@ -913,13 +913,13 @@ _MESSAGES: dict[str, dict[str, tuple[str, str]]] = {
     "approval.self_approval": {
         "id": (
             "Tidak boleh menyetujui sendiri",
-            "Pengaju dan pembuat dokumen tidak boleh memutuskan persetujuannya, dan approver "
-            "tidak boleh bertindak dua kali pada permintaan yang sama.",
+            "Pengaju, pembuat, dan pengubah isi dokumen tidak boleh memutuskan persetujuannya, dan "
+            "approver tidak boleh bertindak dua kali pada permintaan yang sama.",
         ),
         "en": (
             "Self-approval not allowed",
-            "The submitter and document creator cannot decide the approval, and an approver "
-            "cannot act twice on the same request.",
+            "Whoever submitted, created, or changed the document cannot decide its approval, and "
+            "an approver cannot act twice on the same request.",
         ),
     },
     "approval.reason_required": {

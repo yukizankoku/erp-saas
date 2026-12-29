@@ -533,6 +533,14 @@ async def test_attachments_follow_the_approval_and_the_module(
     after = (await client.get(f"{API}/contacts/{record}", headers=owner)).json()
     assert (after["approval_status"], after["version"]) == ("approved", 2)  # versi dari pengajuan
 
+    async def history(who: dict[str, str]) -> int:
+        query = {"document_type": "contacts.contact", "document_id": record}
+        url = "/api/v1/approval/history"
+        return (await client.get(url, headers=who, params=query)).status_code
+
+    clerk = await _member(app, client, admin_engine, world, ["core.approval.view"])
+    assert (await history(owner), await history(clerk)) == (200, 403)  # tanpa izin lihat kontak
+
     async with admin_engine.begin() as conn:
         await conn.execute(
             text("UPDATE tenant_modules SET enabled = false WHERE tenant_id = :t"),
@@ -540,6 +548,7 @@ async def test_attachments_follow_the_approval_and_the_module(
         )
     assert (await listed()).status_code == 404
     assert (await put()).status_code == 404
+    assert await history(owner) == 403
 
 
 async def test_custom_fields_history_and_recycle_bin(

@@ -9,7 +9,11 @@ from sqlalchemy import Date, Index, MetaData, Numeric, String, Uuid, text
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
 
 from app.core.db import NAMING_CONVENTION
-from app.framework.approval import ApprovalSpec, approval_status_column
+from app.framework.approval import (
+    ApprovalSpec,
+    approval_editors_column,
+    approval_status_column,
+)
 from app.framework.record import BaseRecord, tenant_fk, tenant_fk_column
 from app.framework.repository import TenantRepository
 
@@ -156,6 +160,9 @@ class LockedNoteRepository(TenantRepository[LockedNote]):
     model = LockedNote
 
 
+DOC_VIEW = "core.audit.view"  # izin terdaftar mana pun; model uji tidak punya menu sendiri
+
+
 class ApprovalDoc(BaseRecord, IntegrationBase):
     """Dokumen uji ber-`__approval__` (PO-like): nominal, cabang, departemen, company."""
 
@@ -171,6 +178,7 @@ class ApprovalDoc(BaseRecord, IntegrationBase):
         },
         link="/test/approval-docs/{id}",
         label_column="number",
+        view_permission=DOC_VIEW,
     )
 
     number: Mapped[str] = mapped_column(String(50))
@@ -180,6 +188,7 @@ class ApprovalDoc(BaseRecord, IntegrationBase):
     department_id: Mapped[UUID | None] = mapped_column(Uuid)
     total_amount: Mapped[Decimal | None] = mapped_column(Numeric(20, 4))
     approval_status: Mapped[str] = approval_status_column()
+    approval_editors: Mapped[list[UUID]] = approval_editors_column()
 
 
 class ApprovalDocRepository(TenantRepository[ApprovalDoc]):
@@ -201,6 +210,7 @@ class ApprovalDocB(BaseRecord, IntegrationBase):
     company_id: Mapped[UUID | None] = mapped_column(Uuid)
     total_amount: Mapped[Decimal | None] = mapped_column(Numeric(20, 4))
     approval_status: Mapped[str] = approval_status_column()
+    approval_editors: Mapped[list[UUID]] = approval_editors_column()
 
 
 class ApprovalDocBRepository(TenantRepository[ApprovalDocB]):

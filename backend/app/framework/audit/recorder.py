@@ -40,7 +40,10 @@ from app.framework.record import BaseRecord
 
 # Tidak masuk diff/snapshot: dikelola framework & terlihat dari kolom baris audit itu sendiri.
 NOISE_COLUMNS: frozenset[str] = frozenset(
-    {"id", "tenant_id", "created_at", "created_by", "updated_at", "updated_by", "version"}
+    {
+        *("id", "tenant_id", "created_at", "created_by", "updated_at", "updated_by", "version"),
+        "approval_editors",  # aktor perubahannya sudah tercatat di baris audit itu sendiri
+    }
 )
 # `session.info[PURGE_INFO_KEY]`: set instance yang di-hard-delete oleh purge Recycle Bin
 # (aksi audit `purge`, bukan `delete`). Diisi `framework.recycle`.

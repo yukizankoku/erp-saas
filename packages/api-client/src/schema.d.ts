@@ -93,10 +93,10 @@ export interface paths {
          * History
          * @description Riwayat aksi per dokumen.
          *
-         *     Pilihan akses (fail-closed): tidak ada mekanisme "izin lihat dokumen induk" generik lintas
-         *     modul, jadi syaratnya permission `core.approval.view` DAN dokumen induk ter-resolve lewat
-         *     repository ber-scope (tenant, company aktif `X-Company-Id`, DataScope user). Dokumen di luar
-         *     itu = 404 seragam (sama dengan tidak ada/tenant lain). Jenis dokumen tak terdaftar = 422.
+         *     Syarat (fail-closed): `core.approval.view`, izin lihat jenis datanya dengan modul yang aktif
+         *     (selain itu 403, sebelum dokumennya dimuat), dan dokumen induk ter-resolve lewat repository
+         *     ber-scope (tenant, company aktif `X-Company-Id`, DataScope user). Dokumen di luar itu = 404
+         *     seragam (sama dengan tidak ada/tenant lain). Jenis dokumen tak terdaftar = 422.
          */
         get: operations["history_api_v1_approval_history_get"];
         put?: never;
@@ -184,7 +184,8 @@ export interface paths {
         };
         /**
          * Get Request
-         * @description Detail + log aksi. Syarat: permission view dan dokumen induk terlihat (tenant/scope).
+         * @description Detail + log aksi. Syarat: `core.approval.view`, dokumen induk dalam scope, dan izin lihat
+         *     jenis datanya. Selama menunggu, pengaju, penyetuju, dan pengelola alur tidak butuh izin itu.
          */
         get: operations["get_request_api_v1_approval_requests__request_id__get"];
         put?: never;
