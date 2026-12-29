@@ -1,8 +1,10 @@
 """Pembagian suite CI: tiap file masuk tepat satu bagian, dan bebannya seimbang."""
 
+from pathlib import Path
+
 import pytest
 
-from tests.sharding import INTEGRATION_WEIGHT, assign, parse_shard
+from tests.sharding import HEAVY, INTEGRATION_WEIGHT, assign, parse_shard
 
 COUNTS = {f"tests/integration/test_{i}.py": 5 + i % 7 for i in range(40)} | {
     f"tests/test_{i}.py": 10 + i for i in range(30)
@@ -23,6 +25,11 @@ def test_shards_are_balanced_by_weight() -> None:
     for path, shard in assign(COUNTS, 3).items():
         loads[shard] += COUNTS[path] * (INTEGRATION_WEIGHT if "/integration/" in path else 1)
     assert max(loads.values()) < 1.05 * min(loads.values())
+
+
+def test_heavy_files_still_exist() -> None:
+    backend = Path(__file__).parents[1]
+    assert [path for path in HEAVY if not (backend / path).is_file()] == []
 
 
 def test_shard_option_is_validated() -> None:

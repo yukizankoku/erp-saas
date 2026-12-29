@@ -8,8 +8,10 @@ jadi file baru otomatis masuk tepat satu bagian tanpa daftar yang harus dirawat.
 
 from collections.abc import Mapping
 
-# Satu test integrasi kira-kira selama 30 test unit (0,6 vs 0,02 detik).
+# Satu test integrasi kira-kira selama 30 test unit (0,6 vs 0,02 detik di CI). Harness isolasi
+# menyiapkan dua tenant dan memanggil endpoint berkali-kali: ±2,5 detik per test.
 INTEGRATION_WEIGHT = 30
+HEAVY = {"tests/integration/test_isolation.py": 120}
 
 
 def parse_shard(value: str) -> tuple[int, int]:
@@ -24,7 +26,8 @@ def assign(counts: Mapping[str, int], total: int) -> dict[str, int]:
     """File → nomor bagian: file terberat lebih dulu, ke bagian yang paling ringan."""
 
     def weight(path: str) -> int:
-        return counts[path] * (INTEGRATION_WEIGHT if "/integration/" in path else 1)
+        default = INTEGRATION_WEIGHT if "/integration/" in path else 1
+        return counts[path] * HEAVY.get(path, default)
 
     loads = [0] * total
     shards: dict[str, int] = {}
