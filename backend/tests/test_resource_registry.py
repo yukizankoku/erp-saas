@@ -2,7 +2,7 @@
 
 from collections.abc import Iterator
 from types import SimpleNamespace
-from typing import Any, cast
+from typing import Any, ClassVar, cast
 from uuid import UUID, uuid4
 
 import pytest
@@ -43,17 +43,24 @@ def test_every_module_service_is_registered_and_its_references_resolve() -> None
             assert scope_columns(resource.model)["company"] == "company_id", key
 
 
+def _ui(update: type[BaseModel], **fields: FieldUI) -> SimpleNamespace:
+    return SimpleNamespace(
+        key="test.item", create_schema=update, update_schema=update, fields=fields
+    )
+
+
 def _resource(key: str = "test.item", **changes: Any) -> Resource:
     class Update(BaseModel):
         name: str | None = None
 
+    columns = {} if changes.pop("company", True) is False else {"company_id": None}
     model = type(
         "Item",
         (),
-        {
-            "__ui__": SimpleNamespace(key="test.item", update_schema=Update, fields={}),
+        columns
+        | {
+            "__ui__": _ui(Update),
             "__scope_columns__": {"company": "company_id"},
-            "company_id": None,
         }
         | changes,
     )
@@ -74,9 +81,28 @@ def test_registry_rejects_unsafe_resources() -> None:
     class MovesCompany(BaseModel):
         company_id: UUID | None = None
 
-    ui = SimpleNamespace(key="test.item", update_schema=MovesCompany, fields={})
     with pytest.raises(ValueError, match="updatable"):
-        registry.register(_resource(__ui__=ui))
+        registry.register(_resource(__ui__=_ui(MovesCompany)))
+    # Cabang/gudang yang tidak dipetakan ikut terbaca pengguna ber-scope satu cabang.
+    for dimension in ("branch", "warehouse"):
+        with pytest.raises(ValueError, match=f"map {dimension}"):
+            registry.register(_resource(**{f"{dimension}_id": None}))
+    with pytest.raises(ValueError, match="needs a company"):
+        registry.register(
+            _resource(__scope_columns__={"branch": "branch_id"}, branch_id=None, company=False)
+        )
+
+    class Links(BaseModel):
+        parent_id: UUID | None = None
+
+    link = SimpleNamespace(
+        foreign_key_constraints=[SimpleNamespace(column_keys=["tenant_id", "parent_id"])]
+    )
+    with pytest.raises(ValueError, match="parent_id"):
+        registry.register(_resource(__ui__=_ui(Links), __table__=link))
+    ResourceRegistry().register(
+        _resource(__ui__=_ui(Links, parent_id=FieldUI(ref="test.item")), __table__=link)
+    )
     registry.register(_resource())
     with pytest.raises(ValueError, match="already registered"):
         registry.register(_resource())
@@ -84,10 +110,19 @@ def test_registry_rejects_unsafe_resources() -> None:
 
 async def test_reference_must_exist_and_share_the_company(monkeypatch: pytest.MonkeyPatch) -> None:
     ours, theirs = uuid4(), uuid4()
+
+    class Owned(SimpleNamespace):
+        __scope_columns__: ClassVar[dict[str, str]] = {"company": "company_id"}
+
+    class Company(SimpleNamespace):
+        __scope_columns__: ClassVar[dict[str, str]] = {"company": "id"}
+
     found: dict[UUID, Any] = {
         (shared := uuid4()): SimpleNamespace(),  # target tanpa company
-        (same := uuid4()): SimpleNamespace(company_id=ours),
-        (other := uuid4()): SimpleNamespace(company_id=theirs),
+        (same := uuid4()): Owned(company_id=ours),
+        (other := uuid4()): Owned(company_id=theirs),
+        ours: Company(id=ours),
+        theirs: Company(id=theirs),
     }
 
     class Repository:
@@ -102,10 +137,12 @@ async def test_reference_must_exist_and_share_the_company(monkeypatch: pytest.Mo
     model = type("Item", (), {"__ui__": SimpleNamespace(fields=fields)})
     session = cast(AsyncSession, None)
 
-    for value, company in ((None, ours), (shared, ours), (shared, None), (same, ours)):
+    allowed = ((None, ours), (shared, ours), (shared, None), (same, ours), (ours, ours))
+    for value, company in allowed:
         await check_references(session, model, {"target_id": value}, company)
     await check_references(session, model, {}, ours)  # kolom yang tidak berubah tidak diperiksa
-    for value, company in ((uuid4(), ours), (other, ours), (same, None)):
+    refused = ((uuid4(), ours), (other, ours), (same, None), (theirs, ours), (ours, None))
+    for value, company in refused:
         with pytest.raises(RecordReferenceInvalid):
             await check_references(session, model, {"target_id": value}, company)
 

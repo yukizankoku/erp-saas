@@ -1,0 +1,34 @@
+# Contoh spesifikasi modul (ADR 0021 §3). Kolom `code` dan `company_id` ditambahkan generator.
+module: contacts
+label: {id: Kontak, en: Contacts}
+icon: users
+order: 100
+resources:
+  - name: category
+    plural: categories
+    label: {id: Kategori kontak, en: Contact category}
+    scope: tenant
+    fields:
+      - {name: name, type: text, required: true, label: {id: Nama, en: Name}}
+      - {name: description, type: long_text, max: 1000, label: {id: Keterangan, en: Description}}
+  - name: contact
+    plural: contacts
+    label: {id: Kontak, en: Contact}
+    fields:
+      - {name: name, type: text, required: true, label: {id: Nama, en: Name}}
+      - name: kind
+        type: select
+        required: true
+        label: {id: Jenis, en: Kind}
+        options:
+          customer: {id: Pelanggan, en: Customer}
+          supplier: {id: Pemasok, en: Supplier}
+      - {name: category_id, type: ref, ref: contacts.category, label: {id: Kategori, en: Category}}
+      - {name: branch_id, type: ref, ref: org.branch, label: {id: Cabang, en: Branch}}
+      - {name: email, type: text, max: 254, label: {id: Email, en: Email}}
+      - {name: credit_limit, type: money, label: {id: Batas kredit, en: Credit limit}}
+      - {name: payment_days, type: integer, label: {id: Tempo (hari), en: Payment days}}
+      - {name: discount, type: rate, label: {id: Diskon, en: Discount}}
+      - {name: since, type: date, label: {id: Sejak, en: Since}}
+      - {name: is_active, type: bool, label: {id: Aktif, en: Active}}
+      - {name: notes, type: long_text, max: 2000, label: {id: Catatan, en: Notes}}

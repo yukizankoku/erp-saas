@@ -11,6 +11,7 @@ from app.core.modules.registry import ManifestError, ModuleRegistry
 from app.main import create_app
 from app.modules.enablement.guard import MODULE_ATTR, require_module
 from app.modules.enablement.service import build_menu
+from app.modules.generated import GENERATED_MODULES
 from app.modules.iam.access import require_permission
 from app.modules.registry import MANIFESTS, load_module_registry, module_registry
 from tests.test_route_access_meta import _walk, api_routes
@@ -47,11 +48,11 @@ def test_real_manifests_load_and_order_dependencies_first() -> None:
         "approval",
         "meta",
         "plans",
-    }
+    } | set(GENERATED_MODULES)
     assert order.index("auth") < order.index("iam") and order.index("org") < order.index(
         "numbering"
     )
-    assert all(m.core for m in MANIFESTS)
+    assert {m.key for m in MANIFESTS if not m.core} == set(GENERATED_MODULES)
     assert load_module_registry().topological_order() == order
 
 

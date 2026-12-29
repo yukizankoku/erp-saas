@@ -35,6 +35,7 @@ from uuid import UUID
 from sqlalchemy import (
     DateTime,
     ForeignKeyConstraint,
+    Index,
     Integer,
     Table,
     UniqueConstraint,
@@ -156,6 +157,19 @@ def tenant_fk(
         [f"{parent_table}.tenant_id", f"{parent_table}.id"],
         ondelete=ondelete,
         name=name,
+    )
+
+
+NOT_DELETED = text("deleted_at IS NULL")
+
+
+def custom_fields_gin(table: str) -> Index:
+    """Satu GIN `jsonb_path_ops` per tabel customizable (ADR 0014 §6): filter `@>` field kustom."""
+    return Index(
+        f"ix_{table}_custom_fields",
+        "custom_fields",
+        postgresql_using="gin",
+        postgresql_ops={"custom_fields": "jsonb_path_ops"},
     )
 
 

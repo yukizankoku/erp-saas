@@ -1,0 +1,97 @@
+"""Generator modul (ADR 0021): spesifikasi ditolak dengan jelas, teks bebas tidak menjadi kode."""
+
+import ast
+import copy
+import json
+import sys
+from pathlib import Path
+from typing import Any
+
+import pytest
+import yaml
+from pydantic import ValidationError
+
+ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / "scripts"))
+
+import new_module  # noqa: E402
+from new_module import ModuleSpec, Target, generated_files  # noqa: E402
+
+EXAMPLE = yaml.safe_load((ROOT / "scripts/module_specs/contacts.example.yaml").read_text("utf-8"))
+TARGETS = {
+    "org.company": Target(table="companies", in_company=False, module="org"),
+    "org.branch": Target(table="branches", in_company=True, module="org"),
+    "contacts.category": Target(table="contacts_categories", in_company=False, module="contacts"),
+    "contacts.contact": Target(table="contacts", in_company=True, module="contacts"),
+}
+
+
+def _spec(change: dict[str, Any] | None = None, **field: Any) -> dict[str, Any]:
+    """Contoh dengan perubahan di modul (`change`) atau di field pertama sumber daya kedua."""
+    data: dict[str, Any] = copy.deepcopy(EXAMPLE) | (change or {})
+    data["resources"][1]["fields"][0] |= field
+    return data
+
+
+def test_the_repository_matches_its_specifications() -> None:
+    assert new_module.main(["--check"]) == 0
+
+
+@pytest.mark.parametrize(
+    ("data", "message"),
+    [
+        (_spec({"module": "Contacts"}), "pattern"),
+        (_spec({"module": "a/../b"}), "pattern"),
+        (_spec({"module": "class"}), "reserved"),
+        (_spec({"unknown": 1}), "Extra inputs"),
+        (_spec(name="tenant_id"), "reserved"),
+        (_spec(name="import"), "reserved"),
+        (_spec(name="x_label"), "reserved"),
+        (_spec(name="parent_id"), "end with _id"),
+        (_spec(type="float"), "Input should be"),
+        (_spec(type="select"), "options"),
+        (_spec(type="ref"), "ref"),
+        (_spec(ref="org.branch"), "ref"),
+        (_spec(required=False), "title"),
+        (_spec(label={"id": "a\nb", "en": "x"}), "pattern"),
+    ],
+)
+def test_bad_specifications_are_refused(data: dict[str, Any], message: str) -> None:
+    with pytest.raises(ValidationError, match=message):
+        ModuleSpec.model_validate(data)
+
+
+def test_a_tenant_wide_record_cannot_point_into_one_company() -> None:
+    data = copy.deepcopy(EXAMPLE)
+    link = {"name": "branch_id", "type": "ref", "label": {"id": "C", "en": "B"}}
+    data["resources"][0]["fields"].append(link | {"ref": "org.branch"})
+    with pytest.raises(SystemExit, match="tenant-wide"):
+        new_module.check_targets(ModuleSpec.model_validate(data), TARGETS)
+    data["resources"][0]["fields"][-1]["ref"] = "org.nothing"
+    with pytest.raises(SystemExit, match="unknown reference"):
+        new_module.check_targets(ModuleSpec.model_validate(data), TARGETS)
+
+
+def test_labels_are_only_ever_string_literals() -> None:
+    hostile = "\"\"\"'); __import__('os').system('x') #{0}\\"
+    spec = ModuleSpec.model_validate(
+        _spec({"label": {"id": hostile, "en": hostile}}, label={"id": hostile, "en": hostile})
+    )
+    for name, content in generated_files(spec, TARGETS).items():
+        tree = ast.parse(content, name)
+        called = {
+            n.func.id for n in ast.walk(tree) if isinstance(n, ast.Call) and hasattr(n.func, "id")
+        }
+        assert "__import__" not in called, name
+
+
+def test_translations_are_added_but_never_overwritten(tmp_path: Path) -> None:
+    for lang in ("id", "en"):
+        (tmp_path / f"{lang}.json").write_text(json.dumps({"menu.contacts": "Buku alamat"}))
+    keys = new_module.i18n_keys(ModuleSpec.model_validate(EXAMPLE))
+    added = new_module.add_i18n(tmp_path, keys)
+    assert added == 2 * (len(keys) - 1)
+    catalog = json.loads((tmp_path / "en.json").read_text())
+    assert catalog["menu.contacts"] == "Buku alamat"
+    assert catalog["enum.contacts.contact.kind.supplier"] == "Supplier"
+    assert new_module.add_i18n(tmp_path, keys) == 0

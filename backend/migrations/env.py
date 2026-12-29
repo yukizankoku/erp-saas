@@ -25,6 +25,7 @@ from app.core.plans import models as _plans_models  # noqa: F401
 from app.framework.attachments import models as _attachment_models  # noqa: F401
 from app.framework.audit import models as _audit_models  # noqa: F401
 from app.framework.custom_fields import models as _custom_field_models  # noqa: F401
+from app.modules import generated
 from app.modules.approval import models as _approval_models  # noqa: F401
 from app.modules.auth import models as _auth_models  # noqa: F401
 from app.modules.currency import models as _currency_models  # noqa: F401
@@ -33,6 +34,8 @@ from app.modules.iam import models as _iam_models  # noqa: F401
 from app.modules.notifications import models as _notifications_models  # noqa: F401
 from app.modules.numbering import models as _numbering_models  # noqa: F401
 from app.modules.org import models as _org_models  # noqa: F401
+
+generated.load_models()
 
 config = context.config
 if config.config_file_name is not None:

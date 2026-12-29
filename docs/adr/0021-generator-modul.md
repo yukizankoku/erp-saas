@@ -27,14 +27,16 @@ Spesifikasi disimpan di `app/modules/<modul>/module.yaml` dan menjadi sumber keb
 
 | Berkas | Jalan ulang |
 |---|---|
-| `app/modules/<modul>/generated/*` (model, schema, controller, permission, manifest, label) | selalu ditulis ulang |
-| `app/modules/<modul>/services.py` (turunan `ResourceService` + kait) | hanya dibuat bila belum ada |
+| `app/modules/<modul>/generated/*` (model, schema, repository, controller, permission, manifest, label) | selalu ditulis ulang |
+| `app/modules/<modul>/<sumber daya>_service.py` (turunan `ResourceService` + kait) | hanya dibuat bila belum ada |
 | Migrasi Alembic | hanya dibuat sekali; perubahan spesifikasi berikutnya lewat `alembic --autogenerate` |
-| Test CRUD, permission, dan isolasi tenant | selalu ditulis ulang; test aturan bisnis ditulis di berkas lain |
 | Kunci i18n `id`/`en` | hanya menambah kunci yang belum ada |
-| Indeks modul hasil generate (manifest + router) | selalu ditulis ulang dari semua `module.yaml` |
+| `app/modules/generated.py` (manifest + router) dan `app/core/plans/generated_modules.py` | selalu ditulis ulang dari semua `module.yaml` |
 
-- `registry.py` dan `main.py` membaca indeks itu; generator tidak menambal berkas tulisan tangan.
+Uji isolasi tenant tidak ditulis per modul: `tests/isolation/generated.py` menurunkannya dari registry untuk setiap
+sumber daya hasil generate. Rute tambahan yang ditulis tangan tetap wajib punya entri di `tests/isolation/specs.py`.
+
+- `registry.py`, `main.py`, dan `migrations/env.py` membaca indeks itu; generator tidak menambal berkas tulisan tangan.
 - `new_module.py --check` gagal bila isi `generated/` berbeda dari spesifikasi. CI menjalankannya, jadi edit manual di
   area hasil generate ketahuan.
 
@@ -42,8 +44,8 @@ Spesifikasi disimpan di `app/modules/<modul>/module.yaml` dan menjadi sumber keb
 - Skema ketat (Pydantic, kunci tak dikenal ditolak). Nama modul, model, dan field dicek dengan regex dan daftar kata
   terlarang (kata kunci Python, kolom sistem `BaseRecord`). Teks bebas (label) ditulis ke kode sebagai literal
   ter-escape, tidak pernah disisipkan mentah.
-- Tipe field: `text`, `long_text`, `integer`, `quantity`, `money`, `rate`, `date`, `datetime`, `bool`, `select`, `ref`. Tipe
-  angka mengikuti CLAUDE.md butir 5; tidak ada float.
+- Tipe field: `text`, `long_text`, `integer`, `quantity`, `money`, `rate`, `date`, `bool`, `select`, `ref`. Tipe
+  angka mengikuti CLAUDE.md butir 5; di JSON berupa teks, dan angka pecahan JSON (float) ditolak.
 - `scope: company` (default) menambah `company_id` wajib, FK komposit, dan unique per company; `scope: tenant` tanpa company.
 
 ### 4. Rujukan antar-modul, impor, dan ekspor
@@ -58,17 +60,24 @@ Modul pemilik mendaftarkan sumber dayanya sekali: `resources.register(Resource(k
   daya terdaftar. Kunci pencocok impor = `code` (ditambah company bila ada).
 
 Pagar supaya modul baru tidak salah diam-diam:
-- Pendaftaran gagal saat startup bila model ber-`company_id` tidak dibatasi scope company, atau `company_id` bisa diubah.
+- Pendaftaran gagal saat startup bila kolom `company_id`, `branch_id`, atau `warehouse_id` tidak dipetakan ke scope, bila
+  `company_id` bisa diubah, atau bila kolom FK yang bisa diisi tidak punya `ref`.
 - Meta-test: setiap turunan `ResourceService` di `app` terdaftar, dan setiap kunci `ref` punya target.
 - `TenantRepository.update` menolak dokumen terposting (`record.posted_locked`), seperti `soft_delete`.
-- Generator (tahap C) wajib mengirim `access` di setiap panggilan create/update/list. Tanpa `access`, service menganggapnya
+- **Syarat sebelum modul dokumen pertama** (belum dikerjakan): `is_posted` hanya menilai baris itu sendiri. Baris anak
+  dokumen terposting masih bisa ditambah, diubah, dihapus, atau dipulihkan; perubahan atribut ORM langsung juga lolos.
+  Perlu pemeriksaan induk di keempat jalur itu dan listener `before_flush`, dengan pengecualian sempit untuk jurnal balik.
+- Modul hasil generate adalah modul non-core: setiap rute memakai `require_module`, dan modul otomatis masuk paket
+  Business/Enterprise. Trial/Starter ditambah dengan sadar per modul.
+- Migrasi modul memberi izin barunya ke role Admin tenant lama (`app/core/iam/admin_sync.py`, Keputusan PO 10 di ADR 0020).
+- Generator mengirim `access` di setiap panggilan create/update/list. Tanpa `access`, service menganggapnya
   penulisan sistem dan tidak menegakkan field kustom wajib.
 
 ### 5. Tahapan
-- **A** (PR ini): lapisan bersama di framework; `org` pindah ke sana tanpa mengubah kontrak API.
-- **B**: registry sumber daya, pemeriksaan rujukan, impor, dan ekspor generik.
-- **C**: `scripts/new_module.py` untuk backend, contoh spesifikasi, dan test yang meng-generate modul lalu menjalankan
-  lint, mypy, migrasi, dan test hasilnya.
+- **A** (selesai): lapisan bersama di framework; `org` pindah ke sana tanpa mengubah kontrak API.
+- **B** (selesai): registry sumber daya, pemeriksaan rujukan, impor, dan ekspor generik.
+- **C** (selesai): `scripts/new_module.py` untuk backend, contoh spesifikasi, dan `scripts/check_generator.sh` (CI) yang
+  meng-generate modul di salinan repo lalu menjalankan lint, mypy, migrasi, dan test hasilnya.
 - **D**: halaman web, penomoran, dan approval dari spesifikasi. Sesudah itu #23 (modul contoh).
 
 ## Konsekuensi

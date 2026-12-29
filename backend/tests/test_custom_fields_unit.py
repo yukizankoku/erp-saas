@@ -32,6 +32,7 @@ from app.framework.custom_fields.validated import ValidatedCustomFields
 from app.framework.custom_fields.visibility import is_editable, is_visible
 from app.framework.errors import _MESSAGES, ProblemError
 from app.framework.record import BaseRecord
+from app.modules.generated import GENERATED_MODULES
 from app.modules.org import custom_fields as _org_cf  # noqa: F401
 from app.modules.org.models import Branch, Company
 from app.modules.org.repositories import CompanyRepository
@@ -335,7 +336,8 @@ def test_registry_and_gin_indexes_are_consistent() -> None:
         e.key: e.model for e in customizable.entries() if e.model.__module__.startswith("app.")
     }
     assert declared == registered
-    assert set(declared) == {"org.company", "org.branch", "org.warehouse"}
+    by_hand = {key for key in declared if key.split(".")[0] not in GENERATED_MODULES}
+    assert by_hand == {"org.company", "org.branch", "org.warehouse"}
     for key, model in declared.items():
         table = model.__table__
         gin = [

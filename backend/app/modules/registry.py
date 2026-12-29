@@ -1,6 +1,7 @@
 """Memuat manifest semua modul, deklarasi permission-nya, dan `module_registry` (ADR 0008 §3, 0012).
 
-Modul baru menambahkan manifest-nya ke `MANIFESTS`. Impor `permissions.py` tiap manifest dilakukan
+Modul baru menambahkan manifest-nya ke `MANIFESTS`; modul hasil `scripts/new_module.py` masuk
+lewat `generated.py`. Impor `permissions.py` tiap manifest dilakukan
 di sini sebelum validasi dan sebelum `require_permission(...)` dievaluasi pada deklarasi route.
 Manifest tak valid (dependensi hilang, siklus, duplikat, permission menu tak terdaftar) membuat
 impor ini — jadi startup aplikasi — gagal (fail fast).
@@ -11,6 +12,7 @@ from importlib import import_module
 from app.core.iam.registry import registry
 from app.core.modules.manifest import ModuleManifest
 from app.core.modules.registry import ManifestError, ModuleRegistry
+from app.modules import generated
 from app.modules.approval.manifest import manifest as _approval
 from app.modules.attachments.manifest import manifest as _attachments
 from app.modules.audit.manifest import manifest as _audit
@@ -41,6 +43,7 @@ MANIFESTS: tuple[ModuleManifest, ...] = (
     _approval,
     _meta,
     _plans,
+    *generated.GENERATED_MANIFESTS,
 )
 
 

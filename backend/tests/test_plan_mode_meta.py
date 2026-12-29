@@ -17,7 +17,9 @@ from app.core.iam.markers import (
 )
 from app.core.plans.catalog import STATUSES
 from app.core.plans.service import ARCHIVED_STATUSES, READ_ONLY, WRITABLE_STATUSES
+from app.framework.resource_registry import resources
 from app.main import create_app
+from app.modules.generated import GENERATED_MODULES
 from tests.test_route_access_meta import _walk, api_routes, route_markers
 
 READ_ONLY_EXCEPTIONS: dict[tuple[str, str], str] = {
@@ -121,7 +123,12 @@ def test_plan_mode_exceptions_match_the_whitelist() -> None:
     )
     assert {k for k, (mode, _) in marked.items() if mode == ALLOW_ARCHIVED} == set(
         ARCHIVED_EXCEPTIONS
-    )
+    ) | {
+        # Ekspor daftar modul hasil generate: tenant arsip tetap bisa mengambil datanya.
+        ("GET", f"/api/v1{resources.require(key).ui.endpoints.base}/export")
+        for key in resources
+        if key.split(".")[0] in GENERATED_MODULES
+    }
 
 
 def test_plan_mode_markers_sit_on_tenant_routes_only() -> None:
