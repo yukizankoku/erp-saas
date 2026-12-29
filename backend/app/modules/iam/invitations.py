@@ -484,6 +484,7 @@ async def register(
                     full_name=full_name,
                     password_hash=password_hash,
                     locale=lang,
+                    email_verified=usable.channel == "email",
                 )
         except IntegrityError:  # akun dibuat bersamaan, mis. undangan dari tenant lain
             raise InvitationAccountExists() from None
@@ -522,7 +523,8 @@ async def _claim(session: AsyncSession, token: str) -> _Usable:
 
 
 async def _activate(session: AsyncSession, tenant_id: UUID, usable: _Usable, user_id: UUID) -> None:
-    """Sambungkan membership `invited` ke user dan habiskan kedua token."""
+    """Sambungkan membership `invited` ke user dan habiskan kedua token. Akun lama yang bergabung
+    tidak menjadi terbukti emailnya: pembuat akunnya bisa masih tahu kata sandinya (ADR 0006 §6)."""
     with tenant_context(tenant_id, user_id=user_id):
         members = MembershipRepository(session)
         membership = await members.get(usable.invitation.membership_id)

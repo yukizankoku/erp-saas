@@ -10,10 +10,11 @@ from uuid import UUID, uuid4
 import httpx
 import pytest
 from sqlalchemy import text
-from sqlalchemy.ext.asyncio import AsyncEngine
+from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
 
 from app.core.config import get_settings
 from app.core.email_outbox import render_template
+from app.modules.iam.provisioning import OwnerEmailUnverified, provision_tenant
 from app.modules.iam.services import ScopeSpec
 from tests.integration.iam_helpers import (
     PASSWORD,
@@ -564,3 +565,43 @@ async def test_lookup_does_not_wait_forever_for_an_admin_change(
         blocked = await client.post(f"{API}/lookup", json={"token": token})
         assert blocked.status_code == 409
     assert (await client.post(f"{API}/lookup", json={"token": token})).status_code == 200
+
+
+async def test_only_registering_with_the_emailed_token_proves_the_address(
+    app: Any, client: httpx.AsyncClient, world: World, owner: Headers, admin_engine: AsyncEngine
+) -> None:
+    """#289: tautan salinan bisa dipakai siapa pun, jadi email akunnya belum terbukti."""
+    proven = "SELECT email_verified_at IS NOT NULL FROM users WHERE email = :e"
+    by_link, link = await _new_link(client, owner)
+    assert (await _register(client, link)).status_code == 201
+    assert await _scalar(admin_engine, proven, e=by_link["email"]) is False
+
+    by_email = _email()
+    assert (await _invite(client, owner, by_email, send_email=True)).status_code == 201
+    token = (await _outbox(admin_engine, by_email))[0]["params"]["token"]
+    assert (await _register(client, token)).status_code == 201
+    assert await _scalar(admin_engine, proven, e=by_email) is True
+
+    # Akun yang belum terbukti tidak bisa menjadi Owner tenant baru …
+    user_id = await _scalar(
+        admin_engine, "SELECT id FROM users WHERE email = :e", e=by_link["email"]
+    )
+    async with AsyncSession(admin_engine) as session:
+        with pytest.raises(OwnerEmailUnverified):
+            await provision_tenant(session, name="X", slug=_email(), owner_user_id=user_id)
+    # … dan bergabung lewat undangan email pun tidak cukup: pembuat akunnya bisa masih tahu kata
+    # sandinya, lalu memasang MFA yang tidak lagi lepas saat reset.
+    other = await build_world(admin_engine)
+    sql = "SELECT email FROM users WHERE id = :u"
+    other_owner = await _scalar(admin_engine, sql, u=other.owner_id)
+    headers = await tenant_headers(app, client, other.owner_id, other_owner, other.tenant_id)
+    sent = await _invite(client, headers, by_link["email"], send_email=True)
+    assert sent.status_code == 201
+    token = (await _outbox(admin_engine, by_link["email"]))[0]["params"]["token"]
+    body = {"email": by_link["email"], "password": PASSWORD}
+    access = (await client.post("/api/v1/auth/login", json=body)).json()["access_token"]
+    joined = await client.post(
+        f"{API}/accept", json={"token": token}, headers={"Authorization": f"Bearer {access}"}
+    )
+    assert joined.status_code == 200, joined.text
+    assert await _scalar(admin_engine, proven, e=by_link["email"]) is False

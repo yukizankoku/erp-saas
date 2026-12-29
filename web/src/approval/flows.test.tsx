@@ -410,7 +410,8 @@ describe("Alur approval", () => {
       const box = screen.getByRole("combobox", { name: "Anggota" });
       fireEvent.change(box, { target: { value: "bud" } });
       const option = await screen.findByRole("option", { name: "Budi (budi@example.com)" });
-      expect(scroll.mock.contexts).toContain(screen.getByRole("listbox"));
+      // Digulir di dalam efek, yang bisa berjalan sesaat setelah pilihannya muncul di DOM.
+      await waitFor(() => expect(scroll.mock.contexts).toContain(screen.getByRole("listbox")));
       fireEvent.keyDown(box, { key: "ArrowDown" });
       expect(scroll.mock.contexts).toContain(option);
       fireEvent.click(option);

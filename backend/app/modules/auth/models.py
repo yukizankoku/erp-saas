@@ -54,6 +54,9 @@ class User(Base):
     full_name: Mapped[str] = mapped_column(String(200), server_default=text("''"))
     password_hash: Mapped[str | None] = mapped_column(String(255))
     is_active: Mapped[bool] = mapped_column(Boolean, server_default=text("true"))
+    # Terisi bila pemilik akun terbukti bisa membaca email itu (ADR 0006 §6). NULL = akun dibuat
+    # lewat tautan undangan yang disalin; pembuatnya mungkin bukan pemilik alamatnya.
+    email_verified_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     # Kebijakan MFA per user (ADR 0007); dibaca lewat `mfa_required_for` (P1-05: aturan role).
     mfa_required: Mapped[bool] = mapped_column(Boolean, server_default=text("false"))
     # Preferensi profil; NULL = pakai default company/browser.
