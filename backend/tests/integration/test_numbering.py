@@ -1,7 +1,7 @@
 """Integrasi penomoran dokumen pada skema migrasi, lewat role aplikasi (RLS aktif)."""
 
 import asyncio
-from collections.abc import AsyncIterator, Iterator
+from collections.abc import AsyncIterator, Collection, Iterator
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime
 from typing import Any
@@ -21,12 +21,14 @@ from sqlalchemy.pool import NullPool
 from app.core.ids import uuid7
 from app.core.tenancy.context import tenant_context
 from app.framework.errors import RecordNotFound, RecordReferenceInvalid
+from app.modules.numbering import service
 from app.modules.numbering.errors import (
     InvalidPattern,
     NumberingContextInvalid,
     PatternReused,
     ResetPeriodLocked,
     SeriesBusy,
+    SeriesExhausted,
     SeriesExists,
     SeriesUnavailable,
 )
@@ -279,6 +281,30 @@ async def test_series_validation_and_uniqueness(
         assert off.active is False
     with pytest.raises(SeriesUnavailable):
         await issue(factory, w)
+
+
+async def test_numbers_in_use_are_skipped(
+    admin_engine: AsyncEngine, factory: Factory, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Kode yang diketik manual tidak boleh membuat penerbitan macet di nomor yang sama."""
+    monkeypatch.setattr(service, "SKIP_BATCH", 3)
+    monkeypatch.setattr(service, "SKIP_LIMIT", 9)
+    w = await make_world(admin_engine, factory)
+    await add_series(factory, w, pattern="K{SEQ:3}")
+    used = {f"K{n:03d}" for n in (1, 2, 3, 4, 5, 7)}
+
+    async def taken(codes: Collection[str]) -> set[str]:
+        return used & set(codes)
+
+    assert await issue(factory, w, taken=taken, commit=False) == "K006"
+    assert await issue(factory, w, taken=taken) == "K006"  # rollback mengembalikannya
+    assert await issue(factory, w, taken=taken) == "K008"
+    assert await issue(factory, w) == "K009"
+    used |= {f"K{n:03d}" for n in range(10, 20)}
+    with pytest.raises(SeriesExhausted):
+        await issue(factory, w, taken=taken)
+    used.discard("K019")
+    assert await issue(factory, w, taken=taken) == "K019"
 
 
 async def test_resolution_prefers_device_then_branch(

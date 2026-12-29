@@ -68,6 +68,8 @@ export interface FieldMeta {
   nullable?: boolean;
   /** Kunci i18n keterangan di bawah isian (diatur halaman). */
   hintKey?: string;
+  /** Kosong saat buat = server mengisi nomor dari seri penomoran; wajib setelah record ada. */
+  autoNumber?: boolean;
   /** Saran isian teks (diatur halaman). */
   suggestions?: string[];
 }

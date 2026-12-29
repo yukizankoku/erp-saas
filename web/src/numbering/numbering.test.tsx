@@ -155,6 +155,14 @@ describe("Penomoran: buat", () => {
     expect(f.calls.filter((c) => c.key === `GET ${API}`).length).toBe(2);
   });
 
+  it("menyarankan jenis dokumen yang dikenal aplikasi", async () => {
+    setup({ "GET /api/v1/numbering/doc-types": () => jsonResponse(200, { items: ["org.branch"] }) });
+    await ready();
+    const input = screen.getByLabelText("Jenis dokumen");
+    await waitFor(() => expect(document.querySelector(`#${input.getAttribute("list")} option`)).toHaveValue("org.branch"));
+    expect(document.querySelector("#num-doc-types option")).toHaveTextContent("Cabang");
+  });
+
   it("validasi lokal: jenis dokumen dan token reset; tidak ada POST", async () => {
     const f = setup();
     await ready();

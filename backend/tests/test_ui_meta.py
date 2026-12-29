@@ -101,6 +101,7 @@ _FIELD_KEYS = {
     "key", "labelKey", "type", "required", "readOnly", "listDefault", "searchable", "sortable",
     "filterable", "groupable", "exportable", "immutable", "filterOps", "maxLength", "options",
     "ref", "widget", "tab", "readPerm", "writePerm", "defaultValue", "nullable",
+    "autoNumber",
 }  # fmt: skip
 
 

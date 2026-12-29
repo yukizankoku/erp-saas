@@ -6,7 +6,7 @@ dan `before_delete`. Urutan pemeriksaan tetap: ada/terlihat (404) → scope tuli
 galat sesi wajib di-rollback oleh pemanggil.
 """
 
-from collections.abc import Awaitable, Mapping, Sequence
+from collections.abc import Awaitable, Collection, Mapping, Sequence
 from typing import Any
 from uuid import UUID
 
@@ -28,10 +28,17 @@ from app.framework.list_query import (
     apply_list_query,
     split_custom_filters,
 )
+from app.framework.plan_quota import prepare_quota_lock
 from app.framework.record import BaseRecord
 from app.framework.repository import UNIQUE_VIOLATION, TenantRepository
-from app.framework.resource_registry import check_references, reference_labels, references_of
+from app.framework.resource_registry import (
+    check_references,
+    is_numbered,
+    reference_labels,
+    references_of,
+)
 from app.framework.resource_schemas import RecordRead
+from app.framework.scope import scope_columns
 
 
 async def saved[T](write: Awaitable[T]) -> T:
@@ -209,10 +216,39 @@ class ResourceService[T: BaseRecord, C: BaseModel, U: BaseModel]:
 
     async def validate(self, values: Mapping[str, Any], record: T | None) -> None:
         """Aturan modul atas `values` yang akan disimpan (create: `record` None; update: hanya
-        kolom yang berubah). Rujukan (`FieldUI(ref=...)`) sudah diperiksa sebelumnya."""
+        kolom yang berubah). Rujukan (`FieldUI(ref=...)`) sudah diperiksa sebelumnya. `code` masih
+        None bila nomornya akan diambil dari seri penomoran."""
 
     async def before_delete(self, record: T) -> None:
         """Aturan modul sebelum soft delete, mis. tolak selama masih dipakai."""
+
+    async def _next_code(self, values: Mapping[str, Any]) -> str:
+        """Kode dari seri penomoran milik model ini (`__numbered__`, ADR 0021 §7). Diambil terakhir
+        agar kunci seri ditahan sesingkat mungkin; scope penulis sudah diperiksa pemanggil."""
+        from app.modules.numbering.service import NumberingService  # lokal: impor melingkar
+
+        model: Any = self.repository.model
+        company_id: UUID = values["company_id"]
+        branch = scope_columns(model).get("branch")
+
+        async def taken(codes: Collection[str]) -> set[str]:
+            # Tanpa scope: kode unik per company, juga terhadap cabang yang tidak terlihat penulis.
+            rows = await self.session.scalars(
+                sa.select(model.code).where(
+                    model.tenant_id == await ensure_tenant_bound(self.session),
+                    model.company_id == company_id,
+                    model.deleted_at.is_(None),
+                    model.code.in_(codes),
+                )
+            )
+            return set(rows)
+
+        # Kunci seri maupun kode yang sedang diimpor orang lain ditunggu maks. 3 detik → 409, agar
+        # satu impor panjang tidak menahan semua penyimpanan bernomor beserta koneksinya.
+        await prepare_quota_lock(self.session, "numbering")
+        return await NumberingService(self.session).next_number(
+            self.model_key, company_id, values.get(branch) if branch else None, taken=taken
+        )
 
     async def _check(self, values: Mapping[str, Any], record: T | None) -> None:
         company_id = values.get("company_id") if record is None else _company_of(record)
@@ -252,6 +288,8 @@ class ResourceService[T: BaseRecord, C: BaseModel, U: BaseModel]:
             access,
             None,
         )
+        if is_numbered(self.repository.model) and values.get("code") is None:
+            values["code"] = await self._next_code(values)
         return await saved(self.records.create(values))
 
     async def update(

@@ -14,6 +14,7 @@ resources:
   - name: contact
     plural: contacts
     label: {id: Kontak, en: Contact}
+    numbering: true  # kode kosong = nomor otomatis dari seri `contacts.contact`
     fields:
       - {name: name, type: text, required: true, label: {id: Nama, en: Name}}
       - name: kind

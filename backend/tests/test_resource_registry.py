@@ -181,3 +181,23 @@ def test_text_inside_lists_is_checked() -> None:
     for bad in ("a\x00", "\ud800"):
         with pytest.raises(ValidationError):
             Tagged(tags=["ok", bad])
+
+
+def test_numbered_record_needs_a_company_and_an_optional_code() -> None:
+    class Required(BaseModel):
+        code: str
+
+    class Optional(BaseModel):
+        code: str | None = None
+
+    def resource(schema: type[BaseModel], **changes: Any) -> Resource:
+        made = _resource(**changes)
+        made.model.__numbered__ = True
+        made.model.__ui__.create_schema = schema
+        return made
+
+    with pytest.raises(ValueError, match="must be optional"):
+        ResourceRegistry().register(resource(Required))
+    with pytest.raises(ValueError, match="numbered record needs a company"):
+        ResourceRegistry().register(resource(Optional, company=False, __scope_columns__={}))
+    ResourceRegistry().register(resource(Optional))

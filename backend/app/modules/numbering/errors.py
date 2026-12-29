@@ -21,6 +21,13 @@ class SeriesUnavailable(RecordError):
     status_code = 422
 
 
+class SeriesExhausted(RecordError):
+    """Terlalu banyak nomor berurutan sudah dipakai kode manual; pola perlu diganti."""
+
+    code = "numbering.series_exhausted"
+    status_code = 409
+
+
 class NumberingContextInvalid(RecordError):
     """Cabang tidak ada / bukan milik company, atau pola butuh `{BRANCH}` tanpa cabang."""
 

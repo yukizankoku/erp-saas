@@ -81,7 +81,7 @@ Pagar supaya modul baru tidak salah diam-diam:
 - **B** (selesai): registry sumber daya, pemeriksaan rujukan, impor, dan ekspor generik.
 - **C** (selesai): `scripts/new_module.py` untuk backend, contoh spesifikasi, dan `scripts/check_generator.sh` (CI) yang
   meng-generate modul di salinan repo lalu menjalankan lint, mypy, migrasi, dan test hasilnya.
-- **D**: D-1 halaman web generik (selesai, §6), D-2 penomoran, D-3 approval dari spesifikasi. Sesudah itu #23 (modul contoh).
+- **D**: D-1 halaman web generik (selesai, §6), D-2 penomoran (selesai, §7), D-3 approval dari spesifikasi. Sesudah itu #23 (modul contoh).
 
 ### 6. Halaman web tanpa kode per modul
 - `MenuItem.model` menyebut kunci model `__ui__`. `GET /modules/menu` meneruskannya, dan `MenuRoute` membuka halaman
@@ -91,6 +91,19 @@ Pagar supaya modul baru tidak salah diam-diam:
   terpasang di belakang form, sehingga posisi gulir dan filter bertahan.
 - Modul yang butuh layar khusus mendaftarkan rutenya di `web/src/routes.tsx`; rute itu menang atas halaman generik.
 - Test backend memastikan setiap `MenuItem.model` punya metadata dan memakai izin `view` yang sama.
+
+### 7. Nomor otomatis dari seri penomoran
+- `numbering: true` di spesifikasi memberi model `__numbered__ = True`. `code` yang dikosongkan saat membuat record diisi
+  dari seri penomoran (ADR 0011) dengan jenis dokumen = kunci model, mis. `contacts.contact`. Kode yang diketik tetap
+  dipakai apa adanya. Hanya untuk data per company; bila record punya cabang, seri cabang itu didahulukan.
+- `ResourceService.create` mengambil nomor paling akhir, setelah scope, rujukan, aturan modul, dan field kustom lolos.
+  Kunci seri jadi ditahan sesingkat mungkin, dan isian yang ditolak tidak menghabiskan nomor.
+- Nomor yang sudah dipakai kode manual dilewati (`next_number(taken=...)`), juga bila record itu di cabang yang tidak
+  terlihat penulis. Tanpa ini penerbitan macet: simpan gagal, rollback mengembalikan nomor yang sama, dan seterusnya.
+- Tanpa seri aktif, simpan ditolak (`numbering.series_unavailable`). Seri tidak dibuat otomatis, karena pola nomor adalah
+  keputusan admin; `GET /numbering/doc-types` memberi saran jenis dokumennya.
+- Impor tetap mewajibkan `code`, karena kolom itu kunci pencocoknya. Dokumen yang nomornya tidak boleh diketik (faktur,
+  jurnal) menolak `code` di `validate`; opsi khususnya ditambahkan bersama modul dokumen pertama.
 
 ## Konsekuensi
 - Perbaikan di `ResourceService` berlaku ke semua modul sekaligus; sebaliknya, regresi di sana juga. Karena itu perubahan

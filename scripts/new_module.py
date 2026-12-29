@@ -89,6 +89,7 @@ class ResourceSpec(_Strict):
     label: Label
     scope: Literal["company", "tenant"] = "company"
     title: Name = "name"
+    numbering: bool = False  # `code` kosong = nomor dari seri penomoran `<modul>.<sumber daya>`
     fields: tuple[FieldSpec, ...] = Field(min_length=1, max_length=60)
 
     @model_validator(mode="after")
@@ -101,6 +102,8 @@ class ResourceSpec(_Strict):
             raise ValueError(f"{self.name}: title {self.title!r} must be a required text field")
         if keyword.iskeyword(self.name) or self.name == self.plural:
             raise ValueError(f"{self.name}: name must differ from plural and not be a keyword")
+        if self.numbering and not self.in_company:
+            raise ValueError(f"{self.name}: numbering needs scope company")
         scoped = [f.ref for f in self.fields if f.ref in SCOPE_REFS]
         if len(set(scoped)) != len(scoped):
             raise ValueError(f"{self.name}: at most one field may point to each of {scoped}")
@@ -113,6 +116,10 @@ class ResourceSpec(_Strict):
     @property
     def in_company(self) -> bool:
         return self.scope == "company"
+
+    @property
+    def code_max(self) -> int:
+        return 64 if self.numbering else 32  # nomor hasil pola maks. 64 (ADR 0011 §9)
 
 
 class ModuleSpec(_Strict):
@@ -222,13 +229,16 @@ def render_schemas(spec: ModuleSpec) -> str:
         "from app.framework.resource_schemas import (CleanInput, CustomFieldsIn, DecimalIn, "
         "DecimalStr, ListPage, PatchInput, RecordRead)\n",
     ]
-    code = "Field(min_length=1, max_length=32)"
     for r in spec.resources:
+        limits = f"min_length=1, max_length={r.code_max}"
+        code = f"str = Field({limits})"
+        if r.numbering:
+            code = f"str | None = Field(default=None, {limits})"
         company = "    company_id: UUID\n" if r.in_company else ""
         nullable = [f.name for f in r.fields if not f.required and f.type != "bool"]
         out.append(f"""
 class {r.cls}Create(CleanInput):
-{company}    code: str = {code}
+{company}    code: {code}
 {chr(10).join(_input(f, patch=False) for f in r.fields)}
     custom_fields: CustomFieldsIn = Field(default_factory=dict)
 
@@ -236,7 +246,7 @@ class {r.cls}Create(CleanInput):
 class {r.cls}Update(PatchInput):
     nullable = frozenset({_tuple(nullable)})
 
-    code: str | None = Field(default=None, min_length=1, max_length=32)
+    code: str | None = Field(default=None, {limits})
 {chr(10).join(_input(f, patch=True) for f in r.fields)}
     custom_fields: CustomFieldsIn | None = None
 
@@ -289,16 +299,17 @@ def _model(spec: ModuleSpec, r: ResourceSpec, targets: dict[str, Target]) -> str
             allowed = ", ".join(f"'{o}'" for o in f.options)
             args.append(f'CheckConstraint("{f.name} IN ({allowed})", name="{f.name}")')
     columns_sql = ["    company_id: Mapped[UUID] = tenant_fk_column()"] if r.in_company else []
-    columns_sql.append("    code: Mapped[str] = mapped_column(String(32))")
+    columns_sql.append(f"    code: Mapped[str] = mapped_column(String({r.code_max}))")
     for f in r.fields:
         annotation, column = _column(f)
         columns_sql.append(f"    {f.name}: Mapped[{annotation}] = {column}")
+    numbered = "\n    __numbered__ = True" if r.numbering else ""
     listed = ["code", *[f.name for f in r.fields if f.type != "long_text"][:5]]
     return f"""
 class {r.cls}(BaseRecord, Base):
     __tablename__ = "{table}"
     __custom_fields_model__: ClassVar[str] = "{key}"
-    __recyclable__ = True
+    __recyclable__ = True{numbered}
     __recycle_search__ = ("code", "{r.title}")
     __recycle_permissions__: ClassVar[dict[str, str]] = {{
         "view": "{key}.view", "delete": "{key}.delete",
@@ -597,6 +608,7 @@ def render_manifest(spec: ModuleSpec) -> str:
         for n, r in enumerate(spec.resources, 1)
     )
     needs = {str(f.ref).split(".")[0] for r in spec.resources for f in r.fields if f.ref} | {"org"}
+    needs |= {"numbering"} if any(r.numbering for r in spec.resources) else set()
     return f"""{HEADER}from app.core.modules.manifest import MenuItem, ModuleManifest
 
 manifest = ModuleManifest(

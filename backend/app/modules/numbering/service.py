@@ -4,7 +4,8 @@ Service tidak commit: nomor ikut transaksi pemanggil (rollback mengembalikan nom
 error dari service, sesi wajib di-rollback oleh pemanggil.
 """
 
-from collections.abc import AsyncIterator, Sequence
+import logging
+from collections.abc import AsyncIterator, Awaitable, Callable, Collection, Sequence
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime
 from uuid import UUID
@@ -24,6 +25,7 @@ from app.modules.numbering.errors import (
     PatternReused,
     ResetPeriodLocked,
     SeriesBusy,
+    SeriesExhausted,
     SeriesExists,
     SeriesUnavailable,
 )
@@ -41,6 +43,8 @@ from app.modules.numbering.schemas import SeriesCreate, SeriesUpdate
 from app.modules.org.models import Branch, Company
 from app.modules.org.services import BranchService, CompanyService
 
+logger = logging.getLogger(__name__)
+
 
 def _is_unique_violation(exc: IntegrityError) -> bool:
     return getattr(exc.orig, "sqlstate", None) == UNIQUE_VIOLATION
@@ -50,6 +54,11 @@ COUNTER_PERIOD_INDEX = "uq_number_series_counters_tenant_id_series_id_period_key
 SCOPE_INDEX = "uq_number_series_scope"
 LOCK_NOT_AVAILABLE = "55P03"
 CONFIG_LOCK_TIMEOUT_MS = 3000  # hanya tulis konfigurasi seri; `next_number` tetap menunggu
+SKIP_BATCH = 500  # nomor per query saat melewati kode yang sudah dipakai
+SKIP_LIMIT = 50_000
+
+# Kode → mana yang sudah dipakai record aktif.
+Taken = Callable[[Collection[str]], Awaitable[set[str]]]
 
 
 def _violates(exc: IntegrityError, index: str) -> bool:
@@ -329,8 +338,13 @@ class NumberingService:
         branch_id: UUID | None = None,
         device_id: str | None = None,
         at: datetime | None = None,
+        *,
+        taken: Taken | None = None,
     ) -> str:
         """Nomor berikutnya; dipanggil di transaksi yang sama dengan penyimpanan dokumen.
+
+        `taken` = nomor mana yang sudah dipakai (kode yang diketik manual). Nomor itu dilewati;
+        tanpa ini penerbitan akan selalu gagal di nomor yang sama, karena rollback mengembalikannya.
 
         Mengambil lock baris (seri, lalu counter) yang ditahan sampai commit/rollback. Pemanggil
         yang mengambil beberapa seri dalam satu transaksi WAJIB mengambilnya dalam urutan tetap
@@ -354,14 +368,35 @@ class NumberingService:
         except InvalidPattern as exc:  # data rusak/di-edit manual
             raise NumberingContextInvalid() from exc
         local, branch_code, company_code = self._render_context(parsed, company, branch, at)
-        seq = await self._take(series.id, period_key(series.reset_period, local))
-        return render(
-            parsed,
-            seq=seq,
-            local=local,
-            branch=branch_code,
-            company=company_code,
+
+        def number(seq: int) -> str:
+            return render(parsed, seq=seq, local=local, branch=branch_code, company=company_code)
+
+        key = period_key(series.reset_period, local)
+        seq = await self._take(series.id, key)
+        if taken is not None and number(seq) in await taken([number(seq)]):
+            seq = await self._skip_taken(series.id, key, seq + 1, number, taken)
+        return number(seq)
+
+    async def _skip_taken(
+        self, series_id: UUID, key: str, start: int, number: Callable[[int], str], taken: Taken
+    ) -> int:
+        """Nomor bebas pertama mulai `start`; counter (sudah dikunci `_take`) maju melewatinya."""
+        for first in range(start, start + SKIP_LIMIT, SKIP_BATCH):
+            batch = {number(seq): seq for seq in range(first, first + SKIP_BATCH)}
+            used = await taken(batch)
+            free = next((seq for text, seq in batch.items() if text not in used), None)
+            if free is not None:
+                counter = await self._lock_counter(series_id, key)
+                if counter is None:  # tak mungkin: `_take` baru saja membuat atau menaikkannya
+                    raise RuntimeError("number counter vanished while locked")
+                counter.next_value = free + 1
+                await self.session.flush()
+                return free
+        logger.warning(
+            "number series exhausted by manual codes", extra={"series_id": str(series_id)}
         )
+        raise SeriesExhausted()
 
     async def _lock_counter(self, series_id: UUID, key: str) -> NumberSeriesCounter | None:
         c = NumberSeriesCounter  # model lain dari repository seri: kriteria tenant eksplisit

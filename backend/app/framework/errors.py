@@ -658,11 +658,23 @@ _MESSAGES: dict[str, dict[str, tuple[str, str]]] = {
     "numbering.series_unavailable": {
         "id": (
             "Seri penomoran tidak tersedia",
-            "Tidak ada seri penomoran aktif untuk dokumen ini.",
+            "Belum ada seri penomoran aktif untuk data ini. Isi nomornya sendiri, atau buat seri "
+            "di menu Penomoran Dokumen.",
         ),
         "en": (
             "Numbering series unavailable",
-            "There is no active numbering series for this document.",
+            "There is no active numbering series for this record. Enter the number yourself, or "
+            "create a series under Document Numbering.",
+        ),
+    },
+    "numbering.series_exhausted": {
+        "id": (
+            "Nomor seri sudah terpakai",
+            "Nomor berikutnya di seri ini sudah dipakai data lain. Ganti awalan pola seri.",
+        ),
+        "en": (
+            "Series numbers already used",
+            "The next numbers of this series are used by other records. Change the pattern prefix.",
         ),
     },
     "numbering.context_invalid": {

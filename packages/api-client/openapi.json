@@ -1279,6 +1279,23 @@
         "title": "DeletedPage",
         "type": "object"
       },
+      "DocTypeList": {
+        "description": "Jenis dokumen yang nomornya bisa diterbitkan otomatis; nama tampil = `model.<kunci>`.",
+        "properties": {
+          "items": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Items",
+            "type": "array"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "title": "DocTypeList",
+        "type": "object"
+      },
       "DownloadResponse": {
         "properties": {
           "expires_at": {
@@ -11531,6 +11548,61 @@
         "summary": "Mark Read",
         "tags": [
           "notifications"
+        ]
+      }
+    },
+    "/api/v1/numbering/doc-types": {
+      "get": {
+        "description": "Bantuan mengisi `doc_type` seri: hanya data yang boleh dilihat pemanggil.",
+        "operationId": "list_doc_types_api_v1_numbering_doc_types_get",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "X-Company-Id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Company-Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DocTypeList"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "List Doc Types",
+        "tags": [
+          "numbering"
         ]
       }
     },
