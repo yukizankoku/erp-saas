@@ -75,7 +75,7 @@ async def test_crud_references_scope_and_files(
     assert (changed.json()["credit_limit"], changed.json()["is_taxable"]) == (None, True)
     assert (await client.patch(url, headers=owner | etag, json={"name": "X"})).status_code == 409
 
-    # Scope satu cabang: record cabang lain (dan tanpa cabang) tidak terlihat.
+    # Pengguna di company lain tidak melihat record ini.
     codes = [f"contacts.contact.{a}" for a in ("view", "create", "edit")]
     scopes = [ScopeSpec(company_id=world.company_y, branch_id=far)]
     other = await _member(app, client, admin_engine, world, codes, scopes)
@@ -109,6 +109,126 @@ async def test_crud_references_scope_and_files(
     latest = (await client.get(url, headers=owner)).headers["etag"]
     assert (await client.delete(url, headers=owner | {"If-Match": latest})).status_code == 204
     assert (await client.get(url, headers=owner)).status_code == 404
+
+
+async def test_one_branch_of_a_company_never_reaches_another(
+    app: Any, client: httpx.AsyncClient, admin_engine: AsyncEngine, world: World, factory: Factory,
+    ready: None,
+) -> None:  # fmt: skip
+    owner = await _owner(app, client, admin_engine, world)
+    own = await _branch(factory, world, world.company_x, "GX")
+    far = await _branch(factory, world, world.company_x, "GZ")
+    body = {"company_id": str(world.company_x), "name": "PT Satu", "kind": "customer"}
+    ids = {}
+    for code, branch in (("OWN", str(own)), ("FAR", str(far)), ("NONE", None)):
+        made = await client.post(
+            f"{API}/contacts", headers=owner, json=body | {"code": code, "branch_id": branch}
+        )
+        assert made.status_code == 201, made.text
+        ids[code] = made.json()["id"]
+    actions = ("view", "create", "edit", "delete", "export", "import")
+    who = await _member(
+        app, client, admin_engine, world,
+        [f"contacts.contact.{a}" for a in actions] + ["org.branch.view", "core.audit.view"],
+        [ScopeSpec(company_id=world.company_x, branch_id=own)],
+    )  # fmt: skip
+
+    listed = (await client.get(f"{API}/contacts", headers=who)).json()["items"]
+    assert [r["code"] for r in listed] == ["OWN"]
+    out = await client.get(
+        f"{API}/contacts/export", headers=who, params={"format": "csv", "columns": "code"}
+    )
+    assert "OWN" in out.text and "FAR" not in out.text and "NONE" not in out.text
+
+    tag = {"If-Match": '"1"'}
+    for code in ("FAR", "NONE"):
+        url = f"{API}/contacts/{ids[code]}"
+        for answer in (
+            await client.get(url, headers=who),
+            await client.patch(url, headers=who | tag, json={"name": "X"}),
+            await client.delete(url, headers=who | tag),
+            await client.post(f"{url}/submit", headers=who | tag),
+        ):
+            assert answer.status_code == 404, (code, answer.request.method, answer.text)
+        trail = await client.get(f"/api/v1/audit/records/contacts/{ids[code]}", headers=who)
+        assert trail.status_code == 404 or trail.json()["items"] == []
+    # Record sendiri tidak bisa dipindah ke cabang lain, dan yang baru tidak bisa dibuat di sana.
+    for branch in (str(far), None):
+        moved = await client.patch(
+            f"{API}/contacts/{ids['OWN']}", headers=who | tag, json={"branch_id": branch}
+        )
+        assert moved.status_code in (403, 422), moved.text
+        fresh = await client.post(
+            f"{API}/contacts", headers=who, json=body | {"code": "NEW", "branch_id": branch}
+        )
+        assert fresh.status_code in (403, 422), fresh.text
+    company = await _company_code(admin_engine, world)
+    sent = await client.post(
+        f"{API}/contacts/import",
+        headers=who | {"Content-Type": "application/octet-stream"},
+        params={"dry_run": "false"},
+        content=f"company_id,code,name,kind,branch_id\n{company},NEW,PT,customer,GZ\n",
+    )
+    assert sent.status_code != 200 or sent.json()["created"] == 0, sent.text
+    codes = {
+        r["code"] for r in (await client.get(f"{API}/contacts", headers=owner)).json()["items"]
+    }
+    assert codes == {"OWN", "FAR", "NONE"}
+
+
+async def test_personal_data_never_reaches_the_audit_log(
+    app: Any, client: httpx.AsyncClient, admin_engine: AsyncEngine, world: World, factory: Factory,
+    ready: None,
+) -> None:  # fmt: skip
+    """`personal: true`: log audit tidak bisa dihapus, jadi hanya mencatat bahwa isinya berubah."""
+    owner = await _owner(app, client, admin_engine, world)
+    personal = {
+        "email": "rahasia@contoh.test", "phone": "+62811000111",
+        "address": "Jalan Rahasia 1", "notes": "Catatan rahasia",
+    }  # fmt: skip
+    body = {"company_id": str(world.company_x), "code": "C1", "name": "PT Satu", "kind": "customer"}
+    made = await client.post(f"{API}/contacts", headers=owner, json=body | personal)
+    assert made.status_code == 201, made.text
+    assert {k: made.json()[k] for k in personal} == personal
+    url = f"{API}/contacts/{made.json()['id']}"
+
+    # Tetap bisa diekspor, dan nomor telepon kembali utuh saat berkasnya diimpor.
+    columns = "company_id,code,name,kind,phone,email"
+    out = await client.get(
+        f"{API}/contacts/export", headers=owner, params={"format": "csv", "columns": columns}
+    )
+    assert "rahasia@contoh.test" in out.text
+    back = await client.post(
+        f"{API}/contacts/import",
+        headers=owner | {"Content-Type": "application/octet-stream"},
+        params={"dry_run": "false"},
+        content=out.content,
+    )
+    assert back.status_code == 200, back.text
+    latest = await client.get(url, headers=owner)
+    assert latest.json()["phone"] == "+62811000111"
+
+    changed = await client.patch(
+        url,
+        headers=owner | {"If-Match": latest.headers["etag"]},
+        json={"email": "baru@contoh.test"},
+    )
+    tag = {"If-Match": changed.headers["etag"]}
+    assert (await client.delete(url, headers=owner | tag)).status_code == 204
+    purged = await client.delete(f"/api/v1/recycle-bin/contacts/{made.json()['id']}", headers=owner)
+    assert purged.status_code == 204, purged.text
+    async with admin_engine.connect() as conn:
+        rows = (
+            await conn.execute(
+                text("SELECT action, changes::text FROM audit_log WHERE entity_id = :i"),
+                {"i": made.json()["id"]},
+            )
+        ).all()
+    assert {"create", "update", "delete", "purge"} <= {r[0] for r in rows}
+    for action, changes in rows:
+        for value in (*personal.values(), "baru@contoh.test"):
+            assert value not in changes, (action, changes)
+    assert any("[redacted]" in r[1] for r in rows if r[0] == "update")
 
 
 async def test_codes_come_from_the_number_series(

@@ -843,6 +843,15 @@ def test_escape_unicode_variants(value):
     assert escape_formula(value).startswith("'")
 
 
+@pytest.mark.parametrize(
+    "text", ["+62811", "=1", "-5 derajat", "@x", "'t Hart", "'", "''", "O'Neil"]
+)
+def test_a_value_survives_export_then_import(text):
+    from app.framework.imx.escape import escape_formula
+
+    assert cell_to_text(escape_formula(text)) == text
+
+
 def test_escape_other_types_str():
     from uuid import uuid4
 

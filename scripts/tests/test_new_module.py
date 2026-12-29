@@ -37,6 +37,11 @@ def test_the_repository_matches_its_specifications() -> None:
     assert new_module.main(["--check"]) == 0
 
 
+def test_the_check_only_module_is_not_released() -> None:
+    """`module_specs/demo.yaml` hanya untuk check_generator.sh, yang bekerja di salinan repo."""
+    assert not (ROOT / "backend/app/modules/demo").exists()
+
+
 @pytest.mark.parametrize(
     ("data", "message"),
     [

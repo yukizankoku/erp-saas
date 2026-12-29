@@ -27,12 +27,12 @@ resources:
           supplier: {id: Pemasok, en: Supplier}
       - {name: category_id, type: ref, ref: contacts.category, label: {id: Kategori, en: Category}}
       - {name: branch_id, type: ref, ref: org.branch, label: {id: Cabang, en: Branch}}
-      - {name: email, type: text, max: 254, label: {id: Email, en: Email}}
-      - {name: phone, type: text, max: 30, label: {id: Telepon, en: Phone}}
-      - {name: address, type: long_text, max: 1000, label: {id: Alamat, en: Address}}
+      - {name: email, type: text, max: 254, personal: true, label: {id: Email, en: Email}}
+      - {name: phone, type: text, max: 30, personal: true, label: {id: Telepon, en: Phone}}
+      - {name: address, type: long_text, max: 1000, personal: true, label: {id: Alamat, en: Address}}
       - {name: credit_limit, type: money, label: {id: Batas kredit, en: Credit limit}}
       - {name: payment_days, type: integer, label: {id: Tempo bayar (hari), en: Payment term (days)}}
       - {name: discount, type: rate, label: {id: Diskon (%), en: Discount (%)}}
       - {name: since, type: date, label: {id: Bekerja sama sejak, en: Partner since}}
       - {name: is_taxable, type: bool, label: {id: Pengusaha Kena Pajak (PKP), en: VAT registered}}
-      - {name: notes, type: long_text, max: 2000, label: {id: Catatan, en: Notes}}
+      - {name: notes, type: long_text, max: 2000, personal: true, label: {id: Catatan, en: Notes}}

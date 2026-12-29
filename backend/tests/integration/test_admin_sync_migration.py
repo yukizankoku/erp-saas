@@ -46,6 +46,16 @@ def test_frozen_lists_cover_the_admin_template() -> None:
     assert {*CODES, *IMPORT.ADMIN_PERMISSIONS} == by_hand
 
 
+def test_every_module_migration_syncs_the_admin_role() -> None:
+    """Izin yang ditambah ke modul hasil generate butuh migrasi `*_module_<modul>*`."""
+    admin = next(t for t in TEMPLATES if t.key == "admin")
+    versions = BACKEND_DIR / "migrations/versions"
+    files = [f for m in GENERATED_MODULES for f in versions.glob(f"*_module_{m}*.py")]
+    granted = {c for f in files for c in _migration(f.stem).ADMIN_PERMISSIONS}
+    generated = {c for c in admin.expand(registry) if c.split(".")[0] in GENERATED_MODULES}
+    assert granted == generated
+
+
 def _run(connection: Connection, fn: Any, *args: Any) -> None:
     fn(_config(connection), *args)
 

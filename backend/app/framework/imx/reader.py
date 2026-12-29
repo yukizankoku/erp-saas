@@ -14,6 +14,7 @@ from decimal import Decimal
 from typing import Any
 
 from app.framework.errors import ImxError
+from app.framework.imx.escape import unescape_formula
 from app.framework.imx.xlsx import UNCALCULATED, read_sheet
 
 # Set-once; batas panjang sel ditegakkan sendiri setelah membaca (tidak diubah per panggilan).
@@ -156,5 +157,5 @@ def cell_to_text(value: Any) -> str | None:
     if isinstance(value, float):
         # 15 digit seperti yang ditampilkan Excel: 1001.0 → 1001, 0.30000000000000004 → 0.3.
         return format(Decimal(format(value, ".15g")).normalize(), "f") if value else "0"
-    s = str(value).strip()
+    s = unescape_formula(str(value).strip()).strip()
     return s or None

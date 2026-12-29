@@ -1,5 +1,8 @@
 """Modul contacts: tabel, RLS, dan izin role Admin tenant lama (ADR 0021)
 
+Downgrade menghapus tabelnya beserta isinya. Izin role, log audit, lampiran, definisi field kustom,
+seri nomor, dan pengajuan milik modul ini tidak ikut dihapus.
+
 Revision ID: 0026
 Revises: 0025
 """

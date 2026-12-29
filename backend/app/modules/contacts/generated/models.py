@@ -87,6 +87,7 @@ class Contact(BaseRecord, Base):
         link="/contacts/contacts?id={id}",
         label_column="code",
     )
+    __audit_personal__: ClassVar[frozenset[str]] = frozenset({"email", "phone", "address", "notes"})
     __attachment_parent__ = "contacts.contact"
     __recycle_search__ = ("code", "name")
     __recycle_permissions__: ClassVar[dict[str, str]] = {
