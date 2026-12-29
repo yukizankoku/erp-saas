@@ -607,9 +607,10 @@ class CustomFieldService:
         audience: FieldAudience,
     ) -> int:
         """Jumlah data aktif dalam scope aktor yang terisi field ini, dibatasi `MAX_USAGE_COUNT`.
-        Syaratnya sama dengan menghapus: terisi atau tidaknya field tersembunyi juga rahasia."""
+        Terisi atau tidaknya field tersembunyi juga rahasia, dan nilainya dihitung lintas company:
+        semua definisi key itu harus terbuka bagi pemanggil."""
         self.authorize(permissions, row.company_id)
-        self._ensure_unrestricted([row], audience)
+        await self._ensure_key_unrestricted(row.model_key, row.field_key, audience)
         entry = customizable.require(row.model_key)
         await ensure_tenant_bound(self.session)
         stmt = (

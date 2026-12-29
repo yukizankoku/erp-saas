@@ -285,6 +285,11 @@ async def test_a_field_kept_from_a_role_cannot_be_opened_by_it(
     assert (await _patch(client, admin, off, sort_order=1)).status_code == 200
     usage = await client.get(f"{API}/definitions/{fixed['id']}/usage", headers=admin)
     assert _code(usage) == refused
+    # Definisi tenant terbuka, tetapi satu perusahaan membatasinya: jumlahnya ikut tertutup.
+    level = await _create(client, owner, "level")
+    await _create(client, owner, "level", company_id=x, **limits)
+    usage = await client.get(f"{API}/definitions/{level['id']}/usage", headers=admin)
+    assert _code(usage) == refused
     r = await client.post(f"{API}/definitions", headers=admin, json=_body("salary", company_id=x))
     assert _code(r) == refused
     assert (await client.post(f"{API}/definitions", headers=payroll, json=_body("salary"))).status_code == 201  # fmt: skip # noqa: E501
