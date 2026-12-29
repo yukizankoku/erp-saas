@@ -13,17 +13,34 @@ semua INSERT/UPDATE/DELETE ORM massal, `UnguardedDocumentWrite`: galat program, 
 
 `approval_editors` (`approval_editors_column()`) mencatat siapa yang membuat atau mengubah isinya
 sejak terakhir disetujui orang; mereka tidak boleh menyetujuinya (Keputusan PO 30 Des 2026, #310).
+Mengunggah lampiran termasuk mengubah isi (`note_file_editors`, #325).
 """
 
-from collections.abc import Iterator, Mapping
+from collections.abc import Iterable, Iterator, Mapping
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass, field
 from typing import Any
 from uuid import UUID
 
-from sqlalchemy import ARRAY, String, Uuid, event, inspect, text
+from sqlalchemy import (
+    ARRAY,
+    ColumnElement,
+    String,
+    Uuid,
+    all_,
+    case,
+    event,
+    func,
+    inspect,
+    literal,
+    text,
+    update,
+)
+from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import Mapped, Mapper, ORMExecuteState, Session, mapped_column
+from sqlalchemy.orm.attributes import set_committed_value
+from sqlalchemy.orm.util import identity_key
 
 from app.core.tenancy.context import current_user_id
 from app.framework.errors import ApprovalStatusProtected, RecordApprovalPending
@@ -66,6 +83,7 @@ _REGISTRY: dict[str, type[BaseRecord]] = {}
 _engine_transition: ContextVar[bool] = ContextVar("approval_engine_transition", default=False)
 _reopen: ContextVar[bool] = ContextVar("approval_reopen", default=False)
 _kept: ContextVar[tuple[Any, ...]] = ContextVar("approval_kept", default=())
+_EDITOR_NOTE = object()  # tanda pribadi: satu-satunya UPDATE massal yang boleh (note_file_editors)
 
 
 class UnguardedDocumentWrite(RuntimeError):
@@ -162,8 +180,49 @@ def _note_editor(record: BaseRecord) -> None:
     mengosongkannya (engine), bukan persetujuan otomatis tanpa alur."""
     before: list[UUID] = getattr(record, EDITORS_COLUMN) or []  # baris baru: None
     actor = current_user_id()  # None = sistem
-    if actor is not None and actor not in before:
+    if actor is None or actor in before:
+        return
+    state = inspect(record)
+    if not state.persistent:
         setattr(record, EDITORS_COLUMN, [*before, actor])
+        return
+    # Ditambahkan ke isi baris SAAT INI, bukan ke daftar yang termuat: `note_file_editors` tidak
+    # menaikkan `version`, jadi catatannya bisa muncul setelah baris ini dibaca.
+    setattr(record, EDITORS_COLUMN, _with_editor(state.mapper.columns[EDITORS_COLUMN], actor))
+
+
+def _with_editor(editors: ColumnElement[Any], user: UUID) -> ColumnElement[Any]:
+    missing = literal(user) != all_(editors)
+    return case((missing, func.array_append(editors, user)), else_=editors)
+
+
+async def note_file_editors(
+    session: AsyncSession, parent_model: str, parent_id: UUID, users: Iterable[UUID | None]
+) -> None:
+    """Berkas baru di dokumen ikut dinilai penyetuju, jadi pengunggahnya dihitung penyunting (#325).
+
+    UPDATE satu kolom, bukan lewat flush: `version` dan `updated_at` tetap, sehingga form yang
+    sedang terbuka tidak bentrok. No-op bila induknya bukan dokumen ber-`__approval__`.
+    """
+    people = {user for user in users if user is not None}
+    for model in _REGISTRY.values():
+        if getattr(model, "__attachment_parent__", None) != parent_model:
+            continue
+        columns = inspect(model).columns
+        editors = columns[EDITORS_COLUMN]
+        for user in people:
+            noted = await session.scalar(
+                update(model)
+                .where(columns["id"] == parent_id)
+                .values({EDITORS_COLUMN: _with_editor(editors, user)})
+                .values(updated_at=columns["updated_at"], updated_by=columns["updated_by"])
+                .returning(editors)
+                .execution_options(synchronize_session=False, approval_note=_EDITOR_NOTE)
+            )
+            # Objek yang sudah termuat ikut diperbarui, kalau tidak flush berikutnya menimpanya.
+            loaded = session.identity_map.get(identity_key(model, parent_id))
+            if noted is not None and loaded is not None:
+                set_committed_value(loaded, EDITORS_COLUMN, noted)
 
 
 def _changed_columns(state: Any) -> set[str]:
@@ -220,6 +279,8 @@ def _guard_documents(session: Session, flush_context: Any, instances: Any) -> No
 def _refuse_bulk_writes(state: ORMExecuteState) -> None:
     """INSERT/UPDATE/DELETE ORM massal tidak melewati `before_flush`, jadi status tak terperiksa."""
     if not (state.is_insert or state.is_update or state.is_delete):
+        return
+    if state.execution_options.get("approval_note") is _EDITOR_NOTE:
         return
     mapper = state.bind_mapper
     spec = spec_of(mapper.class_) if mapper is not None else None

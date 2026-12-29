@@ -48,6 +48,8 @@ async def attach(
     headers: Headers,
     model: str,
     parent: Any,
+    *,
+    confirm_as: Headers | None = None,
 ) -> httpx.Response:
     """Unggah lengkap (tiket, PUT, konfirmasi); tiket yang ditolak dikembalikan apa adanya."""
     body = {"parent_model": model, "parent_id": str(parent), "filename": "kontrak.pdf"}
@@ -59,7 +61,7 @@ async def attach(
     made = ticket.json()["attachment"]["id"]
     with tenant_context(tenant_id):
         await storage.put(upload_key(UUID(made)), PDF, "application/octet-stream")
-    return await client.post(f"{API}/{made}/confirm", headers=headers)
+    return await client.post(f"{API}/{made}/confirm", headers=confirm_as or headers)
 
 
 async def names(client: httpx.AsyncClient, headers: Headers, model: str, parent: Any) -> Any:

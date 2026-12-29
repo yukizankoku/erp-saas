@@ -25,6 +25,7 @@ from app.core.plans.service import EntitlementService
 from app.core.ports.entitlements import Entitlements
 from app.core.ports.storage import ObjectStorage, PresignedUrl, tenant_key
 from app.core.tenancy.context import current_user_id
+from app.framework.approval import note_file_editors
 from app.framework.attachments.access import Action, Caller, ParentAccessRegistry, parent_access
 from app.framework.attachments.errors import (
     AttachmentRejected,
@@ -200,6 +201,13 @@ class AttachmentService:
         attachment.sha256 = hashlib.sha256(data).hexdigest()
         attachment.status = STATUS_READY
         await self.session.flush()
+        # Isi berkas milik pemegang tiket, tetapi yang mengonfirmasi yang membuatnya tampil.
+        await note_file_editors(
+            self.session,
+            attachment.parent_model,
+            attachment.parent_id,
+            (attachment.uploaded_by, current_user_id()),
+        )
         return attachment
 
     async def download_url(self, attachment_id: UUID) -> DownloadLink:
