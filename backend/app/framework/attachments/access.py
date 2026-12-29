@@ -36,7 +36,11 @@ class ParentAccessChecker(Protocol):
         self, session: AsyncSession, parent_id: UUID, action: Action, caller: Caller
     ) -> None:
         """Diam = boleh; `PermissionDenied` = tanpa izin induk; `RecordNotFound` = tak terlihat;
-        `ParentForbidden` = ditolak."""
+        `ParentForbidden` = ditolak.
+
+        Pemeriksa buatan modul untuk dokumen ber-`__approval__`: "write" wajib mengunci dokumennya
+        (`repository.locked`) dan menolak yang `pending`, dan modelnya wajib menyatakan
+        `__attachment_parent__` supaya pengunggah tercatat sebagai penyunting (ADR 0018 §6)."""
         ...
 
 

@@ -142,8 +142,11 @@ document_id)` (APV-05 riwayat).
   `approval_editors` (`approval_editors_column()`, wajib pada model ber-`__approval__`); hanya listener itu yang
   mengisinya, dan hanya persetujuan final oleh orang yang mengosongkannya; persetujuan otomatis tidak (Keputusan PO 30
   Des 2026, #310). Dokumen tidak boleh ditulis dengan SQL mentah, dan job yang bertindak untuk pengguna wajib mengisi
-  pelakunya di konteks tenant: keduanya melewati catatan ini. Mengunggah lampiran belum dihitung sebagai mengubah isi
-  (#325, sebelum dokumen keuangan pertama). Bila tidak ada approver sah tersisa, request tetap `pending` sampai dibatalkan
+  pelakunya di konteks tenant: keduanya melewati catatan ini. Mengunggah lampiran dihitung sebagai mengubah isi (#325):
+  saat berkas dikonfirmasi, pemilik tiket dan yang mengonfirmasi dicatat tanpa menaikkan `version`, jadi form yang
+  terbuka tidak bentrok; karena itu catatan selalu ditambahkan ke isi baris saat ini (ekspresi SQL), tidak pernah ditulis
+  ulang dari daftar yang termuat. Berkas yang menyusul setelah disetujui tidak menggugurkan persetujuan, tetapi pengunggahnya
+  tetap tercatat untuk putaran berikutnya (tandanya di panel: #319). Bila tidak ada approver sah tersisa, request tetap `pending` sampai dibatalkan
   submitter/admin (delegasi & eskalasi = APV-09, P2).
 - **Audit:** setiap aksi → `record_event(session, action, entity_type=<document_type>, entity_id=document_id,
   company_id, details={request_id, level_no, approval_action, comment_len})` dengan `approve`/`reject` memakai aksi
