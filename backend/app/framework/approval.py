@@ -34,6 +34,8 @@ from sqlalchemy import (
     func,
     inspect,
     literal,
+    null,
+    select,
     text,
     update,
 )
@@ -223,6 +225,41 @@ async def note_file_editors(
             loaded = session.identity_map.get(identity_key(model, parent_id))
             if noted is not None and loaded is not None:
                 set_committed_value(loaded, EDITORS_COLUMN, noted)
+
+
+@dataclass(frozen=True, slots=True)
+class FileParent:
+    """Dokumen berpersetujuan pemilik lampiran."""
+
+    document_type: str
+    table: str
+    status: str
+    company_id: UUID | None
+
+
+def document_type_of_files(parent_model: str) -> str | None:
+    """Jenis dokumen untuk `parent_model` lampiran; None bila bukan dokumen ber-`__approval__`."""
+    for document_type, model in _REGISTRY.items():
+        if getattr(model, "__attachment_parent__", None) == parent_model:
+            return document_type
+    return None
+
+
+async def file_parent(
+    session: AsyncSession, parent_model: str, parent_id: UUID
+) -> FileParent | None:
+    """Panggil setelah pemeriksa induk "write": dokumennya sudah terkunci, status tak berubah."""
+    document_type = document_type_of_files(parent_model)
+    if document_type is None:
+        return None
+    model = _REGISTRY[document_type]
+    spec = model.__approval__  # type: ignore[attr-defined]
+    columns = inspect(model).columns
+    company: ColumnElement[Any] = columns.get(spec.company_column, null())
+    query = select(columns[spec.status_column], company).where(columns["id"] == parent_id)
+    if (row := (await session.execute(query)).one_or_none()) is None:
+        return None
+    return FileParent(document_type, inspect(model).local_table.description, row[0], row[1])
 
 
 def _changed_columns(state: Any) -> set[str]:

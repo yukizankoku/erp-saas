@@ -95,13 +95,13 @@ aktor dipakai service (company/cabang di luar scope tak terlihat).
   model `__attachment_parent__` (Company: `org.company`); kolom kunci storage lain (`__purge_storage_keys__`,
   Company: `logo_key`) dijadwalkan lewat baris `rejected` baru berisi `storage_key`-nya. Fail-closed: lampiran ada
   tetapi model tak memetakan `__attachment_parent__` (atau tak cocok) → `recycle.purge_attachments_unmapped`
-  (422), purge dibatalkan. Retry GC terbatas jendela `REJECTED_RETENTION` (7 hari); kegagalan hapus objek
-  berkepanjangan melebihi jendela itu meninggalkan objek yatim.
+  (422), purge dibatalkan. GC mengulang hapus objek sampai berhasil, lalu menandai barisnya
+  `objects_deleted_at` (ADR 0009 addendum #319).
   Keamanan kunci: `companies.logo_key` wajib berprefiks `t/<tenant>/logos/<company_id>/` (`__storage_key_prefixes__`,
   422 `request.invalid` saat tulis); purge hanya menjadwalkan kunci berprefiks itu yang tak dirujuk lampiran hidup
   atau record hidup lain (logo bersama); selain itu dilewati dan di-log tanpa kunci. Metadata lampiran terpurge
   dikosongkan (`filename="purged"`, `sha256`/`content_type` null; `filename`/`sha256` diredaksi dari audit), jadi
-  baris tersisa tanpa data pribadi. Penghapusan baris itu oleh peran maintenance setelah `REJECTED_RETENTION` =
+  baris tersisa tanpa data pribadi. Penghapusan baris itu oleh peran maintenance setelah `objects_deleted_at` terisi =
   follow-up. `CompanyService.soft_delete` memanggil `soft_delete_for_parent` (lampiran ikut satu batch).
 - Kunci storage yang **diganti/dikosongkan** saat update (#157): `release_replaced_storage_key` (dipanggil
   `CompanyService.update` di transaksi yang sama, setelah UPDATE ber-versi; nilai lama dibaca pada `expected_version`)

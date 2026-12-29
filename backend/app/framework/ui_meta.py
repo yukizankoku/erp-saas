@@ -440,8 +440,11 @@ def _build(ui: ModelUI, model: type, permissions: frozenset[str]) -> dict[str, A
     if "core.approval.view" in permissions and spec_of(model) is not None:
         out.setdefault("panels", []).append({"key": "approval"})
     if "core.attachments.view" in permissions and hasattr(model, "__attachment_parent__"):
-        upload = {"core.attachments.create", permission_code(ui, "edit")} <= permissions
-        out.setdefault("panels", []).append({"key": "attachments", "upload": upload})
+        may = {
+            name: {f"core.attachments.{action}", permission_code(ui, "edit")} <= permissions
+            for name, action in (("upload", "create"), ("delete", "delete"))
+        }
+        out.setdefault("panels", []).append({"key": "attachments"} | may)
     return out
 
 
@@ -476,7 +479,7 @@ def _all_perms(ui: ModelUI) -> frozenset[str]:
     if ui.workflow:
         perms |= {a.perm for a in ui.workflow.actions}
     perms |= {"core.approval.view", "core.audit.view"}
-    perms |= {"core.attachments.view", "core.attachments.create"}
+    perms |= {f"core.attachments.{action}" for action in ("view", "create", "delete")}
     perms |= {p for f in ui.fields.values() for p in (f.read_perm, f.write_perm) if p}
     return frozenset(perms)
 

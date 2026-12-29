@@ -393,6 +393,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/attachments/{attachment_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Delete Attachment */
+        delete: operations["delete_attachment_api_v1_attachments__attachment_id__delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/attachments/{attachment_id}/confirm": {
         parameters: {
             query?: never;
@@ -2175,6 +2192,11 @@ export interface components {
         };
         /** AttachmentOut */
         AttachmentOut: {
+            /**
+             * Added After Approval
+             * @default false
+             */
+            added_after_approval: boolean;
             /** Content Type */
             content_type: string | null;
             /**
@@ -2207,6 +2229,8 @@ export interface components {
              * Format: uuid
              */
             uploaded_by: string;
+            /** Uploaded By Name */
+            uploaded_by_name?: string | null;
         };
         /** AuditEventRead */
         AuditEventRead: {
@@ -5533,6 +5557,37 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["UploadResponse"];
                 };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    delete_attachment_api_v1_attachments__attachment_id__delete: {
+        parameters: {
+            query?: never;
+            header?: {
+                "X-Company-Id"?: string | null;
+            };
+            path: {
+                attachment_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             /** @description Validation Error */
             422: {

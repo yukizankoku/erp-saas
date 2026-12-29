@@ -1193,6 +1193,14 @@ class ApprovalService:
             await self._notifier.notify(n.event_type, n.recipients, n.payload, link=n.link)
 
 
+async def last_approved_at(
+    session: AsyncSession, document_type: str, document_id: UUID
+) -> datetime | None:
+    """Kapan dokumen ini terakhir disetujui orang (API publik). Persetujuan otomatis tidak punya
+    permintaan, jadi tidak dihitung."""
+    return await RequestRepository(session).last_approved_at(document_type, document_id)
+
+
 def _deciders(actions: list[ApprovalAction]) -> set[UUID]:
     return {a.actor_user_id for a in actions if a.action in ("approve", "reject", "return")}
 

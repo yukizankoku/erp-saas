@@ -139,6 +139,13 @@ _MESSAGES: dict[str, dict[str, tuple[str, str]]] = {
         ),
         "en": ("Attachment rejected", "The file was rejected and removed. Upload a valid file."),
     },
+    "attachment.parent_approved": {
+        "id": (
+            "Data sudah disetujui",
+            "Berkas pada data yang sudah disetujui tidak bisa dihapus.",
+        ),
+        "en": ("Record already approved", "Files on an approved record cannot be deleted."),
+    },
     "attachment.not_pending": {
         "id": (
             "Lampiran belum diunggah",

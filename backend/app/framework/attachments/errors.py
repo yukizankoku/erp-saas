@@ -45,6 +45,13 @@ class AttachmentRejected(AttachmentError):
     status_code = 422
 
 
+class ParentApproved(AttachmentError):
+    """Berkas bagian dari data yang sudah disetujui: tidak bisa dihapus (#319)."""
+
+    code = "attachment.parent_approved"
+    status_code = 409
+
+
 class NotPending(AttachmentError):
     """Objek belum ada di storage, unggahan kedaluwarsa, atau status bukan `pending`."""
 

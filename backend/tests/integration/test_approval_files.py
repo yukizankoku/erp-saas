@@ -1,10 +1,12 @@
 # ruff: noqa: F811
-"""Mengunggah lampiran dihitung sebagai mengubah isi dokumen berpersetujuan (#325, ADR 0018 §6)."""
+"""Lampiran pada dokumen berpersetujuan (#319, #325; ADR 0009, ADR 0018 §6)."""
 
+from dataclasses import dataclass
 from typing import Any
 from uuid import UUID, uuid4
 
 import httpx
+import pytest
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
 
@@ -21,7 +23,8 @@ from tests.integration.test_custom_fields import cf_tables  # noqa: F401
 from tests.integration.test_iam import app, client, iam_tables, world  # noqa: F401
 from tests.integration.test_org import org_tables  # noqa: F401
 from tests.integration.test_org_custom_fields_api import _code, _owner, factory  # noqa: F401
-from tests.integration.test_resource_attachments import attach
+from tests.integration.test_resource_attachments import API as FILES
+from tests.integration.test_resource_attachments import Headers, attach
 
 API = "/api/v1/contacts/contacts"
 FLOWS = "/api/v1/approval"
@@ -30,12 +33,70 @@ SELF = (403, "approval.self_approval")
 PERMISSIONS = [
     *("core.approval.view", "core.approval.approve", "contacts.contact.view"),
     *("contacts.contact.edit", "core.attachments.view", "core.attachments.create"),
+    *("core.attachments.delete", "core.audit.view"),
 ]
 
 
-async def test_the_uploader_cannot_approve_the_document(
+@dataclass
+class Desk:
+    """Tenant dengan alur satu jenjang untuk Kontak: `owner` mengajukan, `boss` menyetujui."""
+
+    client: httpx.AsyncClient
+    admin: AsyncEngine
+    world: World
+    storage: MemoryStorage
+    owner: Headers
+    boss: Headers
+
+    async def call(
+        self, method: str, url: str, who: Headers | None = None, **kw: Any
+    ) -> httpx.Response:
+        return await self.client.request(method, url, headers=who or self.owner, **kw)
+
+    async def create(self, code: str) -> str:
+        body = {"company_id": str(self.world.company_x), "code": code, "name": code}
+        made = await self.call("POST", API, json=body | {"kind": "customer"})
+        return str(made.json()["id"])
+
+    async def upload(self, record: str, by: Headers, confirm: Headers | None = None) -> str:
+        sent = await attach(
+            self.client, self.storage, self.world.tenant_id, by, CONTACT, record, confirm_as=confirm
+        )
+        assert sent.status_code == 200, sent.text
+        return str(sent.json()["id"])
+
+    async def files(self, record: str) -> list[dict[str, Any]]:
+        query = {"parent_model": CONTACT, "parent_id": record}
+        found: list[dict[str, Any]] = (await self.call("GET", FILES, params=query)).json()
+        return found
+
+    async def edit(self, record: str, name: str, tag: str | None = None) -> httpx.Response:
+        tag = tag or (await self.call("GET", f"{API}/{record}")).headers["etag"]
+        headers = self.owner | {"If-Match": tag}
+        return await self.call("PATCH", f"{API}/{record}", headers, json={"name": name})
+
+    async def submit(self, record: str) -> UUID:
+        tag = (await self.call("GET", f"{API}/{record}")).headers["etag"]
+        sent = await self.call("POST", f"{API}/{record}/submit", self.owner | {"If-Match": tag})
+        assert sent.json()["approval_status"] == "pending", sent.text
+        async with self.admin.connect() as conn:
+            query = "SELECT id FROM approval_requests WHERE document_id = :i AND status = 'pending'"
+            return UUID(str(await conn.scalar(text(query), {"i": UUID(record)})))
+
+    async def approve(self, request: UUID) -> tuple[int, str | None]:
+        keyed = self.boss | {"Idempotency-Key": str(uuid4())}
+        url = f"{FLOWS}/requests/{request}/approve"
+        done = await self.call("POST", url, keyed, json={"expected_level": 1})
+        return done.status_code, done.json().get("code")
+
+    async def submit_and_decide(self, record: str) -> tuple[int, str | None]:
+        return await self.approve(await self.submit(record))
+
+
+@pytest.fixture
+async def desk(
     app: Any, client: httpx.AsyncClient, admin_engine: AsyncEngine, world: World, ready: None,
-) -> None:  # fmt: skip
+) -> Desk:  # fmt: skip
     storage = MemoryStorage(UrlSigner("test-secret-not-real-0123456789abcdef"))
     app.dependency_overrides[get_storage] = lambda: storage
     owner = await _owner(app, client, admin_engine, world)
@@ -43,65 +104,83 @@ async def test_the_uploader_cannot_approve_the_document(
         admin_engine, world.tenant_id, scope_all=True, permissions=PERMISSIONS
     )
     boss = await tenant_headers(app, client, boss_id, email, world.tenant_id)
-
-    async def call(method: str, url: str, who: dict[str, str] = owner, **kw: Any) -> httpx.Response:
-        return await client.request(method, url, headers=who, **kw)
-
+    d = Desk(client, admin_engine, world, storage, owner, boss)
     body: dict[str, Any] = {"document_type": CONTACT, "name": "Kontak"}
-    flow = (await call("POST", f"{FLOWS}/flows", json=body)).json()["id"]
-    version = (await call("POST", f"{FLOWS}/flows/{flow}/versions")).json()["id"]
+    flow = (await d.call("POST", f"{FLOWS}/flows", json=body)).json()["id"]
+    version = (await d.call("POST", f"{FLOWS}/flows/{flow}/versions")).json()["id"]
     body = {"name": "Umum", "priority": 1}
-    route = (await call("POST", f"{FLOWS}/versions/{version}/routes", json=body)).json()["id"]
+    route = (await d.call("POST", f"{FLOWS}/versions/{version}/routes", json=body)).json()["id"]
     body = {"level_no": 1, "name": "Atasan", "approver_type": "role", "role_id": str(role)}
-    assert (await call("POST", f"{FLOWS}/routes/{route}/levels", json=body)).status_code == 201
-    assert (await call("POST", f"{FLOWS}/versions/{version}/publish")).status_code == 200
+    assert (await d.call("POST", f"{FLOWS}/routes/{route}/levels", json=body)).status_code == 201
+    assert (await d.call("POST", f"{FLOWS}/versions/{version}/publish")).status_code == 200
+    return d
 
-    async def create(code: str) -> str:
-        body = {"company_id": str(world.company_x), "code": code, "name": code, "kind": "customer"}
-        return str((await call("POST", API, json=body)).json()["id"])
 
-    async def upload(record: str, by: dict[str, str], confirm: dict[str, str]) -> None:
-        sent = await attach(
-            client, storage, world.tenant_id, by, CONTACT, record, confirm_as=confirm
-        )
-        assert sent.status_code == 200, sent.text
-
-    async def submit_and_decide(record: str) -> tuple[int, str | None]:
-        tag = (await call("GET", f"{API}/{record}")).headers["etag"]
-        sent = await call("POST", f"{API}/{record}/submit", owner | {"If-Match": tag})
-        assert sent.json()["approval_status"] == "pending", sent.text
-        async with admin_engine.connect() as conn:
-            query = "SELECT id FROM approval_requests WHERE document_id = :i AND status = 'pending'"
-            request = await conn.scalar(text(query), {"i": UUID(record)})
-        keyed = boss | {"Idempotency-Key": str(uuid4())}
-        url = f"{FLOWS}/requests/{request}/approve"
-        done = await call("POST", url, keyed, json={"expected_level": 1})
-        return done.status_code, done.json().get("code")
-
+async def test_the_uploader_cannot_approve_the_document(desk: Desk) -> None:
     # Mengunggah sendiri, dan berkas miliknya yang dikonfirmasi orang lain, sama-sama dihitung.
-    for code, confirm in (("C1", boss), ("C2", owner)):
-        record = await create(code)
-        tag = (await call("GET", f"{API}/{record}")).headers["etag"]
-        await upload(record, boss, confirm)
+    for code, confirm in (("C1", desk.boss), ("C2", desk.owner)):
+        record = await desk.create(code)
+        tag = (await desk.call("GET", f"{API}/{record}")).headers["etag"]
+        await desk.upload(record, desk.boss, confirm)
         # Form yang sedang terbuka tetap bisa disimpan setelah mengunggah.
-        saved = await call(
-            "PATCH", f"{API}/{record}", owner | {"If-Match": tag}, json={"name": "PT Baru"}
-        )
+        saved = await desk.edit(record, "PT Baru", tag)
         assert (saved.status_code, saved.json()["version"]) == (200, 2), saved.text
-        assert await submit_and_decide(record) == SELF
+        assert await desk.submit_and_decide(record) == SELF
 
     # Tanpa mengunggah ia boleh menyetujui; unggahan sesudahnya dihitung di putaran berikutnya.
-    record = await create("C3")
-    assert await submit_and_decide(record) == (200, None)
-    before = await call("GET", f"{API}/{record}")
-    await upload(record, boss, boss)
-    after = await call("GET", f"{API}/{record}")
+    record = await desk.create("C3")
+    assert await desk.submit_and_decide(record) == (200, None)
+    before = await desk.call("GET", f"{API}/{record}")
+    await desk.upload(record, desk.boss)
+    after = await desk.call("GET", f"{API}/{record}")
     assert after.json() == before.json()  # tetap disetujui; versi dan waktu ubah tidak bergerak
     assert after.json()["approval_status"] == "approved"
-    tag = after.headers["etag"]
-    edited = await call("PATCH", f"{API}/{record}", owner | {"If-Match": tag}, json={"name": "X"})
-    assert edited.json()["approval_status"] == "draft"
-    assert await submit_and_decide(record) == SELF
+    assert (await desk.edit(record, "X")).json()["approval_status"] == "draft"
+    assert await desk.submit_and_decide(record) == SELF
+
+
+async def test_files_are_kept_while_pending_and_approved_and_late_ones_are_marked(
+    desk: Desk,
+) -> None:
+    async def delete(file: str, who: Headers | None = None) -> tuple[int, str | None]:
+        done = await desk.call("DELETE", f"{FILES}/{file}", who)
+        return done.status_code, None if done.status_code == 204 else done.json()["code"]
+
+    async def late(record: str) -> list[bool]:
+        return [f["added_after_approval"] for f in await desk.files(record)]
+
+    record = await desk.create("C1")
+    first = await desk.upload(record, desk.owner)
+    request = await desk.submit(record)
+    assert await delete(first) == (409, "record.approval_pending")
+    assert await desk.approve(request) == (200, None)
+    assert await delete(first) == (409, "attachment.parent_approved")
+    assert await late(record) == [False]
+
+    # Semua yang menyusul setelah persetujuan terakhir ditandai sampai disetujui orang lagi, juga
+    # berkas pengganti yang masuk saat datanya sudah kembali ke draf.
+    await desk.upload(record, desk.owner)
+    assert await late(record) == [False, True]
+    assert (await desk.edit(record, "X")).json()["approval_status"] == "draft"
+    assert await delete(first) == (204, None)
+    await desk.upload(record, desk.owner)
+    request = await desk.submit(record)
+    assert await late(record) == [True, True]
+    # Penyetuju melihat penghapusannya di riwayat data.
+    events = (await desk.call("GET", f"/api/v1/audit/records/contacts/{record}")).json()["items"]
+    gone = [e for e in events if e["changes"] == {"attachment": "deleted"}]
+    assert [(e["action"], e["company_id"]) for e in gone] == [("update", str(desk.world.company_x))]
+    assert await desk.approve(request) == (200, None)
+    assert await late(record) == [False, False]  # sudah dinilai
+
+    # Menghapus berkas juga mengubah isi: yang menghapus tidak bisa menyetujuinya.
+    record = await desk.create("C2")
+    gone, kept = await desk.upload(record, desk.owner), await desk.upload(record, desk.owner)
+    tag = (await desk.call("GET", f"{API}/{record}")).headers["etag"]
+    assert await delete(gone, desk.boss) == (204, None)
+    assert [f["id"] for f in await desk.files(record)] == [kept]
+    assert (await desk.edit(record, "PT Baru", tag)).status_code == 200
+    assert await desk.submit_and_decide(record) == SELF
 
 
 async def test_the_note_stays_in_its_tenant_and_survives_the_next_change(

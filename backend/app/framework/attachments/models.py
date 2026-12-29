@@ -1,9 +1,19 @@
 """Model `Attachment` (CORE-ATT-01): lampiran polimorfik pada record mana pun (ADR 0009)."""
 
+from datetime import datetime
 from typing import ClassVar
 from uuid import UUID
 
-from sqlalchemy import BigInteger, CheckConstraint, ForeignKeyConstraint, Index, String, Uuid, text
+from sqlalchemy import (
+    BigInteger,
+    CheckConstraint,
+    DateTime,
+    ForeignKeyConstraint,
+    Index,
+    String,
+    Uuid,
+    text,
+)
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.core.db import Base
@@ -34,6 +44,12 @@ class Attachment(BaseRecord, Base):
         Index("ix_attachments_tenant_id_parent", "tenant_id", "parent_model", "parent_id"),
         Index("ix_attachments_tenant_id_status", "tenant_id", "status"),
         Index(
+            "ix_attachments_tenant_id_cleanup",
+            "tenant_id",
+            "id",
+            postgresql_where=text("status = 'rejected' AND objects_deleted_at IS NULL"),
+        ),
+        Index(
             "uq_attachments_tenant_id_storage_key",
             "tenant_id",
             "storage_key",
@@ -52,3 +68,7 @@ class Attachment(BaseRecord, Base):
     uploaded_by: Mapped[UUID] = mapped_column(Uuid)
     status: Mapped[str] = mapped_column(String(16), server_default=text("'pending'"))
     reject_reason: Mapped[str | None] = mapped_column(String(64))
+    # Sejak kapan berkasnya tampil; dibandingkan dengan persetujuan terakhir (ADR 0009, #319).
+    confirmed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    # Diisi GC setelah objek baris `rejected` pasti hilang dan tak bisa diunggah ulang.
+    objects_deleted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))

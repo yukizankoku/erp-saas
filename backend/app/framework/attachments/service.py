@@ -6,13 +6,15 @@ Kuota tenant = `attachment_bytes` paket efektif (port `Entitlements`, ADR 0020 �
 Alur: `request_upload` (cek induk + batas + kuota → baris `pending` + signed PUT) → klien PUT
 langsung ke storage → `confirm_upload` (`stat` ukuran dulu, baru baca objek, deteksi magic bytes,
 sha256 → `ready`, isi disalin ke kunci final tanpa URL PUT; gagal → objek dihapus + `rejected`) →
-`download_url` (signed GET, selalu attachment).
+`download_url` (signed GET, selalu attachment). Pratinjau memakai URL yang sama: klien membacanya
+sebagai data dan memilih tipe tampilan dari `content_type` hasil deteksi server (#319).
 
 Service tidak commit, kecuali penolakan di `confirm_upload`: status `rejected` di-commit sebelum
 error dilempar (rollback pemanggil akan membatalkannya, sedangkan objek sudah terhapus).
 """
 
 import hashlib
+import logging
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from uuid import UUID
@@ -25,12 +27,13 @@ from app.core.plans.service import EntitlementService
 from app.core.ports.entitlements import Entitlements
 from app.core.ports.storage import ObjectStorage, PresignedUrl, tenant_key
 from app.core.tenancy.context import current_user_id
-from app.framework.approval import note_file_editors
+from app.framework.approval import APPROVED, file_parent, note_file_editors
 from app.framework.attachments.access import Action, Caller, ParentAccessRegistry, parent_access
 from app.framework.attachments.errors import (
     AttachmentRejected,
     FileTooLarge,
     NotPending,
+    ParentApproved,
     ParentForbidden,
     PendingLimitExceeded,
     TypeNotAllowed,
@@ -49,6 +52,7 @@ from app.framework.attachments.models import (
     Attachment,
 )
 from app.framework.attachments.repository import AttachmentRepository
+from app.framework.audit.recorder import record_event
 from app.framework.errors import (
     PermissionDenied,
     PlanLimitExceeded,
@@ -56,6 +60,8 @@ from app.framework.errors import (
     ScopeDenied,
 )
 from app.framework.repository import Page
+
+logger = logging.getLogger(__name__)
 
 # Klien selalu mengunggah sebagai biner opak; tipe sebenarnya ditentukan server saat konfirmasi.
 UPLOAD_CONTENT_TYPE = "application/octet-stream"
@@ -200,6 +206,7 @@ class AttachmentService:
         attachment.content_type = content_type
         attachment.sha256 = hashlib.sha256(data).hexdigest()
         attachment.status = STATUS_READY
+        attachment.confirmed_at = datetime.now(UTC)
         await self.session.flush()
         # Isi berkas milik pemegang tiket, tetapi yang mengonfirmasi yang membuatnya tampil.
         await note_file_editors(
@@ -209,6 +216,47 @@ class AttachmentService:
             (attachment.uploaded_by, current_user_id()),
         )
         return attachment
+
+    async def delete(self, attachment_id: UUID) -> str:
+        """Hapus satu berkas; kembalikan kunci objeknya untuk `discard` setelah commit.
+
+        Ditolak selama induknya menunggu persetujuan (pemeriksa induk) atau sudah disetujui. Tidak
+        bisa dipulihkan: barisnya `rejected`, jadi restore induk melewatinya. Metadata tetap di
+        baris sampai induknya di-purge."""
+        visible = await self._get(attachment_id)
+        await self._check_parent(visible, "write")
+        attachment = await self.attachments.get_for_update(attachment_id)
+        if attachment is None or attachment.status != STATUS_READY:
+            raise RecordNotFound()  # sama dengan daftar: hanya berkas `ready` yang terlihat
+        parent = await file_parent(self.session, attachment.parent_model, attachment.parent_id)
+        if parent is not None and parent.status == APPROVED:
+            raise ParentApproved()
+        attachment.status = STATUS_REJECTED
+        attachment.reject_reason = "deleted"
+        attachment.deleted_at = datetime.now(UTC)
+        attachment.deleted_by = current_user_id()
+        await self.session.flush()
+        if parent is not None:
+            await note_file_editors(
+                self.session, attachment.parent_model, attachment.parent_id, (current_user_id(),)
+            )
+            # Terlihat di riwayat dokumennya, supaya penyetuju tahu ada berkas yang hilang.
+            await record_event(
+                self.session,
+                "update",
+                entity_type=parent.table,
+                entity_id=attachment.parent_id,
+                company_id=parent.company_id,
+                changes={"attachment": "deleted"},
+            )
+        return attachment.storage_key
+
+    async def discard(self, storage_key: str) -> None:
+        """Hapus objek berkas yang penghapusannya sudah di-commit; yang gagal diulang GC."""
+        try:
+            await self.storage.delete(storage_key)
+        except Exception:
+            logger.warning("attachment delete: object left for gc", exc_info=True)
 
     async def download_url(self, attachment_id: UUID) -> DownloadLink:
         attachment = await self._get(attachment_id)

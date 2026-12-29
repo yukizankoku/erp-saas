@@ -198,5 +198,7 @@ async def test_metadata_offers_the_panel(
         return (await client.get("/api/v1/meta/models/org.branch", headers=who)).json()["panels"]
 
     assert await panels(WRITE, "core.attachments.create") == []
-    assert await panels(*ATT) == [{"key": "attachments", "upload": False}]
-    assert await panels(*ATT, WRITE) == [{"key": "attachments", "upload": True}]
+    assert await panels(*ATT) == [{"key": "attachments", "upload": False, "delete": False}]
+    panel = {"key": "attachments", "upload": True, "delete": False}
+    assert await panels(*ATT, WRITE) == [panel]
+    assert await panels(*ATT, WRITE, "core.attachments.delete") == [panel | {"delete": True}]

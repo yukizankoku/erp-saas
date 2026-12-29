@@ -834,10 +834,24 @@ async def test_gc_is_idempotent_and_survives_delete_failures(
         assert second.expired == 0 and second.failures == 0 and second.cleaned == 3
         for att_id in ids:
             assert not await storage.exists(f"t/{tenant}/attachments/{att_id}.upload")
+        # Selama URL unggahnya mungkin hidup, objeknya bisa muncul lagi: diperiksa terus.
+        late = f"t/{tenant}/attachments/{ids[0]}.upload"
+        await storage.put(late, b"x", "application/octet-stream")
         third = await gc_pending_attachments(factory, storage, conf, clock=_later(2))
-        assert third == GcResult(0, 3, 0)  # idempoten, tanpa error
-        # rejected di luar jendela retensi tak dipindai lagi
-        old = await gc_pending_attachments(factory, storage, conf, clock=_later(24 * 30))
+        assert third == GcResult(0, 3, 0) and not await storage.exists(late)
+        # Yang masih gagal dicoba terus, setua apa pun; yang bersih tidak dipindai lagi.
+        storage.fail_delete = True
+        month = _later(24 * 30)
+        failed = await gc_pending_attachments(factory, storage, conf, clock=month)
+        assert (failed.cleaned, failed.failures) == (0, 3)
+        storage.fail_delete = False
+        # Satu baris per run: tiap run maju ke baris berikutnya, tidak berputar di baris yang sama.
+        for _ in ids:
+            step = await gc_pending_attachments(
+                factory, storage, conf, clock=month, batch_size=1, max_batches=1
+            )
+            assert step == GcResult(0, 1, 0)
+        old = await gc_pending_attachments(factory, storage, conf, clock=month)
         assert old == GcResult(0, 0, 0)
     assert await _status(factory, tenant, ids[0]) == ("rejected", "expired")
 

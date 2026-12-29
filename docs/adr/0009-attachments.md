@@ -40,7 +40,7 @@ akses lintas tenant, dan penyalahgunaan penyimpanan.
 - Pemindaian malware tidak ada (di luar P1).
 
 ## Alternatif
-Deteksi lewat `python-magic`/libmagic (dependensi native, ditolak); inline preview gambar (ditunda; wajib domain terpisah).
+Deteksi lewat `python-magic`/libmagic (dependensi native, ditolak); inline preview gambar dari server (wajib domain terpisah; lihat Addendum #319 untuk pratinjau di klien).
 
 ## Addendum (#71): model izin dua lapis
 - **Lapis 1 (lampiran):** `core.attachments.view` (daftar, unduh) dan `core.attachments.create` (minta upload, confirm),
@@ -111,10 +111,29 @@ ditinggalkan baru bebas setelah TTL (diperpendek di addendum #229).
 - **Persetujuan:** selama induk `pending`, unggahan ditolak (409 `record.approval_pending`), supaya berkas yang dinilai
   penyetuju tidak bertambah. Induk dikunci sebelum baris lampiran selama konfirmasi, jadi pengajuan yang bersamaan
   menunggu (paling lama 3 detik, lalu 409). Setelah `approved`, unggahan boleh dan tidak menggugurkan persetujuan: berkas
-  hanya bertambah (mis. kontrak yang sudah ditandatangani), tidak bisa diganti atau dihapus. Pengunggah dan waktunya
-  tercatat di log audit, tetapi panel belum menandai berkas yang ditambah setelah disetujui.
+  hanya bertambah (mis. kontrak yang sudah ditandatangani), tidak bisa diganti atau dihapus, dan diberi tanda (#319).
 - Konfirmasi di luar scope tulis = 404, sama dengan tiket yang tidak ada.
 - **Hapus:** `TenantRepository.soft_delete` menyembunyikan lampiran record itu dan anak-anaknya dengan batch yang sama, jadi
   service modul tidak perlu melakukannya sendiri.
-- Metadata mengirim panel `{"key": "attachments", "upload": bool}` bagi pemegang `core.attachments.view`.
-- Belum ada: menghapus satu lampiran dan pratinjau gambar/PDF (CORE-ATT-02).
+- Metadata mengirim panel `{"key": "attachments", "upload": bool, "delete": bool}` bagi pemegang `core.attachments.view`.
+
+## Addendum (#319): hapus satu berkas, tanda berkas susulan, pratinjau
+- **Hapus** (`DELETE /attachments/{id}`): lapis 1 izin baru `core.attachments.delete`, lapis 2 sama dengan mengunggah (izin
+  ubah induk + scope tulis). Izinnya terpisah karena menghapus berkas orang lain tidak bisa dibatalkan; peran yang hanya
+  punya `create` tidak ikut bisa. Migrasi `0029` memberikannya ke role Admin tenant lama. Ditolak selama induk `pending`
+  (409 `record.approval_pending`) atau `approved` (409 `attachment.parent_approved`); jalan keluarnya mengubah data, yang
+  mengembalikannya ke draf. Yang menghapus dicatat sebagai penyunting (ADR 0018 §6), dan riwayat dokumennya mendapat satu
+  baris `{"attachment": "deleted"}` tanpa nama berkas.
+- Barisnya menjadi `rejected` (`deleted`) dan tersembunyi, jadi restore induk melewatinya dan kuotanya langsung bebas.
+  Objeknya dihapus tepat setelah commit; yang gagal diulang GC. Nama berkas tetap di baris sampai induknya di-purge.
+- **GC** menandai baris yang objeknya sudah hilang (`objects_deleted_at`) setelah umur maksimum URL unggah (1 hari) lewat,
+  dan mengulang sisanya tanpa batas umur. Sebelumnya baris yang sama diproses ulang selama 7 hari: di atas 2.000 baris per
+  run, sisanya tak pernah tersentuh dan objeknya yatim.
+- **Tanda `added_after_approval`** dihitung saat dibaca: `confirmed_at` berkas lebih baru daripada persetujuan terakhir oleh
+  orang (`last_approved_at`, modul approval). Berkas yang masuk setelah data kembali ke draf, termasuk pengganti bernama
+  sama, ikut tertandai sampai orang menyetujuinya lagi. Persetujuan otomatis tidak dihitung: belum ada yang menilai.
+- **Pratinjau** tidak menambah jalur di server: URL unduh yang sama, tetap `attachment` + tipe opak + `nosniff`. Klien
+  membacanya sebagai data dan membuat URL `blob:` dengan tipe dari `content_type` hasil deteksi, hanya untuk PNG, JPEG, GIF,
+  WebP, dan PDF. Gambar tampil di dialog (`img-src blob:`); PDF dibuka di tab baru dengan penampil bawaan browser, sehingga
+  `frame-src` dan `object-src` tetap tertutup. HTML dan SVG tidak pernah lolos deteksi dan tidak ada di daftar itu.
+- Daftar membawa nama pengunggah untuk anggota tenant yang masih ada.
