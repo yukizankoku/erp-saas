@@ -84,6 +84,16 @@ menahan respons → oracle waktu, atau hilang). Outbox menyimpan nama template +
 ditimpa `{}` setelah terkirim/gagal permanen/kedaluwarsa; penerima disamarkan setelah 30 hari. INSERT outbox menambah
 selisih waktu < 1 ms pada permintaan reset akun terdaftar — diterima. Penyedia: Resend.
 
+**Email terbukti (`users.email_verified_at`, #289, keputusan PO 29 Des 2026).** Akun bisa dibuat lewat tautan undangan
+salinan (ADR 0008 §11) oleh orang yang bukan pemilik alamatnya. Kolom ini terisi saat pengguna memakai token yang hanya
+dikirim ke kotak suratnya: undangan lewat email (akun baru maupun lama) atau reset password.
+- Reset pada akun yang emailnya **belum** terbukti ikut melepas MFA (termasuk setup yang belum aktif dan kode pemulihan),
+  dicatat sebagai `mfa.disabled` (`reason: email_first_verified`) dan disebut di email pemberitahuan. Terjadi paling
+  banyak sekali per akun; setelah itu reset tidak pernah menyentuh MFA.
+- Konsekuensi yang diterima: pengguna sah yang bergabung lewat tautan salinan lalu memasang MFA kehilangan MFA-nya pada
+  reset pertama. Sampai saat itu, akses ke kotak suratnya cukup untuk mengambil alih akunnya.
+- Migrasi `0024` menandai akun lama sebagai terbukti, kecuali yang dibuat lewat tautan salinan.
+
 ### 7. Log keamanan (`security_events`)
 `login.succeeded`, `login.failed`, `login.locked`, `login.blocked`, `logout`, `token.reuse_detected`,
 `session.revoked`, `session.revoked_others`, `password_reset.requested`, `password_reset.completed` dengan `user_id`, `session_id`, IP,

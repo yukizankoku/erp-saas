@@ -62,6 +62,7 @@ from app.modules.auth.services import (
     _seconds_until,
     ip_rate_key,
     mfa_required_for,
+    remove_mfa,
 )
 
 MFA_VERIFY_PER_IP = (30, 300)
@@ -317,21 +318,12 @@ class MfaService(AuthService):
         recovery_code: str | None,
         meta: RequestMeta,
     ) -> None:
-        user, mfa = await self._reauthenticate(principal, password, code, recovery_code, meta)
+        user, _ = await self._reauthenticate(principal, password, code, recovery_code, meta)
         now = _now()
         if mfa_required_for(user):
             await self.session.commit()
             raise MfaRequiredByPolicy()
-        mfa.secret_enc = None
-        mfa.pending_secret_enc = None
-        mfa.enabled_at = None
-        mfa.last_used_step = None
-        mfa.updated_at = now
-        await self.session.execute(
-            update(MfaRecoveryCode)
-            .where(MfaRecoveryCode.user_id == user.id, MfaRecoveryCode.used_at.is_(None))
-            .values(used_at=now)
-        )
+        await remove_mfa(self.session, user.id, now)
         await self._revoke_other_sessions(user.id, principal.session_id, now)
         self._log("mfa.disabled", meta, user_id=user.id, session_id=principal.session_id)
         await self.session.commit()

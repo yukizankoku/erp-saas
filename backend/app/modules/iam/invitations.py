@@ -48,6 +48,7 @@ from app.modules.auth.services import (
     create_user,
     hash_new_password,
     ip_rate_key,
+    mark_email_verified,
     mask_email,
     normalize_email,
 )
@@ -484,6 +485,7 @@ async def register(
                     full_name=full_name,
                     password_hash=password_hash,
                     locale=lang,
+                    email_verified=usable.channel == "email",
                 )
         except IntegrityError:  # akun dibuat bersamaan, mis. undangan dari tenant lain
             raise InvitationAccountExists() from None
@@ -522,7 +524,10 @@ async def _claim(session: AsyncSession, token: str) -> _Usable:
 
 
 async def _activate(session: AsyncSession, tenant_id: UUID, usable: _Usable, user_id: UUID) -> None:
-    """Sambungkan membership `invited` ke user dan habiskan kedua token."""
+    """Sambungkan membership `invited` ke user dan habiskan kedua token. Token dari email (bukan
+    tautan salinan) juga membuktikan bahwa penerima membaca kotak surat itu."""
+    if usable.channel == "email":
+        await mark_email_verified(session, user_id)
     with tenant_context(tenant_id, user_id=user_id):
         members = MembershipRepository(session)
         membership = await members.get(usable.invitation.membership_id)

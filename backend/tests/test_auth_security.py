@@ -30,7 +30,7 @@ from app.core.security.tokens import (
 )
 from app.framework.errors import _MESSAGES
 from app.modules.auth.controllers import client_ip
-from app.modules.auth.emails import render_password_reset
+from app.modules.auth.emails import render_password_changed, render_password_reset
 from app.modules.auth.services import (
     LOCKOUT_MAX_SECONDS,
     ip_rate_key,
@@ -204,6 +204,15 @@ def test_reset_email_puts_token_in_fragment(lang: str) -> None:
     assert message.to == ("a@example.com",)
     assert "https://app.example/reset-password#token=tok123" in message.text
     assert "?" not in message.text.split("reset-password")[1].split("\n")[0]
+
+
+@pytest.mark.parametrize(("lang", "phrase"), [("id", "dua langkah"), ("en", "Two-step")])
+def test_changed_email_mentions_mfa_only_when_it_was_removed(lang: str, phrase: str) -> None:
+    def body(**params: Any) -> str:
+        return render_password_changed(_settings(), "a@example.com", {"lang": lang} | params).text
+
+    assert phrase in body(mfa_removed=True)
+    assert phrase not in body(mfa_removed=False) and phrase not in body()
 
 
 def test_auth_error_messages_exist_in_both_languages() -> None:

@@ -59,6 +59,7 @@ from app.modules.auth.errors import (
 from app.modules.auth.models import (
     AuthSession,
     MfaChallenge,
+    MfaRecoveryCode,
     PasswordReset,
     RefreshToken,
     SecurityEvent,
@@ -202,8 +203,12 @@ async def create_user(
     full_name: str = "",
     password_hash: str | None = None,
     locale: str | None = None,
+    email_verified: bool = False,
 ) -> User:
-    """Buat user (seed/test, atau undangan dengan `password_hash` jadi). Tidak meng-commit."""
+    """Buat user (seed/test, atau undangan dengan `password_hash` jadi). Tidak meng-commit.
+
+    `email_verified` hanya bila pembuatnya terbukti bisa membaca email itu, atau alamatnya dijamin
+    platform (seed)."""
     if password is not None:
         try:
             password_hash = await run_in_hasher(hash_password, password)
@@ -215,10 +220,46 @@ async def create_user(
         locale=locale,
         password_hash=password_hash,
         password_changed_at=_now() if password_hash else None,
+        email_verified_at=_now() if email_verified else None,
     )
     session.add(user)
     await session.flush()
     return user
+
+
+async def is_email_verified(session: AsyncSession, user_id: UUID) -> bool:
+    return (
+        await session.scalar(select(User.email_verified_at).where(User.id == user_id)) is not None
+    )
+
+
+async def mark_email_verified(session: AsyncSession, user_id: UUID) -> None:
+    """Dipanggil setelah user memakai token yang hanya dikirim ke emailnya. Tidak meng-commit."""
+    await session.execute(
+        update(User)
+        .where(User.id == user_id, User.email_verified_at.is_(None))
+        .values(email_verified_at=_now())
+    )
+
+
+async def remove_mfa(session: AsyncSession, user_id: UUID, now: datetime) -> bool:
+    """Hapus faktor TOTP (juga setup yang belum diaktifkan) dan kode pemulihan; `True` bila MFA
+    tadinya aktif. Pemanggil sudah mengunci baris user dan meng-commit."""
+    mfa = await session.scalar(select(UserMfa).where(UserMfa.user_id == user_id).with_for_update())
+    if mfa is None:
+        return False
+    was_enabled = mfa.enabled_at is not None
+    mfa.secret_enc = None
+    mfa.pending_secret_enc = None
+    mfa.enabled_at = None
+    mfa.last_used_step = None
+    mfa.updated_at = now
+    await session.execute(
+        update(MfaRecoveryCode)
+        .where(MfaRecoveryCode.user_id == user_id, MfaRecoveryCode.used_at.is_(None))
+        .values(used_at=now)
+    )
+    return was_enabled
 
 
 class AuthService:
@@ -754,6 +795,12 @@ class AuthService:
         user.password_hash = new_hash
         user.password_changed_at = now
         user.updated_at = now
+        # Token ini membuktikan kepemilikan email. Bila baru kali ini terbukti, MFA yang ada mungkin
+        # dipasang orang lain yang membuat akunnya lewat tautan undangan (#289, keputusan PO).
+        mfa_removed = False
+        if user.email_verified_at is None:
+            user.email_verified_at = now
+            mfa_removed = await remove_mfa(self.session, user.id, now)
         # Semua sesi lama dicabut: penyerang yang mungkin memegang sesi ikut keluar.
         await self.session.execute(
             update(AuthSession)
@@ -767,10 +814,14 @@ class AuthService:
             self.session,
             template=PASSWORD_CHANGED,
             recipient=user.email,
-            params={"lang": lang},
+            params={"lang": lang, "mfa_removed": mfa_removed},
             expires_at=now + timedelta(hours=CHANGED_NOTICE_TTL_HOURS),
         )
         self._log("password_reset.completed", meta, user_id=user.id)
+        if mfa_removed:
+            self._log(
+                "mfa.disabled", meta, user_id=user.id, details={"reason": "email_first_verified"}
+            )
         await self.session.commit()
 
     # ------------------------------------------------------------------ internal

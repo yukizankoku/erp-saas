@@ -13,6 +13,7 @@ import pytest
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
 
+from app.core.adapters.mailer import MemoryMailer
 from app.core.ids import uuid7
 from app.core.ports.providers import get_field_cipher
 from app.core.security import totp
@@ -23,8 +24,10 @@ from tests.integration.test_auth import (  # noqa: F401
     _bearer,
     _clean_outbox,
     _client,
+    _flush,
     _login,
     _new_user,
+    _token_from,
     app,
     auth_tables,
     client,
@@ -929,3 +932,47 @@ async def test_challenge_issued_before_password_change_is_rejected(
     assert rejected.status_code == 401 and rejected.json()["code"] == "auth.mfa_invalid_challenge"
     fresh = await _challenge(client, email)  # tantangan baru setelah ganti password tetap jalan
     assert (await _verify(client, fresh, code=_code(secret))).status_code == 200
+
+
+async def test_password_reset_removes_mfa_only_until_the_email_is_proven(
+    client: httpx.AsyncClient, factory: Factory, mailer: MemoryMailer, admin_engine: AsyncEngine
+) -> None:
+    """#289: akun yang dibuat orang lain lewat tautan undangan tidak mengunci pemilik emailnya."""
+
+    async def reset(password: str) -> None:
+        await client.post(f"{API}/password-reset/request", json={"email": email})
+        await _flush(factory, mailer)
+        body = {"token": _token_from(mailer), "new_password": password}
+        done = await client.post(f"{API}/password-reset/confirm", json=body)
+        assert done.status_code == 204, done.text
+        await _flush(factory, mailer)
+
+    async def recovery_left() -> Any:
+        async with admin_engine.connect() as conn:
+            sql = (
+                "SELECT count(*) FROM mfa_recovery_codes r JOIN users u ON u.id = r.user_id "
+                "WHERE u.email = :e AND r.used_at IS NULL"
+            )
+            return await conn.scalar(text(sql), {"e": email})
+
+    email = await _new_user(factory, email_verified=False)
+    _, _, planted = await _enroll(client, email, admin_engine)
+    await reset("kata sandi pemilik asli")
+    assert "dua langkah" in mailer.sent[-1].text
+    stale = await client.get(f"{API}/me", headers={"Authorization": f"Bearer {planted}"})
+    assert stale.status_code == 401  # sesi pemasang MFA ikut keluar
+    login = await _login(client, email, "kata sandi pemilik asli")
+    assert login.status_code == 200 and "access_token" in login.json()
+    status = (await client.get(f"{API}/mfa/status", headers=_bearer(login))).json()
+    assert (status["enabled"], status["setup_pending"]) == (False, False)
+    assert await recovery_left() == 0
+    assert (await _events(admin_engine, email)).count("mfa.disabled") == 1
+
+    # Email sudah terbukti: MFA yang dipasang pemiliknya bertahan pada reset berikutnya.
+    await reset(PASSWORD)
+    await _enroll(client, email, admin_engine)
+    await reset("kata sandi ketiga saya")
+    assert "dua langkah" not in mailer.sent[-1].text
+    assert "mfa_token" in (await _login(client, email, "kata sandi ketiga saya")).json()
+    assert await recovery_left() == 10
+    assert (await _events(admin_engine, email)).count("mfa.disabled") == 1

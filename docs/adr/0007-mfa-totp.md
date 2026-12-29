@@ -91,6 +91,7 @@ Endpoint bisnis berikutnya otomatis terlindungi karena memakai `CurrentPrincipal
   rilis; migrasi `0005` di Neon lalu workflow `db-provision-roles`; dependensi baru `cryptography`.
 - Kehilangan semua kunci = user ber-MFA terkunci dari TOTP (kode pemulihan juga butuh MFA aktif → reset manual oleh admin
   platform); simpan kunci di secret manager dengan cadangan.
+- Reset password tidak melepas MFA, kecuali sekali pada akun yang emailnya belum terbukti (ADR 0006 §6, #289).
 - Lockout per user dapat dipicu pihak yang tahu password (maks. 15 menit) — trade-off yang sama dengan ADR 0006 §4.
 - Kunci dev publik hanya dipakai di `local`/`test`; `preview`/`staging`/`production` tanpa kunci valid gagal tertutup.
 - Downgrade migrasi `0005` **menolak** (RuntimeError) bila ada user dengan MFA aktif: akan membuang secret dan diam-diam

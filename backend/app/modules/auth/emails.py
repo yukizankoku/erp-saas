@@ -1,6 +1,7 @@
 """Template email autentikasi, dirender saat kirim oleh outbox (token tidak tersimpan sebagai isi).
 
-Parameter yang disimpan di `email_outbox.params`: `lang`, dan untuk reset `token` + `minutes`.
+Parameter yang disimpan di `email_outbox.params`: `lang`; untuk reset `token` + `minutes`; untuk
+pemberitahuan `mfa_removed`.
 """
 
 from typing import Any
@@ -41,6 +42,13 @@ _CHANGED_EMAIL = {
     ),
 }
 
+_MFA_REMOVED = {
+    "id": "\n\nVerifikasi dua langkah yang terpasang di akun ini ikut dilepas, karena baru "
+    "sekarang terbukti bahwa alamat email ini milik Anda. Pasang lagi setelah masuk.",
+    "en": "\n\nTwo-step verification on this account was removed, because this is the first proof "
+    "that the email address is yours. Set it up again after signing in.",
+}
+
 
 def _lang(params: dict[str, Any]) -> str:
     lang = params.get("lang", "id")
@@ -65,12 +73,12 @@ def render_password_changed(
     settings: Settings, recipient: str, params: dict[str, Any]
 ) -> EmailMessage:
     """Pemberitahuan setelah password diubah (ASVS 2.2.3)."""
-    subject, body = _CHANGED_EMAIL[_lang(params)]
-    return EmailMessage(
-        to=(recipient,),
-        subject=subject.format(app=settings.app_name),
-        text=body.format(app=settings.app_name),
-    )
+    lang = _lang(params)
+    subject, body = _CHANGED_EMAIL[lang]
+    text = body.format(app=settings.app_name)
+    if params.get("mfa_removed"):  # tidak ada di email yang diantre sebelum #289
+        text += _MFA_REMOVED[lang]
+    return EmailMessage(to=(recipient,), subject=subject.format(app=settings.app_name), text=text)
 
 
 register_template(PASSWORD_RESET, render_password_reset)

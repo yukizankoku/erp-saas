@@ -147,10 +147,16 @@ async def client(app: Any, ip: str) -> AsyncIterator[httpx.AsyncClient]:
         yield c
 
 
-async def _new_user(factory: Factory, *, active: bool = True) -> str:
+async def _new_user(factory: Factory, *, active: bool = True, email_verified: bool = True) -> str:
     email = f"user-{uuid7().hex}@example.com"
     async with factory() as session:
-        user = await create_user(session, email=email.upper(), password=PASSWORD, full_name="U")
+        user = await create_user(
+            session,
+            email=email.upper(),
+            password=PASSWORD,
+            full_name="U",
+            email_verified=email_verified,
+        )
         user.is_active = active
         await session.commit()
     return email

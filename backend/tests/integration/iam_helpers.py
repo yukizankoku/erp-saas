@@ -46,7 +46,9 @@ async def app_session(factory: Any, tenant_id: UUID) -> AsyncIterator[AsyncSessi
 async def new_user(admin: AsyncEngine) -> tuple[UUID, str]:
     email = f"user-{uuid7().hex}@example.com"
     async with AsyncSession(admin) as session:
-        user = await create_user(session, email=email, password=PASSWORD, full_name="U")
+        user = await create_user(
+            session, email=email, password=PASSWORD, full_name="U", email_verified=True
+        )
         user_id = user.id
         await session.commit()
     return user_id, email
