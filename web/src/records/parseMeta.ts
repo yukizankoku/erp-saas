@@ -112,6 +112,7 @@ export function parseModelMeta(raw: unknown): ModelMeta {
     ),
     // Panel tak dikenal diabaikan.
     panels: PANELS.filter((k) => list(raw.panels).some((p) => isObj(p) && p.key === k)),
+    canAttach: list(raw.panels).some((p) => isObj(p) && p.key === "attachments" && p.upload === true),
     ...(wf ? { workflow: wf } : {}),
   };
 }

@@ -441,18 +441,9 @@ class RecycleBinService:
 
     async def _module_enabled(self, model: type[BaseRecord]) -> bool:
         """Modul non-core pemilik model harus aktif (ADR 0012); core/tanpa modul selalu lolos."""
-        from app.modules.enablement.service import ModuleService  # lokal: hindari impor melingkar
-        from app.modules.registry import module_registry
+        from app.modules.enablement.service import module_enabled  # lokal: hindari impor melingkar
 
-        key = module_of(model)
-        manifest = module_registry.get(key) if key else None
-        if manifest is None or manifest.core:
-            return True
-        ctx = get_context()
-        enabled = await ModuleService(self.session, module_registry).enabled_modules(
-            ctx.company_id if ctx else None, strict_unscoped=True
-        )
-        return key in enabled
+        return await module_enabled(self.session, module_of(model))
 
     async def _authorize(
         self, model: type[BaseRecord], recycle_action: str, entity_action: str

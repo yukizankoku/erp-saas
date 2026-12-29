@@ -101,3 +101,20 @@ ditinggalkan baru bebas setelah TTL (diperpendek di addendum #229).
 - Urutan kunci: `plan-quota:*` lalu `attachments-quota`; baris induk lalu baris lampiran (purge mengunci induk
   `FOR UPDATE` lebih dulu, sama dengan restore).
 - Induk yang dipulihkan sebelum perbaikan ini tidak diperbaiki otomatis (lampirannya masih terhapus).
+
+## Addendum (#23): lampiran di setiap sumber daya
+- Model terdaftar (ADR 0021 §4) cukup menyatakan `__attachment_parent__ = "<kunci>"`. Saat startup
+  `register_resource_attachments` memasang `ResourceAttachmentAccess`: izin `view` induk untuk membaca dan `edit` untuk
+  mengunggah, diperiksa sebelum induk dimuat (tanpa oracle), lalu modul aktif, scope baca, dan scope tulis. `org.branch`,
+  `org.warehouse`, dan semua modul hasil generate memakainya; `org.company` tetap memakai pemeriksanya sendiri.
+- `org.company` mengikuti aturan ubah profil company: unggah butuh scope penuh company itu, bukan hanya izin `edit`.
+- **Persetujuan:** selama induk `pending`, unggahan ditolak (409 `record.approval_pending`), supaya berkas yang dinilai
+  penyetuju tidak bertambah. Induk dikunci sebelum baris lampiran selama konfirmasi, jadi pengajuan yang bersamaan
+  menunggu (paling lama 3 detik, lalu 409). Setelah `approved`, unggahan boleh dan tidak menggugurkan persetujuan: berkas
+  hanya bertambah (mis. kontrak yang sudah ditandatangani), tidak bisa diganti atau dihapus. Pengunggah dan waktunya
+  tercatat di log audit, tetapi panel belum menandai berkas yang ditambah setelah disetujui.
+- Konfirmasi di luar scope tulis = 404, sama dengan tiket yang tidak ada.
+- **Hapus:** `TenantRepository.soft_delete` menyembunyikan lampiran record itu dan anak-anaknya dengan batch yang sama, jadi
+  service modul tidak perlu melakukannya sendiri.
+- Metadata mengirim panel `{"key": "attachments", "upload": bool}` bagi pemegang `core.attachments.view`.
+- Belum ada: menghapus satu lampiran dan pratinjau gambar/PDF (CORE-ATT-02).

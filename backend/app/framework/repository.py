@@ -191,7 +191,17 @@ class TenantRepository[T: BaseRecord]:
         for child in children:
             mark_deleted(child, batch, at=now)
         await self._flush()  # version ikut naik → perubahan terlihat oleh sinkron (§6.6)
+        await self._hide_attachments([record, *children], batch)
         return batch
+
+    async def _hide_attachments(self, records: Sequence[BaseRecord], batch_id: UUID) -> None:
+        """Lampiran ikut terhapus bersama induknya; restore batch yang sama memulihkannya."""
+        from app.framework.attachments.service import soft_delete_for_parent  # lokal: melingkar
+
+        for record in records:
+            parent: str | None = getattr(type(record), "__attachment_parent__", None)
+            if parent is not None:
+                await soft_delete_for_parent(self.session, parent, record.id, batch_id=batch_id)
 
     def check_create_scope(self, values: Mapping[str, Any]) -> None:
         """Service memanggil ini SEBELUM validasi referensi agar tulis di luar scope = 403."""

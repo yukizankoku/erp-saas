@@ -117,6 +117,7 @@ class Branch(BaseRecord, Base):
     __custom_fields_model__: ClassVar[str] = "org.branch"
     __plan_quota__ = "max_branches"
     __recyclable__ = True
+    __attachment_parent__ = "org.branch"
     __recycle_search__ = ("code", "name")
     __recycle_permissions__: ClassVar[dict[str, str]] = {
         "view": "org.branch.view",
@@ -163,6 +164,7 @@ class Warehouse(BaseRecord, Base):
     __custom_fields_model__: ClassVar[str] = "org.warehouse"
     __plan_quota__ = "max_warehouses"
     __recyclable__ = True
+    __attachment_parent__ = "org.warehouse"
     __recycle_search__ = ("code", "name")
     __recycle_permissions__: ClassVar[dict[str, str]] = {
         "view": "org.warehouse.view",

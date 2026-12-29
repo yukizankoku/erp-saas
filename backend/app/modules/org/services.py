@@ -19,7 +19,6 @@ from app.core.ports.providers import get_storage
 from app.core.ports.storage import ObjectStorage, PresignedUrl
 from app.core.tenancy.context import get_context
 from app.core.tenancy.session import ensure_tenant_bound
-from app.framework.attachments.service import soft_delete_for_parent
 from app.framework.custom_fields.visibility import FieldAudience
 from app.framework.errors import (
     InvalidInput,
@@ -144,9 +143,6 @@ async def create_tenant(
     session.add(tenant)
     await session.flush()
     return tenant
-
-
-ATTACHMENT_PARENT = "org.company"
 
 
 StorageProvider = Callable[[], ObjectStorage]
@@ -296,10 +292,7 @@ class CompanyService:
             company_id
         ) or await self.warehouses.has_any_for_company(company_id):
             raise RecordInUse()
-        batch = await self.companies.soft_delete(company_id, expected_version=expected_version)
-        # Lampiran company ikut tersembunyi (satu batch; restore memulihkannya).
-        await soft_delete_for_parent(self.session, ATTACHMENT_PARENT, company_id, batch_id=batch)
-        return batch
+        return await self.companies.soft_delete(company_id, expected_version=expected_version)
 
     async def get_settings(self, company_id: UUID) -> dict[str, Any]:
         return dict((await self.get(company_id)).settings)

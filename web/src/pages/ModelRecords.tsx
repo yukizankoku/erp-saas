@@ -168,7 +168,7 @@ function OpenRecord({ id, model, name, companyId, source, onClose, onStale, onSa
   const writable = model.actions?.[id ? "edit" : "create"] === true;
   const title = !id ? "records.page.create" : writable ? "records.page.edit" : "records.page.view";
   return (
-    <section aria-labelledby={titleId} className={`mt-3 flex flex-col gap-3 ${id && model.panels?.includes("audit") ? "max-w-5xl" : "max-w-3xl"}`}>
+    <section aria-labelledby={titleId} className={`mt-3 flex flex-col gap-3 ${id && model.panels?.some((p) => p !== "approval") ? "max-w-5xl" : "max-w-3xl"}`}>
       <div>
         <Button variant="ghost" onClick={onClose}>
           <span aria-hidden="true">← </span>

@@ -11,7 +11,7 @@ import { parseModelMeta } from "./parseMeta";
 
 type Client = ApiClient["client"];
 /** Tenant tanpa company (mis. sebelum company pertama dibuat): header tidak dikirim. */
-const companyHeaders = (companyId: string): Record<string, string> => (companyId ? { "X-Company-Id": companyId } : {});
+export const companyHeaders = (companyId: string): Record<string, string> => (companyId ? { "X-Company-Id": companyId } : {});
 
 export interface MetaScope {
   tenantId: string | null;

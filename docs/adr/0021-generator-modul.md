@@ -124,6 +124,10 @@ Pagar supaya modul baru tidak salah diam-diam:
 - Registry menolak saat startup bila jenis dokumen tidak sama dengan kunci, bila record tanpa company, atau bila schema tulis
   memuat kolom status. `GET /approval/document-types` memberi saran jenis dokumen untuk form alur.
 
+### 9. Lampiran
+Setiap model hasil generate menyatakan `__attachment_parent__` = kuncinya. Hak akses, penghapusan, dan pemulihannya mengikuti
+record induk tanpa kode modul (ADR 0009, addendum #23).
+
 ## Konsekuensi
 - Perbaikan di `ResourceService` berlaku ke semua modul sekaligus; sebaliknya, regresi di sana juga. Karena itu perubahan
   lapisan ini wajib menjalankan suite penuh dan review keamanan.

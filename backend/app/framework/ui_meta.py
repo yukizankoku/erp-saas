@@ -439,6 +439,9 @@ def _build(ui: ModelUI, model: type, permissions: frozenset[str]) -> dict[str, A
         out["endpoints"]["audit_entity_type"] = model.__tablename__  # type: ignore[attr-defined]
     if "core.approval.view" in permissions and spec_of(model) is not None:
         out.setdefault("panels", []).append({"key": "approval"})
+    if "core.attachments.view" in permissions and hasattr(model, "__attachment_parent__"):
+        upload = {"core.attachments.create", permission_code(ui, "edit")} <= permissions
+        out.setdefault("panels", []).append({"key": "attachments", "upload": upload})
     return out
 
 
@@ -473,6 +476,7 @@ def _all_perms(ui: ModelUI) -> frozenset[str]:
     if ui.workflow:
         perms |= {a.perm for a in ui.workflow.actions}
     perms |= {"core.approval.view", "core.audit.view"}
+    perms |= {"core.attachments.view", "core.attachments.create"}
     perms |= {p for f in ui.fields.values() for p in (f.read_perm, f.write_perm) if p}
     return frozenset(perms)
 

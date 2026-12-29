@@ -22,6 +22,7 @@ from app.framework.audit.middleware import AuditContextMiddleware, internal_erro
 from app.framework.errors import register_record_error_handlers
 from app.framework.local_storage import local_storage_routes_enabled
 from app.framework.local_storage import router as local_storage_router
+from app.framework.resource_attachments import register_resource_attachments
 from app.framework.resource_registry import resources
 from app.modules import generated
 from app.modules.approval.controllers import router as approval_router
@@ -103,6 +104,7 @@ def create_app() -> FastAPI:
     for generated_router in generated.generated_routers():
         app.include_router(generated_router, prefix=settings.api_prefix)
     resources.check()
+    register_resource_attachments()
     app.include_router(internal_router, prefix="/api")  # /api/internal/* (bukan versi publik)
     if local_storage_routes_enabled(settings):  # URL bertanda tangan adapter dev (#161)
         app.include_router(local_storage_router)

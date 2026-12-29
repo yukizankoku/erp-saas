@@ -48,7 +48,12 @@ from app.framework.attachments.models import (
     Attachment,
 )
 from app.framework.attachments.repository import AttachmentRepository
-from app.framework.errors import PermissionDenied, PlanLimitExceeded, RecordNotFound
+from app.framework.errors import (
+    PermissionDenied,
+    PlanLimitExceeded,
+    RecordNotFound,
+    ScopeDenied,
+)
 from app.framework.repository import Page
 
 # Klien selalu mengunggah sebagai biner opak; tipe sebenarnya ditentukan server saat konfirmasi.
@@ -235,7 +240,7 @@ class AttachmentService:
             await self.registry.check(
                 self.session, attachment.parent_model, attachment.parent_id, action, self.caller
             )
-        except (PermissionDenied, ParentForbidden):
+        except (PermissionDenied, ParentForbidden, ScopeDenied):
             raise RecordNotFound() from None
 
     async def _reject(self, attachment: Attachment, reason: str) -> None:

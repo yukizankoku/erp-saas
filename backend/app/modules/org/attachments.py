@@ -5,7 +5,7 @@ from uuid import UUID
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.framework.attachments.access import Action, Caller, parent_access
-from app.framework.errors import PermissionDenied, RecordNotFound
+from app.framework.errors import PermissionDenied, RecordNotFound, ScopeDenied
 from app.modules.org.repositories import CompanyRepository
 
 PARENT_MODEL = "org.company"
@@ -22,6 +22,9 @@ class CompanyAttachmentAccess:
         company = await CompanyRepository(session).get(parent_id)  # tenant-scoped, belum dihapus
         if company is None or not caller.scope.can_access_company(parent_id):
             raise RecordNotFound()  # tak ada / tenant lain / di luar DataScope → sama
+        full = caller.scope.all or parent_id in caller.scope.full_companies
+        if action == "write" and not full:
+            raise ScopeDenied()  # sama dengan mengubah profil company
 
 
 def register_attachment_access() -> None:
