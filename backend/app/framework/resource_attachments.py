@@ -16,8 +16,10 @@ from app.framework.attachments.access import (
     Caller,
     ParentAccessRegistry,
     parent_access,
+    parent_class,
 )
 from app.framework.errors import PermissionDenied, RecordNotFound
+from app.framework.recycle import can_be_posted
 from app.framework.resource_registry import Resource, resources
 from app.framework.ui_meta import permission_code
 
@@ -43,9 +45,11 @@ class ResourceAttachmentAccess:
         if context is None or context.scope is None:
             raise RecordNotFound()  # tanpa scope, repository tidak membatasi apa pun
         records = self.resource.repository(session)
-        # Tenant, scope, dan company aktif sudah membatasi. Dokumen berpersetujuan dikunci sebelum
-        # baris lampirannya: pengajuan yang bersamaan menunggu, jadi berkas tidak menyusul.
-        locks = action == "write" and spec_of(records.model) is not None
+        # Tenant, scope, dan company aktif sudah membatasi. Dokumen yang bisa disetujui atau
+        # diposting dikunci sebelum baris lampirannya: pengajuan atau posting yang bersamaan
+        # menunggu, jadi berkasnya tidak berubah di tengah jalan.
+        model = records.model
+        locks = action == "write" and (spec_of(model) is not None or can_be_posted(model))
         record = await (records.locked(parent_id) if locks else records.get(parent_id))
         if record is None:
             raise RecordNotFound()
@@ -71,3 +75,7 @@ def register_resource_attachments(registry: ParentAccessRegistry = parent_access
             )  # kalau tidak, dianggap selalu aktif
         if not registry.is_registered(key):  # modul boleh memasang pemeriksanya sendiri
             registry.register(key, ResourceAttachmentAccess(resource))
+    for key in registry.registered():
+        # Tanpa modelnya, dokumen itu lolos dari catatan penyunting, larangan hapus, dan purge.
+        if parent_class(key) is None:
+            raise ValueError(f"no model declares __attachment_parent__ = {key!r}")

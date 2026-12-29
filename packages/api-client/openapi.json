@@ -5898,6 +5898,11 @@
             "title": "Document Type",
             "type": "string"
           },
+          "files_deleted": {
+            "default": 0,
+            "title": "Files Deleted",
+            "type": "integer"
+          },
           "id": {
             "format": "uuid",
             "title": "Id",

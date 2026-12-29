@@ -164,6 +164,29 @@ class RequestRepository(TenantRepository[ApprovalRequest]):
         found: datetime | None = await self.session.scalar(stmt)
         return found
 
+    async def judged_since(self, request: ApprovalRequest) -> datetime | None:
+        """Persetujuan terakhir oleh orang sebelum `request`, atau pengajuan pertama bila belum
+        pernah disetujui; None bila `request` sendiri yang pertama. Pengajuan yang dibatalkan tidak
+        menggeser titik ini, jadi pengaju tidak bisa meresetnya."""
+        await ensure_tenant_bound(self.session)
+        approved = sa.func.max(ApprovalRequest.decided_at).filter(
+            ApprovalRequest.status == "approved"
+        )
+        stmt = (
+            super()
+            .select()
+            .where(
+                ApprovalRequest.document_type == request.document_type,
+                ApprovalRequest.document_id == request.document_id,
+                ApprovalRequest.submitted_at < request.submitted_at,
+            )
+            .with_only_columns(
+                sa.func.coalesce(approved, sa.func.min(ApprovalRequest.submitted_at))
+            )
+        )
+        found: datetime | None = await self.session.scalar(stmt)
+        return found
+
     async def locked(self, request_id: UUID) -> ApprovalRequest | None:
         """`SELECT ... FOR UPDATE` (urutan kunci: dokumen dulu, lalu request)."""
         await ensure_tenant_bound(self.session)

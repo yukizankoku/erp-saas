@@ -98,6 +98,13 @@ describe("Inbox approval", () => {
     expect(screen.getByRole("link", { name: "Buka dokumen" })).toHaveAttribute("href", "/org/branches/1");
   });
 
+  it("memberi tahu penyetuju bila ada lampiran yang dihapus sejak penilaian terakhir", async () => {
+    setup({ [DET]: () => jsonResponse(200, { ...DETAIL, files_deleted: 2 }) });
+    render(<App />);
+    const label = await screen.findByText("Lampiran", { selector: "dt" });
+    expect(label.nextElementSibling).toHaveTextContent("2 berkas dihapus sejak terakhir disetujui atau pertama diajukan");
+  });
+
   it("dokumen tanpa label memakai nama jenisnya", async () => {
     const nameless = { document_type: "org.branch", document_label: null, link: null };
     setup({

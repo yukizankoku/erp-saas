@@ -1,6 +1,8 @@
 # ruff: noqa: F811
 """Lampiran pada dokumen berpersetujuan (#319, #325; ADR 0009, ADR 0018 §6)."""
 
+import asyncio
+from collections.abc import Coroutine
 from dataclasses import dataclass
 from typing import Any
 from uuid import UUID, uuid4
@@ -14,9 +16,11 @@ from app.core.adapters.storage import MemoryStorage, UrlSigner
 from app.core.ports.providers import get_storage
 from app.core.tenancy.context import DataScope, tenant_context
 from app.framework.approval import note_file_editors
+from app.framework.attachments.service import upload_key
 from app.modules.contacts.contact_service import ContactService
+from app.modules.contacts.generated.models import Contact
 from tests.integration.iam_helpers import World, add_member, tenant_headers
-from tests.integration.test_attachments import att_tables  # noqa: F401
+from tests.integration.test_attachments import PDF, att_tables  # noqa: F401
 from tests.integration.test_auth import Factory, auth_tables  # noqa: F401
 from tests.integration.test_contacts import ready  # noqa: F401
 from tests.integration.test_custom_fields import cf_tables  # noqa: F401
@@ -65,6 +69,38 @@ class Desk:
         assert sent.status_code == 200, sent.text
         return str(sent.json()["id"])
 
+    async def ticket(self, record: str) -> str:
+        """Berkas yang sudah terkirim tetapi belum dikonfirmasi."""
+        body = {"parent_model": CONTACT, "parent_id": record, "filename": "kontrak.pdf"}
+        made = await self.call("POST", f"{FILES}/uploads", json=body | {"size_bytes": len(PDF)})
+        file = str(made.json()["attachment"]["id"])
+        with tenant_context(self.world.tenant_id):
+            await self.storage.put(upload_key(UUID(file)), PDF, "application/octet-stream")
+        return file
+
+    async def in_order(
+        self, record: str, *calls: Coroutine[Any, Any, httpx.Response]
+    ) -> list[tuple[int, str | None]]:
+        """Jalankan bersamaan dan pastikan semuanya mengantre di dokumen itu sesuai urutannya."""
+        waiting = text(
+            "SELECT count(*) FROM pg_stat_activity"
+            " WHERE datname = current_database() AND wait_event_type = 'Lock'"
+        )
+        tasks = []
+        async with self.admin.connect() as holder, self.admin.connect() as watch:
+            await holder.execute(
+                text("SELECT 1 FROM contacts WHERE id = :i FOR UPDATE"), {"i": UUID(record)}
+            )
+            for number, call in enumerate(calls, start=1):
+                tasks.append(asyncio.create_task(call))
+                async with asyncio.timeout(2):
+                    while await watch.scalar(waiting) != number:
+                        await watch.rollback()  # pandangan pg_stat_activity tetap per transaksi
+                        await asyncio.sleep(0.02)
+            await holder.rollback()
+        done = await asyncio.gather(*tasks)
+        return [(r.status_code, r.json()["code"] if r.is_error else None) for r in done]
+
     async def files(self, record: str) -> list[dict[str, Any]]:
         query = {"parent_model": CONTACT, "parent_id": record}
         found: list[dict[str, Any]] = (await self.call("GET", FILES, params=query)).json()
@@ -75,18 +111,24 @@ class Desk:
         headers = self.owner | {"If-Match": tag}
         return await self.call("PATCH", f"{API}/{record}", headers, json={"name": name})
 
-    async def submit(self, record: str) -> UUID:
+    async def send(self, record: str) -> httpx.Response:
         tag = (await self.call("GET", f"{API}/{record}")).headers["etag"]
-        sent = await self.call("POST", f"{API}/{record}/submit", self.owner | {"If-Match": tag})
+        return await self.call("POST", f"{API}/{record}/submit", self.owner | {"If-Match": tag})
+
+    async def submit(self, record: str) -> UUID:
+        sent = await self.send(record)
         assert sent.json()["approval_status"] == "pending", sent.text
         async with self.admin.connect() as conn:
             query = "SELECT id FROM approval_requests WHERE document_id = :i AND status = 'pending'"
             return UUID(str(await conn.scalar(text(query), {"i": UUID(record)})))
 
-    async def approve(self, request: UUID) -> tuple[int, str | None]:
+    async def decide(self, request: UUID, action: str = "approve") -> httpx.Response:
         keyed = self.boss | {"Idempotency-Key": str(uuid4())}
-        url = f"{FLOWS}/requests/{request}/approve"
-        done = await self.call("POST", url, keyed, json={"expected_level": 1})
+        body = {"expected_level": 1} | ({} if action == "approve" else {"reason": "Lengkapi dulu"})
+        return await self.call("POST", f"{FLOWS}/requests/{request}/{action}", keyed, json=body)
+
+    async def approve(self, request: UUID) -> tuple[int, str | None]:
+        done = await self.decide(request)
         return done.status_code, done.json().get("code")
 
     async def submit_and_decide(self, record: str) -> tuple[int, str | None]:
@@ -181,6 +223,85 @@ async def test_files_are_kept_while_pending_and_approved_and_late_ones_are_marke
     assert [f["id"] for f in await desk.files(record)] == [kept]
     assert (await desk.edit(record, "PT Baru", tag)).status_code == 200
     assert await desk.submit_and_decide(record) == SELF
+
+
+async def test_file_changes_and_decisions_wait_for_each_other(desk: Desk) -> None:
+    def delete(file: str) -> Coroutine[Any, Any, httpx.Response]:
+        return desk.call("DELETE", f"{FILES}/{file}")
+
+    def confirm(file: str) -> Coroutine[Any, Any, httpx.Response]:
+        return desk.call("POST", f"{FILES}/{file}/confirm")
+
+    pending = (409, "record.approval_pending")
+    # Pengajuan lebih dulu: berkasnya tidak bisa lagi dihapus atau ditambah.
+    record = await desk.create("C1")
+    file, late = await desk.upload(record, desk.owner), await desk.ticket(record)
+    done = await desk.in_order(record, desk.send(record), delete(file), confirm(late))
+    assert done == [(200, None), pending, pending]
+    assert [f["id"] for f in await desk.files(record)] == [file]
+
+    # Penghapusan lebih dulu: yang diajukan adalah isi sesudahnya.
+    record = await desk.create("C2")
+    file = await desk.upload(record, desk.owner)
+    assert await desk.in_order(record, delete(file), desk.send(record)) == [
+        (204, None),
+        (200, None),
+    ]
+    assert await desk.files(record) == []
+
+    # Persetujuan lebih dulu: berkas yang dinilai tetap ada, dan yang menyusul ditandai.
+    record = await desk.create("C3")
+    file, late = await desk.upload(record, desk.owner), await desk.ticket(record)
+    decide = desk.decide(await desk.submit(record))
+    done = await desk.in_order(record, decide, delete(file), confirm(late))
+    assert done == [(200, None), (409, "attachment.parent_approved"), (200, None)]
+    marks = {f["id"]: f["added_after_approval"] for f in await desk.files(record)}
+    assert marks == {file: False, late: True}
+
+
+async def test_files_of_a_posted_document_cannot_be_deleted(
+    desk: Desk, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    record = await desk.create("C1")
+    file = await desk.upload(record, desk.owner)
+    monkeypatch.setattr(Contact, "is_posted", lambda self: self.name == "Terposting", raising=False)
+    draft = await desk.upload(record, desk.owner)
+    assert (await desk.call("DELETE", f"{FILES}/{draft}")).status_code == 204
+    async with desk.admin.begin() as conn:
+        query = "UPDATE contacts SET name = 'Terposting' WHERE id = :i"
+        await conn.execute(text(query), {"i": UUID(record)})
+    refused = await desk.call("DELETE", f"{FILES}/{file}")
+    assert (refused.status_code, refused.json()["code"]) == (422, "record.posted_locked")
+    kept = await desk.upload(record, desk.owner)  # menambah tetap boleh, mis. bukti kirim
+    assert [f["id"] for f in await desk.files(record)] == [file, kept]
+
+
+async def test_the_approver_learns_about_deleted_files(desk: Desk) -> None:
+    async def deleted(request: UUID) -> int:
+        shown = await desk.call("GET", f"{FLOWS}/requests/{request}", desk.boss)
+        return int(shown.json()["files_deleted"])
+
+    async def drop(record: str) -> None:
+        file = await desk.upload(record, desk.owner)
+        assert (await desk.call("DELETE", f"{FILES}/{file}")).status_code == 204
+
+    record = await desk.create("C1")
+    await drop(record)
+    first = await desk.submit(record)
+    assert await deleted(first) == 0  # belum pernah dinilai siapa pun
+    assert (await desk.decide(first, "return")).status_code == 200
+    await drop(record)
+    await drop(record)
+    second = await desk.submit(record)
+    assert (await deleted(first), await deleted(second)) == (0, 2)
+    # Membatalkan lalu mengajukan lagi tidak menghilangkan pemberitahuannya.
+    cancelled = await desk.call("POST", f"{FLOWS}/requests/{second}/cancel", json={})
+    assert cancelled.status_code == 200, cancelled.text
+    third = await desk.submit(record)
+    assert await deleted(third) == 2
+    assert await desk.approve(third) == (200, None)  # sudah dinilai: hitungan mulai lagi
+    assert (await desk.edit(record, "X")).json()["approval_status"] == "draft"
+    assert await deleted(await desk.submit(record)) == 0
 
 
 async def test_the_note_stays_in_its_tenant_and_survives_the_next_change(

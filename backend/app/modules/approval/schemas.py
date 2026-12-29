@@ -210,6 +210,8 @@ class ActionRead(BaseModel):
 class RequestDetail(RequestRead):
     document_label: str | None = None
     link: str | None = None
+    # Lampiran yang dihapus sejak persetujuan terakhir (atau pengajuan pertama bila belum ada).
+    files_deleted: int = 0
     actions: list[ActionRead]
     submitted_by_name: str | None = None
     # Petunjuk UI: aksi yang tersedia bagi pemanggil (server mengecek ulang saat aksi).

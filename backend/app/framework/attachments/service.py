@@ -19,6 +19,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from uuid import UUID
 
+import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import Settings
@@ -28,7 +29,13 @@ from app.core.ports.entitlements import Entitlements
 from app.core.ports.storage import ObjectStorage, PresignedUrl, tenant_key
 from app.core.tenancy.context import current_user_id
 from app.framework.approval import APPROVED, file_parent, note_file_editors
-from app.framework.attachments.access import Action, Caller, ParentAccessRegistry, parent_access
+from app.framework.attachments.access import (
+    Action,
+    Caller,
+    ParentAccessRegistry,
+    parent_access,
+    parent_class,
+)
 from app.framework.attachments.errors import (
     AttachmentRejected,
     FileTooLarge,
@@ -51,14 +58,16 @@ from app.framework.attachments.models import (
     STATUS_REJECTED,
     Attachment,
 )
-from app.framework.attachments.repository import AttachmentRepository
+from app.framework.attachments.repository import REASON_DELETED, AttachmentRepository
 from app.framework.audit.recorder import record_event
 from app.framework.errors import (
     PermissionDenied,
     PlanLimitExceeded,
     RecordNotFound,
+    RecordPostedLocked,
     ScopeDenied,
 )
+from app.framework.recycle import can_be_posted, is_posted
 from app.framework.repository import Page
 
 logger = logging.getLogger(__name__)
@@ -220,19 +229,21 @@ class AttachmentService:
     async def delete(self, attachment_id: UUID) -> str:
         """Hapus satu berkas; kembalikan kunci objeknya untuk `discard` setelah commit.
 
-        Ditolak selama induknya menunggu persetujuan (pemeriksa induk) atau sudah disetujui. Tidak
-        bisa dipulihkan: barisnya `rejected`, jadi restore induk melewatinya. Metadata tetap di
-        baris sampai induknya di-purge."""
+        Ditolak selama induknya menunggu persetujuan (pemeriksa induk), sudah disetujui, atau
+        sudah diposting. Tidak bisa dipulihkan: barisnya `rejected`, jadi restore induk
+        melewatinya. Metadata tetap di baris sampai induknya di-purge."""
         visible = await self._get(attachment_id)
         await self._check_parent(visible, "write")
         attachment = await self.attachments.get_for_update(attachment_id)
         if attachment is None or attachment.status != STATUS_READY:
             raise RecordNotFound()  # sama dengan daftar: hanya berkas `ready` yang terlihat
+        if await self._parent_posted(attachment):
+            raise RecordPostedLocked()
         parent = await file_parent(self.session, attachment.parent_model, attachment.parent_id)
         if parent is not None and parent.status == APPROVED:
             raise ParentApproved()
         attachment.status = STATUS_REJECTED
-        attachment.reject_reason = "deleted"
+        attachment.reject_reason = REASON_DELETED
         attachment.deleted_at = datetime.now(UTC)
         attachment.deleted_by = current_user_id()
         await self.session.flush()
@@ -299,11 +310,29 @@ class AttachmentService:
         except (PermissionDenied, ParentForbidden, ScopeDenied):
             raise RecordNotFound() from None
 
+    async def _parent_posted(self, attachment: Attachment) -> bool:
+        """Panggil setelah pemeriksa induk "write": dokumennya sudah terkunci."""
+        model = parent_class(attachment.parent_model)
+        if model is None or not can_be_posted(model):
+            return False
+        query = sa.select(model).where(model.id == attachment.parent_id)
+        found = await self.session.scalars(query.execution_options(populate_existing=True))
+        return is_posted(found.one())
+
     async def _reject(self, attachment: Attachment, reason: str) -> None:
         await self.storage.delete(attachment.storage_key)
         attachment.status = STATUS_REJECTED
         attachment.reject_reason = reason
         await self.session.commit()
+
+
+async def count_deleted_files(
+    session: AsyncSession, parent_model: str, parent_id: UUID, *, after: datetime, until: datetime
+) -> int:
+    """Berkas yang dihapus satu per satu dari record ini dalam rentang waktu itu (API publik)."""
+    return await AttachmentRepository(session).count_deleted(
+        parent_model, parent_id, after=after, until=until
+    )
 
 
 async def attachment_usage_bytes(session: AsyncSession, *, pending_ttl_seconds: int) -> int:

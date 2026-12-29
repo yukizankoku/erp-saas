@@ -565,6 +565,7 @@
   "approvals.detail.title": "Request Details",
   "approvals.detail.error": "Failed to load request details.",
   "approvals.detail.gone": "This request does not exist, or it is finished and you are not allowed to view its record.",
+  "approvals.detail.files_deleted": "{count} file(s) deleted since the last approval or first submission",
   "approvals.detail.status": "Status",
   "approvals.status.pending": "Pending",
   "approvals.status.approved": "Approved",
