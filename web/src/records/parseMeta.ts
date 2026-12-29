@@ -2,6 +2,7 @@
  * Batas kepercayaan respons `GET /meta/models/{key}`: kunci tak dikenal diabaikan, tipe field tak
  * dikenal menjadi teks read-only, isi yang salah bentuk dibuang. Label kustom = teks biasa.
  */
+import { PANELS } from "./meta";
 import type { ActionMeta, BadgeToneName, FieldMeta, FieldType, LocalizedText, ModelMeta, SelectOption, StateMeta, WorkflowMeta } from "./meta";
 
 type Obj = Record<string, unknown>;
@@ -16,6 +17,7 @@ const TONES: readonly string[] = ["neutral", "info", "success", "warning", "dang
 const SAFE_PATH = /^(\/[A-Za-z0-9_-]+)+$/;
 /** `endpoints.audit_entity_type` bukan path, melainkan nama entitas (tanpa titik/garis miring). */
 const SAFE_NAME = /^[A-Za-z0-9_]+$/;
+const SAFE_SEGMENT = /^[A-Za-z0-9_-]+$/;
 
 function localized(v: unknown): LocalizedText | undefined {
   if (!isObj(v)) return undefined;
@@ -77,12 +79,12 @@ function workflow(v: unknown): WorkflowMeta | undefined {
   if (!isObj(v) || !str(v.field)) return undefined;
   const states = list(v.states).flatMap((s): StateMeta[] =>
     isObj(s) && str(s.value)
-      ? [{ value: str(s.value)!, labelKey: str(s.labelKey) ?? str(s.value)!, tone: TONES.includes(s.tone as string) ? (s.tone as BadgeToneName) : "neutral" }]
+      ? [{ value: str(s.value)!, labelKey: str(s.labelKey) ?? str(s.value)!, tone: TONES.includes(s.tone as string) ? (s.tone as BadgeToneName) : "neutral", ...(s.locked === true ? { locked: true } : {}) }]
       : [],
   );
   const actions = list(v.actions).flatMap((a): ActionMeta[] =>
     isObj(a) && str(a.key) && str(a.perm) && str(a.to)
-      ? [{ key: str(a.key)!, labelKey: str(a.labelKey) ?? str(a.key)!, perm: str(a.perm)!, from: strings(a.from), to: str(a.to)!, risky: a.risky === true }]
+      ? [{ key: str(a.key)!, labelKey: str(a.labelKey) ?? str(a.key)!, perm: str(a.perm)!, from: strings(a.from), to: str(a.to)!, risky: a.risky === true, ...(str(a.endpoint) && SAFE_SEGMENT.test(str(a.endpoint)!) ? { endpoint: str(a.endpoint)! } : {}) }]
       : [],
   );
   return { field: str(v.field)!, states, actions };
@@ -109,7 +111,7 @@ export function parseModelMeta(raw: unknown): ModelMeta {
       ),
     ),
     // Panel tak dikenal diabaikan.
-    panels: list(raw.panels).some((p) => isObj(p) && p.key === "audit") ? ["audit"] : [],
+    panels: PANELS.filter((k) => list(raw.panels).some((p) => isObj(p) && p.key === k)),
     ...(wf ? { workflow: wf } : {}),
   };
 }

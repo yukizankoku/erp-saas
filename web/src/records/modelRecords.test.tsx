@@ -177,3 +177,89 @@ describe("Halaman generik dari metadata", () => {
     expect(await screen.findByText("Anda tidak memiliki izin untuk melihat data ini.")).toBeInTheDocument();
   });
 });
+
+describe("Persetujuan di halaman generik", () => {
+  const HISTORY = "GET /api/v1/approval/history";
+  const approvalMeta = () => {
+    const meta = demoMeta();
+    const state = (value: string, more = {}) => ({ value, labelKey: `approvals.status.${value}`, tone: "neutral", ...more });
+    return {
+      ...meta,
+      fields: [...meta.fields, { key: "approval_status", labelKey: "approvals.detail.status", type: "select", required: false, readOnly: true, listDefault: true,
+        options: ["draft", "pending", "approved"].map((v) => ({ value: v, labelKey: `approvals.status.${v}` })) }],
+      workflow: {
+        field: "approval_status",
+        states: [state("draft"), state("pending", { locked: true }), state("approved")],
+        actions: [{ key: "submit", labelKey: "approvals.btn.submit", perm: "demo.item.edit", from: ["draft", "returned"], to: "pending", endpoint: "submit" }],
+      },
+      panels: [{ key: "approval" }],
+    };
+  };
+  const action = { id: "a1", request_id: "q1", level_no: null, action: "submit", actor_user_id: "u1", actor_name: "Ani", comment: null, created_at: "2026-12-29T03:00:00Z" };
+  const open = (status: string, handlers = {}, actions: unknown[] = []) =>
+    setup(`${PAGE}?id=${R1}`, {
+      [META]: () => jsonResponse(200, approvalMeta()),
+      [`GET ${API}`]: () => page([{ ...ROW, approval_status: status }]),
+      [`GET ${API}/${R1}`]: () => jsonResponse(200, { ...ROW, approval_status: status }),
+      [HISTORY]: () => jsonResponse(200, { document_type: "demo.item", document_id: R1, actions }),
+      ...handlers,
+    });
+  const submit = () => screen.findByRole("button", { name: "Ajukan persetujuan" });
+
+  it("mengajukan versi yang tampil; sesudahnya isian terkunci dan riwayat dimuat", async () => {
+    let sent = false;
+    const f = open("draft", {
+      [`POST ${API}/${R1}/submit`]: () => {
+        sent = true;
+        return jsonResponse(200, { ...ROW, version: 4, approval_status: "pending" });
+      },
+      [HISTORY]: () => jsonResponse(200, { document_type: "demo.item", document_id: R1, actions: sent ? [action] : [] }),
+    });
+    const button = await submit();
+    const name = screen.getByDisplayValue("Gudang Utama");
+    // Isian yang belum disimpan tidak ikut diajukan, jadi tombolnya menunggu.
+    fireEvent.change(name, { target: { value: "Lain" } });
+    expect(button).toBeDisabled();
+    expect(screen.getByText("Simpan perubahan dulu sebelum mengajukan.")).toBeInTheDocument();
+    fireEvent.change(name, { target: { value: "Gudang Utama" } });
+    expect(button).toBeEnabled();
+    expect(await seriousViolations(f.container)).toEqual([]);
+    fireEvent.click(button);
+    expect(await screen.findByText("Pengajuan terkirim.")).toBeInTheDocument();
+    expect(f.calls.find((c) => c.key === `POST ${API}/${R1}/submit`)?.ifMatch).toBe('"3"');
+    expect(screen.queryByRole("button", { name: "Ajukan persetujuan" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Simpan" })).not.toBeInTheDocument();
+    expect(screen.getByDisplayValue("Gudang Utama")).toBeDisabled();
+    expect(await screen.findByText("Diajukan")).toBeInTheDocument();
+    expect(f.calls.find((c) => c.key === HISTORY)?.search).toContain("document_type=demo.item");
+  });
+
+  it("versi basi: record terbaru dimuat dan pengguna diminta memeriksa", async () => {
+    let reads = 0;
+    open("draft", {
+      [`GET ${API}/${R1}`]: () => jsonResponse(200, { ...ROW, version: 3 + reads, name: reads++ ? "Versi Baru" : "Gudang Utama", approval_status: "draft" }),
+      [`POST ${API}/${R1}/submit`]: () => problem(409, "record.version_conflict"),
+    });
+    fireEvent.click(await submit());
+    expect(await screen.findByDisplayValue("Versi Baru")).toBeInTheDocument();
+    expect(screen.getByRole("alert")).toHaveTextContent("Versi terbaru sudah dimuat");
+  });
+
+  it("yang sudah disetujui tetap bisa diubah, dengan peringatan bahwa persetujuannya gugur", async () => {
+    const meta = approvalMeta();
+    open("approved", {
+      [META]: () => jsonResponse(200, { ...meta, endpoints: { ...meta.endpoints, audit_entity_type: "demo_items" }, panels: [{ key: "audit" }, { key: "approval" }] }),
+      [`GET /api/v1/audit/records/demo_items/${R1}`]: () => jsonResponse(200, {
+        items: [{ id: "e1", occurred_at: "2026-12-01T03:00:00Z", action: "status_change", entity_type: "demo_items", entity_id: R1, company_id: C1, actor_user_id: null, actor_name: "Ani", source: "ui",
+          changes: { approval: "not_required" } }],
+        next_cursor: null,
+      }),
+    });
+    const panel = await screen.findByRole("complementary", { name: "Riwayat" });
+    expect(await within(panel).findByText(/^Langsung disetujui/)).toBeInTheDocument();
+    expect(within(panel).queryByText(/not_required/)).not.toBeInTheDocument();
+    expect(await screen.findByText(/status kembali ke Draft/)).toBeInTheDocument();
+    expect(screen.getByDisplayValue("Gudang Utama")).toBeEnabled();
+    expect(screen.queryByRole("button", { name: "Ajukan persetujuan" })).not.toBeInTheDocument();
+  });
+});

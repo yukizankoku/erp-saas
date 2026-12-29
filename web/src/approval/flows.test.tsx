@@ -45,9 +45,14 @@ describe("Alur approval", () => {
   });
 
   it("membuat alur mengirim body yang benar", async () => {
-    const f = setup({ "POST /api/v1/approval/flows": () => jsonResponse(201, FLOW) });
+    const f = setup({
+      "POST /api/v1/approval/flows": () => jsonResponse(201, FLOW),
+      "GET /api/v1/approval/document-types": () => jsonResponse(200, { items: ["org.branch"] }),
+    });
     render(<App />);
     await screen.findByText("Alur Penjualan");
+    // Saran memakai nama data; jenis lain tetap boleh diketik.
+    await waitFor(() => expect(document.querySelector("#flow-document-types option")).toHaveTextContent("Cabang"));
     type("Jenis dokumen", " sales.order ");
     type("Nama alur", "Alur Baru");
     fireEvent.click(screen.getByRole("button", { name: "Buat alur" }));

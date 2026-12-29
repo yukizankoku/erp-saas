@@ -89,6 +89,8 @@ export interface StateMeta {
   value: string;
   labelKey: string;
   tone: BadgeToneName;
+  /** Isi record tidak bisa diubah selama berstatus ini. */
+  locked?: boolean;
 }
 
 export interface ActionMeta {
@@ -102,6 +104,8 @@ export interface ActionMeta {
   to: string;
   /** Aksi berisiko wajib konfirmasi. */
   risky?: boolean;
+  /** Sufiks di bawah `endpoints.base/{id}`. */
+  endpoint?: string;
 }
 
 export interface WorkflowMeta {
@@ -112,7 +116,8 @@ export interface WorkflowMeta {
   actions: ActionMeta[];
 }
 
-export type PanelKey = "audit";
+export const PANELS = ["audit", "approval"] as const;
+export type PanelKey = (typeof PANELS)[number];
 
 export interface ModelMeta {
   key: string;

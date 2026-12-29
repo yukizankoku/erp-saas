@@ -8,6 +8,7 @@ import { useI18n } from "../i18n-context";
 import { DeleteDialog } from "../org/DeleteDialog";
 import { allowAll } from "../org/useOrgList";
 import { createApiListDataSource, createApiRecordSource } from "../records/api";
+import { ApprovalPanel } from "../records/ApprovalPanel";
 import { FormView } from "../records/FormView";
 import { ListView } from "../records/ListView";
 import type { ModelMeta, Row } from "../records/meta";
@@ -176,7 +177,8 @@ function OpenRecord({ id, model, name, companyId, source, onClose, onStale, onSa
       </div>
       <h2 id={titleId} ref={heading} tabIndex={-1} className="text-lg font-semibold">{t(title, { name })}</h2>
       {id || writable ? (
-        <FormView model={model} can={allowAll} record={{ source, companyId, id }} forbiddenMessage={t("records.page.forbidden_write")} onSaved={onSaved} onConflict={onStale} />
+        <FormView model={model} can={allowAll} record={{ source, companyId, id }} forbiddenMessage={t("records.page.forbidden_write")} onSaved={onSaved} onConflict={onStale}
+          extra={model.workflow && ((ctx) => <ApprovalPanel {...ctx} model={model} companyId={companyId} act={source.act} onChanged={onStale} />)} />
       ) : (
         <p role="alert" className="text-danger">{t("records.page.forbidden_write")}</p>
       )}
