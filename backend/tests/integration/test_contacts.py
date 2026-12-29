@@ -15,12 +15,20 @@ from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
 from app.core.adapters.storage import MemoryStorage, UrlSigner
 from app.core.ports.providers import get_storage
 from app.core.tenancy.context import DataScope, tenant_context
-from app.framework.errors import RecordInUse, RecordNotFound, RecordReferenceInvalid
+from app.framework.errors import (
+    RecordInUse,
+    RecordNotFound,
+    RecordReferenceInvalid,
+    RestoreParentDeleted,
+)
+from app.framework.recycle import RecycleBinService
 from app.modules.approval.service import ApprovalService
 from app.modules.contacts.category_service import CategoryService
 from app.modules.contacts.contact_service import ContactService
-from app.modules.contacts.generated.schemas import ContactCreate
+from app.modules.contacts.generated.schemas import ContactCreate, ContactUpdate
 from app.modules.iam.services import ScopeSpec
+from app.modules.org.schemas import BranchCreate
+from app.modules.org.services import BranchService, CompanyService
 from tests.integration.conftest import APP_TEST_ROLE
 from tests.integration.iam_helpers import World, add_member, tenant_headers
 from tests.integration.test_attachments import att_tables  # noqa: F401
@@ -672,26 +680,52 @@ async def test_a_record_in_use_cannot_be_deleted(
 
 
 @pytest.mark.parametrize("first", ["writer", "deleter"])
+@pytest.mark.parametrize("how", ["create", "change", "restore", "branch"])
 async def test_deleting_and_referencing_at_the_same_time(
-    first: str, app: Any, client: httpx.AsyncClient, admin_engine: AsyncEngine, world: World,
-    factory: Factory, ready: None,
+    how: str, first: str, app: Any, client: httpx.AsyncClient, admin_engine: AsyncEngine,
+    world: World, factory: Factory, ready: None,
 ) -> None:  # fmt: skip
     """Yang kedua menunggu yang pertama, lalu ditolak: tidak pernah ada rujukan ke data terhapus."""
     owner = await _owner(app, client, admin_engine, world)
-    made = await client.post(f"{API}/categories", headers=owner, json={"code": "V", "name": "V"})
-    category = UUID(made.json()["id"])
+
+    async def post(url: str, **json: Any) -> UUID:
+        made = await client.post(url, headers=owner, json=json)
+        assert made.status_code == 201, made.text
+        return UUID(made.json()["id"])
+
+    company = await post("/api/v1/org/companies", code="TUTUP", legal_name="PT Tutup")
+    category = await post(f"{API}/categories", code="V", name="V")
+    linked = {"category_id": str(category)} if how == "restore" else {}
+    contact = await post(
+        f"{API}/contacts", company_id=str(world.company_x), code="C1", name="PT",
+        kind="customer", **linked,
+    )  # fmt: skip
+    if how == "restore":
+        gone = await client.delete(f"{API}/contacts/{contact}", headers=owner | {"If-Match": '"1"'})
+        assert gone.status_code == 204, gone.text
 
     async def write(session: AsyncSession) -> None:
-        data = ContactCreate(
-            company_id=world.company_x, code="C1", name="PT", kind="customer", category_id=category
-        )
-        await ContactService(session).create(data)
+        contacts = ContactService(session)
+        if how == "create":
+            data = {"company_id": world.company_x, "code": "C2", "name": "PT", "kind": "customer"}
+            await contacts.create(ContactCreate.model_validate(data | {"category_id": category}))
+        elif how == "change":
+            await contacts.update(contact, ContactUpdate(category_id=category), expected_version=1)
+        elif how == "restore":
+            codes = ("core.recycle.restore", "contacts.contact.delete")
+            await RecycleBinService(session, permissions=codes).restore("contacts", contact)
+        else:
+            branch = BranchCreate(company_id=company, code="B1", name="B")
+            await BranchService(session).create(branch)
 
     async def delete(session: AsyncSession) -> None:
-        await CategoryService(session).soft_delete(category, expected_version=1)
+        if how == "branch":
+            await CompanyService(session).soft_delete(company, expected_version=1)
+        else:
+            await CategoryService(session).soft_delete(category, expected_version=1)
 
     one, two = (write, delete) if first == "writer" else (delete, write)
-    refused = RecordInUse if first == "writer" else RecordReferenceInvalid
+    lost = RestoreParentDeleted if how == "restore" else RecordReferenceInvalid
     with tenant_context(world.tenant_id, scope=DataScope(all=True)):
         async with factory() as a, factory() as b:
             await one(a)
@@ -699,9 +733,23 @@ async def test_deleting_and_referencing_at_the_same_time(
             await asyncio.sleep(0.3)
             assert not waiting.done()
             await a.commit()
-            with pytest.raises(refused):
+            with pytest.raises(RecordInUse if first == "writer" else lost):
                 await waiting
             await b.rollback()
+
+
+async def test_a_reference_waits_only_briefly_for_a_deletion(
+    app: Any, client: httpx.AsyncClient, admin_engine: AsyncEngine, world: World, ready: None,
+) -> None:  # fmt: skip
+    owner = await _owner(app, client, admin_engine, world)
+    made = await client.post(f"{API}/categories", headers=owner, json={"code": "V", "name": "V"})
+    body = {"company_id": str(world.company_x), "code": "C1", "name": "PT", "kind": "customer"}
+    body |= {"category_id": made.json()["id"]}
+    async with admin_engine.begin() as conn:
+        lock = text("SELECT 1 FROM contacts_categories WHERE id = :i FOR UPDATE")
+        await conn.execute(lock, {"i": made.json()["id"]})
+        blocked = await client.post(f"{API}/contacts", headers=owner, json=body)
+    assert blocked.status_code == 409, blocked.text  # 3 detik, bukan sampai permintaan habis waktu
 
 
 async def _company_code(admin: AsyncEngine, world: World) -> str:

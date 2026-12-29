@@ -60,7 +60,8 @@ def test_the_check_only_module_is_not_released() -> None:
         (_spec(required=False), "title"),
         (_spec(label={"id": "a\nb", "en": "x"}), "pattern"),
         (_spec(name="approval_status"), "reserved"),
-        (_spec(name="work_email"), "state `personal: true`"),
+        (_spec(personal=None), "state `personal: true`"),
+        (_spec(name="birth_date", type="date", personal=None), "state `personal: true`"),
     ],
 )
 def test_bad_specifications_are_refused(data: dict[str, Any], message: str) -> None:
@@ -84,7 +85,7 @@ def test_a_record_must_carry_the_branch_of_what_it_points_to() -> None:
     data = copy.deepcopy(EXAMPLE)
     label = {"id": "X", "en": "X"}
     fields = [
-        {"name": "name", "type": "text", "required": True, "label": label},
+        {"name": "name", "type": "text", "required": True, "personal": False, "label": label},
         {"name": "contact_id", "type": "ref", "ref": "contacts.contact", "label": label},
     ]
     address = {"name": "address", "plural": "addresses", "label": label, "fields": fields}

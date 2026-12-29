@@ -217,9 +217,10 @@ class ResourceRepository[T: BaseRecord](TenantRepository[T]):
 
     async def referenced(self, record_id: UUID) -> T | None:
         """Target rujukan yang terlihat, dijaga dari penghapusan sampai transaksi selesai.
-        Penghapusan yang sedang berjalan ditunggu, lalu targetnya tidak ditemukan. Kuncinya sama
-        dengan kunci FK."""
+        Penghapusan yang sedang berjalan ditunggu (paling lama 3 detik → 409), lalu targetnya tidak
+        ditemukan. Kuncinya sama dengan kunci FK."""
         await ensure_tenant_bound(self.session)
+        await prepare_quota_lock(self.session, "reference lock")
         stmt = self.select().where(self.model.id == record_id)
         rows = await self.session.scalars(stmt.with_for_update(read=True, key_share=True))
         return rows.one_or_none()
@@ -242,7 +243,8 @@ class ResourceService[T: BaseRecord, C: BaseModel, U: BaseModel]:
         None bila nomornya akan diambil dari seri penomoran."""
 
     async def before_delete(self, record: T) -> None:
-        """Aturan modul sebelum soft delete, mis. tolak selama masih dipakai."""
+        """Aturan modul sebelum soft delete. Baris sudah dikunci, dan pemakaian oleh sumber daya
+        terdaftar (`FieldUI(ref=...)`) sudah diperiksa."""
 
     async def before_submit(self, record: T) -> None:
         """Aturan modul sebelum diajukan untuk disetujui, mis. dokumen wajib punya baris. Baris
@@ -358,8 +360,8 @@ class ResourceService[T: BaseRecord, C: BaseModel, U: BaseModel]:
     async def soft_delete(self, record_id: UUID, *, expected_version: int) -> UUID:
         record = await self.get(record_id)  # 404 bila di luar scope/tenant, sebelum aturan modul
         self.records.check_write_scope(lambda attr: getattr(record, attr))
-        await self.before_delete(record)
         await self.ensure_unused(record_id)
+        await self.before_delete(record)
         return await self.records.soft_delete(record_id, expected_version=expected_version)
 
     async def ensure_unused(self, record_id: UUID) -> None:
