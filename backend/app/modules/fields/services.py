@@ -88,9 +88,10 @@ class FieldDefinitionService:
     async def create(self, data: DefinitionCreate) -> CustomFieldDefinition:
         if data.company_id is not None:
             match_active_company(self.access, data.company_id)
+        self.fields.authorize(self.access.permissions, data.company_id)
         allowed = await self.models()
         target = data.config.get("target_model") if data.field_type == "relation" else None
-        if data.model_key not in allowed or (target is not None and target not in allowed):
+        if data.model_key not in allowed or (isinstance(target, str) and target not in allowed):
             raise ModelInvalid()
         await self._ensure_roles(data.visible_role_ids, data.editable_role_ids)
         return await self.fields.create_definition(
@@ -100,7 +101,8 @@ class FieldDefinitionService:
     async def update(
         self, definition_id: UUID, data: DefinitionUpdate, *, expected_version: int
     ) -> CustomFieldDefinition:
-        row = await self.get(definition_id)
+        await self.get(definition_id)
+        row = await self.fields.lock_definition(definition_id, permissions=self.access.permissions)
         sent = data.model_fields_set
         if sent & {"visible_role_ids", "editable_role_ids", "active"}:
             # Mengaktifkan lagi definisi lama: role yang tersimpan mungkin sudah dihapus.
@@ -126,5 +128,7 @@ class FieldDefinitionService:
         )
 
     async def usage(self, definition_id: UUID) -> DefinitionUsage:
-        count = await self.fields.usage(await self.get(definition_id))
+        count = await self.fields.usage(
+            await self.get(definition_id), permissions=self.access.permissions, audience=self.access
+        )
         return DefinitionUsage(count=count, capped=count >= MAX_USAGE_COUNT)

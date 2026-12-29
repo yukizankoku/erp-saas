@@ -8,11 +8,11 @@ sesi (`session.info`) dan dibuang setiap kali definisi berubah di sesi yang sama
 
 import json
 from collections.abc import Collection, Mapping, Sequence
-from typing import Any
+from typing import Annotated, Any
 from uuid import UUID
 
 import sqlalchemy as sa
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -61,6 +61,7 @@ FIELDS_VIEW = "core.fields.view"
 FIELDS_CONFIGURE = "core.fields.configure"
 
 MAX_DEFINITIONS_PER_MODEL = 100
+MAX_STORED_PER_MODEL = 200  # termasuk yang nonaktif
 MAX_SERIALIZED_BYTES = 16 * 1024
 MAX_INCOMING_KEYS = 100
 MAX_ROLE_IDS = 50
@@ -68,6 +69,9 @@ MAX_HELP_LENGTH = 500
 MAX_PLACEMENT_LENGTH = 64
 MAX_USAGE_COUNT = 10_000
 _CACHE_KEY = "custom_field_specs"
+
+
+RoleIds = Annotated[list[UUID] | None, Field(max_length=MAX_ROLE_IDS)]
 
 
 class DefinitionCreate(BaseModel):
@@ -89,8 +93,8 @@ class DefinitionCreate(BaseModel):
     tab: str | None = None
     section: str | None = None
     sort_order: int = 0
-    visible_role_ids: list[UUID] | None = None
-    editable_role_ids: list[UUID] | None = None
+    visible_role_ids: RoleIds = None
+    editable_role_ids: RoleIds = None
     active: bool = True
 
 
@@ -109,8 +113,8 @@ class DefinitionUpdate(BaseModel):
     tab: str | None = None
     section: str | None = None
     sort_order: int | None = None
-    visible_role_ids: list[UUID] | None = None
-    editable_role_ids: list[UUID] | None = None
+    visible_role_ids: RoleIds = None
+    editable_role_ids: RoleIds = None
     active: bool | None = None
 
 
@@ -198,20 +202,35 @@ class DefinitionRepository(TenantRepository[CustomFieldDefinition]):
         self, model_key: str, field_key: str, *, deleted: bool
     ) -> list[CustomFieldDefinition]:
         await ensure_tenant_bound(self.session)
-        stmt = sa.select(CustomFieldDefinition).where(
-            CustomFieldDefinition.tenant_id == require_tenant_id(),
-            CustomFieldDefinition.model_key == model_key,
-            CustomFieldDefinition.field_key == field_key,
-            CustomFieldDefinition.deleted_at.is_not(None)
-            if deleted
-            else CustomFieldDefinition.deleted_at.is_(None),
+        stmt = (
+            sa.select(CustomFieldDefinition)
+            .where(
+                CustomFieldDefinition.tenant_id == require_tenant_id(),
+                CustomFieldDefinition.model_key == model_key,
+                CustomFieldDefinition.field_key == field_key,
+                CustomFieldDefinition.deleted_at.is_not(None)
+                if deleted
+                else CustomFieldDefinition.deleted_at.is_(None),
+            )
+            .order_by(CustomFieldDefinition.deleted_at, CustomFieldDefinition.id)
         )
         return list(
             (await self.session.scalars(stmt.execution_options(populate_existing=True))).all()
         )
 
-    async def count_active(self, model_key: str, company_id: UUID | None) -> int:
-        """Definisi aktif pada satu level: tenant (`company_id` None) atau satu company."""
+    async def reload(self, definition_id: UUID) -> CustomFieldDefinition | None:
+        """Isi terbaru dari database, dalam scope aktor; mengabaikan salinan di sesi ini."""
+        await ensure_tenant_bound(self.session)
+        stmt = self.select().where(CustomFieldDefinition.id == definition_id)
+        row: CustomFieldDefinition | None = await self.session.scalar(
+            stmt.execution_options(populate_existing=True)
+        )
+        return row
+
+    async def count(
+        self, model_key: str, company_id: UUID | None, *, active_only: bool = True
+    ) -> int:
+        """Definisi pada satu level: tenant (`company_id` None) atau satu company."""
         await ensure_tenant_bound(self.session)
         stmt = (
             sa.select(sa.func.count())
@@ -223,7 +242,7 @@ class DefinitionRepository(TenantRepository[CustomFieldDefinition]):
                 if company_id is None
                 else CustomFieldDefinition.company_id == company_id,
                 CustomFieldDefinition.deleted_at.is_(None),
-                CustomFieldDefinition.active.is_(True),
+                CustomFieldDefinition.active.is_(True) if active_only else sa.true(),
             )
         )
         return int(await self.session.scalar(stmt) or 0)
@@ -278,7 +297,7 @@ class CustomFieldService:
     # ------------------------------------------------------------------ definisi (CRUD)
 
     @staticmethod
-    def _authorize(permissions: Collection[str], company_id: UUID | None) -> None:
+    def authorize(permissions: Collection[str], company_id: UUID | None) -> None:
         if FIELDS_CONFIGURE not in permissions:
             raise PermissionDenied()
         ctx = get_context()
@@ -299,6 +318,18 @@ class CustomFieldService:
         if not all(is_editable(_spec(row), audience) for row in rows):
             raise FieldRestricted()
 
+    async def _ensure_key_unrestricted(
+        self, model_key: str, field_key: str, audience: FieldAudience
+    ) -> None:
+        """Penjaga untuk definisi yang mulai berlaku, dibuat atau diaktifkan lagi. Nilai di record
+        memakai key yang sama di semua level, jadi yang diperiksa: semua definisi yang ada, dan
+        definisi terhapus terakhir di tiap level (tenant atau company) yang tidak punya lagi."""
+        rows = await self.definitions.same_key(model_key, field_key, deleted=False)
+        levels = {row.company_id for row in rows}
+        gone = await self.definitions.same_key(model_key, field_key, deleted=True)
+        latest = {row.company_id: row for row in gone if row.company_id not in levels}
+        self._ensure_unrestricted([*rows, *latest.values()], audience)
+
     def can_manage(
         self,
         row: CustomFieldDefinition,
@@ -311,7 +342,7 @@ class CustomFieldService:
 
     def may_define(self, permissions: Collection[str], company_id: UUID | None) -> bool:
         try:
-            self._authorize(permissions, company_id)
+            self.authorize(permissions, company_id)
         except (PermissionDenied, ScopeDenied, CompanyAccessDenied):
             return False
         return True
@@ -400,7 +431,7 @@ class CustomFieldService:
     async def create_definition(
         self, data: DefinitionCreate, *, permissions: Collection[str], audience: FieldAudience
     ) -> CustomFieldDefinition:
-        self._authorize(permissions, data.company_id)
+        self.authorize(permissions, data.company_id)
         entry = customizable.require(data.model_key)
         if data.company_id is not None and not entry.has_company:
             raise DefinitionInvalid("model does not support company definitions")
@@ -430,14 +461,14 @@ class CustomFieldService:
                 and other.config.get("target_model") != spec.config["target_model"]
             ):
                 raise TypeMismatch()
-        self._ensure_unrestricted(active, audience)
-        if not active:  # nilai lama field yang dihapus akan muncul lagi
+        if not active:
             old = await self.definitions.same_key(data.model_key, data.field_key, deleted=True)
             if any(row.field_type != data.field_type for row in old):
                 raise KeyReserved()
-            self._ensure_unrestricted(old, audience)
-        if data.active and await self.definitions.count_active(data.model_key, data.company_id) >= (
-            MAX_DEFINITIONS_PER_MODEL
+        await self._ensure_key_unrestricted(data.model_key, data.field_key, audience)
+        level = (data.model_key, data.company_id)
+        if await self.definitions.count(*level, active_only=False) >= MAX_STORED_PER_MODEL or (
+            data.active and await self.definitions.count(*level) >= MAX_DEFINITIONS_PER_MODEL
         ):
             raise LimitExceeded()
         values = {
@@ -467,6 +498,23 @@ class CustomFieldService:
             raise RecordNotFound()
         return row
 
+    async def lock_definition(
+        self, definition_id: UUID, *, permissions: Collection[str]
+    ) -> CustomFieldDefinition:
+        """Kunci tulis definisi modelnya, lalu baca ulang barisnya. Aturan dan penggabungan patch
+        harus memakai baris ini: yang dibaca sebelum kunci bisa sudah dibatasi pengguna lain."""
+        if FIELDS_CONFIGURE not in permissions:
+            raise PermissionDenied()
+        row = await self.definitions.get(definition_id)
+        if row is None:
+            raise RecordNotFound()  # termasuk definisi company di luar scope
+        self.authorize(permissions, row.company_id)
+        await self._lock(row.model_key)
+        fresh = await self.definitions.reload(definition_id)
+        if fresh is None:
+            raise RecordNotFound()
+        return fresh
+
     async def update_definition(
         self,
         definition_id: UUID,
@@ -476,12 +524,7 @@ class CustomFieldService:
         permissions: Collection[str],
         audience: FieldAudience,
     ) -> CustomFieldDefinition:
-        if FIELDS_CONFIGURE not in permissions:
-            raise PermissionDenied()
-        row = await self.definitions.get(definition_id)
-        if row is None:
-            raise RecordNotFound()  # termasuk definisi company di luar scope
-        self._authorize(permissions, row.company_id)
+        row = await self.lock_definition(definition_id, permissions=permissions)
         self._ensure_unrestricted([row], audience)
         patch = data.model_dump(exclude_unset=True)
         merged = {
@@ -502,6 +545,10 @@ class CustomFieldService:
         }
         if any(merged[k] is None for k in ("active", "required", "filterable", "personal")):
             raise DefinitionInvalid("null is not allowed here")
+        if row.personal and not merged["personal"]:
+            raise DefinitionInvalid("personal cannot be removed")  # nilai lama akan ikut tercatat
+        if merged["active"] and not row.active:
+            await self._ensure_key_unrestricted(row.model_key, row.field_key, audience)
         if "config" in patch and (
             row.field_type == "relation"
             and (patch["config"] or {}).get("target_model") != row.config.get("target_model")
@@ -523,11 +570,10 @@ class CustomFieldService:
             visible=_role_list(merged["visible_role_ids"], "visible_role_ids"),
             editable=_role_list(merged["editable_role_ids"], "editable_role_ids"),
         )
-        await self._lock(row.model_key)
         if (
             merged["active"]
             and not row.active
-            and await self.definitions.count_active(row.model_key, row.company_id)
+            and await self.definitions.count(row.model_key, row.company_id)
             >= MAX_DEFINITIONS_PER_MODEL
         ):
             raise LimitExceeded()
@@ -547,19 +593,23 @@ class CustomFieldService:
         audience: FieldAudience,
     ) -> UUID:
         """Soft delete: nilai di JSONB tetap, key dicadangkan (ADR 0014 §11)."""
-        if FIELDS_CONFIGURE not in permissions:
-            raise PermissionDenied()
-        row = await self.definitions.get(definition_id)
-        if row is None:
-            raise RecordNotFound()
-        self._authorize(permissions, row.company_id)
+        row = await self.lock_definition(definition_id, permissions=permissions)
         self._ensure_unrestricted([row], audience)
         batch = await self.definitions.soft_delete(definition_id, expected_version=expected_version)
         self._invalidate()
         return batch
 
-    async def usage(self, row: CustomFieldDefinition) -> int:
-        """Jumlah data aktif dalam scope aktor yang terisi field ini, dibatasi `MAX_USAGE_COUNT`."""
+    async def usage(
+        self,
+        row: CustomFieldDefinition,
+        *,
+        permissions: Collection[str],
+        audience: FieldAudience,
+    ) -> int:
+        """Jumlah data aktif dalam scope aktor yang terisi field ini, dibatasi `MAX_USAGE_COUNT`.
+        Syaratnya sama dengan menghapus: terisi atau tidaknya field tersembunyi juga rahasia."""
+        self.authorize(permissions, row.company_id)
+        self._ensure_unrestricted([row], audience)
         entry = customizable.require(row.model_key)
         await ensure_tenant_bound(self.session)
         stmt = (

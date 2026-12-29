@@ -159,6 +159,7 @@ class ApprovalRequest(BaseRecord, Base):
     """Instance persetujuan satu dokumen. Hanya membaca `route_snapshot` setelah diajukan."""
 
     __tablename__ = "approval_requests"
+    __audit_exclude__: ClassVar[frozenset[str]] = frozenset({"context_snapshot"})
     __purge_exempt__: ClassVar[bool] = True
     __table_args__ = (
         tenant_fk("companies", "company_id", ondelete="RESTRICT"),
@@ -202,6 +203,7 @@ class ApprovalRequest(BaseRecord, Base):
     submitted_by: Mapped[UUID] = mapped_column(Uuid)
     submitted_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     decided_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    # Salinan nilai dokumen, bisa berisi data pribadi: tidak ikut ke log audit (ADR 0018 §2).
     context_snapshot: Mapped[dict[str, Any]] = mapped_column(
         JSONB, server_default=text("'{}'::jsonb")
     )

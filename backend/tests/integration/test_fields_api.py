@@ -178,6 +178,8 @@ async def test_permissions_versions_and_bad_input(
         {"visible_role_ids": [str(uuid7())]},
         {"field_type": "choice", "config": {"options": []}},
         {"field_type": "relation", "config": {"target_model": "org.nope"}},
+        {"field_type": "relation", "config": {"target_model": ["org.company"]}},
+        {"visible_role_ids": [str(uuid7()) for _ in range(51)]},
         {"sort_order": 10**12},
         {"personal": None},
     )
@@ -274,7 +276,91 @@ async def test_a_field_kept_from_a_role_cannot_be_opened_by_it(
     assert (await _delete(client, owner, hidden | {"version": 2})).status_code == 204
     r = await client.post(f"{API}/definitions", headers=admin, json=_body("salary"))
     assert _code(r) == refused  # nilai lamanya akan muncul lagi
+    # Juga bila perusahaan lain masih punya definisi terbuka dengan key itu.
+    x, y = str(world.company_x), str(world.company_y)
+    off = await _create(client, owner, "salary", company_id=y, active=False)
+    r = await client.post(f"{API}/definitions", headers=admin, json=_body("salary"))
+    assert _code(r) == refused
+    assert _code(await _patch(client, admin, off, active=True)) == refused
+    assert (await _patch(client, admin, off, sort_order=1)).status_code == 200
+    usage = await client.get(f"{API}/definitions/{fixed['id']}/usage", headers=admin)
+    assert _code(usage) == refused
+    r = await client.post(f"{API}/definitions", headers=admin, json=_body("salary", company_id=x))
+    assert _code(r) == refused
     assert (await client.post(f"{API}/definitions", headers=payroll, json=_body("salary"))).status_code == 201  # fmt: skip # noqa: E501
+
+
+async def test_a_change_waiting_for_another_one_uses_its_result(
+    client: httpx.AsyncClient, admin_engine: AsyncEngine, world: World, owner: Headers, join: Join
+) -> None:
+    """Field dibatasi Owner sementara admin menyimpan: admin tidak boleh menulis batas lamanya."""
+    admin, _ = await join(VIEW, CONF)
+    row = await _create(client, owner, "bonus")
+    lock = "SELECT pg_advisory_xact_lock(hashtextextended(:k, 0))"
+    key = {"k": f"custom_field_definitions:{world.tenant_id}:org.branch"}
+    sql = "UPDATE custom_field_definitions SET visible_role_ids = '{}', version = 2 WHERE id = :i"
+    async with admin_engine.begin() as conn:
+        await conn.execute(text(lock), key)
+        await conn.execute(text(sql), {"i": row["id"]})
+        after = row | {"version": 2}
+        waiting = [
+            asyncio.create_task(_patch(client, admin, after, sort_order=5)),
+            asyncio.create_task(_delete(client, admin, after)),
+        ]
+        await asyncio.sleep(0.5)
+        assert not any(w.done() for w in waiting)
+    assert [_code(r) for r in await asyncio.gather(*waiting)] == [(403, "custom_field.restricted")] * 2  # fmt: skip # noqa: E501
+    kept = await client.get(f"{API}/definitions/{row['id']}", headers=owner)
+    assert (kept.json()["visible_role_ids"], kept.json()["version"]) == ([], 2)
+
+
+async def test_personal_values_in_an_approval_condition(
+    client: httpx.AsyncClient, admin_engine: AsyncEngine, world: World, owner: Headers,
+    att_tables: None,
+) -> None:  # fmt: skip
+    """Nilai yang dipakai syarat alur disalin ke pengajuan; salinannya tidak boleh bocor juga."""
+    await enable_generated_modules(admin_engine, world.tenant_id, APP_TEST_ROLE)
+    await _create(client, owner, "nik", model="contacts.contact", personal=True)
+    flows = "/api/v1/approval"
+
+    async def post(url: str, ok: int = 201, **json: Any) -> dict[str, Any]:
+        r = await client.post(url, headers=owner, json=json)
+        assert r.status_code == ok, r.text
+        return dict(r.json())
+
+    flow = await post(f"{flows}/flows", document_type="contacts.contact", name="Kontak")
+    version = await post(f"{flows}/flows/{flow['id']}/versions")
+    condition = {"field": "custom.nik", "op": "eq", "value": "3173-9"}
+    route = await post(
+        f"{flows}/versions/{version['id']}/routes", name="Khusus", priority=1, condition=condition
+    )
+    _, _, _, role = await add_member(admin_engine, world.tenant_id, permissions=[])
+    level = {"level_no": 1, "name": "Atasan", "approver_type": "role", "role_id": str(role)}
+    other = await post(f"{flows}/versions/{version['id']}/routes", name="Umum", priority=2)
+    for each in (route, other):
+        await post(f"{flows}/routes/{each['id']}/levels", **level)
+    await post(f"{flows}/versions/{version['id']}/publish", ok=200)
+    contact = {"company_id": str(world.company_x), "code": "C1", "name": "PT", "kind": "customer"}
+    made = await post("/api/v1/contacts/contacts", **contact, custom_fields={"nik": "3173-9"})
+    sent = await client.post(
+        f"/api/v1/contacts/contacts/{made['id']}/submit", headers=owner | {"If-Match": '"1"'}
+    )
+    assert sent.json()["approval_status"] == "pending", sent.text
+    params = {"document_type": "contacts.contact", "document_id": made["id"]}
+    history = await client.get(f"{flows}/history", headers=owner, params=params)
+    assert history.status_code == 200, history.text
+    assert "3173-9" not in history.text
+    async with admin_engine.connect() as conn:
+        logged = await conn.scalar(
+            text(
+                "SELECT string_agg(changes::text || coalesce(details::text, ''), '|') "
+                "FROM audit_log WHERE tenant_id = :t AND entity_type IN "
+                "('approval_requests', 'contacts')"
+            ),
+            {"t": world.tenant_id},
+        )
+    assert "flow_version_id" in logged
+    assert "3173-9" not in logged
 
 
 async def test_personal_values_stay_out_of_the_audit_log(
@@ -313,6 +399,10 @@ async def test_personal_values_stay_out_of_the_audit_log(
     assert "3173" not in seen
     assert seen.count('"nik": "[redacted]"') == 5  # buat, lalu lama dan baru dua kali
     assert '"size": "M"' in seen
+    marked = await _patch(client, owner, nik, personal=True)
+    assert marked.status_code == 200
+    undo = await _patch(client, owner, marked.json(), personal=False)
+    assert _code(undo) == (422, "custom_field.definition_invalid")  # tandanya satu arah
     # Nilainya sendiri tetap ada bagi yang berhak melihat datanya.
     values = (await client.get(f"{branches}/{record}", headers=owner)).json()["custom_fields"]
     assert values == {"nik": "3173-3", "size": "M"}

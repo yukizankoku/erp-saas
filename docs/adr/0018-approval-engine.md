@@ -45,6 +45,8 @@ Semua tabel `BaseRecord` + `enable_tenant_rls` (ENABLE + FORCE, kebijakan standa
   (`[{level_no, name, approver_type, membership_id|role_id|ref}]`) + nilai konteks yang dievaluasi ke
   `context_snapshot`. Engine **hanya membaca snapshot** untuk instance berjalan, sehingga perubahan definisi
   (bahkan perbaikan langsung di DB) tidak memengaruhinya. FK `flow_version_id` RESTRICT menjaga jejak.
+  `context_snapshot` tidak ikut ke log audit, dan `custom.*` di dalamnya tidak dikirim API: isinya bisa data pribadi
+  atau field yang dibatasi role (ADR 0014 §14, #318).
 
 ### 3. Kondisi cabang — JSON terstruktur, bukan ekspresi
 Divalidasi Pydantic (`extra="forbid"`) saat simpan & publish; dievaluasi oleh fungsi murni Python:

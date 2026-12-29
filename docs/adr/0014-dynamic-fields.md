@@ -100,17 +100,21 @@ difilter dengan indeks. Risiko: kebocoran lintas tenant, relasi sebagai oracle k
 14. **Pengaturan lewat API (#318):** `/api/v1/fields/*` di modul `fields`.
     - Jenis data yang tampil dan bisa diatur: yang boleh dilihat pemanggil (`<model>.view`) dan modulnya aktif. Target
       relasi mengikuti aturan yang sama.
-    - **Field yang dibatasi:** membuat, mengubah, atau menghapus definisi ditolak (`custom_field.restricted`, 403) bila
-      pemanggil tidak boleh mengisi definisi yang sudah ada dengan key itu, di perusahaan mana pun yang terlihat; bila
-      tak ada yang aktif, definisi terhapus yang dihitung. Owner selalu boleh. Tanpa ini pemegang
-      `core.fields.configure` bisa membuka nilai yang disembunyikan darinya.
+    - **Field yang dibatasi:** hanya Owner atau pemegang role yang boleh **mengisi** field itu yang bisa mengubah,
+      menghapus, atau menghitung pemakaiannya (`custom_field.restricted`, 403). Membuat atau mengaktifkan lagi definisi
+      memeriksa semua definisi dengan key itu di seluruh tenant, ditambah definisi terhapus terakhir di tiap level
+      (tenant atau perusahaan) yang tidak punya lagi. Tanpa ini pemegang `core.fields.configure` bisa membuka nilai
+      yang disembunyikan darinya. Penjaga memakai baris yang dibaca ulang setelah kunci tulis.
+      Diterima: penolakan itu memberi tahu bahwa key-nya ada di perusahaan di luar scope, bukan isinya.
     - Definisi satu perusahaan butuh scope **penuh** perusahaan itu; scope cabang/gudang tidak cukup.
     - Role yang disebut harus ada, juga saat definisi lama diaktifkan lagi (barisnya terkunci selama disimpan).
     - **Data pribadi (`personal`):** nilainya ditulis `[redacted]` di log audit. Tanda pada satu definisi berlaku untuk
       key itu di seluruh tenant dan tetap berlaku setelah definisinya nonaktif atau dihapus. Key yang nilainya tidak
       berubah tidak muncul di diff, jadi `[redacted]` selalu berarti berubah, diisi, atau dikosongkan. Baris audit yang
-      ditulis **sebelum** field ditandai tidak ikut tersamar (audit tidak bisa diubah).
+      ditulis **sebelum** field ditandai tidak ikut tersamar (audit tidak bisa diubah). Tandanya satu arah: tidak bisa
+      dilepas. `default_value` tetap tercatat, karena sama untuk semua data dan bukan milik seseorang.
     - Sebelum menghapus, `GET /definitions/{id}/usage` menghitung data aktif yang terisi, dalam scope pemanggil.
+    - Batas per level: 100 definisi aktif dan 200 termasuk yang nonaktif.
 
 ## Konsekuensi
 - Tanpa DDL dari runtime: `app_runtime` tetap DML saja; model customizable baru cukup migrasi indeks GIN + registrasi.
