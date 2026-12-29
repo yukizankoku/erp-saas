@@ -1,10 +1,19 @@
 """Dasar schema Pydantic sumber daya bisnis (ADR 0021): input bersih, patch, baca, dan halaman."""
 
 from datetime import datetime
+from decimal import Decimal
 from typing import Annotated, Any, ClassVar, Self
 from uuid import UUID
 
-from pydantic import AfterValidator, BaseModel, ConfigDict, Field, model_validator
+from pydantic import (
+    AfterValidator,
+    BaseModel,
+    BeforeValidator,
+    ConfigDict,
+    Field,
+    PlainSerializer,
+    model_validator,
+)
 
 from app.framework.list_query import ListGroup
 
@@ -32,6 +41,17 @@ def _check_custom_keys(value: dict[str, Any] | None) -> dict[str, Any] | None:
 
 # Kunci tanpa prefix `cf.`; key yang tidak dikirim tidak berubah, `null` mengosongkan (ADR 0014 §5).
 CustomFieldsIn = Annotated[dict[str, Any], AfterValidator(_check_custom_keys)]
+
+
+def _no_float(value: object) -> object:
+    if isinstance(value, float):
+        raise ValueError("send decimals as text, not as a JSON number")
+    return value
+
+
+# Uang, qty, kurs: teks di JSON dua arah (float tidak pernah masuk, CLAUDE.md butir 5).
+DecimalIn = Annotated[Decimal, BeforeValidator(_no_float)]
+DecimalStr = Annotated[Decimal, PlainSerializer(lambda v: format(v, "f"), return_type=str)]
 
 
 class StrictInput(BaseModel):

@@ -55,12 +55,22 @@ class ResourceRegistry:
     def register(self, resource: Resource) -> None:
         if resource.ui.key != resource.key:
             raise ValueError(f"{resource.model.__name__}.__ui__.key must equal {resource.key!r}")
-        # Tanpa dimensi company, scope data tidak membatasi apa pun: baris company lain terbaca.
-        if (
-            hasattr(resource.model, "company_id")
-            and scope_columns(resource.model).get("company") != "company_id"
+        # Dimensi yang tidak dipetakan tidak membatasi apa pun: baris di luar scope ikut terbaca.
+        scoped = scope_columns(resource.model)
+        for dimension in ("company", "branch", "warehouse"):
+            column = f"{dimension}_id"
+            if hasattr(resource.model, column) and scoped.get(dimension) != column:
+                raise ValueError(
+                    f"{resource.key!r}: __scope_columns__ must map {dimension} to {column}"
+                )
+        if "company" not in scoped and scoped:
+            raise ValueError(f"{resource.key!r}: a scoped record needs a company")
+        schemas = (resource.ui.create_schema, resource.ui.update_schema)
+        written = {name for schema in schemas if schema for name in schema.model_fields}
+        if missing := written & tenant_fk_columns(resource.model) - set(
+            references_of(resource.model)
         ):
-            raise ValueError(f"{resource.key!r}: __scope_columns__ must map company to company_id")
+            raise ValueError(f"{resource.key!r}: {sorted(missing)} need FieldUI(ref=...)")
         if resource.ui.update_schema and "company_id" in resource.ui.update_schema.model_fields:
             raise ValueError(f"{resource.key!r}: company_id must not be updatable")
         if resource.key in self._entries:
@@ -76,6 +86,20 @@ class ResourceRegistry:
     def __iter__(self) -> Iterator[str]:
         return iter(self._entries)
 
+    def check(self) -> None:
+        """Dipanggil sekali setelah semua modul terdaftar (startup): gagal keras bila sebuah rujukan
+        menunjuk data yang dibatasi per cabang/gudang, sedangkan record perujuknya tidak. Pengguna
+        satu cabang akan membaca nama dan mengubah record milik cabang lain."""
+        for key, resource in self._entries.items():
+            own = scope_columns(resource.model)
+            for column, target in references_of(resource.model).items():
+                finer = {"branch", "warehouse"} & set(scope_columns(self.require(target).model))
+                if finer and column not in own.values() and not finer & set(own):
+                    raise ValueError(
+                        f"{key}.{column}: {target!r} is limited by {sorted(finer)}, "
+                        f"so {key!r} needs a column in __scope_columns__ for it"
+                    )
+
 
 resources = ResourceRegistry()
 
@@ -86,20 +110,41 @@ def references_of(model: type[Any]) -> dict[str, str]:
     return {column: f.ref for column, f in ui.fields.items() if f.ref is not None}
 
 
+def tenant_fk_columns(model: type[Any]) -> set[str]:
+    """Kolom FK komposit ke tabel tenant (selain `tenant_id`/`company_id` pembawa scope)."""
+    table = getattr(model, "__table__", None)
+    if table is None:
+        return set()
+    return {
+        column
+        for constraint in table.foreign_key_constraints
+        if "tenant_id" in constraint.column_keys
+        for column in constraint.column_keys
+        if column != "tenant_id"
+    }
+
+
+def company_of(record: Any, default: UUID | None) -> UUID | None:
+    """Company pemilik record menurut `__scope_columns__` (company sendiri = `id`-nya)."""
+    column = scope_columns(type(record)).get("company")
+    company: UUID | None = getattr(record, column) if column else default
+    return company
+
+
 async def check_references(
     session: AsyncSession, model: type[Any], values: Mapping[str, Any], company_id: UUID | None
 ) -> None:
     """Target tiap rujukan di `values` harus terlihat pemanggil dan milik company yang sama.
 
     Tak ada, terhapus, tenant lain, dan di luar scope sengaja satu galat (422, tanpa oracle).
-    Record tanpa company tidak boleh menunjuk target ber-company: labelnya akan terbaca oleh
-    pengguna company lain."""
+    Record tanpa company tidak boleh menunjuk target ber-company (termasuk company itu sendiri):
+    labelnya akan terbaca oleh pengguna company lain."""
     for column, key in references_of(model).items():
         target_id = values.get(column)
         if target_id is None:
             continue
         target = await resources.require(key).repository(session).get(target_id)
-        if target is None or getattr(target, "company_id", company_id) != company_id:
+        if target is None or company_of(target, company_id) != company_id:
             raise RecordReferenceInvalid()
 
 

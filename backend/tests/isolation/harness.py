@@ -100,6 +100,8 @@ class IsolationSpec:
     no_permission_status: int = 403
     # Opsional: setelah serangan lintas-tenant, data A harus tetap utuh (rute mutasi).
     intact: Callable[[SeedEnv], Awaitable[bool]] | None = None
+    # Opsional: setelah kontrol A, datanya memang berubah (mis. impor gagal tetap menjawab 200).
+    effect: Callable[[SeedEnv], Awaitable[bool]] | None = None
     # Mode "own_tenant": tabel tempat baris hasil POST (id di respons) wajib mendarat di tenant B.
     own_table: str | None = None
     # Kebocoran yang sudah diketahui: test dijalankan `xfail(strict=True)` dengan alasan ini.
@@ -337,6 +339,8 @@ async def run_isolation(
     if not 200 <= control.status_code < 300:
         failures.append(f"kontrol member A → {control.status_code} (wajib 2xx): {control.text}")
         return failures
+    if spec.effect is not None and not await spec.effect(seed_env):
+        failures.append(f"kontrol member A tidak mengubah apa pun: {control.text[:200]}")
 
     if spec.cross_tenant == "not_found" and cross.status_code != 404:
         failures.append(f"tenant B → data A: {cross.status_code} (wajib 404)")

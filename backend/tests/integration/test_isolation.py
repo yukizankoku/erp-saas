@@ -33,6 +33,7 @@ from app.modules.iam.access import AccessContext, require_permission
 from app.modules.org.repositories import WarehouseRepository
 from app.modules.org.schemas import WarehouseCreate
 from app.modules.org.services import WarehouseService
+from tests.integration.conftest import APP_TEST_ROLE
 from tests.integration.iam_helpers import World, build_world
 from tests.integration.test_attachments import att_tables  # noqa: F401
 from tests.integration.test_auth import _client, auth_tables  # noqa: F401
@@ -41,6 +42,7 @@ from tests.integration.test_iam import iam_tables  # noqa: F401
 from tests.integration.test_module_enablement import mod_tables  # noqa: F401
 from tests.integration.test_numbering import seq_tables  # noqa: F401
 from tests.integration.test_org import org_tables  # noqa: F401
+from tests.isolation.generated import enable_generated_modules
 from tests.isolation.harness import (
     Call,
     IsoEnv,
@@ -98,7 +100,10 @@ async def env(factory: Factory, admin_engine: AsyncEngine) -> AsyncIterator[IsoE
 
 @pytest.fixture
 async def worlds(admin_engine: AsyncEngine, factory: Factory) -> tuple[World, World]:
-    return await build_world(admin_engine), await build_world(admin_engine)
+    pair = await build_world(admin_engine), await build_world(admin_engine)
+    for world in pair:
+        await enable_generated_modules(admin_engine, world.tenant_id, APP_TEST_ROLE)
+    return pair
 
 
 def _param(key: RouteKey, spec: IsolationSpec) -> Any:

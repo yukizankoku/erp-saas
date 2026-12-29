@@ -57,6 +57,7 @@ from app.modules.org.services import BranchService, CompanyService, WarehouseSer
 from app.modules.registry import MANIFESTS
 from tests.integration.iam_helpers import add_member, add_photo, new_user, tenant_session
 from tests.integration.models import ApprovalDoc, ApprovalDocRepository
+from tests.isolation.generated import generated_specs
 from tests.isolation.harness import Call, IsolationSpec, RouteKey, SeedEnv
 
 A = "/api/v1/auth"
@@ -1663,3 +1664,5 @@ SPECS.update(
         ("DELETE", f"{_INV}/{{invitation_id}}"): _invitation_spec("DELETE", ""),
     }
 )
+
+SPECS.update(generated_specs())

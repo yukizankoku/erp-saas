@@ -1,0 +1,873 @@
+#!/usr/bin/env python3
+"""Generator modul backend dari spesifikasi YAML (PRD §5.10 butir 6, ADR 0021).
+
+    uv run --project backend python scripts/new_module.py scripts/module_specs/contacts.example.yaml
+    uv run --project backend python scripts/new_module.py            # tulis ulang semua modul
+    uv run --project backend python scripts/new_module.py --check    # CI: harus sama
+
+Selalu ditulis ulang: `app/modules/<modul>/generated/`, `app/modules/generated.py`, dan
+`app/core/plans/generated_modules.py`. Hanya dibuat bila belum ada: `<sumber daya>_service.py`
+(aturan bisnis), migrasi, dan kunci i18n.
+"""
+
+import argparse
+import json
+import keyword
+import re
+import subprocess
+import sys
+import tempfile
+from collections.abc import Iterable
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import Annotated, Any, Literal, Self
+
+import yaml
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_validator
+
+ROOT = Path(__file__).resolve().parent.parent
+HEADER = "# Dihasilkan scripts/new_module.py dari module.yaml. JANGAN diedit: akan ditulis ulang.\n"
+Name = Annotated[str, StringConstraints(pattern=r"^[a-z][a-z0-9]*(_[a-z0-9]+)*$", max_length=30)]
+Text = Annotated[
+    str, StringConstraints(min_length=1, max_length=80, pattern=r"^[^\x00-\x1f\x7f]+$")
+]
+FieldType = Literal[
+    "text", "long_text", "integer", "quantity", "money", "rate", "date", "bool", "select", "ref"
+]
+DECIMALS = {"quantity": 6, "money": 4, "rate": 10}  # CLAUDE.md butir 5: tanpa float
+RESERVED = {
+    *("id", "tenant_id", "company_id", "code", "version", "custom_fields", "metadata", "registry"),
+    *("created_at", "created_by", "updated_at", "updated_by", "deleted_at", "deleted_by"),
+    *("delete_batch_id", "is_posted", "nullable"),
+}
+# Rujukan yang juga dimensi scope: pengguna ber-scope cabang/gudang hanya melihat miliknya.
+SCOPE_REFS = {"org.branch": "branch", "org.warehouse": "warehouse"}
+SYSTEM_LABELS = {
+    "company_id": ("Perusahaan", "Company"),
+    "code": ("Kode", "Code"),
+    "created_at": ("Dibuat", "Created"),
+    "updated_at": ("Diubah", "Updated"),
+}
+
+
+class _Strict(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+
+class Label(_Strict):
+    id: Text
+    en: Text
+
+
+class FieldSpec(_Strict):
+    name: Name
+    type: FieldType
+    label: Label
+    required: bool = False
+    max: int = Field(default=200, ge=1, le=5000)
+    options: dict[Name, Label] = Field(default_factory=dict)
+    ref: str | None = Field(default=None, pattern=r"^[a-z][a-z0-9_]*\.[a-z][a-z0-9_]*$")
+
+    @model_validator(mode="after")
+    def _consistent(self) -> Self:
+        if self.name in RESERVED or keyword.iskeyword(self.name) or self.name.endswith("_label"):
+            raise ValueError(f"field name {self.name!r} is reserved")
+        if (self.type == "ref") != (self.ref is not None):
+            raise ValueError(f"{self.name}: `ref` is needed for type ref, and only there")
+        if (self.type == "ref") != self.name.endswith("_id"):
+            raise ValueError(f"{self.name}: reference names, and only those, end with _id")
+        if (self.type == "select") != bool(self.options):
+            raise ValueError(f"{self.name}: `options` is needed for type select, and only there")
+        if self.type == "bool" and self.required:
+            raise ValueError(f"{self.name}: a bool always has a value; remove `required`")
+        return self
+
+
+class ResourceSpec(_Strict):
+    name: Name
+    plural: Name
+    label: Label
+    scope: Literal["company", "tenant"] = "company"
+    title: Name = "name"
+    fields: tuple[FieldSpec, ...] = Field(min_length=1, max_length=60)
+
+    @model_validator(mode="after")
+    def _consistent(self) -> Self:
+        names = [f.name for f in self.fields]
+        if len(set(names)) != len(names):
+            raise ValueError(f"{self.name}: duplicate field names")
+        title = next((f for f in self.fields if f.name == self.title), None)
+        if title is None or title.type != "text" or not title.required:
+            raise ValueError(f"{self.name}: title {self.title!r} must be a required text field")
+        if keyword.iskeyword(self.name) or self.name == self.plural:
+            raise ValueError(f"{self.name}: name must differ from plural and not be a keyword")
+        scoped = [f.ref for f in self.fields if f.ref in SCOPE_REFS]
+        if len(set(scoped)) != len(scoped):
+            raise ValueError(f"{self.name}: at most one field may point to each of {scoped}")
+        return self
+
+    @property
+    def cls(self) -> str:
+        return "".join(part.capitalize() for part in self.name.split("_"))
+
+    @property
+    def in_company(self) -> bool:
+        return self.scope == "company"
+
+
+class ModuleSpec(_Strict):
+    module: Name
+    label: Label
+    icon: Name
+    order: int = Field(default=100, ge=1, le=10_000)
+    resources: tuple[ResourceSpec, ...] = Field(min_length=1, max_length=20)
+
+    @model_validator(mode="after")
+    def _consistent(self) -> Self:
+        for values in ([r.name for r in self.resources], [r.plural for r in self.resources]):
+            if len(set(values)) != len(values):
+                raise ValueError("resource names and plurals must be unique")
+        if keyword.iskeyword(self.module) or self.module == "generated":
+            raise ValueError(f"module name {self.module!r} is reserved")
+        for resource in self.resources:
+            if len(self.table(resource)) > 40:
+                raise ValueError(f"table name {self.table(resource)!r} is longer than 40")
+        return self
+
+    def table(self, r: ResourceSpec) -> str:
+        return r.plural if r.plural == self.module else f"{self.module}_{r.plural}"
+
+    def key(self, r: ResourceSpec) -> str:
+        return f"{self.module}.{r.name}"
+
+    def route(self, r: ResourceSpec) -> str:
+        return f"/{self.module}/{r.plural}".replace("_", "-")
+
+
+class Target(BaseModel):
+    """Yang perlu diketahui tentang sumber daya yang dirujuk."""
+
+    table: str
+    in_company: bool
+    module: str
+    limited_by: frozenset[str] = frozenset()  # dimensi scope cabang/gudang milik target
+
+
+def load(path: Path) -> ModuleSpec:
+    return ModuleSpec.model_validate(yaml.safe_load(path.read_text("utf-8")))
+
+
+# --------------------------------------------------------------------------------- render
+def _tuple(values: Iterable[str]) -> str:
+    return "(" + "".join(f"{v!r}, " for v in values) + ")"
+
+
+def _column(f: FieldSpec) -> tuple[str, str]:
+    """(anotasi, `mapped_column(...)`) SQLAlchemy."""
+    python, sql = {
+        "text": ("str", f"String({f.max})"),
+        "long_text": ("str", "Text"),
+        "integer": ("int", "Integer"),
+        "date": ("date", "Date"),
+        "bool": ("bool", "Boolean"),
+        "select": ("str", "String(30)"),
+        "ref": ("UUID", ""),
+    }.get(f.type, ("Decimal", f"Numeric(20, {DECIMALS.get(f.type, 0)})"))
+    optional = not f.required and f.type != "bool"
+    annotation = f"{python} | None" if optional else python
+    if f.type == "ref":
+        return annotation, f"tenant_fk_column(nullable={optional})"
+    default = ', server_default=text("false")' if f.type == "bool" else ""
+    return annotation, f"mapped_column({sql}{default})"
+
+
+def _input(f: FieldSpec, *, patch: bool) -> str:
+    python = {
+        "integer": "int",
+        "date": "date",
+        "bool": "bool",
+        "ref": "UUID",
+        "select": f"Literal[{', '.join(repr(o) for o in f.options)}]",
+        "text": "str",
+        "long_text": "str",
+    }.get(f.type, "DecimalIn")
+    limits = []
+    if f.type in ("text", "long_text"):
+        limits = ["min_length=1"] * f.required + [f"max_length={f.max}"]
+    elif f.type == "integer":
+        limits = ["ge=-2147483648", "le=2147483647"]
+    elif f.type in DECIMALS:
+        limits = ["max_digits=20", f"decimal_places={DECIMALS[f.type]}"]
+    if f.type == "bool" and not patch:
+        return f"    {f.name}: bool = False"
+    if f.required and not patch:
+        return f"    {f.name}: {python}" + (f" = Field({', '.join(limits)})" if limits else "")
+    default = f"Field({', '.join(['default=None', *limits])})" if limits else "None"
+    return f"    {f.name}: {python} | None = {default}"
+
+
+def _read(f: FieldSpec) -> str:
+    python = {"integer": "int", "date": "date", "bool": "bool", "ref": "UUID"}.get(
+        f.type, "DecimalStr" if f.type in DECIMALS else "str"
+    )
+    optional = " | None" if not f.required and f.type != "bool" else ""
+    label = f"\n    {f.name}_label: str | None = None" if f.type == "ref" else ""
+    return f"    {f.name}: {python}{optional}{label}"
+
+
+def render_schemas(spec: ModuleSpec) -> str:
+    out = [
+        HEADER + "from datetime import date\nfrom typing import Literal\nfrom uuid import UUID\n",
+        "from pydantic import Field\n",
+        "from app.framework.resource_schemas import (CleanInput, CustomFieldsIn, DecimalIn, "
+        "DecimalStr, ListPage, PatchInput, RecordRead)\n",
+    ]
+    code = "Field(min_length=1, max_length=32)"
+    for r in spec.resources:
+        company = "    company_id: UUID\n" if r.in_company else ""
+        nullable = [f.name for f in r.fields if not f.required and f.type != "bool"]
+        out.append(f"""
+class {r.cls}Create(CleanInput):
+{company}    code: str = {code}
+{chr(10).join(_input(f, patch=False) for f in r.fields)}
+    custom_fields: CustomFieldsIn = Field(default_factory=dict)
+
+
+class {r.cls}Update(PatchInput):
+    nullable = frozenset({_tuple(nullable)})
+
+    code: str | None = Field(default=None, min_length=1, max_length=32)
+{chr(10).join(_input(f, patch=True) for f in r.fields)}
+    custom_fields: CustomFieldsIn | None = None
+
+
+class {r.cls}Read(RecordRead):
+{company}    code: str
+{chr(10).join(_read(f) for f in r.fields)}
+
+
+class {r.cls}Page(ListPage):
+    items: list[{r.cls}Read]
+""")
+    return "\n".join(out)
+
+
+def _model(spec: ModuleSpec, r: ResourceSpec, targets: dict[str, Target]) -> str:
+    key, table = spec.key(r), spec.table(r)
+    refs = [f for f in r.fields if f.ref is not None]
+    company = ["company_id"] if r.in_company else []
+    prefix = ", ".join(repr(c) for c in ["tenant_id", *company])
+    named = "_".join(["tenant_id", *company])
+    scope = {"company": "company_id"} if r.in_company else {}
+    scope |= {SCOPE_REFS[f.ref]: f.name for f in refs if f.ref in SCOPE_REFS}
+    ui = {"company_id": 'FieldUI(ref="org.company")'} if r.in_company else {}
+    ui |= {f.name: f'FieldUI(ref="{f.ref}")' for f in refs}
+    ui |= {f.name: 'FieldUI(widget="textarea")' for f in r.fields if f.type == "long_text"}
+    args = [f'custom_fields_gin("{table}")']
+    if r.in_company:
+        args.append('tenant_fk("companies", "company_id", ondelete="RESTRICT")')
+        args.append('UniqueConstraint("tenant_id", "company_id", "id")')  # target FK satu company
+    args.append(
+        f'Index("uq_{table}_{named}_code", {prefix}, "code", unique=True, '
+        "postgresql_where=NOT_DELETED)"
+    )
+    for f in refs:
+        target = targets[str(f.ref)]
+        if target.in_company:
+            columns = ("tenant_id", "company_id", "id")
+            args.append(
+                f'ForeignKeyConstraint(["tenant_id", "company_id", "{f.name}"], '
+                f"{[f'{target.table}.{c}' for c in columns]!r}, "
+                f'name="fk_{table}_{f.name}", ondelete="RESTRICT")'
+            )
+        else:
+            args.append(f'tenant_fk("{target.table}", "{f.name}", ondelete="RESTRICT")')
+        args.append(f'Index("ix_{table}_{f.name}", {prefix}, "{f.name}")')
+    for f in r.fields:
+        if f.type == "select":
+            allowed = ", ".join(f"'{o}'" for o in f.options)
+            args.append(f'CheckConstraint("{f.name} IN ({allowed})", name="{f.name}")')
+    columns_sql = ["    company_id: Mapped[UUID] = tenant_fk_column()"] if r.in_company else []
+    columns_sql.append("    code: Mapped[str] = mapped_column(String(32))")
+    for f in r.fields:
+        annotation, column = _column(f)
+        columns_sql.append(f"    {f.name}: Mapped[{annotation}] = {column}")
+    listed = ["code", *[f.name for f in r.fields if f.type != "long_text"][:5]]
+    return f"""
+class {r.cls}(BaseRecord, Base):
+    __tablename__ = "{table}"
+    __custom_fields_model__: ClassVar[str] = "{key}"
+    __recyclable__ = True
+    __recycle_search__ = ("code", "{r.title}")
+    __recycle_permissions__: ClassVar[dict[str, str]] = {{
+        "view": "{key}.view", "delete": "{key}.delete",
+    }}
+    __scope_columns__: ClassVar[dict[str, str]] = {scope!r}
+    __ui__: ClassVar[ModelUI] = ModelUI(
+        key="{key}",
+        read_schema=schemas.{r.cls}Read,
+        create_schema=schemas.{r.cls}Create,
+        update_schema=schemas.{r.cls}Update,
+        endpoints=Endpoints(base="{spec.route(r)}"),
+        title_field="{r.title}",
+        list_columns={_tuple(dict.fromkeys(["code", r.title, *listed]))},
+        searchable=("code", "{r.title}"),
+        sortable=("code",),
+        filterable={_tuple([*company, *(f.name for f in refs)])},
+        fields={{{", ".join(f"{k!r}: {v}" for k, v in ui.items())}}},
+    )
+    __table_args__ = ({", ".join(args)},)
+
+{chr(10).join(columns_sql)}
+"""
+
+
+def render_models(spec: ModuleSpec, targets: dict[str, Target]) -> str:
+    used = {str(f.ref) for r in spec.resources for f in r.fields if f.ref is not None}
+    modules = {targets[key].module for key in used} | {"org"}
+    imports = "".join(
+        f"from app.modules.{m}{'.generated' if m in GENERATED else ''} import models as _{m}_models"
+        "  # noqa: F401\n"
+        for m in sorted(modules - {spec.module})
+    )
+    return (
+        HEADER
+        + "from datetime import date\nfrom decimal import Decimal\nfrom typing import ClassVar\n"
+        "from uuid import UUID\n\nfrom sqlalchemy import (Boolean, CheckConstraint, Date, "
+        "ForeignKeyConstraint, Index, Integer, Numeric, String, Text, UniqueConstraint, text)\n"
+        "from sqlalchemy.orm import Mapped, mapped_column\n\nfrom app.core.db import Base\n"
+        "from app.framework.record import (NOT_DELETED, BaseRecord, custom_fields_gin, tenant_fk, "
+        "tenant_fk_column)\nfrom app.framework.ui_meta import Endpoints, FieldUI, ModelUI\n"
+        f"{imports}from app.modules.{spec.module}.generated import schemas\n"
+        + "".join(_model(spec, r, targets) for r in spec.resources)
+    )
+
+
+GENERATED: set[str] = set()  # modul hasil generate yang dikenal; diisi `main`
+
+
+def render_controllers(spec: ModuleSpec) -> str:
+    services = "".join(
+        f"from app.modules.{spec.module}.{r.name}_service import {r.cls}Service\n"
+        for r in spec.resources
+    )
+    schemas = ", ".join(
+        f"{r.cls}{part}" for r in spec.resources for part in ("Create", "Page", "Read", "Update")
+    )
+    out = [
+        f"""{HEADER}from typing import Annotated
+from uuid import UUID
+
+from fastapi import APIRouter, Depends, Request, Response, status
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.core.db import get_session
+from app.core.iam.markers import allow_when_archived
+from app.framework.http_version import IfMatch, set_etag
+from app.framework.list_export import EXPORT_RESPONSES, ExportParams, export_params
+from app.framework.list_import import (IMPORT_BODY, IMPORT_RESPONSES, TEMPLATE_RESPONSES,
+    ImportParams, ImportReport, import_file, import_params, import_template)
+from app.framework.list_query import ListParams, list_params_dependency
+from app.framework.resource import page_meta, read_records
+from app.framework.resource_files import ResourceImport, export_resource
+from app.modules.enablement.guard import require_module
+from app.modules.iam.access import AccessContext, match_active_company, require_permission
+from app.modules.{spec.module}.generated import resources as _resources  # noqa: F401
+from app.modules.{spec.module}.generated.schemas import ({schemas})
+{services}
+router = APIRouter(prefix="/{spec.module.replace("_", "-")}", tags=["{spec.module}"])
+
+Session = Annotated[AsyncSession, Depends(get_session)]
+Params = Annotated[ListParams, Depends(list_params_dependency())]
+Export = Annotated[ExportParams, Depends(export_params)]
+Import = Annotated[ImportParams, Depends(import_params)]
+# Ditulis setelah izin di tiap endpoint: izinlah yang menetapkan tenant (ADR 0012 §4).
+Module = Annotated[None, Depends(require_module("{spec.module}"))]
+
+
+def _perm(code: str) -> object:
+    return Depends(require_permission(code))
+"""
+    ]
+    out += [_routes(spec, r) for r in spec.resources]
+    return "\n".join(out)
+
+
+def _routes(spec: ModuleSpec, r: ResourceSpec) -> str:
+    key, cls, one, many = spec.key(r), r.cls, r.name, r.plural
+    path = "/" + many.replace("_", "-")
+    parents = [*(["company_id"] if r.in_company else [])]
+    parents += [f.name for f in r.fields if f.type == "ref"]
+    query = "".join(f"    {p}: UUID | None = None,\n" for p in parents)
+    given = "".join(f", {p}={p}" for p in parents)
+    match = "    match_active_company(access, body.company_id)\n" if r.in_company else ""
+    return f"""
+@router.get("{path}", response_model={cls}Page)
+async def list_{many}(
+    access: Annotated[AccessContext, _perm("{key}.view")],
+    _module: Module,
+    session: Session,
+    params: Params,
+{query}) -> {cls}Page:
+    result = await {cls}Service(session).list(
+        params, access.permissions, access=access{given}
+    )
+    items = await read_records({cls}Read, result.items, session, access)
+    return {cls}Page(**page_meta(result), items=items)
+
+
+@router.post("{path}", response_model={cls}Read, status_code=status.HTTP_201_CREATED)
+async def create_{one}(
+    body: {cls}Create,
+    access: Annotated[AccessContext, _perm("{key}.create")],
+    _module: Module,
+    session: Session,
+    response: Response,
+) -> {cls}Read:
+{match}    record = await {cls}Service(session).create(body, access=access)
+    (out,) = await read_records({cls}Read, [record], session, access)
+    await session.commit()
+    set_etag(response, out.version)
+    return out
+
+
+@router.get("{path}/import/template", response_class=Response, responses=TEMPLATE_RESPONSES)
+async def {one}_import_template(
+    access: Annotated[AccessContext, _perm("{key}.import")],
+    _module: Module,
+    session: Session,
+    request: Request,
+) -> Response:
+    return await import_template(session, access, ResourceImport(session, access, "{key}"), request)
+
+
+@router.post(
+    "{path}/import",
+    response_model=ImportReport,
+    responses=IMPORT_RESPONSES,
+    openapi_extra=IMPORT_BODY,
+)
+async def import_{many}(
+    access: Annotated[AccessContext, _perm("{key}.import")],
+    _module: Module,
+    session: Session,
+    request: Request,
+    params: Import,
+) -> ImportReport | Response:
+    adapter = ResourceImport(session, access, "{key}")
+    out = await import_file(session, access, adapter, request, params)
+    await session.commit()
+    return out
+
+
+@router.get("{path}/export", response_class=Response, responses=EXPORT_RESPONSES)
+@allow_when_archived
+async def export_{many}(
+    access: Annotated[AccessContext, _perm("{key}.export")],
+    _module: Module,
+    session: Session,
+    params: Params,
+    export: Export,
+{query}) -> Response:
+    out = await export_resource(session, access, "{key}", params, export{given})
+    await session.commit()  # event audit `export`
+    return out
+
+
+@router.get("{path}/{{{one}_id}}", response_model={cls}Read)
+async def get_{one}(
+    {one}_id: UUID,
+    access: Annotated[AccessContext, _perm("{key}.view")],
+    _module: Module,
+    session: Session,
+    response: Response,
+) -> {cls}Read:
+    record = await {cls}Service(session).get({one}_id)
+    (out,) = await read_records({cls}Read, [record], session, access)
+    set_etag(response, out.version)
+    return out
+
+
+@router.patch("{path}/{{{one}_id}}", response_model={cls}Read)
+async def update_{one}(
+    {one}_id: UUID,
+    body: {cls}Update,
+    access: Annotated[AccessContext, _perm("{key}.edit")],
+    _module: Module,
+    version: IfMatch,
+    session: Session,
+    response: Response,
+) -> {cls}Read:
+    record = await {cls}Service(session).update(
+        {one}_id, body, expected_version=version, access=access
+    )
+    (out,) = await read_records({cls}Read, [record], session, access)
+    await session.commit()
+    set_etag(response, out.version)
+    return out
+
+
+@router.delete("{path}/{{{one}_id}}", status_code=status.HTTP_204_NO_CONTENT)
+async def delete_{one}(
+    {one}_id: UUID,
+    _: Annotated[AccessContext, _perm("{key}.delete")],
+    _module: Module,
+    version: IfMatch,
+    session: Session,
+) -> Response:
+    await {cls}Service(session).soft_delete({one}_id, expected_version=version)
+    await session.commit()
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
+"""
+
+
+def labels_of(r: ResourceSpec) -> dict[str, tuple[str, str]]:
+    names = (["company_id"] if r.in_company else []) + ["code"]
+    out = {n: SYSTEM_LABELS[n] for n in names}
+    out |= {f.name: (f.label.id, f.label.en) for f in r.fields}
+    return out | {n: SYSTEM_LABELS[n] for n in ("created_at", "updated_at")}
+
+
+def example_of(f: FieldSpec) -> str | None:
+    if f.type in ("text", "long_text"):
+        return f"Contoh {f.label.id}"[: f.max]
+    if f.type == "select":
+        return next(iter(f.options))
+    return {
+        "integer": "1",
+        "quantity": "1",
+        "money": "10000",
+        "rate": "1",
+        "date": "2026-12-31",
+    }.get(f.type)
+
+
+def render_resources(spec: ModuleSpec) -> str:
+    out = [
+        HEADER,
+        "from app.framework.custom_fields.registry import customizable\n"
+        "from app.framework.resource_registry import Resource, resources\n",
+    ]
+    out += [
+        f"from app.modules.{spec.module}.{r.name}_service import {r.cls}Service\n"
+        for r in spec.resources
+    ]
+    for r in spec.resources:
+        examples = {"code": "CTH"} | {f.name: e for f in r.fields if (e := example_of(f))}
+        out.append(
+            f"\nresources.register(Resource({spec.key(r)!r}, {r.cls}Service, "
+            f"{labels_of(r)!r}, {examples!r}))\n"
+            f"customizable.register({spec.key(r)!r}, {r.cls}Service.repository.model, "
+            f"{r.cls}Service.repository)\n"
+        )
+    return "".join(out)
+
+
+def render_repositories(spec: ModuleSpec) -> str:
+    models = ", ".join(r.cls for r in spec.resources)
+    return (
+        f"{HEADER}from app.framework.resource import ResourceRepository\n"
+        f"from app.modules.{spec.module}.generated.models import {models}\n"
+        + "".join(
+            f"\n\nclass {r.cls}Repository(ResourceRepository[{r.cls}]):\n    model = {r.cls}\n"
+            for r in spec.resources
+        )
+    )
+
+
+def render_permissions(spec: ModuleSpec) -> str:
+    menus = _tuple(r.name for r in spec.resources)
+    return f"""{HEADER}from app.core.iam.registry import registry
+
+_ACTIONS = ("view", "create", "edit", "delete", "restore", "import", "export")
+
+for _menu in {menus}:
+    registry.register_menu(
+        "{spec.module}", _menu, actions=_ACTIONS, label_key=f"{spec.module}.{{_menu}}"
+    )
+"""
+
+
+def render_manifest(spec: ModuleSpec) -> str:
+    m = spec.module
+    items = "".join(
+        f'MenuItem(key="{spec.key(r)}", label="menu.{spec.key(r)}", order={n * 10}, '
+        f'route="{spec.route(r)}", permission="{spec.key(r)}.view"),'
+        for n, r in enumerate(spec.resources, 1)
+    )
+    needs = {str(f.ref).split(".")[0] for r in spec.resources for f in r.fields if f.ref} | {"org"}
+    return f"""{HEADER}from app.core.modules.manifest import MenuItem, ModuleManifest
+
+manifest = ModuleManifest(
+    key="{m}",
+    name="module.{m}",
+    version="1.0.0",
+    icon="{spec.icon}",
+    permissions="app.modules.{m}.generated.permissions",
+    depends_on={_tuple(sorted(needs - {m}))},
+    menu=(MenuItem(key="{m}", label="menu.{m}", order={spec.order}, children=({items})),),
+)
+"""
+
+
+def render_service(spec: ModuleSpec, r: ResourceSpec) -> str:
+    base = f"app.modules.{spec.module}.generated"
+    return f'''"""Aturan bisnis {spec.key(r)}. Berkas ini milik Anda: generator tidak menimpanya."""
+
+from {base}.models import {r.cls}
+from {base}.repositories import {r.cls}Repository
+from {base}.schemas import {r.cls}Create, {r.cls}Update
+from app.framework.resource import ResourceService
+
+
+class {r.cls}Service(ResourceService[{r.cls}, {r.cls}Create, {r.cls}Update]):
+    """Kait: `validate(values, record)` sebelum simpan dan `before_delete(record)`."""
+
+    repository = {r.cls}Repository
+'''
+
+
+def render_index(specs: list[ModuleSpec]) -> str:
+    """Satu berkas untuk `registry.py`, `main.py`, dan Alembic; router dimuat malas agar manifest
+    (diimpor lebih dulu oleh registry permission) tidak ikut memuat controller."""
+    names = sorted(s.module for s in specs)
+    manifests = "".join(
+        f"from app.modules.{n}.generated.manifest import manifest as _{n}\n" for n in names
+    )
+    return f"""{HEADER}from importlib import import_module
+
+from fastapi import APIRouter
+
+from app.core.modules.manifest import ModuleManifest
+{manifests}
+GENERATED_MODULES: tuple[str, ...] = {_tuple(names)}
+GENERATED_MANIFESTS: tuple[ModuleManifest, ...] = ({"".join(f"_{n}, " for n in names)})
+
+
+def load_models() -> None:
+    for name in GENERATED_MODULES:
+        import_module(f"app.modules.{{name}}.generated.models")
+
+
+def generated_routers() -> list[APIRouter]:
+    return [
+        import_module(f"app.modules.{{name}}.generated.controllers").router
+        for name in GENERATED_MODULES
+    ]
+"""
+
+
+def render_plan_modules(specs: list[ModuleSpec]) -> str:
+    """Dipisah dari `app/modules/generated.py`: katalog paket (core) tidak mengimpor modul."""
+    names = _tuple(sorted(s.module for s in specs))
+    return f"{HEADER}GENERATED_MODULES: frozenset[str] = frozenset({names})\n"
+
+
+def i18n_keys(spec: ModuleSpec) -> dict[str, tuple[str, str]]:
+    m = spec.module
+    out = {f"{prefix}.{m}": (spec.label.id, spec.label.en) for prefix in ("module", "menu")}
+    for r in spec.resources:
+        key, pair = spec.key(r), (r.label.id, r.label.en)
+        out |= {f"menu.{key}": pair, key: pair, f"model.{key}": pair, f"model.{key}.plural": pair}
+        out |= {f"field.{key}.{n}": label for n, label in labels_of(r).items()}
+        for f in r.fields:
+            out |= {f"enum.{key}.{f.name}.{o}": (v.id, v.en) for o, v in f.options.items()}
+    return out
+
+
+# --------------------------------------------------------------------------------- tulis
+def generated_files(spec: ModuleSpec, targets: dict[str, Target]) -> dict[str, str]:
+    base = f"modules/{spec.module}/generated"
+    return {
+        f"{base}/__init__.py": "",
+        f"{base}/schemas.py": render_schemas(spec),
+        f"{base}/models.py": render_models(spec, targets),
+        f"{base}/repositories.py": render_repositories(spec),
+        f"{base}/permissions.py": render_permissions(spec),
+        f"{base}/manifest.py": render_manifest(spec),
+        f"{base}/resources.py": render_resources(spec),
+        f"{base}/controllers.py": render_controllers(spec),
+    }
+
+
+def format_files(files: dict[str, str], backend: Path) -> dict[str, str]:
+    """Rapikan dengan ruff (impor tak terpakai dibuang) supaya hasilnya lulus lint apa adanya."""
+    with tempfile.TemporaryDirectory() as tmp:
+        for name, content in files.items():
+            path = Path(tmp) / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(content, "utf-8")
+        ruff = [sys.executable, "-m", "ruff"]
+        for step in (["check", "--fix", "--select", "F401,I"], ["format"]):
+            command = [*ruff, *step, "-q", "--no-cache", "--config", "pyproject.toml"]
+            # Berkas sementara ada di luar backend/: sebutkan paket sendiri untuk urutan impor.
+            command += ["--config", 'lint.isort.known-first-party=["app"]', tmp]
+            subprocess.run(command, check=True, cwd=backend)  # noqa: S603  # argumen tetap
+        return {name: (Path(tmp) / name).read_text("utf-8") for name in files}
+
+
+def known_targets(backend: Path, specs: list[ModuleSpec]) -> dict[str, Target]:
+    """Sumber daya tulisan tangan (dari registry aplikasi) + semua yang ada di spesifikasi."""
+    code = (
+        "import json\nimport app.modules.org.services\n"
+        "from app.framework.resource_registry import resources as r\n"
+        "print(json.dumps({k: [r.require(k).model.__tablename__, "
+        "hasattr(r.require(k).model, 'company_id'), "
+        "sorted({'branch', 'warehouse'} & set(r.require(k).model.__scope_columns__))] for k in r}))"
+    )
+    out = subprocess.run(  # noqa: S603  # perintah tetap
+        [sys.executable, "-c", code], cwd=backend, check=True, capture_output=True, text=True
+    ).stdout
+    found = {
+        key: Target(
+            table=table, in_company=scoped, module=key.split(".")[0], limited_by=frozenset(finer)
+        )
+        for key, (table, scoped, finer) in json.loads(out.splitlines()[-1]).items()
+    }
+    for spec in specs:
+        for r in spec.resources:
+            found[spec.key(r)] = Target(
+                table=spec.table(r),
+                in_company=r.in_company,
+                module=spec.module,
+                limited_by=limits_of(r),
+            )
+    return found
+
+
+def limits_of(r: ResourceSpec) -> frozenset[str]:
+    return frozenset(SCOPE_REFS[f.ref] for f in r.fields if f.ref in SCOPE_REFS)
+
+
+def check_targets(spec: ModuleSpec, targets: dict[str, Target]) -> None:
+    for r in spec.resources:
+        for f in r.fields:
+            if f.ref is None:
+                continue
+            if f.ref not in targets:
+                raise SystemExit(f"{spec.key(r)}.{f.name}: unknown reference target {f.ref!r}")
+            if targets[f.ref].in_company and not r.in_company:
+                raise SystemExit(
+                    f"{spec.key(r)}.{f.name}: a tenant-wide record cannot point to {f.ref!r}, "
+                    "which belongs to one company"
+                )
+            limits = targets[f.ref].limited_by
+            if limits and f.ref not in SCOPE_REFS and not limits & limits_of(r):
+                raise SystemExit(
+                    f"{spec.key(r)}.{f.name}: {f.ref!r} is limited by {sorted(limits)}; "
+                    "add a field that points to the same branch or warehouse"
+                )
+
+
+def add_i18n(locales: Path, keys: dict[str, tuple[str, str]]) -> int:
+    added = 0
+    for index, lang in enumerate(("id", "en")):
+        path = locales / f"{lang}.json"
+        catalog: dict[str, Any] = json.loads(path.read_text("utf-8"))
+        missing = {k: v[index] for k, v in keys.items() if k not in catalog}
+        if missing:
+            text = json.dumps(catalog | missing, ensure_ascii=False, indent=2) + "\n"
+            path.write_text(text, "utf-8")
+        added += len(missing)
+    return added
+
+
+def write_migration(backend: Path, spec: ModuleSpec) -> Path | None:
+    versions = backend / "migrations/versions"
+    if any(f"_module_{spec.module}.py" in p.name for p in versions.glob("*.py")):
+        return None
+    ids = [m[1] for p in versions.glob("*.py") if (m := re.match(r"\d{8}_(\d{4})_", p.name))]
+    downs = {
+        m[1]
+        for p in versions.glob("*.py")
+        if (m := re.search(r'^down_revision.*"(\w+)"', p.read_text("utf-8"), re.M))
+    }
+    heads = sorted(set(ids) - downs)
+    if len(heads) != 1:
+        raise SystemExit(f"expected one migration head, found {heads}")
+    now = datetime.now(UTC)
+    revision = f"{int(max(ids)) + 1:04d}"
+    path = versions / f"{now:%Y%m%d}_{revision}_module_{spec.module}.py"
+    args = [spec.module, revision, heads[0], ",".join(spec.table(r) for r in spec.resources)]
+    script = Path(__file__).with_name("module_migration.py")
+    subprocess.run(  # noqa: S603  # argumen dari spesifikasi yang sudah divalidasi
+        [sys.executable, str(script), str(path), *args], cwd=backend, check=True
+    )
+    return path
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__.split("\n")[0] if __doc__ else None)
+    parser.add_argument(
+        "spec", nargs="?", type=Path, help="spesifikasi modul baru atau yang diubah"
+    )
+    parser.add_argument("--check", action="store_true", help="gagal bila hasil generate berbeda")
+    parser.add_argument("--root", type=Path, default=ROOT, help=argparse.SUPPRESS)
+    options = parser.parse_args(argv)
+    backend: Path = options.root / "backend"
+    app = backend / "app"
+    modules = app / "modules"
+    specs = {s.module: s for s in (load(p) for p in sorted(modules.glob("*/module.yaml")))}
+    new: ModuleSpec | None = None
+    if options.spec is not None:
+        if options.check:
+            parser.error("--check takes no specification")
+        new = load(options.spec)
+        if new.module not in specs and (modules / new.module).exists():
+            parser.error(f"module {new.module!r} already exists and was not generated")
+        specs[new.module] = new
+    GENERATED.clear()
+    GENERATED.update(specs)
+    ordered = [specs[name] for name in sorted(specs)]
+    targets = known_targets(backend, ordered)
+    files = {
+        "modules/generated.py": render_index(ordered),
+        "core/plans/generated_modules.py": render_plan_modules(ordered),
+    }
+    for spec in ordered:
+        check_targets(spec, targets)
+        files |= generated_files(spec, targets)
+    files = format_files(files, backend)
+    if options.check:
+        stale = [n for n, c in files.items() if _content(app / n) != c]
+        expected = {app / n for n in files}
+        stale += [
+            str(p.relative_to(app))
+            for p in sorted(modules.glob("*/generated/*.py"))
+            if p not in expected
+        ]
+        for name in stale:
+            print(f"differs from module.yaml: {name}", file=sys.stderr)
+        return 1 if stale else 0
+    if new is not None:
+        (modules / new.module).mkdir(exist_ok=True)
+        (modules / new.module / "__init__.py").touch()
+        if options.spec.resolve() != (modules / new.module / "module.yaml").resolve():
+            (modules / new.module / "module.yaml").write_text(
+                options.spec.read_text("utf-8"), "utf-8"
+            )
+        once = {
+            f"modules/{new.module}/{r.name}_service.py": render_service(new, r)
+            for r in new.resources
+        }
+        once = {n: c for n, c in once.items() if not (app / n).exists()}
+        files |= format_files(once, backend) if once else {}
+    for name, content in files.items():
+        (app / name).parent.mkdir(parents=True, exist_ok=True)
+        (app / name).write_text(content, "utf-8")
+    if new is not None:
+        added = add_i18n(options.root / "packages/i18n/src/locales", i18n_keys(new))
+        migration = write_migration(backend, new)
+        print(
+            f"{new.module}: {len(files)} files, {added} i18n keys, "
+            f"migration: {migration or 'exists'}"
+        )
+    return 0
+
+
+def _content(path: Path) -> str | None:
+    return path.read_text("utf-8") if path.exists() else None
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

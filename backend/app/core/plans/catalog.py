@@ -10,6 +10,8 @@ from dataclasses import dataclass, fields
 from datetime import timedelta
 from typing import Final
 
+from app.core.plans.generated_modules import GENERATED_MODULES
+
 MiB: Final = 1024 * 1024
 GiB: Final = 1024 * MiB
 
@@ -47,10 +49,10 @@ class Plan:
         return timedelta(days=self.trial_days) if self.trial_days is not None else None
 
 
-# Modul non-core yang terdaftar saat ini: belum ada (semua modul Fase 1 = core). Modul Fase 2
-# (sales, purchase, inventory, ...) ditambahkan ke allowlist paket saat manifest-nya terdaftar;
+# Semua modul Fase 1 = core; modul non-core berasal dari `scripts/new_module.py` (ADR 0021) dan
+# otomatis masuk Business/Enterprise. Trial/Starter ditambah dengan sadar, per modul;
 # meta-test memaksa Business/Enterprise memuat semua modul non-core dan Trial ⊂ registry non-core.
-_ALL_NON_CORE_MODULES: Final[frozenset[str]] = frozenset()
+_ALL_NON_CORE_MODULES: Final[frozenset[str]] = GENERATED_MODULES
 
 TRIAL = Plan(
     code="trial",

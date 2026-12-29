@@ -5,11 +5,14 @@ from types import ModuleType
 from typing import Any
 from uuid import UUID
 
+import pytest
 from alembic import command
 from sqlalchemy import Connection, text
 from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
 
+from app.core.iam.admin_sync import grant_to_admin_roles
 from app.core.ids import uuid7
+from app.modules.generated import GENERATED_MODULES
 from app.modules.iam.templates import TEMPLATES
 from app.modules.registry import registry  # memuat semua deklarasi permission
 from tests.integration.conftest import BACKEND_DIR
@@ -38,7 +41,9 @@ def test_frozen_lists_cover_the_admin_template() -> None:
     for codes in (CODES, IMPORT.ADMIN_PERMISSIONS):
         assert list(codes) == sorted(set(codes))
         assert not any(code.endswith(".purge") for code in codes)
-    assert {*CODES, *IMPORT.ADMIN_PERMISSIONS} == set(admin.expand(registry))
+    # Modul hasil generate membawa sinkronisasinya sendiri di migrasi modulnya (ADR 0021).
+    by_hand = {c for c in admin.expand(registry) if c.split(".")[0] not in GENERATED_MODULES}
+    assert {*CODES, *IMPORT.ADMIN_PERMISSIONS} == by_hand
 
 
 def _run(connection: Connection, fn: Any, *args: Any) -> None:
@@ -195,3 +200,22 @@ async def test_import_permissions_reach_existing_admin_roles(
             assert [set(a) for a in added] == [new, new]
         async with clean_db.begin() as conn:
             await conn.run_sync(_run, command.downgrade, "0021")
+
+
+async def test_module_migrations_grant_to_admin_only(clean_db: AsyncEngine) -> None:  # noqa: F811
+    async with clean_db.begin() as conn:
+        await conn.run_sync(_run, command.upgrade, "head")
+        ids = await _seed(conn)
+        codes = ("contacts.contact.view", "contacts.contact.edit")
+        for expected in (2, 0):  # kedua Admin aktif; ulangan tidak mengubah apa pun
+            changed = await conn.run_sync(grant_to_admin_roles, codes, source="migration:test")
+            assert changed == expected
+        perms, version = await _role(conn, ids["admin"])
+        assert perms == sorted({"org.company.view", "zz.legacy.view", *codes})
+        assert version == 2
+        for untouched in ("admin_deleted", "custom", "owner"):
+            assert (await _role(conn, ids[untouched]))[1] == 1
+        events = "SELECT count(*) FROM security_events WHERE details->>'source' = 'migration:test'"
+        assert await conn.scalar(text(events)) == 2
+        with pytest.raises(ValueError, match="purge"):
+            await conn.run_sync(grant_to_admin_roles, ["contacts.contact.purge"], source="x")

@@ -15,6 +15,7 @@ from app.core.tenancy.context import tenant_context
 from app.core.tenancy.scope import DataScope
 from app.framework.scope import row_in_scope, scope_criteria
 from app.modules import registry as _load  # noqa: F401
+from app.modules.generated import GENERATED_MODULES
 from app.modules.iam.access import require_permission
 from app.modules.iam.templates import TEMPLATES
 from app.modules.org.models import Branch, Company, Warehouse
@@ -97,7 +98,9 @@ def test_global_registry_has_part_a_permissions() -> None:
         "core.approval.configure",
         "core.plan.view",
     }
-    assert registry.codes() == org | iam | extra
+    generated = {c for c in registry.codes() if c.split(".")[0] in GENERATED_MODULES}
+    assert registry.codes() - generated == org | iam | extra
+    assert not any(c.endswith(".purge") for c in generated)
 
 
 def test_require_permission_unregistered_code_fails_at_declaration() -> None:

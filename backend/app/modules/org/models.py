@@ -22,22 +22,16 @@ from sqlalchemy.orm import Mapped, mapped_column
 
 from app.core.db import Base
 from app.core.ids import uuid7
-from app.framework.record import BaseRecord, tenant_fk, tenant_fk_column
+from app.framework.record import (
+    NOT_DELETED,
+    BaseRecord,
+    custom_fields_gin,
+    tenant_fk,
+    tenant_fk_column,
+)
 from app.framework.ui_meta import Endpoints, FieldUI, ModelUI
 from app.modules.currency import models as _currency_models  # noqa: F401  (FK companies -> currencies)
 from app.modules.org import schemas
-
-NOT_DELETED = text("deleted_at IS NULL")
-
-
-def custom_fields_gin(table: str) -> Index:
-    """Satu GIN `jsonb_path_ops` per tabel customizable (ADR 0014 §6): filter `@>` field kustom."""
-    return Index(
-        f"ix_{table}_custom_fields",
-        "custom_fields",
-        postgresql_using="gin",
-        postgresql_ops={"custom_fields": "jsonb_path_ops"},
-    )
 
 
 class Tenant(Base):
