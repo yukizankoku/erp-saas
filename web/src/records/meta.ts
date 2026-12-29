@@ -116,7 +116,7 @@ export interface WorkflowMeta {
   actions: ActionMeta[];
 }
 
-export const PANELS = ["audit", "approval"] as const;
+export const PANELS = ["audit", "approval", "attachments"] as const;
 export type PanelKey = (typeof PANELS)[number];
 
 export interface ModelMeta {
@@ -133,6 +133,8 @@ export interface ModelMeta {
   endpoints?: Record<string, string>;
   /** Panel samping yang diizinkan server (ADR 0019 §4). */
   panels?: PanelKey[];
+  /** Boleh menambah lampiran; hanya petunjuk UI. */
+  canAttach?: boolean;
 }
 
 /** Label terjemahan: label kustom sesuai locale, selain itu `t(labelKey)`. */

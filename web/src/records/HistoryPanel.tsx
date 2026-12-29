@@ -83,7 +83,7 @@ export function HistoryPanel({ model, can, entityType, id, row }: { model: Model
     v.kind === "text" ? text(f, v.text) : <span className="text-muted">{t(v.kind === "redacted" ? "audit.redacted" : "audit.empty_value")}</span>;
 
   return (
-    <aside aria-labelledby={titleId} aria-busy={busy} className="min-w-0 self-start rounded-lg border border-border p-3">
+    <aside aria-labelledby={titleId} aria-busy={busy} className="min-w-0 rounded-lg border border-border p-3">
       <h3 id={titleId} className="mb-2 font-semibold">{t("records.side.history")}</h3>
       {items === null && !error && <p role="status" className="text-muted">{t("page.loading")}</p>}
       {items?.length === 0 && <p role="status" className="text-muted">{t("records.history.empty")}</p>}

@@ -245,6 +245,19 @@ class ModuleService:
         return build_menu(self.registry, enabled, permissions)
 
 
+async def module_enabled(session: AsyncSession, key: str | None) -> bool:
+    """Modul pemilik data aktif di konteks ini; modul core dan data tanpa modul selalu aktif."""
+    from app.modules.registry import module_registry  # lokal: impor melingkar
+
+    manifest = module_registry.get(key) if key else None
+    if manifest is None or manifest.core:
+        return True
+    ctx = get_context()
+    return key in await ModuleService(session, module_registry).enabled_modules(
+        ctx.company_id if ctx else None, strict_unscoped=True
+    )
+
+
 def build_menu(
     registry: ModuleRegistry, enabled: Collection[str], permissions: Collection[str]
 ) -> list[MenuNode]:

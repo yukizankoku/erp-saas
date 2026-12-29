@@ -332,6 +332,7 @@ class {r.cls}(BaseRecord, Base):
     __tablename__ = "{table}"
     __custom_fields_model__: ClassVar[str] = "{key}"
     __recyclable__ = True{marks}
+    __attachment_parent__ = "{key}"
     __recycle_search__ = ("code", "{r.title}")
     __recycle_permissions__: ClassVar[dict[str, str]] = {{
         "view": "{key}.view", "delete": "{key}.delete",

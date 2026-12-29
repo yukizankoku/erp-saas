@@ -10,6 +10,7 @@ import { useI18n } from "../i18n-context";
 import type { RecordSource } from "./api";
 import { ApiLookup } from "./ApiLookup";
 import { asMoney, customChange, isHiddenRef } from "./custom";
+import { AttachmentsPanel } from "./AttachmentsPanel";
 import { HistoryPanel } from "./HistoryPanel";
 import { DateInput, INCOMPLETE, MoneyInput, MultiChoice } from "./CustomInputs";
 import { Lookup } from "./Lookup";
@@ -181,12 +182,16 @@ function ApiForm({ record, model, can, onSaved, onConflict, forbiddenMessage, ex
       message={message} busy={busy} canSave={allowed} onSave={(v) => void save(v)}
       extraNode={row && extra && ((dirty) => extra({ row, replace: setRow, refresh, dirty }))} />
   );
-  if (!id || !row || !entityType) return form;
+  const attachments = model.panels?.includes("attachments");
+  if (!id || !row || !(entityType || attachments)) return form;
   return (
     <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_20rem]">
       {form}
-      {/* Versi baru = riwayat dimuat ulang. */}
-      <HistoryPanel key={`${id}:${String(row.version)}`} model={model} can={can} entityType={entityType} id={id} row={row} />
+      <div className="flex min-w-0 flex-col gap-4 self-start">
+        {attachments && <AttachmentsPanel parentModel={model.key} id={id} companyId={record.companyId} canAttach={model.canAttach === true && !locked} />}
+        {/* Versi baru = riwayat dimuat ulang. */}
+        {entityType && <HistoryPanel key={`${id}:${String(row.version)}`} model={model} can={can} entityType={entityType} id={id} row={row} />}
+      </div>
     </div>
   );
 }

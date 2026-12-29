@@ -12,23 +12,27 @@ from openpyxl import load_workbook
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
 
+from app.core.adapters.storage import MemoryStorage, UrlSigner
+from app.core.ports.providers import get_storage
 from app.framework.errors import RecordNotFound
 from app.modules.approval.service import ApprovalService
 from app.modules.iam.services import ScopeSpec
 from tests.integration.conftest import APP_TEST_ROLE
 from tests.integration.iam_helpers import World, add_member, tenant_headers
+from tests.integration.test_attachments import att_tables  # noqa: F401
 from tests.integration.test_auth import Factory, auth_tables  # noqa: F401
 from tests.integration.test_custom_fields import cf_tables  # noqa: F401
 from tests.integration.test_iam import app, client, iam_tables, world  # noqa: F401
 from tests.integration.test_org import org_tables  # noqa: F401
 from tests.integration.test_org_custom_fields_api import _branch, _code, _member, _owner, factory  # noqa: F401
+from tests.integration.test_resource_attachments import attach, names
 from tests.isolation.generated import enable_generated_modules
 
 API = "/api/v1/contacts"
 
 
 @pytest.fixture
-async def ready(admin_engine: AsyncEngine, app: Any, world: World) -> None:
+async def ready(admin_engine: AsyncEngine, app: Any, world: World, att_tables: None) -> None:
     await enable_generated_modules(admin_engine, world.tenant_id, APP_TEST_ROLE)
 
 
@@ -340,6 +344,47 @@ async def test_submit_guards_races_module_rules_and_notifications(
     assert (kept["version"], kept["approval_status"]) == (1, "draft")
     monkeypatch.setattr(ApprovalService, "dispatch", broken)
     assert (await submit(second)).json()["approval_status"] == "pending"
+
+
+async def test_attachments_follow_the_approval_and_the_module(
+    app: Any, client: httpx.AsyncClient, admin_engine: AsyncEngine, world: World, ready: None,
+) -> None:  # fmt: skip
+    storage = MemoryStorage(UrlSigner("test-secret-not-real-0123456789abcdef"))
+    app.dependency_overrides[get_storage] = lambda: storage
+    owner = await _owner(app, client, admin_engine, world)
+    body = {"company_id": str(world.company_x), "code": "C1", "name": "PT Satu"}
+    made = await client.post(f"{API}/contacts", headers=owner, json=body | {"kind": "customer"})
+    record = made.json()["id"]
+
+    async def put() -> httpx.Response:
+        return await attach(client, storage, world.tenant_id, owner, "contacts.contact", record)
+
+    async def listed() -> Any:
+        return await names(client, owner, "contacts.contact", record)
+
+    async def status(value: str) -> None:
+        async with admin_engine.begin() as conn:
+            await conn.execute(
+                text("UPDATE contacts SET approval_status = :s WHERE id = :i"),
+                {"s": value, "i": record},
+            )
+
+    assert (await put()).status_code == 200
+    await status("pending")  # penyetuju menilai berkas yang sama dengan pengaju
+    assert _code(await put()) == (409, "record.approval_pending")
+    assert await listed() == ["kontrak.pdf"]
+    await status("approved")
+    assert (await put()).status_code == 200
+    after = (await client.get(f"{API}/contacts/{record}", headers=owner)).json()
+    assert (after["approval_status"], after["version"]) == ("approved", 1)
+
+    async with admin_engine.begin() as conn:
+        await conn.execute(
+            text("UPDATE tenant_modules SET enabled = false WHERE tenant_id = :t"),
+            {"t": world.tenant_id},
+        )
+    assert (await listed()).status_code == 404
+    assert (await put()).status_code == 404
 
 
 async def _company_code(admin: AsyncEngine, world: World) -> str:
