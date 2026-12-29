@@ -239,8 +239,10 @@ function Form({
 
   // Form API: kolom audit yang hanya-baca bukan isian (tetap tampil di list).
   const fields = useMemo(
-    () => readableFields(model, can).filter((f) => !(api && f.readOnly && AUDIT_FIELDS.has(f.key))),
-    [model, can, api],
+    () => readableFields(model, can)
+      .filter((f) => !(api && f.readOnly && AUDIT_FIELDS.has(f.key)))
+      .map((f) => (f.autoNumber ? { ...f, ...(existing ? { required: true } : { hintKey: "records.form.auto_number" }) } : f)),
+    [model, can, api, existing],
   );
   const status = wf ? String(values[wf.field] ?? "") : undefined;
   const actions = allowedActions(model, status, can);

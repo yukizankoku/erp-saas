@@ -73,6 +73,12 @@ class ResourceRegistry:
             raise ValueError(f"{resource.key!r}: {sorted(missing)} need FieldUI(ref=...)")
         if resource.ui.update_schema and "company_id" in resource.ui.update_schema.model_fields:
             raise ValueError(f"{resource.key!r}: company_id must not be updatable")
+        if is_numbered(resource.model):  # seri penomoran berlaku per company
+            if "company" not in scoped:
+                raise ValueError(f"{resource.key!r}: a numbered record needs a company")
+            code = resource.ui.create_schema.model_fields.get("code")
+            if code is None or code.is_required():
+                raise ValueError(f"{resource.key!r}: `code` must be optional in the create schema")
         if resource.key in self._entries:
             raise ValueError(f"resource {resource.key!r} is already registered")
         self._entries[resource.key] = resource
@@ -102,6 +108,16 @@ class ResourceRegistry:
 
 
 resources = ResourceRegistry()
+
+
+def is_numbered(model: type[Any]) -> bool:
+    """`__numbered__ = True`: `code` yang dikosongkan diisi dari seri penomoran; jenis dokumennya =
+    kunci model (ADR 0021 §7)."""
+    return bool(getattr(model, "__numbered__", False))
+
+
+def numbered_keys() -> list[str]:
+    return sorted(key for key in resources if is_numbered(resources.require(key).model))
 
 
 def references_of(model: type[Any]) -> dict[str, str]:

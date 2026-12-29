@@ -310,6 +310,8 @@ def _field_meta(
     }
     if create_f is not None and update_f is None:
         out["immutable"] = True  # boleh diisi saat create, tak bisa diubah (mis. company_id)
+    if name == "code" and getattr(model, "__numbered__", False):
+        out["autoNumber"] = True  # kosong saat create = nomor dari seri penomoran
     if is_redacted(model, name):
         out["exportable"] = False  # tampil di layar, tetapi tidak masuk berkas ekspor
     default = None if create_f is None or create_f.is_required() else create_f.default

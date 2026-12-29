@@ -48,6 +48,11 @@ export function createNumberingApi(client: ApiClient["client"]) {
       });
       return data!; // non-2xx sudah dilempar klien
     },
+    /** Jenis dokumen yang dikenal aplikasi (saran isian; jenis lain tetap boleh diketik). */
+    async docTypes(companyId: string): Promise<string[]> {
+      const { data } = await client.GET("/api/v1/numbering/doc-types", { headers: headers(companyId) });
+      return data!.items;
+    },
     async get(companyId: string, id: string): Promise<Series> {
       const { data } = await client.GET("/api/v1/numbering/series/{series_id}", {
         params: { path: { series_id: id } },

@@ -62,6 +62,16 @@ export function SeriesForm({ api, companyId, companyName, branches, branchLabel,
     setForm(merged);
   }
 
+  const [docTypes, setDocTypes] = useState<string[]>([]);
+  useEffect(() => {
+    if (editing) return;
+    let alive = true;
+    api.docTypes(companyId).then((d) => alive && setDocTypes(d), () => undefined); // hanya saran
+    return () => {
+      alive = false;
+    };
+  }, [api, companyId, editing]);
+
   useEffect(() => {
     if (editing) document.getElementById("num-pattern")?.focus();
     // hanya saat form dibuka (komponen di-remount per seri lewat `key`)
@@ -216,10 +226,18 @@ export function SeriesForm({ api, companyId, companyName, branches, branchLabel,
               autoComplete="off"
               autoCapitalize="none"
               spellCheck={false}
+              list="num-doc-types"
               value={form.doc_type}
               onChange={(e) => set("doc_type", e.target.value)}
               {...inv("doc_type", "num-doc_type-hint")}
             />
+            <datalist id="num-doc-types">
+              {docTypes.map((d) => (
+                <option key={d} value={d}>
+                  {t(`model.${d}`)}
+                </option>
+              ))}
+            </datalist>
             <span id="num-doc_type-hint" className="text-muted">
               {t("numbering.form.doc_type_hint")}
             </span>

@@ -110,6 +110,24 @@ describe("Halaman generik dari metadata", () => {
     expect(f.calls.some((c) => c.key.startsWith("PATCH"))).toBe(false);
   });
 
+  it("nomor otomatis: kode boleh kosong saat membuat, wajib saat mengubah", async () => {
+    const meta = demoMeta();
+    const numbered = { ...meta, fields: meta.fields.map((x) => ((x as { key: string }).key === "code" ? { ...(x as object), required: false, autoNumber: true } : x)) };
+    const f = setup(`${PAGE}?id=new`, { [META]: () => jsonResponse(200, numbered), [`POST ${API}`]: () => jsonResponse(201, ROW) });
+    const form = within(await screen.findByRole("region", { name: "Tambah Gudang" }));
+    fireEvent.change(await form.findByLabelText(/^Nama/), { target: { value: "Gudang Baru" } });
+    expect(form.getByLabelText(/^Kode/)).toHaveAccessibleDescription("Kosongkan untuk nomor otomatis.");
+    save();
+    await waitFor(() => expect(f.calls.find((c) => c.key === `POST ${API}`)?.body).toEqual({ company_id: C1, name: "Gudang Baru" }));
+
+    fireEvent.click(await screen.findByRole("button", { name: ROW.code }));
+    fireEvent.change(await screen.findByDisplayValue(ROW.code), { target: { value: "" } });
+    expect(screen.queryByText("Kosongkan untuk nomor otomatis.")).not.toBeInTheDocument();
+    save();
+    expect(await screen.findByText("Wajib diisi.")).toBeInTheDocument();
+    expect(f.calls.some((c) => c.key.startsWith("PATCH"))).toBe(false);
+  });
+
   it("tanpa izin ubah: detail terbuka hanya-baca, tanpa tombol tambah, simpan, atau hapus", async () => {
     setup(PAGE, { [META]: () => jsonResponse(200, demoMeta(false)) });
     fireEvent.click(await screen.findByRole("button", { name: "WH1" }));

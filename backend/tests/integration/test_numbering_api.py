@@ -16,6 +16,7 @@ from app.core.ids import uuid7
 from app.core.tenancy.context import tenant_context
 from app.core.tenancy.scope import DataScope
 from app.modules.iam.services import ScopeSpec
+from app.modules.numbering import controllers
 from app.modules.numbering.service import NumberingService
 from app.modules.org.schemas import BranchCreate
 from app.modules.org.services import BranchService
@@ -71,6 +72,17 @@ async def _counters(admin: AsyncEngine, tenant_id: UUID) -> list[tuple[Any, ...]
     )
     async with admin.connect() as conn:
         return [tuple(r) for r in await conn.execute(text(sql), {"t": tenant_id})]
+
+
+async def test_doc_types_follow_view_permission(
+    app: Any, client: httpx.AsyncClient, admin_engine: AsyncEngine, world: World,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:  # fmt: skip
+    monkeypatch.setattr(controllers, "numbered_keys", lambda: ["org.branch", "org.warehouse"])
+    seen = await _hdr(app, client, admin_engine, world, [VIEW, "org.branch.view"])
+    assert (await client.get(f"{API}/doc-types", headers=seen)).json() == {"items": ["org.branch"]}
+    none = await _hdr(app, client, admin_engine, world, ["org.branch.view"])
+    assert (await client.get(f"{API}/doc-types", headers=none)).status_code == 403
 
 
 async def test_permissions(

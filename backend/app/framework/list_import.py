@@ -254,7 +254,8 @@ async def _plan(
                 key,
                 adapter.labels[key][pick],
                 kind,
-                required=meta["required"] and key not in adapter.defaults,
+                # Kunci pencocok wajib ada, juga bila form boleh mengosongkannya (nomor otomatis).
+                required=(meta["required"] or key in adapter.keys) and key not in adapter.defaults,
                 choices=tuple(o["value"] for o in meta.get("options", ())),
                 example=adapter.examples.get(key),
                 help=note["max"].format(n=meta["maxLength"]) if "maxLength" in meta else None,

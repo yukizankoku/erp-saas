@@ -1346,6 +1346,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/numbering/doc-types": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Doc Types
+         * @description Bantuan mengisi `doc_type` seri: hanya data yang boleh dilihat pemanggil.
+         */
+        get: operations["list_doc_types_api_v1_numbering_doc_types_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/numbering/preview": {
         parameters: {
             query?: never;
@@ -2259,6 +2279,14 @@ export interface components {
             page: number;
             /** Page Size */
             page_size: number;
+        };
+        /**
+         * DocTypeList
+         * @description Jenis dokumen yang nomornya bisa diterbitkan otomatis; nama tampil = `model.<kunci>`.
+         */
+        DocTypeList: {
+            /** Items */
+            items: string[];
         };
         /** DownloadResponse */
         DownloadResponse: {
@@ -6754,6 +6782,37 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["NotificationOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_doc_types_api_v1_numbering_doc_types_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                "X-Company-Id"?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DocTypeList"];
                 };
             };
             /** @description Validation Error */

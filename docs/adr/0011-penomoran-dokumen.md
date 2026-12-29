@@ -54,7 +54,7 @@ dibatalkan tidak boleh menghabiskan nomor.
    tidak bisa dilewati perubahan `reset_period` (`ResetPeriodLocked`).
    Buat/ubah seri mengambil advisory lock per scope (scope kosong tak punya baris), lalu mengunci `FOR UPDATE` **semua seri satu scope** (urut id, agar dua perubahan bersamaan tak deadlock)
    dengan `SET LOCAL lock_timeout = 3s`; gagal mendapat lock → 409 `numbering.series_busy` (boleh diulang). Akibatnya
-   mengubah seri nonaktif pun menunggu penerbitan pada seri aktif di scope yang sama. `next_number` tanpa timeout. Pemanggil yang mengambil **beberapa seri
+   mengubah seri nonaktif pun menunggu penerbitan pada seri aktif di scope yang sama. `next_number` tanpa timeout sendiri; sumber daya `__numbered__` memasang 3 detik (→ 409) sebelum memanggilnya. Pemanggil yang mengambil **beberapa seri
    dalam satu transaksi wajib mengurutkannya secara tetap** (mis. per `doc_type`) agar tidak deadlock.
 9. **Keamanan render:** kode `{BRANCH}`/`{COMPANY}` hanya boleh `[A-Za-z0-9_.-]` (tanpa `/`, `{}`, spasi, karakter
    kontrol/bidi) — dicek saat render, sebelum counter naik, bukan di schema org. Nomor hasil render dibatasi 64 karakter:
@@ -65,6 +65,9 @@ dibatalkan tidak boleh menghabiskan nomor.
 10. **Input & referensi:** body buat/ubah/pratinjau menolak field tak dikenal (422). Seri milik company/cabang yang sudah
     dihapus tetap bisa dibaca, diubah, dan dinonaktifkan, tetapi tidak bisa diaktifkan (`record.reference_invalid`).
     `next_number` tidak memeriksa scope data: **modul dokumen wajib memeriksa scope dokumennya sebelum memanggil**.
+11. **Nomor yang sudah dipakai:** pemanggil boleh memberi `taken` (kode mana yang sudah ada). Nomor itu dilewati di bawah
+    kunci counter, maks. 50.000 berurutan (`numbering.series_exhausted`). Yang terlewat bukan lubang: nomornya memang
+    sudah ada pada record lain. Pemakai pertama: sumber daya `__numbered__` (ADR 0021 §7).
 
 ## Batasan yang diterima
 - Hanya pola yang tersimpan sekarang yang dibandingkan: pola lama (sebelum di-PATCH), milik seri sendiri maupun saudara,

@@ -62,6 +62,12 @@ class SeriesPage(BaseModel):
     has_more: bool
 
 
+class DocTypeList(BaseModel):
+    """Jenis dokumen yang nomornya bisa diterbitkan otomatis; nama tampil = `model.<kunci>`."""
+
+    items: list[str]
+
+
 class PreviewRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 

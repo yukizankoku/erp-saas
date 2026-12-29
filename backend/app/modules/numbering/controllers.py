@@ -12,9 +12,11 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.db import get_session
 from app.framework.http_version import IfMatch, set_etag
+from app.framework.resource_registry import numbered_keys
 from app.modules.iam.access import AccessContext, match_active_company, require_permission
 from app.modules.numbering.permissions import NUMBERING_CONFIGURE, NUMBERING_VIEW
 from app.modules.numbering.schemas import (
+    DocTypeList,
     PreviewRead,
     PreviewRequest,
     SeriesCreate,
@@ -32,6 +34,12 @@ PageSize = Annotated[int, Query(ge=1, le=200)]
 DocType = Annotated[str | None, Query(pattern=r"^[a-z][a-z0-9_.]{0,63}$")]
 View = Annotated[AccessContext, Depends(require_permission(NUMBERING_VIEW))]
 Configure = Annotated[AccessContext, Depends(require_permission(NUMBERING_CONFIGURE))]
+
+
+@router.get("/doc-types", response_model=DocTypeList)
+async def list_doc_types(access: View) -> DocTypeList:
+    """Bantuan mengisi `doc_type` seri: hanya data yang boleh dilihat pemanggil."""
+    return DocTypeList(items=[k for k in numbered_keys() if f"{k}.view" in access.permissions])
 
 
 @router.get("/series", response_model=SeriesPage)

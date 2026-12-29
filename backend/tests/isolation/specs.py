@@ -1336,6 +1336,10 @@ async def _series_list_seed(env: SeedEnv) -> Call:
     return Call("GET", f"{_NUM}/series", ids=(str(await _fresh_series(env)),))
 
 
+async def _doc_types_seed(env: SeedEnv) -> Call:
+    return Call("GET", f"{_NUM}/doc-types")
+
+
 async def _series_get_seed(env: SeedEnv) -> Call:
     return Call("GET", f"{_NUM}/series/{await _fresh_series(env)}")
 
@@ -1390,6 +1394,8 @@ SPECS.update(
             no_permission_status=404,
         ),
         ("GET", f"{_NUM}/series"): IsolationSpec(seed=_series_list_seed, cross_tenant="empty"),
+        # Daftar tetap dari registry kode, tanpa baca data tenant.
+        ("GET", f"{_NUM}/doc-types"): IsolationSpec(seed=_doc_types_seed, cross_tenant="self"),
         ("GET", f"{_NUM}/series/{{series_id}}"): IsolationSpec(seed=_series_get_seed),
         ("PATCH", f"{_NUM}/series/{{series_id}}"): _series_patch_spec(),
         ("POST", f"{_NUM}/series"): _series_post_spec(),

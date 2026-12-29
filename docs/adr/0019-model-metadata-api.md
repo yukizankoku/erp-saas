@@ -88,6 +88,7 @@ isolasi tenant.
   - `filterOps` mengikuti operator field kustom: `eq`/`in`, atau `contains` untuk `multi_choice`.
   - Kunci aditif untuk form (#231): `maxLength` (teks; > 255 → `widget: textarea`), `scale` (`0` = bilangan bulat,
     nilainya dikirim sebagai angka JSON), `currency` (uang dengan mata uang tetap), `defaultValue`.
+    `autoNumber` = kosong saat membuat berarti nomor dari seri penomoran (ADR 0021 §7).
   - Field bawaan memakai kunci aditif yang sama untuk form: `defaultValue` (default skema `Create`) dan `nullable`
     (kolom boleh kosong; form mengirim `null`, bukan teks kosong). `exportable: false` = kolom redaksi: tampil di
     layar, ditolak di berkas ekspor (ADR 0015 B1); web tidak mengirim kolom itu.
