@@ -70,8 +70,8 @@ Pagar supaya modul baru tidak salah diam-diam:
 - **Syarat sebelum modul dokumen pertama** (belum dikerjakan): `is_posted` hanya menilai baris itu sendiri. Baris anak
   dokumen terposting masih bisa ditambah, diubah, dihapus, atau dipulihkan; perubahan atribut ORM langsung juga lolos.
   Perlu pemeriksaan induk di keempat jalur itu dan listener `before_flush`, dengan pengecualian sempit untuk jurnal balik.
-- Modul hasil generate adalah modul non-core: setiap rute memakai `require_module`, dan modul otomatis masuk paket
-  Business/Enterprise. Trial/Starter ditambah dengan sadar per modul.
+- Modul hasil generate adalah modul non-core: setiap rute memakai `require_module`, dan modul otomatis masuk paket Starter,
+  Business, dan Enterprise, tidak Trial. Pembagian modul per paket perlu keputusan PO sebelum modul pertama dirilis.
 - Migrasi modul memberi izin barunya ke role Admin tenant lama (`app/core/iam/admin_sync.py`, Keputusan PO 10 di ADR 0020).
 - Generator mengirim `access` di setiap panggilan create/update/list. Tanpa `access`, service menganggapnya
   penulisan sistem dan tidak menegakkan field kustom wajib.

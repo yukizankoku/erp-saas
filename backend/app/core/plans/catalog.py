@@ -50,7 +50,8 @@ class Plan:
 
 
 # Semua modul Fase 1 = core; modul non-core berasal dari `scripts/new_module.py` (ADR 0021) dan
-# otomatis masuk Business/Enterprise. Trial/Starter ditambah dengan sadar, per modul;
+# otomatis masuk Starter/Business/Enterprise, tidak Trial. Pembagian modul per paket = keputusan PO
+# sebelum modul pertama dirilis;
 # meta-test memaksa Business/Enterprise memuat semua modul non-core dan Trial ⊂ registry non-core.
 _ALL_NON_CORE_MODULES: Final[frozenset[str]] = GENERATED_MODULES
 
