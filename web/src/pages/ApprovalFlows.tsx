@@ -346,6 +346,14 @@ function CreateFlowForm({ api, onForbidden, onDone }: { api: FlowsApi; onForbidd
   const { t } = useI18n();
   const [form, setForm] = useState({ document_type: "", name: "" });
   const s = useSubmitter(["document_type", "name"], onForbidden, t);
+  const [types, setTypes] = useState<string[]>([]);
+  useEffect(() => {
+    let live = true;
+    api.documentTypes().then((d) => live && setTypes(d), () => undefined); // hanya saran
+    return () => {
+      live = false;
+    };
+  }, [api]);
   const submit = async (e: FormEvent) => {
     e.preventDefault();
     const next: Errors = {};
@@ -365,8 +373,11 @@ function CreateFlowForm({ api, onForbidden, onDone }: { api: FlowsApi; onForbidd
         {t("approval_flows.create.title")}
       </h2>
       <Field id="flow-document_type" label={t("approval_flows.create.document_type")} error={s.errors.document_type}>
-        {(p) => <Input {...p} autoComplete="off" value={form.document_type} onChange={(e) => setForm((f) => ({ ...f, document_type: e.target.value }))} />}
+        {(p) => <Input {...p} autoComplete="off" list="flow-document-types" value={form.document_type} onChange={(e) => setForm((f) => ({ ...f, document_type: e.target.value }))} />}
       </Field>
+      <datalist id="flow-document-types">
+        {types.map((d) => <option key={d} value={d}>{t(`model.${d}`)}</option>)}
+      </datalist>
       <Field id="flow-name" label={t("approval_flows.create.name")} error={s.errors.name}>
         {(p) => <Input {...p} autoComplete="off" value={form.name} onChange={(e) => setForm((f) => ({ ...f, name: e.target.value }))} />}
       </Field>

@@ -37,6 +37,11 @@ export function createFlowsApi(client: ApiClient["client"]) {
       const { data } = await client.GET("/api/v1/approval/flows/{flow_id}", { params: { path: { flow_id: id } } });
       return data ?? null;
     },
+    /** Jenis dokumen yang dikenal aplikasi (saran isian; jenis lain tetap boleh diketik). */
+    async documentTypes(): Promise<string[]> {
+      const { data } = await client.GET("/api/v1/approval/document-types");
+      return data!.items;
+    },
     async createFlow(body: { document_type: string; name: string }): Promise<void> {
       await client.POST("/api/v1/approval/flows", { body });
     },

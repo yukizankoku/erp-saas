@@ -64,6 +64,8 @@ export interface RecordContext {
   replace: (row: Row) => void;
   /** Muat ulang record (mis. versinya basi). */
   refresh: () => void;
+  /** Ada isian yang belum disimpan. */
+  dirty: boolean;
 }
 
 export function FormView(props: FormViewProps) {
@@ -166,7 +168,9 @@ function ApiForm({ record, model, can, onSaved, onConflict, forbiddenMessage, ex
     }
   };
 
-  const allowed = model.actions?.[id ? "edit" : "create"] === true;
+  const wf = model.workflow;
+  const locked = !!wf && !!row && wf.states.some((s) => s.locked && s.value === row[wf.field]);
+  const allowed = !locked && model.actions?.[id ? "edit" : "create"] === true;
   const entityType = model.panels?.includes("audit") ? model.endpoints?.audit_entity_type : undefined;
   const refresh = () => {
     onConflict?.();
@@ -175,7 +179,7 @@ function ApiForm({ record, model, can, onSaved, onConflict, forbiddenMessage, ex
   const form = (
     <Form {...rest} model={model} can={can} initial={row ?? undefined} companyId={record.companyId} serverErrors={serverErrors}
       message={message} busy={busy} canSave={allowed} onSave={(v) => void save(v)}
-      extraNode={row && extra?.({ row, replace: setRow, refresh })} />
+      extraNode={row && extra && ((dirty) => extra({ row, replace: setRow, refresh, dirty }))} />
   );
   if (!id || !row || !entityType) return form;
   return (
@@ -194,7 +198,7 @@ interface FormProps extends FormViewProps {
   message?: string | null;
   busy?: boolean;
   canSave?: boolean;
-  extraNode?: ReactNode;
+  extraNode?: ((dirty: boolean) => ReactNode) | null;
 }
 
 function Form({
@@ -240,12 +244,12 @@ function Form({
   // Form API: kolom audit yang hanya-baca bukan isian (tetap tampil di list).
   const fields = useMemo(
     () => readableFields(model, can)
-      .filter((f) => !(api && f.readOnly && AUDIT_FIELDS.has(f.key)))
+      .filter((f) => !(api && ((f.readOnly && AUDIT_FIELDS.has(f.key)) || f.key === wf?.field))) // status = deretan lencana
       .map((f) => (f.autoNumber ? { ...f, ...(existing ? { required: true } : { hintKey: "records.form.auto_number" }) } : f)),
-    [model, can, api, existing],
+    [model, can, api, existing, wf],
   );
   const status = wf ? String(values[wf.field] ?? "") : undefined;
-  const actions = allowedActions(model, status, can);
+  const actions = api ? [] : allowedActions(model, status, can); // mode API: aksi milik pemanggil (`extra`)
 
   // Autosave draft (debounced). Hanya field yang boleh ditulis & dibaca.
   useEffect(() => {
@@ -420,7 +424,7 @@ function Form({
             ))}
           </Tabs>
         )}
-        {extraNode}
+        {extraNode?.(Object.keys(requestBody(fields, can, values, initial ?? null)).length > 0)}
         {message && <p role="alert" className="text-danger">{message}</p>}
         <div className="flex flex-wrap gap-2">
           {canSave && <Button type="submit" variant="primary" disabled={busy}>{t("common.save")}</Button>}

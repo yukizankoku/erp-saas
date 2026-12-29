@@ -35,6 +35,14 @@ export function createApprovalApi(client: ApiClient["client"]) {
       });
       return data!;
     },
+    /** Aksi pada semua pengajuan satu dokumen, terlama dulu. */
+    async history(documentType: string, documentId: string, companyId: string): Promise<ActionRead[]> {
+      const { data } = await client.GET("/api/v1/approval/history", {
+        params: { query: { document_type: documentType, document_id: documentId } },
+        headers: companyId ? { "X-Company-Id": companyId } : {},
+      });
+      return data!.actions;
+    },
     async cancel(id: string, reason: string | null): Promise<void> {
       await client.POST("/api/v1/approval/requests/{request_id}/cancel", { ...path(id), body: { reason } });
     },

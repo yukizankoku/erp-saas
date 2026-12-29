@@ -219,6 +219,8 @@ export interface RecordSource {
 }
 
 export interface ApiRecordSource extends RecordSource {
+  /** Aksi workflow: `POST {base}/{id}/{endpoint}`; mengembalikan record sesudah aksi. */
+  act(id: string, endpoint: string, version: unknown): Promise<Row>;
   remove(id: string, version: unknown): Promise<void>;
 }
 
@@ -239,6 +241,11 @@ export function createApiRecordSource({ client, meta, companyId }: Omit<ApiListO
     },
     async update(id, version, body) {
       const { data } = await client.PATCH(one(id), { headers: { ...headers, "If-Match": `"${String(version)}"` }, body: nestCustom(body) } as never);
+      return flattenCustom(data as unknown as Row, meta);
+    },
+    async act(id, endpoint, version) {
+      const url = `${one(id)}/${endpoint}` as "/api/v1/org/branches";
+      const { data } = await client.POST(url, { headers: { ...headers, "If-Match": `"${String(version)}"` } } as never);
       return flattenCustom(data as unknown as Row, meta);
     },
     async remove(id, version) {
