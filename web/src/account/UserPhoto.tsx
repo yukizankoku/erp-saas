@@ -16,7 +16,7 @@ const initials = (name: string) => {
 
 /**
  * Foto profil, atau inisial bila belum ada/gagal dimuat. Hiasan saja: nama selalu tampil di dekatnya.
- * Digambar di `<canvas>` karena CSP `img-src 'self'` menolak URL `blob:`, dan API butuh token.
+ * Diambil dengan token API, lalu digambar di `<canvas>` agar tak ada URL `blob:` yang harus dilepas.
  */
 export function UserPhoto({ name, version, load, className }: Props) {
   const canvas = useRef<HTMLCanvasElement>(null);

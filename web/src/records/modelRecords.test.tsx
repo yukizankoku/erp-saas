@@ -251,13 +251,16 @@ describe("Persetujuan di halaman generik", () => {
       [META]: () => jsonResponse(200, { ...meta, endpoints: { ...meta.endpoints, audit_entity_type: "demo_items" }, panels: [{ key: "audit" }, { key: "approval" }] }),
       [`GET /api/v1/audit/records/demo_items/${R1}`]: () => jsonResponse(200, {
         items: [{ id: "e1", occurred_at: "2026-12-01T03:00:00Z", action: "status_change", entity_type: "demo_items", entity_id: R1, company_id: C1, actor_user_id: null, actor_name: "Ani", source: "ui",
-          changes: { approval: "not_required" } }],
+          changes: { approval: "not_required" } },
+          { id: "e2", occurred_at: "2026-12-01T02:00:00Z", action: "update", entity_type: "demo_items", entity_id: R1, company_id: C1, actor_user_id: null, actor_name: "Ani", source: "ui",
+            changes: { attachment: "deleted" } }],
         next_cursor: null,
       }),
     });
     const panel = await screen.findByRole("complementary", { name: "Riwayat" });
     expect(await within(panel).findByText(/^Langsung disetujui/)).toBeInTheDocument();
-    expect(within(panel).queryByText(/not_required/)).not.toBeInTheDocument();
+    expect(within(panel).getByText("Hapus berkas lampiran")).toBeInTheDocument();
+    expect(within(panel).queryByText(/not_required|deleted/)).not.toBeInTheDocument();
     expect(await screen.findByText(/status kembali ke Draft/)).toBeInTheDocument();
     expect(screen.getByDisplayValue("Gudang Utama")).toBeEnabled();
     expect(screen.queryByRole("button", { name: "Ajukan persetujuan" })).not.toBeInTheDocument();
