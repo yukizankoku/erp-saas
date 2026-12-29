@@ -207,6 +207,54 @@ async def test_warehouse_with_other_company_branch_is_rejected(
             )
 
 
+async def test_checks_run_in_order_scope_version_then_reference(
+    factory: Factory, admin_engine: AsyncEngine
+) -> None:
+    """Urutan ADR 0021 §1: di luar scope tulis selalu 403, tanpa petunjuk versi atau rujukan."""
+    t = await new_tenant(admin_engine)
+    c = await make_company(factory, t)
+    async with scope(factory, t) as s:
+        b1 = await BranchService(s).create(BranchCreate(company_id=c, code="B1", name="n"))
+        wh = await WarehouseService(s).create(
+            WarehouseCreate(company_id=c, branch_id=b1.id, code="W", name="n")
+        )
+    stale, missing = wh.version + 5, uuid7()
+    everything = DataScope(all=True)
+    # Gudang terlihat lewat scope gudang, tetapi cabangnya di luar scope: boleh baca, bukan tulis.
+    read_only = DataScope(visible_companies=frozenset({c}), warehouse_ids=frozenset({wh.id}))
+    one_branch = DataScope(visible_companies=frozenset({c}), branch_ids=frozenset({b1.id}))
+
+    async def attempt(data_scope: DataScope, call: str, **kw: Any) -> None:
+        async with factory() as session:
+            with tenant_context(t, scope=data_scope):
+                service = WarehouseService(session)
+                assert (await service.get(wh.id)).id == wh.id
+                args = [kw.pop("data")] if "data" in kw else []
+                if call != "create":
+                    args.insert(0, wh.id)
+                await getattr(service, call)(*args, **kw)
+
+    to_missing = WarehouseUpdate(branch_id=missing)
+    create = WarehouseCreate(company_id=c, branch_id=missing, code="N", name="n")
+    for data_scope, call, kw, error in (
+        (read_only, "update", {"data": to_missing, "expected_version": stale}, ScopeDenied),
+        (read_only, "soft_delete", {"expected_version": stale}, ScopeDenied),
+        (one_branch, "update", {"data": to_missing, "expected_version": wh.version}, ScopeDenied),
+        (one_branch, "create", {"data": create}, ScopeDenied),
+        (everything, "update", {"data": to_missing, "expected_version": stale}, VersionConflict),
+        (everything, "soft_delete", {"expected_version": stale}, VersionConflict),
+        (
+            everything,
+            "update",
+            {"data": to_missing, "expected_version": wh.version},
+            RecordReferenceInvalid,
+        ),
+        (everything, "create", {"data": create}, RecordReferenceInvalid),
+    ):
+        with pytest.raises(error):
+            await attempt(data_scope, call, **kw)
+
+
 async def test_code_unique_per_tenant_and_reusable_after_delete(
     factory: Factory, admin_engine: AsyncEngine
 ) -> None:

@@ -32,7 +32,8 @@ from app.framework.list_import import (
     import_params,
     import_template,
 )
-from app.framework.list_query import ListParams, ListResult, list_params_dependency
+from app.framework.list_query import ListParams, list_params_dependency
+from app.framework.resource import page_meta, read_records
 from app.modules.iam.access import AccessContext, match_active_company, require_permission
 from app.modules.org.exports import export_records
 from app.modules.org.imports import OrgImport
@@ -59,7 +60,6 @@ from app.modules.org.services import (
     CompanyService,
     WarehouseService,
     branch_labels,
-    read_custom_fields,
 )
 
 router = APIRouter(prefix="/org", tags=["org"])
@@ -77,39 +77,15 @@ def _perm(code: str) -> object:
     return Depends(require_permission(code))
 
 
-def _page(result: ListResult[Any]) -> dict[str, Any]:
-    """Metadata halaman (tanpa `items`) dari hasil grammar list."""
-    return {
-        "page": result.page,
-        "page_size": result.page_size,
-        "has_more": result.has_more,
-        "total": result.total,
-        "total_exact": result.total_exact,
-        "groups": result.groups,
-        "groups_truncated": result.groups_truncated,
-    }
-
-
-async def _read[R: (CompanyRead, BranchRead, WarehouseRead)](
-    schema: type[R], records: Sequence[Any], session: AsyncSession, access: AccessContext
-) -> list[R]:
-    """Record → schema baca, termasuk field kustom yang boleh dilihat pemanggil."""
-    values = await read_custom_fields(session, records, access)
-    return [
-        schema.model_validate(record).model_copy(update={"custom_fields": custom})
-        for record, custom in zip(records, values, strict=True)
-    ]
-
-
 async def _read_warehouses(
     records: Sequence[Any], session: AsyncSession, access: AccessContext
 ) -> list[WarehouseRead]:
-    """`_read` + nama cabang (`branch_id_label`)."""
+    """`read_records` + nama cabang (`branch_id_label`)."""
     labels = await branch_labels(session, records)
     return [
         out.model_copy(update={"branch_id_label": labels.get(record.branch_id)})
         for out, record in zip(
-            await _read(WarehouseRead, records, session, access), records, strict=True
+            await read_records(WarehouseRead, records, session, access), records, strict=True
         )
     ]
 
@@ -123,7 +99,7 @@ async def list_companies(
 ) -> CompanyPage:
     result = await CompanyService(session).list(params, access.permissions, access=access)
     return CompanyPage(
-        **_page(result), items=await _read(CompanyRead, result.items, session, access)
+        **page_meta(result), items=await read_records(CompanyRead, result.items, session, access)
     )
 
 
@@ -136,7 +112,7 @@ async def create_company(
     response: Response,
 ) -> CompanyRead:
     company = await CompanyService(session, storage).create(body, access=access)
-    (out,) = await _read(CompanyRead, [company], session, access)
+    (out,) = await read_records(CompanyRead, [company], session, access)
     await session.commit()
     set_etag(response, out.version)
     return out
@@ -192,7 +168,7 @@ async def get_company(
     session: Session,
     response: Response,
 ) -> CompanyRead:
-    (out,) = await _read(
+    (out,) = await read_records(
         CompanyRead, [await CompanyService(session).get(company_id)], session, access
     )
     set_etag(response, out.version)
@@ -211,7 +187,7 @@ async def update_company(
 ) -> CompanyRead:
     service = CompanyService(session, storage)
     company = await service.update(company_id, body, expected_version=version, access=access)
-    (out,) = await _read(CompanyRead, [company], session, access)
+    (out,) = await read_records(CompanyRead, [company], session, access)
     await session.commit()
     set_etag(response, out.version)
     return out
@@ -228,7 +204,7 @@ async def update_company_settings(
 ) -> CompanyRead:
     service = CompanyService(session)
     await service.update_settings(company_id, body.settings, expected_version=version)
-    (out,) = await _read(CompanyRead, [await service.get(company_id)], session, access)
+    (out,) = await read_records(CompanyRead, [await service.get(company_id)], session, access)
     await session.commit()
     set_etag(response, out.version)
     return out
@@ -290,7 +266,9 @@ async def list_branches(
     result = await BranchService(session).list(
         params, access.permissions, company_id=company_id, access=access
     )
-    return BranchPage(**_page(result), items=await _read(BranchRead, result.items, session, access))
+    return BranchPage(
+        **page_meta(result), items=await read_records(BranchRead, result.items, session, access)
+    )
 
 
 @router.post("/branches", response_model=BranchRead, status_code=status.HTTP_201_CREATED)
@@ -301,7 +279,7 @@ async def create_branch(
     response: Response,
 ) -> BranchRead:
     match_active_company(access, body.company_id)
-    (out,) = await _read(
+    (out,) = await read_records(
         BranchRead, [await BranchService(session).create(body, access=access)], session, access
     )
     await session.commit()
@@ -358,7 +336,9 @@ async def get_branch(
     session: Session,
     response: Response,
 ) -> BranchRead:
-    (out,) = await _read(BranchRead, [await BranchService(session).get(branch_id)], session, access)
+    (out,) = await read_records(
+        BranchRead, [await BranchService(session).get(branch_id)], session, access
+    )
     set_etag(response, out.version)
     return out
 
@@ -375,7 +355,7 @@ async def update_branch(
     branch = await BranchService(session).update(
         branch_id, body, expected_version=version, access=access
     )
-    (out,) = await _read(BranchRead, [branch], session, access)
+    (out,) = await read_records(BranchRead, [branch], session, access)
     await session.commit()
     set_etag(response, out.version)
     return out
@@ -406,7 +386,7 @@ async def list_warehouses(
         params, access.permissions, company_id=company_id, branch_id=branch_id, access=access
     )
     return WarehousePage(
-        **_page(result), items=await _read_warehouses(result.items, session, access)
+        **page_meta(result), items=await _read_warehouses(result.items, session, access)
     )
 
 

@@ -4,21 +4,26 @@ import json
 import re
 from datetime import datetime
 from functools import lru_cache
-from typing import Annotated, Any, ClassVar, Literal, Self
+from typing import Any, Literal
 from uuid import UUID
 from zoneinfo import available_timezones
 
 from pydantic import (
-    AfterValidator,
     BaseModel,
-    ConfigDict,
     Field,
     field_validator,
-    model_validator,
 )
 
 from app.framework.attachments.schemas import UploadTarget
-from app.framework.list_query import ListGroup
+from app.framework.resource_schemas import (
+    CleanInput,
+    CustomFieldsIn,
+    ListPage,
+    PatchInput,
+    RecordRead,
+    StrictInput,
+    check_text,
+)
 from app.modules.org.logo import LOGO_MAX_BYTES
 
 _NPWP_SEPARATORS = re.compile(r"[.\-\s]")
@@ -67,21 +72,7 @@ def validate_currency(value: str) -> str:
     return code
 
 
-class _Strict(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-
-
-class _Validated(_Strict):
-    model_config = ConfigDict(str_strip_whitespace=True, extra="forbid")
-
-    @model_validator(mode="after")
-    def _clean_text(self) -> Self:
-        for name in self.model_fields_set:
-            value = getattr(self, name)
-            if isinstance(value, str):
-                _check_text(value)
-        return self
-
+class _Validated(CleanInput):
     @field_validator("npwp", check_fields=False)
     @classmethod
     def _npwp(cls, v: str | None) -> str | None:
@@ -98,33 +89,8 @@ class _Validated(_Strict):
         return None if v is None else validate_currency(v)
 
 
-_CUSTOM_KEY_MAX = 64
-
-
-def _check_custom_keys(value: dict[str, Any] | None) -> dict[str, Any] | None:
-    """Hanya bentuk key (ikut dipantulkan di `errors[].loc`); isi dinilai `prepare_write`."""
-    for key in value or {}:
-        if not 1 <= len(key) <= _CUSTOM_KEY_MAX:
-            raise ValueError(f"custom_fields keys must be 1-{_CUSTOM_KEY_MAX} characters")
-        _check_text(key)
-    return value
-
-
-# Kunci tanpa prefix `cf.`; key yang tidak dikirim tidak berubah, `null` mengosongkan (ADR 0014 §5).
-CustomFieldsIn = Annotated[dict[str, Any], AfterValidator(_check_custom_keys)]
-
-
-class _Update(_Validated):
-    """Field yang tidak dikirim tidak diubah; `null` hanya sah untuk field di `nullable`."""
-
-    nullable: ClassVar[frozenset[str]] = frozenset()
-
-    @model_validator(mode="after")
-    def _no_null_for_required(self) -> Self:
-        for name in self.model_fields_set - self.nullable:
-            if getattr(self, name) is None:
-                raise ValueError(f"{name} cannot be null")
-        return self
+class _Update(_Validated, PatchInput):
+    """Patch dengan validator org di atas."""
 
 
 class CompanyCreate(_Validated):
@@ -140,7 +106,7 @@ class CompanyCreate(_Validated):
     custom_fields: CustomFieldsIn = Field(default_factory=dict)
 
 
-class LogoUploadRequest(_Strict):
+class LogoUploadRequest(StrictInput):
     content_type: Literal["image/png", "image/jpeg", "image/webp"]
     size: int = Field(ge=1, le=LOGO_MAX_BYTES)
 
@@ -211,26 +177,16 @@ _SETTINGS_MAX_BYTES = 16 * 1024
 _SETTINGS_MAX_DEPTH = 5
 
 
-def _check_text(value: str) -> None:
-    """Tolak NUL dan surrogate tak berpasangan (ditolak PostgreSQL → 500 bila lolos)."""
-    if "\x00" in value:
-        raise ValueError("NUL character is not allowed")
-    try:
-        value.encode("utf-8")
-    except UnicodeEncodeError:
-        raise ValueError("invalid unicode text") from None
-
-
 def _walk_settings(value: Any, depth: int) -> None:
     if depth > _SETTINGS_MAX_DEPTH:
         raise ValueError(f"settings nested deeper than {_SETTINGS_MAX_DEPTH} levels")
     if isinstance(value, str):
-        _check_text(value)
+        check_text(value)
     elif isinstance(value, dict):
         for k, v in value.items():
             if not isinstance(k, str):
                 raise ValueError("settings keys must be strings")
-            _check_text(k)
+            check_text(k)
             _walk_settings(v, depth + 1)
     elif isinstance(value, list):
         for v in value:
@@ -257,7 +213,7 @@ def validate_settings(value: dict[str, Any]) -> dict[str, Any]:
     return value
 
 
-class CompanySettingsPatch(_Strict):
+class CompanySettingsPatch(StrictInput):
     """Patch pengaturan company (CORE-ORG-05): merge dangkal; kunci level atas menimpa.
 
     PERINGATAN: settings dibaca semua pemegang `org.company.view` dan tidak dienkripsi; JANGAN
@@ -272,21 +228,7 @@ class CompanySettingsPatch(_Strict):
         return validate_settings(v)
 
 
-class _Read(BaseModel):
-    model_config = ConfigDict(from_attributes=True)
-
-    id: UUID
-    version: int
-    created_at: datetime
-    updated_at: datetime
-    # Hanya nilai hasil saringan visibilitas (`read_custom_fields`). Alias masuk yang tidak ada di
-    # model ORM menjamin kolom `custom_fields` mentah tidak pernah ikut terbaca di sini.
-    custom_fields: dict[str, Any] = Field(
-        default_factory=dict, validation_alias="visible_custom_fields"
-    )
-
-
-class CompanyRead(_Read):
+class CompanyRead(RecordRead):
     code: str
     legal_name: str
     npwp: str | None
@@ -299,7 +241,7 @@ class CompanyRead(_Read):
     settings: dict[str, Any]
 
 
-class BranchRead(_Read):
+class BranchRead(RecordRead):
     company_id: UUID
     code: str
     name: str
@@ -307,7 +249,7 @@ class BranchRead(_Read):
     timezone: str | None
 
 
-class WarehouseRead(_Read):
+class WarehouseRead(RecordRead):
     company_id: UUID
     branch_id: UUID | None
     # Nama cabang saja (ADR 0019 §3): bagian dari gudang yang boleh dilihat, juga tanpa izin/scope
@@ -317,28 +259,13 @@ class WarehouseRead(_Read):
     name: str
 
 
-class _PageOut(BaseModel):
-    """Halaman hasil list (grammar standar, ADR 0019 §3); perluasan aditif dari `has_more`.
-
-    `total` = hitungan terbatas (maks. 100000); `total_exact=False` bila lebih banyak.
-    """
-
-    page: int
-    page_size: int
-    has_more: bool
-    total: int
-    total_exact: bool
-    groups: list[ListGroup] | None = None
-    groups_truncated: bool = False
-
-
-class CompanyPage(_PageOut):
+class CompanyPage(ListPage):
     items: list[CompanyRead]
 
 
-class BranchPage(_PageOut):
+class BranchPage(ListPage):
     items: list[BranchRead]
 
 
-class WarehousePage(_PageOut):
+class WarehousePage(ListPage):
     items: list[WarehouseRead]
