@@ -8,7 +8,7 @@ from typing import Any
 from uuid import UUID, uuid4
 
 import pytest
-from sqlalchemy import select, text
+from sqlalchemy import delete, insert, select, text, update
 from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 
@@ -17,7 +17,12 @@ from app.core.adapters.realtime import MemoryRealtime
 from app.core.ids import uuid7
 from app.core.tenancy.context import tenant_context
 from app.core.tenancy.scope import DataScope
-from app.framework.approval import engine_transition
+from app.framework.approval import (
+    UnguardedDocumentWrite,
+    engine_transition,
+    keep_approval,
+    reopen_on_change,
+)
 from app.framework.errors import (
     ApprovalStatusProtected,
     RecordApprovalPending,
@@ -812,6 +817,120 @@ async def test_engine_transition_still_rejects_business_edits_on_pending(env: Se
         with pytest.raises(RecordApprovalPending):
             await s.flush()
         await s.rollback()
+
+
+async def test_approved_content_changes_only_through_an_explicit_choice(env: Setup) -> None:
+    doc_id = await env.doc(Decimal("1"))
+    assert (await env.submit(doc_id)).document_status == "approved"  # belum ada alur
+    async with act(env.factory, env.tenant_id, env.submitter) as s:
+        repo = ApprovalDocRepository(s)
+        row = await repo.get(doc_id)
+        assert row is not None
+        version = row.version
+        with pytest.raises(UnguardedDocumentWrite):
+            await repo.update(doc_id, {"title": "x"}, expected_version=version)
+        await s.rollback()
+        row = await repo.get(doc_id)
+        assert row is not None
+        with keep_approval(row):
+            row = await repo.update(doc_id, {"title": "terbit"}, expected_version=version)
+        assert (row.title, row.approval_status, row.version) == ("terbit", "approved", version + 1)
+        with reopen_on_change():  # tanpa perubahan nyata persetujuan tetap berlaku
+            row = await repo.update(doc_id, {"title": "terbit"}, expected_version=version + 1)
+            assert (row.approval_status, row.version) == ("approved", version + 1)
+            row = await repo.update(
+                doc_id, {"total_amount": Decimal("9")}, expected_version=version + 1
+            )
+        assert (row.approval_status, row.version) == ("draft", version + 2)
+        await s.commit()
+    assert await env.doc_status(doc_id) == "draft"
+
+
+async def test_approved_document_can_be_deleted_and_keeps_its_status(env: Setup) -> None:
+    doc_id = await env.doc(Decimal("1"))
+    await env.submit(doc_id)
+    async with act(env.factory, env.tenant_id, env.submitter) as s:
+        repo = ApprovalDocRepository(s)
+        row = await repo.get(doc_id)
+        assert row is not None
+        await repo.soft_delete(doc_id, expected_version=row.version)
+        await s.commit()
+        row.deleted_at = None
+        await s.commit()
+    assert await env.doc_status(doc_id) == "approved"
+
+
+@pytest.mark.parametrize(
+    "statement",
+    [
+        update(ApprovalDoc).values(total_amount=Decimal("9")),
+        update(ApprovalDoc).values(approval_status="approved"),
+        delete(ApprovalDoc),
+        insert(ApprovalDoc).values(title="x", approval_status="approved"),
+    ],
+)
+async def test_bulk_writes_to_documents_are_refused(env: Setup, statement: Any) -> None:
+    async with act(env.factory, env.tenant_id, env.submitter) as s:
+        with engine_transition(), pytest.raises(UnguardedDocumentWrite):
+            await s.execute(statement)
+
+
+async def test_keeping_an_approval_covers_one_saved_document(env: Setup) -> None:
+    ids = [await env.doc(Decimal("1")) for _ in range(2)]
+    for doc_id in ids:
+        await env.submit(doc_id)
+    async with act(env.factory, env.tenant_id, env.submitter) as s:
+        posted, other = [await s.get_one(ApprovalDoc, doc_id) for doc_id in ids]
+        posted.title = "isian pengguna"  # tidak boleh ikut tersimpan di dalam blok
+        with pytest.raises(UnguardedDocumentWrite), keep_approval(posted):
+            pass
+        await s.rollback()
+        posted, other = [await s.get_one(ApprovalDoc, doc_id) for doc_id in ids]
+        with keep_approval(posted):
+            other.title = "x"
+            with pytest.raises(UnguardedDocumentWrite):
+                await s.flush()
+        await s.rollback()
+
+
+@pytest.mark.parametrize("submitted", [True, False])
+async def test_the_engine_only_decides_on_saved_content(env: Setup, submitted: bool) -> None:
+    doc_id = await env.doc(Decimal("1"))
+    if submitted:
+        await env.flow()
+        await env.submit(doc_id)
+    async with act(env.factory, env.tenant_id, env.submitter) as s:
+        row = await s.get_one(ApprovalDoc, doc_id)
+        if submitted:
+            s.expire(row, ["approval_status"])  # status asli tak diketahui -> tolak
+        with engine_transition():
+            row.approval_status = "approved"
+            row.total_amount = Decimal("999")
+            with pytest.raises(RecordApprovalPending if submitted else UnguardedDocumentWrite):
+                await s.flush()
+        await s.rollback()
+
+
+async def test_reopening_leaves_one_history_line(env: Setup, admin_engine: AsyncEngine) -> None:
+    doc_id = await env.doc(Decimal("1"))
+    await env.submit(doc_id)
+    async with act(env.factory, env.tenant_id, env.submitter) as s:
+        row = await s.get_one(ApprovalDoc, doc_id)
+        with reopen_on_change():
+            await ApprovalDocRepository(s).update(
+                doc_id, {"title": "baru"}, expected_version=row.version
+            )
+        await s.commit()
+    async with admin_engine.connect() as conn:
+        found = await conn.execute(
+            text(
+                "SELECT changes FROM audit_log WHERE entity_id = :i AND action = 'update' "
+                "AND changes ? 'title'"
+            ),
+            {"i": doc_id},
+        )
+        (line,) = found.scalars()
+    assert line["approval_status"] == {"old": "approved", "new": "draft"}
 
 
 async def test_fail_closed_when_flow_exists_but_no_route(

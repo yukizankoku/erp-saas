@@ -104,6 +104,12 @@ class PurchaseOrder(BaseRecord, Base):
   (`record.posted_locked`). Lapis kedua: listener `before_flush` menolak UPDATE/soft delete pada model
   ber-`__approval__` yang nilai `approval_status` termuatnya `pending`, kecuali perubahan hanya
   `approval_status` (+ kolom sistem) di dalam konteks engine (`contextvar` `_engine_transition`).
+- **Isi dokumen `approved` (#311):** mengubahnya harus memilih `reopen_on_change()` (perubahan pengguna, status kembali
+  `draft` di flush yang sama) atau `keep_approval(record)` (langkah lanjutan kode modul, mis. posting; hanya dokumen itu). Tanpa pilihan, listener
+  menolak dengan `UnguardedDocumentWrite` (galat program). Hapus dan pulihkan tidak mengubah isi, jadi tetap boleh.
+  INSERT/UPDATE/DELETE ORM massal pada model ber-`__approval__` selalu ditolak, karena tidak melewati `before_flush`.
+  Engine juga tidak boleh mengubah isi dan status dalam satu flush. Batasnya sama dengan ADR 0004: DML `text()` dan
+  `connection().execute()` tidak terjaga, dan untuk persetujuan tidak ada lapis kedua seperti RLS.
 - Transisi: `draft|returned → pending` (submit) → `approved` | `rejected` | `returned`. `rejected` final (tidak
   bisa diajukan ulang; buat dokumen baru/batal). `returned` = bisa diedit lalu submit ulang → **instance baru
   dengan versi terbit terbaru**. Auto-approve (`approved` + audit `status_change` `{approval: "not_required"}`)

@@ -48,7 +48,7 @@ from sqlalchemy import Table, event, inspect
 from sqlalchemy.orm import ORMExecuteState, Session, with_loader_criteria
 from sqlalchemy.sql import visitors
 from sqlalchemy.sql.dml import Delete, Insert, Update
-from sqlalchemy.sql.selectable import Select
+from sqlalchemy.sql.selectable import AliasedReturnsRows, Select, TableClause
 
 from app.core.tenancy.context import TenantContextMissing, get_context
 from app.framework.record import BaseRecord
@@ -127,15 +127,25 @@ def _check_not_rebound(session: Session, tenant_id: UUID) -> None:
 _DML = (Insert, Update, Delete)
 
 
+def _is_record_table(target: Any) -> bool:
+    while isinstance(target, AliasedReturnsRows):
+        target = target.element
+    return target in _RECORD_TABLES or (
+        isinstance(target, TableClause)
+        and not isinstance(target, Table)
+        and any(target.name == table.name for table in _RECORD_TABLES)
+    )
+
+
 def _check_dml_targets(state: ORMExecuteState) -> None:
     """Deny by default: DML ke tabel `BaseRecord` hanya boleh sebagai statement ORM tingkat atas.
 
     Menolak DML bersarang (CTE `insert(...).returning(...).cte()`, dll.) dan DML Core pada objek
-    `Table` (tidak tersentuh `with_loader_criteria`).
+    `Table`, aliasnya, atau `sa.table("nama")` (tidak tersentuh `with_loader_criteria`).
     """
     stmt: Any = state.statement
     for el in visitors.iterate(stmt):
-        if not isinstance(el, _DML) or el.table not in _RECORD_TABLES:
+        if not isinstance(el, _DML) or not _is_record_table(el.table):
             continue
         if el is stmt and state.is_orm_statement:
             continue
