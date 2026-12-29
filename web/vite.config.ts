@@ -6,6 +6,7 @@ import { VitePWA } from "vite-plugin-pwa";
 import vercel from "../vercel.json";
 
 // `vite preview` memakai header produksi yang sama, jadi pelanggaran CSP terlihat sebelum deploy.
+// Aturan halaman ada paling akhir di vercel.json, jadi CSP-nya menang atas CSP `/api/`.
 const headers = Object.fromEntries(
   vercel.headers.flatMap((rule) => rule.headers.map((h) => [h.key, h.value])),
 );
