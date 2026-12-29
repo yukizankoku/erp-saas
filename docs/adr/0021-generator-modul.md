@@ -116,8 +116,8 @@ Pagar supaya modul baru tidak salah diam-diam:
   boleh mengunci dokumen lain atau mengambil nomor. Endpoint tulisan tangan memakai `approval/submission.py` yang sama.
 - **Persetujuan hanya berlaku untuk isi yang disetujui.** Record `approved` yang diubah lewat `ResourceService.update` (form,
   API, atau impor) kembali ke `draft` dan harus diajukan lagi. Simpan tanpa perubahan tidak menggugurkannya. Tanpa aturan
-  ini, nominal bisa dinaikkan setelah disetujui. Kode modul yang menulis lewat repository (mis. posting) tidak
-  menggugurkannya, jadi service seperti itu tidak boleh meneruskan isian pengguna.
+  ini, nominal bisa dinaikkan setelah disetujui. Kode modul yang menulis lewat repository (mis. posting) harus memakai
+  `keep_approval(record)` dan tidak boleh meneruskan isian pengguna; tanpa itu penulisannya ditolak (ADR 0018 §5, #311).
 - Halaman generik menampilkan arti status, tombol ajukan, dan riwayat persetujuan (panel `approval`). Isian terkunci pada
   status `locked`, dan perubahan harus disimpan dulu sebelum bisa diajukan.
 - Tanpa alur yang cocok, record langsung disetujui dan peristiwanya tercatat di riwayat audit record itu.

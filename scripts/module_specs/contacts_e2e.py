@@ -209,6 +209,7 @@ async def test_a_record_is_submitted_approved_and_reopened_by_a_change(
     assert same.json()["approval_status"] == "approved"
     edited = await call("PATCH", url, same.headers["etag"], json={"name": "PT Dua"})
     assert (edited.status_code, edited.json()["approval_status"]) == (200, "draft")
+    assert edited.json()["version"] == same.json()["version"] + 1
     tag = edited.headers["etag"]
 
     flows = "/api/v1/approval"

@@ -17,7 +17,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.tenancy.context import get_context
 from app.core.tenancy.session import ensure_tenant_bound
-from app.framework.approval import engine_transition, spec_of
+from app.framework.approval import reopen_on_change
 from app.framework.custom_fields.errors import NotFilterable
 from app.framework.custom_fields.service import CustomFieldService
 from app.framework.custom_fields.visibility import FieldAudience
@@ -248,16 +248,6 @@ class ResourceService[T: BaseRecord, C: BaseModel, U: BaseModel]:
         await self.before_submit(record)
         return record
 
-    async def _reopen(self, record: T) -> None:
-        """Persetujuan hanya berlaku untuk isi yang disetujui: record `approved` yang diubah
-        pengguna kembali ke `draft` dan harus diajukan lagi (ADR 0021 §8). Penulisan oleh kode modul
-        lewat repository (mis. posting) tidak melewati jalur ini."""
-        spec = spec_of(record)
-        if spec is not None and getattr(record, spec.status_column) == "approved":
-            with engine_transition():
-                setattr(record, spec.status_column, "draft")
-                await self.session.flush()
-
     async def _next_code(self, values: Mapping[str, Any]) -> str:
         """Kode dari seri penomoran milik model ini (`__numbered__`, ADR 0021 §7). Diambil terakhir
         agar kunci seri ditahan sesingkat mungkin; scope penulis sudah diperiksa pemanggil."""
@@ -347,12 +337,11 @@ class ResourceService[T: BaseRecord, C: BaseModel, U: BaseModel]:
             lambda attr: values[attr] if attr in values else getattr(record, attr)
         )
         await self._check(values, record)
-        record = await saved(
-            self.records.update(record_id, values | custom, expected_version=expected_version)
-        )
-        if record.version != expected_version:  # ada kolom yang benar-benar berubah
-            await self._reopen(record)
-        return record
+        # Persetujuan gugur bila isinya benar-benar berubah (ADR 0021 §8).
+        with reopen_on_change():
+            return await saved(
+                self.records.update(record_id, values | custom, expected_version=expected_version)
+            )
 
     async def soft_delete(self, record_id: UUID, *, expected_version: int) -> UUID:
         record = await self.get(record_id)  # 404 bila di luar scope/tenant, sebelum aturan modul

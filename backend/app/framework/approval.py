@@ -5,6 +5,11 @@ Model dokumen mendeklarasikan `__approval__ = ApprovalSpec(...)` dan kolom `appr
 membaca registry. Dokumen berstatus `pending` terkunci: `TenantRepository.update/soft_delete`
 memanggil `ensure_not_approval_locked`, dan listener `before_flush` menolak UPDATE/soft delete
 lewat ORM langsung — kecuali transisi status oleh engine (`engine_transition()`).
+
+Persetujuan hanya berlaku untuk isi yang disetujui (#311). Mengubah isi dokumen `approved` harus
+memilih: `reopen_on_change()` (perubahan pengguna: status kembali `draft` di flush yang sama) atau
+`keep_approval(record)` (langkah lanjutan oleh kode modul, mis. posting). Tanpa pilihan, dan untuk
+semua INSERT/UPDATE/DELETE ORM massal, `UnguardedDocumentWrite`: galat program, fail closed.
 """
 
 from collections.abc import Iterator, Mapping
@@ -14,13 +19,14 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from sqlalchemy import String, event, inspect, text
-from sqlalchemy.orm import Mapped, Mapper, Session, mapped_column
+from sqlalchemy.orm import Mapped, Mapper, ORMExecuteState, Session, mapped_column
 
 from app.framework.errors import ApprovalStatusProtected, RecordApprovalPending
 from app.framework.record import SYSTEM_COLUMNS, BaseRecord
 
 APPROVAL_STATUSES = ("draft", "pending", "approved", "rejected", "returned")
 PENDING = "pending"
+APPROVED = "approved"
 SUBMITTABLE = ("draft", "returned")  # `rejected` final (ADR 0018 §5)
 
 
@@ -45,6 +51,12 @@ def approval_status_column() -> Mapped[str]:
 
 _REGISTRY: dict[str, type[BaseRecord]] = {}
 _engine_transition: ContextVar[bool] = ContextVar("approval_engine_transition", default=False)
+_reopen: ContextVar[bool] = ContextVar("approval_reopen", default=False)
+_kept: ContextVar[tuple[Any, ...]] = ContextVar("approval_kept", default=())
+
+
+class UnguardedDocumentWrite(RuntimeError):
+    """Dokumen ber-`__approval__` ditulis lewat jalur yang bisa melewati persetujuan (#311)."""
 
 
 def spec_of(model: type | object) -> ApprovalSpec | None:
@@ -91,6 +103,32 @@ def engine_transition() -> Iterator[None]:
         _engine_transition.reset(token)
 
 
+@contextmanager
+def reopen_on_change() -> Iterator[None]:
+    """Perubahan pengguna: dokumen `approved` yang isinya berubah kembali ke `draft`, juga di dalam
+    `keep_approval` (konteks terdalam yang menang)."""
+    token, kept = _reopen.set(True), _kept.set(())
+    try:
+        yield
+    finally:
+        _kept.reset(kept)
+        _reopen.reset(token)
+
+
+@contextmanager
+def keep_approval(record: Any) -> Iterator[None]:
+    """Kode modul melanjutkan `record` yang `approved` (mis. posting) tanpa menggugurkan
+    persetujuannya; dokumen lain tetap dijaga. Jangan meneruskan isian pengguna di dalamnya:
+    perubahan yang belum di-flush saat masuk ditolak, karena ikut tersimpan di dalam blok ini."""
+    if _changed_columns(inspect(record)):
+        raise UnguardedDocumentWrite("unsaved changes would skip the approval")
+    token = _kept.set((*_kept.get(), record))
+    try:
+        yield
+    finally:
+        _kept.reset(token)
+
+
 def ensure_not_approval_locked(record: BaseRecord) -> None:
     """Tolak (409) bila dokumen `pending`; no-op untuk model tanpa `__approval__`."""
     spec = spec_of(record)
@@ -104,7 +142,8 @@ def _changed_columns(state: Any) -> set[str]:
 
 @event.listens_for(Session, "before_flush")
 def _guard_documents(session: Session, flush_context: Any, instances: Any) -> None:
-    """Fail-closed: kolom status hanya berubah di `engine_transition()`; `pending` terkunci."""
+    """Fail-closed: kolom status hanya berubah di `engine_transition()`; `pending` terkunci, dan isi
+    `approved` hanya berubah di `reopen_on_change()` atau `keep_approval(record)`."""
     in_engine = _engine_transition.get()
     for obj in session.new:
         spec = spec_of(obj)
@@ -123,9 +162,9 @@ def _guard_documents(session: Session, flush_context: Any, instances: Any) -> No
         state = inspect(obj)
         changed = _changed_columns(state)
         # Atribut kadaluwarsa/tak termuat: status asli tak diketahui -> tolak (fail-closed).
-        if spec.status_column in state.unloaded and changed:
-            raise RecordApprovalPending()
         history = state.attrs[spec.status_column].history
+        if changed and not (history.deleted or history.unchanged):
+            raise RecordApprovalPending()
         loaded = history.deleted[0] if history.deleted else (history.unchanged or [None])[0]
         # `deleted_at` ada di SYSTEM_COLUMNS tetapi soft delete wajib ditolak juga.
         business = changed - (SYSTEM_COLUMNS - {"deleted_at"}) - {spec.status_column}
@@ -133,3 +172,23 @@ def _guard_documents(session: Session, flush_context: Any, instances: Any) -> No
             raise RecordApprovalPending()  # berlaku juga di dalam engine
         if spec.status_column in changed and not in_engine:
             raise ApprovalStatusProtected()
+        if spec.status_column in changed and business:  # engine memutuskan isi yang sudah tersimpan
+            raise UnguardedDocumentWrite(f"{spec.document_type} changed together with its status")
+        if loaded != APPROVED or not business - {"deleted_at"}:  # hapus/pulih tidak mengubah isi
+            continue
+        if any(obj is kept for kept in _kept.get()):
+            continue
+        if not _reopen.get():
+            raise UnguardedDocumentWrite(f"approved {spec.document_type} changed")
+        setattr(obj, spec.status_column, "draft")
+
+
+@event.listens_for(Session, "do_orm_execute")
+def _refuse_bulk_writes(state: ORMExecuteState) -> None:
+    """INSERT/UPDATE/DELETE ORM massal tidak melewati `before_flush`, jadi status tak terperiksa."""
+    if not (state.is_insert or state.is_update or state.is_delete):
+        return
+    mapper = state.bind_mapper
+    spec = spec_of(mapper.class_) if mapper is not None else None
+    if spec is not None:
+        raise UnguardedDocumentWrite(f"bulk write to {spec.document_type}")
