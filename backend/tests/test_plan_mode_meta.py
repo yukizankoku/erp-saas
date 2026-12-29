@@ -32,6 +32,7 @@ READ_ONLY_EXCEPTIONS: dict[tuple[str, str], str] = {
         "POST",
         "/api/v1/iam/members/{membership_id}/suspend",
     ): "hanya mencabut akses (keputusan PO 27 Des 2026, #259)",
+    ("DELETE", "/api/v1/iam/invitations/{invitation_id}"): "hanya mencabut akses (seperti #259)",
 }
 ARCHIVED_EXCEPTIONS: dict[tuple[str, str], str] = {
     ("GET", "/api/v1/tenant/plan"): "halaman paket & tawaran upgrade",
@@ -58,6 +59,11 @@ NON_TENANT_WRITES: dict[tuple[str, str], str] = {
     ("POST", "/api/v1/auth/sessions/revoke-others"): "sesi user sendiri",
     ("DELETE", "/api/v1/auth/sessions/{session_id}"): "sesi user sendiri",
     ("POST", "/api/v1/auth/switch-tenant"): "memilih tenant (hanya audit masuk)",
+    # Menulis membership tenant dari token undangan: mode paket dicek sendiri di `_claim`
+    # (test_iam_invitations.test_read_only_plan_blocks_acceptance).
+    ("POST", "/api/v1/iam/invitations/accept"): "mode paket dicek di service (#65)",
+    ("POST", "/api/v1/iam/invitations/register"): "mode paket dicek di service (#65)",
+    ("POST", "/api/v1/iam/invitations/lookup"): "hanya membaca undangan milik token",
 }
 UNSAFE = {"POST", "PUT", "PATCH", "DELETE"}
 

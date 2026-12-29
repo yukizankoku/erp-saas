@@ -70,7 +70,17 @@ class UserOut(BaseModel):
 # `localtime`/`posixrules`/`Factory` ada di data tz tetapi bukan zona sungguhan.
 _NOT_REAL_ZONES = frozenset({"localtime", "posixrules", "Factory"})
 _VALID_TIMEZONES: frozenset[str] = frozenset(available_timezones()) - _NOT_REAL_ZONES
-_FORBIDDEN_NAME_CATEGORIES = frozenset({"Cc", "Cf", "Zl", "Zp"})
+_FORBIDDEN_NAME_CATEGORIES = frozenset({"Cc", "Cf", "Cs", "Zl", "Zp"})
+
+
+def clean_full_name(value: object) -> str:
+    """Nama orang satu baris: NFC, tanpa spasi tepi dan karakter kontrol/format."""
+    if not isinstance(value, str):
+        raise ValueError("must be a string")
+    value = unicodedata.normalize("NFC", value).strip()
+    if any(unicodedata.category(ch) in _FORBIDDEN_NAME_CATEGORIES for ch in value):
+        raise ValueError("control or formatting characters are not allowed")
+    return value
 
 
 class UserProfileUpdate(_Strict):
@@ -83,14 +93,7 @@ class UserProfileUpdate(_Strict):
     @field_validator("full_name", mode="before")
     @classmethod
     def _clean_name(cls, value: object) -> object:
-        if value is None:
-            return value
-        if not isinstance(value, str):
-            raise ValueError("must be a string")
-        value = unicodedata.normalize("NFC", value).strip()
-        if any(unicodedata.category(ch) in _FORBIDDEN_NAME_CATEGORIES for ch in value):
-            raise ValueError("control or formatting characters are not allowed")
-        return value
+        return value if value is None else clean_full_name(value)
 
     @field_validator("timezone")
     @classmethod

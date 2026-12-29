@@ -63,7 +63,13 @@ from tests.integration.test_auth import _client, auth_tables  # noqa: F401
 from tests.integration.test_org import org_tables  # noqa: F401
 
 Factory = async_sessionmaker[AsyncSession]
-IAM_TABLES = ("iam_memberships", "iam_roles", "iam_membership_roles", "iam_membership_scopes")
+IAM_TABLES = (
+    "iam_memberships",
+    "iam_roles",
+    "iam_membership_roles",
+    "iam_membership_scopes",
+    "iam_invitations",
+)
 EXPORT = "org.company.export"
 VIEW = "org.company.view"
 MEMBER_EDIT = "iam.member.edit"  # dicek ulang service di bawah kunci tenant (#260)

@@ -362,7 +362,7 @@ ditolak, karena akses anggota dan jalur persetujuan berubah tanpa disadari.
 - **Jangkauan baca = jangkauan ubah.** Aktor non-Owner tanpa `scope_all` hanya melihat member yang seluruh scope-nya di
   dalam scope-nya sendiri (termasuk member tanpa scope), ditambah dirinya sendiri. Di luar itu 404, sama dengan tidak ada,
   untuk detail maupun `PUT`. `suspend`/`reactivate` tetap 403 (addendum #128, risiko diterima). Syarat SQL di
-  `members._visible_to` adalah cermin `services._check_within`; `test_reach_is_the_same_for_list_detail_and_edit` menjaga
+  `members.visible_to` adalah cermin `services._check_within`; `test_reach_is_the_same_for_list_detail_and_edit` menjaga
   keduanya tetap sama.
 - `PUT` memakai guard §9 (`assign_roles`, `set_scopes`) ditambah: diri sendiri selalu 403; aktor non-Owner tidak dapat
   mengubah **role** member yang izinnya lebih luas dari miliknya, sama dengan aturan status dan scope (#128);
@@ -373,3 +373,38 @@ ditolak, karena akses anggota dan jalur persetujuan berubah tanpa disadari.
   Baris lama yang unitnya sudah dihapus boleh tetap ada. Untuk aktor ber-scope terbatas, unit di luar scope dan unit yang
   tidak ada sama-sama 403.
 - Detail member memuat isi role (kode permission), sehingga pemegang `iam.member.view` melihatnya tanpa `iam.role.view`.
+
+## Addendum (#65): undangan anggota
+Keputusan PO 29 Des 2026: undangan dikirim lewat **email dan/atau tautan yang disalin** admin.
+- **Data (migrasi `0023`).** Undangan = membership `invited` + baris `iam_invitations`. `iam_memberships.user_id` boleh
+  NULL hanya untuk status `invited` (CHECK); baris `users` baru dibuat saat undangan diterima, jadi mengundang alamat
+  orang lain tidak membuat akun atas namanya. Role dan scope sudah terpasang di membership itu, sehingga guard §9, kuota
+  `max_users`, dan "role masih dipakai" berlaku tanpa pengecualian. Undangan memegang kursi sampai diterima atau dicabut,
+  juga setelah kedaluwarsa. Endpoint member menganggapnya tidak ada (404): status `invited` tidak bisa diaktifkan admin.
+- **Token.** Dua token terpisah per undangan (email, tautan), 256 bit, berlaku 3 hari, hanya SHA-256 yang disimpan. Token
+  baru mematikan token lama di jalur yang sama; menerima atau mencabut mematikan keduanya. Token diawali id tenant
+  (bukan rahasia) supaya pencarian tetap di dalam RLS tenant itu, tanpa jalur bypass. Tautan memakai fragment `#token=`.
+  Email yang belum terkirim menyimpan token di `email_outbox.params` sampai terkirim, sama dengan reset password.
+- **Token terikat pada pembuatnya** (`*_issued_by`). Saat dipakai, guard yang sama dijalankan lagi terhadap pembuat token:
+  bila ia disuspend, kehilangan izin mengundang, atau role undangan diperluas melebihi izinnya, token dianggap tidak
+  berlaku. Tanpa ini orang yang disuspend bisa kembali lewat tautan yang ia salin sebelumnya. Admin lain tinggal mengirim
+  ulang atau membuat tautan baru.
+- **Mengundang/mengelola** butuh `iam.member.create` (dan `iam.member.view`, dicek ulang di bawah kunci tenant). Scope dan
+  permission yang diundang harus di dalam milik aktor. Kirim ulang, buat tautan, dan cabut mengikuti jangkauan daftar
+  member (di luar = 404); undangan yang izinnya lebih luas dari aktor = 403, karena pemegang tautan mendapat izin itu.
+- **Menerima.** Email yang belum punya akun: `register` (nama + kata sandi) membuat akun lalu mengaktifkan membership,
+  tanpa memberi sesi. Email yang sudah punya akun: harus masuk sebagai akun itu, lalu `accept`; `register` ditolak 409,
+  jadi tautan tidak pernah bisa mengganti kata sandi akun yang ada. Paket baca-saja atau tenant nonaktif menolak.
+  Mencabut undangan tetap boleh saat paket baca-saja (hanya mengurangi akses, seperti #259).
+- **Batas laju:** 60/jam per admin, 60 percobaan token/15 menit per IP, 200 email/24 jam per tenant, dan 5 email/24 jam per
+  kotak surat penerima (lintas tenant; label `+` diabaikan). Batas email dihitung setelah guard lolos. Karena lintas
+  tenant, 429 bisa berarti tenant lain juga sedang mengundang alamat itu (diterima).
+- **Data pribadi:** email undangan disamarkan di `audit_log` dan `security_events`. Baris undangan yang dicabut atau
+  kedaluwarsa belum punya masa simpan; ikut kebijakan retensi umum nanti.
+- **Risiko yang diterima PO:** tautan yang disalin tidak membuktikan kepemilikan email; siapa pun yang memegangnya bisa
+  bergabung memakai alamat yang diundang selama akunnya belum ada. Audit mencatat jalurnya (`via`: `email`/`link`).
+- **Menunggu PO (#289):** pemilik asli alamat itu bisa mengambil alih lewat reset password, kecuali akunnya sudah dipasangi
+  MFA oleh orang lain. Selesaikan sebelum signup mandiri (#26), bersama penyaringan URL di nama tenant pada email dan
+  menampilkan nama pengundang di halaman undangan (nama tenant diisi pelanggan, jadi bisa meniru perusahaan lain).
+- Pengundang mengetahui apakah suatu email sudah menjadi member tenantnya; pemegang token mengetahui apakah emailnya punya
+  akun.

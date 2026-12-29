@@ -6,15 +6,18 @@ scope membatasi data bisnis, bukan data IAM itu sendiri.
 """
 
 from collections.abc import Mapping
-from typing import Any
+from datetime import datetime
+from typing import Any, ClassVar
 from uuid import UUID
 
 from sqlalchemy import (
     Boolean,
     CheckConstraint,
+    DateTime,
     ForeignKey,
     ForeignKeyConstraint,
     Index,
+    LargeBinary,
     String,
     Text,
     text,
@@ -27,10 +30,12 @@ from app.framework.plan_quota import QuotaGuard
 from app.framework.record import BaseRecord, tenant_fk, tenant_fk_column
 
 NOT_DELETED = text("deleted_at IS NULL")
-# Bagian B menambah 'invited' (kursinya sudah dihitung lewat `SEAT_STATUSES`).
+# Status yang bisa dipilih admin. `invited` hanya lewat undangan, dan keluar dari status itu hanya
+# lewat penerimaan atau pencabutan undangan (`invitations.py`).
 MEMBERSHIP_STATUSES = ("active", "inactive")
+INVITED = "invited"
 # Status yang memakai kursi `max_users` (ADR 0020 §5); `inactive` tidak.
-SEAT_STATUSES = ("active", "invited")
+SEAT_STATUSES = ("active", INVITED)
 MAX_ROLE_PERMISSIONS = 2000
 
 
@@ -45,7 +50,9 @@ class Membership(BaseRecord, Base):
     __plan_quota_guard__ = QuotaGuard("max_users", ("deleted_at", "status"), _holds_seat)
     __table_args__ = (
         ForeignKeyConstraint(["tenant_id"], ["tenants.id"], ondelete="RESTRICT"),
-        CheckConstraint("status IN ('active', 'inactive')", name="status"),
+        CheckConstraint("status IN ('active', 'inactive', 'invited')", name="status"),
+        # Undangan belum punya user; member yang bisa masuk selalu punya.
+        CheckConstraint("(status = 'invited') = (user_id IS NULL)", name="invited_without_user"),
         Index(
             "uq_iam_memberships_tenant_id_user_id",
             "tenant_id",
@@ -56,7 +63,7 @@ class Membership(BaseRecord, Base):
         Index("ix_iam_memberships_user_id", "user_id"),
     )
 
-    user_id: Mapped[UUID] = mapped_column(ForeignKey("users.id", ondelete="RESTRICT"))
+    user_id: Mapped[UUID | None] = mapped_column(ForeignKey("users.id", ondelete="RESTRICT"))
     status: Mapped[str] = mapped_column(String(16), server_default=text("'active'"))
     # True = melihat semua data tenant (tanpa baris scope); False tanpa baris scope = tidak ada.
     scope_all: Mapped[bool] = mapped_column(Boolean, server_default=text("false"))
@@ -156,3 +163,48 @@ class MembershipScope(BaseRecord, Base):
     company_id: Mapped[UUID] = tenant_fk_column()
     branch_id: Mapped[UUID | None] = tenant_fk_column(nullable=True)
     warehouse_id: Mapped[UUID | None] = tenant_fk_column(nullable=True)
+
+
+class Invitation(BaseRecord, Base):
+    """Undangan anggota (#65): role & scope-nya ada di membership `invited` yang dirujuk.
+
+    Dua token terpisah, masing-masing sekali pakai dan berumur 3 hari: yang dikirim lewat email dan
+    yang disalin admin. Hanya hash SHA-256 yang disimpan; dikosongkan saat diterima atau dicabut.
+    `*_issued_by` = pembuat token: token hanya berlaku selama ia masih boleh memberi akses itu."""
+
+    __tablename__ = "iam_invitations"
+    __table_args__ = (
+        tenant_fk("iam_memberships", "membership_id", ondelete="CASCADE"),
+        CheckConstraint(
+            "accepted_via IS NULL OR accepted_via IN ('email', 'link')", name="accepted_via"
+        ),
+        CheckConstraint("(accepted_at IS NULL) = (accepted_via IS NULL)", name="accepted_together"),
+        Index(
+            "uq_iam_invitations_tenant_id_email",
+            "tenant_id",
+            "email",
+            unique=True,
+            postgresql_where=text("deleted_at IS NULL AND accepted_at IS NULL"),
+        ),
+        Index(
+            "uq_iam_invitations_tenant_id_membership_id",
+            "tenant_id",
+            "membership_id",
+            unique=True,
+            postgresql_where=NOT_DELETED,
+        ),
+    )
+
+    __audit_redact__: ClassVar[frozenset[str]] = frozenset({"email"})
+
+    membership_id: Mapped[UUID] = tenant_fk_column()
+    # Dinormalisasi seperti `users.email`.
+    email: Mapped[str] = mapped_column(String(254))
+    email_token_hash: Mapped[bytes | None] = mapped_column(LargeBinary(32))
+    email_expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    email_issued_by: Mapped[UUID | None]
+    link_token_hash: Mapped[bytes | None] = mapped_column(LargeBinary(32))
+    link_expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    link_issued_by: Mapped[UUID | None]
+    accepted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    accepted_via: Mapped[str | None] = mapped_column(String(8))

@@ -6,6 +6,7 @@ Setiap test memakai email & IP acak agar penghitung rate limit/lockout tidak sal
 """
 
 import asyncio
+import json
 import random
 import re
 from collections.abc import AsyncIterator, Iterator
@@ -307,6 +308,20 @@ async def test_parallel_refresh_with_same_token_rotates_once(
         *(client.post("/api/v1/auth/refresh", json={"refresh_token": token}) for _ in range(5))
     )
     assert sorted(r.status_code for r in responses) == [200] + [401] * 4
+
+
+async def test_undecodable_password_does_not_reveal_whether_an_account_exists(
+    client: httpx.AsyncClient, factory: Factory
+) -> None:
+    """Surrogate tak berpasangan (`"\\ud800"` di JSON): jawaban sama untuk email dikenal & tidak."""
+    answers = []
+    for email in (await _new_user(factory), f"tidak-ada-{random.getrandbits(64):x}@example.com"):
+        body = json.dumps({"email": email, "password": "\ud800" * 12})
+        response = await client.post(
+            "/api/v1/auth/login", content=body, headers={"Content-Type": "application/json"}
+        )
+        answers.append((response.status_code, response.json()["code"]))
+    assert answers[0] == answers[1] and answers[0][0] == 401
 
 
 async def test_login_fails_fast_when_hasher_is_saturated(

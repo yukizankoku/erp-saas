@@ -24,9 +24,12 @@ export function clearPlanSignal(): void {
   notify();
 }
 
+/** Penolakannya milik tenant pengundang, bukan tenant yang sedang aktif. */
+const OTHER_TENANT = /^\/api\/v1\/iam\/invitations\/(accept|register)$/;
+
 /** Periksa salinan respons 403; tidak pernah melempar dan tidak memakai body respons asli. */
 export async function notePlanDenial(req: Request, res: Response): Promise<void> {
-  if (res.status !== 403) return;
+  if (res.status !== 403 || OTHER_TENANT.test(new URL(req.url).pathname)) return;
   const mine = generation;
   try {
     const body = (await res.clone().json()) as { code?: unknown } | null;

@@ -18,6 +18,7 @@ from app.framework.errors import RecordNotFound
 from app.framework.list_query import like_pattern
 from app.framework.repository import Page
 from app.modules.auth.models import User
+from app.modules.iam.access import AccessContext
 from app.modules.iam.models import Membership, MembershipRole, MembershipScope, Role
 from app.modules.iam.services import MembershipScopeRepository
 
@@ -29,16 +30,22 @@ class Viewer:
     user_id: UUID
     scope: DataScope | None
 
+    @classmethod
+    def of(cls, access: AccessContext) -> "Viewer":
+        unlimited = access.grants_all or access.scope.all
+        return cls(access.user_id, None if unlimited else access.scope)
+
 
 @dataclass(frozen=True, slots=True)
 class Member:
     membership: Membership
+    user_id: UUID
     full_name: str
     email: str
     roles: list[Role]
 
 
-def _visible_to(viewer: Viewer) -> sa.ColumnElement[bool]:
+def visible_to(viewer: Viewer) -> sa.ColumnElement[bool]:
     """Cermin SQL dari `services._check_within` (dijaga test kesetaraan)."""
     if viewer.scope is None:
         return sa.true()
@@ -66,21 +73,22 @@ def _visible_to(viewer: Viewer) -> sa.ColumnElement[bool]:
 
 async def _members(
     session: AsyncSession, viewer: Viewer, *criteria: sa.ColumnElement[bool]
-) -> sa.Select[Membership, str, str]:
+) -> sa.Select[Membership, UUID, str, str]:
+    """Undangan yang belum diterima tidak punya user, jadi tidak ikut (`invitations.py`)."""
     tenant_id = await ensure_tenant_bound(session)
     return (
-        sa.select(Membership, User.full_name, User.email)
+        sa.select(Membership, User.id, User.full_name, User.email)
         .join(User, User.id == Membership.user_id)
         .where(
             Membership.tenant_id == tenant_id,
             Membership.deleted_at.is_(None),
-            _visible_to(viewer),
+            visible_to(viewer),
             *criteria,
         )
     )
 
 
-async def _roles_of(
+async def roles_of(
     session: AsyncSession, membership_ids: Iterable[UUID], *, contents: bool
 ) -> dict[UUID, list[Role]]:
     """Role per member; `contents=False` tanpa `permissions` (daftar: array-nya bisa panjang)."""
@@ -133,8 +141,8 @@ async def list_members(
     )
     found = (await session.execute(stmt)).all()
     rows = found[:page_size]
-    roles = await _roles_of(session, [m.id for m, _, _ in rows], contents=False)
-    items = [Member(m, name, email, roles.get(m.id, [])) for m, name, email in rows]
+    roles = await roles_of(session, [row[0].id for row in rows], contents=False)
+    items = [Member(m, uid, name, email, roles.get(m.id, [])) for m, uid, name, email in rows]
     return Page(items, page, page_size, has_more=len(found) > page_size)
 
 
@@ -146,7 +154,7 @@ async def get_member(
     row = (await session.execute(stmt)).one_or_none()
     if row is None:
         raise RecordNotFound()
-    membership, name, email = row
-    roles = await _roles_of(session, [membership_id], contents=True)
+    membership, user_id, name, email = row
+    roles = await roles_of(session, [membership_id], contents=True)
     scopes = await MembershipScopeRepository(session).for_membership(membership_id)
-    return Member(membership, name, email, roles.get(membership_id, [])), scopes
+    return Member(membership, user_id, name, email, roles.get(membership_id, [])), scopes

@@ -37,6 +37,7 @@ from app.modules.approval.repositories import RequestRepository
 from app.modules.approval.service import ApprovalService
 from app.modules.currency.permissions import CURRENCY_CONFIGURE, CURRENCY_VIEW
 from app.modules.currency.service import CurrencyService
+from app.modules.iam import invitations as iam_invitations
 from app.modules.iam import services as iam_services
 from app.modules.iam.services import ScopeSpec
 from app.modules.notifications.models import (
@@ -68,6 +69,11 @@ _PUBLIC = "publik tanpa autentikasi dan tanpa data tenant"
 _SIGNED_URL = (
     "publik (hanya dev/test, #161); otorisasi lewat HMAC yang terikat kunci `t/<tenant>/...`; "
     "isolasi: test_local_storage_routes.test_signature_is_bound_to_tenant_key"
+)
+
+_INVITE_TOKEN = (
+    "tanpa keanggotaan tenant; tenant diambil dari token undangan 256 bit yang hash-nya harus ada "
+    "di tenant itu (RLS); isolasi: test_iam_invitations.test_token_only_opens_its_own_tenant"
 )
 
 EXEMPT: dict[RouteKey, str] = {
@@ -113,6 +119,9 @@ EXEMPT: dict[RouteKey, str] = {
         "integration.test_modules_api."
         "test_menu_is_tenant_scoped_and_requires_membership"
     ),
+    ("POST", "/api/v1/iam/invitations/lookup"): _INVITE_TOKEN,
+    ("POST", "/api/v1/iam/invitations/register"): _INVITE_TOKEN,
+    ("POST", "/api/v1/iam/invitations/accept"): _INVITE_TOKEN,
     ("PUT", "/_local-storage/{key:path}"): _SIGNED_URL,
     ("GET", "/_local-storage/{key:path}"): _SIGNED_URL,
     ("GET", "/api/v1/health"): f"{_PUBLIC}; tanpa akses data",
@@ -1560,5 +1569,87 @@ SPECS.update(
         ("GET", f"{_IAM}/members/{{membership_id}}"): IsolationSpec(seed=_member_get_seed),
         ("PUT", f"{_IAM}/members/{{membership_id}}/roles"): _member_access_spec("roles"),
         ("PUT", f"{_IAM}/members/{{membership_id}}/scopes"): _member_access_spec("scopes"),
+    }
+)
+
+
+# ------------------------------------------------------------------ IAM: undangan (#65)
+_INV = f"{_IAM}/invitations"
+_INVITE = ("iam.member.view", "iam.member.create")
+
+
+async def _invitation(env: SeedEnv) -> UUID:
+    async with tenant_session(env.admin, env.tenant_id) as session:
+        with tenant_context(env.tenant_id, user_id=env.world.owner_id):
+            row = await iam_invitations.invite(
+                session,
+                actor_id=env.world.owner_id,
+                email=f"iso-{uuid7().hex}@example.com",
+                role_ids=[],
+                scope_all=True,
+                scopes=[],
+                delivery=None,
+            )
+            invitation_id = row.id
+            await session.commit()
+            return invitation_id
+
+
+async def _invitation_list_seed(env: SeedEnv) -> Call:
+    return Call("GET", _INV, params={"page_size": 200}, ids=(str(await _invitation(env)),))
+
+
+def _invitation_spec(method: str, suffix: str) -> IsolationSpec:
+    """Undangan BARU tenant A; `intact` = versi, token, dan statusnya tidak berubah."""
+    ids: list[UUID] = []
+
+    async def seed(env: SeedEnv) -> Call:
+        invitation_id = await _invitation(env)
+        if env.user_id is None:
+            ids.append(invitation_id)
+        return Call(method, f"{_INV}/{invitation_id}{suffix}")
+
+    async def intact(env: SeedEnv) -> bool:
+        sql = (
+            "SELECT version = 1 AND deleted_at IS NULL AND email_token_hash IS NULL "
+            "AND link_token_hash IS NULL FROM iam_invitations WHERE id = :i"
+        )
+        async with env.admin.connect() as conn:
+            return bool((await conn.execute(text(sql), {"i": ids[-1]})).scalar_one())
+
+    return IsolationSpec(seed=seed, intact=intact, extra_permissions=_INVITE)
+
+
+def _invitation_create_spec() -> IsolationSpec:
+    """Role milik tenant A tidak bisa diberikan lewat undangan di tenant B (sama dengan tak ada)."""
+
+    async def seed(env: SeedEnv) -> Call:
+        _, _, _, role_id = await add_member(env.admin, env.tenant_id, permissions=[])
+        body = {
+            "email": f"iso-{uuid7().hex}@example.com",
+            "role_ids": [str(role_id)],
+            "scope_all": False,
+            "scopes": [],
+            "send_email": False,
+        }
+        return Call("POST", _INV, json=body)
+
+    async def intact(env: SeedEnv) -> bool:
+        async with env.admin.connect() as conn:
+            sql = "SELECT count(*) = 0 FROM iam_invitations WHERE tenant_id = :t"
+            return bool((await conn.execute(text(sql), {"t": env.tenant_id})).scalar_one())
+
+    return IsolationSpec(
+        seed=seed, intact=intact, cross_tenant="reference_invalid", extra_permissions=_INVITE
+    )
+
+
+SPECS.update(
+    {
+        ("GET", _INV): IsolationSpec(seed=_invitation_list_seed, cross_tenant="empty"),
+        ("POST", _INV): _invitation_create_spec(),
+        ("POST", f"{_INV}/{{invitation_id}}/resend"): _invitation_spec("POST", "/resend"),
+        ("POST", f"{_INV}/{{invitation_id}}/link"): _invitation_spec("POST", "/link"),
+        ("DELETE", f"{_INV}/{{invitation_id}}"): _invitation_spec("DELETE", ""),
     }
 )

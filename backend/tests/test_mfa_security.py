@@ -285,6 +285,9 @@ def test_every_authenticated_route_requires_full_principal_except_allowlist() ->
         ("POST", f"{p}/mfa/verify"),
         ("POST", f"{p}/password-reset/request"),
         ("POST", f"{p}/password-reset/confirm"),
+        # Dibatasi token undangan sekali pakai (#65).
+        ("POST", "/api/v1/iam/invitations/lookup"),
+        ("POST", "/api/v1/iam/invitations/register"),
         ("GET", "/api/v1/health"),
         ("GET", "/api/v1/health/db"),
         ("POST", "/api/internal/email-outbox/dispatch"),

@@ -1,7 +1,7 @@
 # STATE — status terkini proyek
 > Diperbarui setiap checkpoint oleh PM Agent. Maks. 150 baris; ganti isi lama, jangan menumpuk riwayat.
 
-**Diperbarui:** 2026-12-29 WIB (run 2026-12-29T0011 terjadwal, mode hemat; PR #286 panel riwayat)
+**Diperbarui:** 2026-12-29 WIB (run 2026-12-29T0156 manual; PR #288 batal approval oleh pengelola, PR undangan anggota)
 **Fase aktif:** 1 — Platform Inti · **Mode:** active
 **Batas pemakaian:** berhenti bila mingguan ≥ 65% Sen–Jum; Sab–Min WIB s.d. 100% (keputusan PO 25 Nov). Terakhir: mingguan 6% (30 Nov 20:42 WIB).
 
@@ -101,8 +101,8 @@
   (`framework/list_import.py`, `org/imports.py`; simulasi = eksekusi + ROLLBACK; ADR 0015 B2), migrasi `0022` (izin `org.*.import` untuk Admin lama).
   #280 (web) `records/ImportDialog.tsx`. Daftar baru: tulis `ImportAdapter`, tiru `org/imports.py`. Berkas dari luar JANGAN dibaca dengan openpyxl (DoS memori): pakai `imx/reader.py`.
 ## Dalam review / menunggu
-- **Merged `3b35f69` PR #286** (#285 ditutup, UI-META-5A): panel Riwayat audit di `FormView` (`records/HistoryPanel.tsx`), meta `panels`/`endpoints.audit_entity_type`
-  bila `core.audit.view`; web tak kirim `X-Company-Id` ke `/audit/records/`. Lanjutan: #287 (riwayat Company utk scope sebagian, p3). Sisa UI-META-5: lampiran/approval/workflow/draf.
+- **#286/#285 merged** (panel Riwayat di `FormView`; lanjutan #287 p3; sisa UI-META-5: lampiran/approval/workflow/draf). **#288 merged** (#16 batal oleh pengelola alur).
+- **#65 undangan (backend + web, migrasi `0023`)**: PR #290, menunggu PO merge (model keamanan). Security PWN, sudah diperbaiki. #289 (`needs-po`): MFA pada email belum terbukti.
 - **#165 ADR 0020 Diterima** (PO 25 Des): Trial 30 hr (PO 26 Des, migrasi `0021`; awalnya 14)/5 user/1 co/2 cab/2 gdg/200 MB; tenant lama `business`; audit lihat 90 hr,
   simpan fisik min 1 thn; baca-saja +profil/password/MFA/paket; arsip 30 hr→purge manual; user suspend tak dihitung.
   Tugas 1–7, 8A, 9, 10A, 10B selesai (`lifecycle` belum terjadwal: butuh secret owner → PO). 8B, 11 belum ada issue. Job partisi audit (8) tak mendesak (partisi s.d. 2028-12; butuh jalur owner). Nit #171 masih terbuka.
@@ -110,8 +110,7 @@
 0. Pekerja job (`get_job_runner`) belum ada di deployment: pengingat, purge, dan GC hanya mengantre (#248 butir 3, #247).
 1. 8B job `audit.prune_partitions` (jalur owner). Penulis IAM baru WAJIB `_serialize_authz_changes` pertama (ADR 0008);
    penambahan record ber-kuota hanya lewat repository/`ensure_capacity` (guard flush menolak selain itu, ADR 0020 §5 + catatan #217).
-2. #16 sisa (tautan email, HR); admin-cancel selesai (izin `core.approval.configure`, PO 29 Des). #65 undangan: PO 29 Des = email + admin bisa salin tautan
-   (sekali pakai, 3 hari, bisa dicabut); `create_membership(actor_id=...)` sudah ber-guard. Foto profil. #277 selesai (ubah/hapus route & jenjang draf, ADR 0018). #281 selesai (approver dipilih dari daftar peran/anggota).
+2. #16 sisa: tautan email, HR. #65 sisa: foto profil. #291 header keamanan web (CSP/HSTS). #292 bagi suite backend CI (p2; batas job kini 25 mnt). Detail undangan: ADR 0008 addendum.
 3. Adapter storage nyata (S3-kompatibel; biaya/layanan → PO; prasyarat #247); route local-storage dev selesai (#162). Frontend: UI `settings` company. Pemilih cabang
    butuh desain konteks cabang di backend (belum ada `X-Branch-Id`) — perlu architect dulu.
 4. #21: UI-META-5 (panel samping, workflow; label kustom wajib teks — ADR 0019); #26 signup; #22/#23 generator (#14 kini merged).

@@ -1,4 +1,4 @@
-import { fireEvent, render, renderHook, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, renderHook, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { App } from "../App";
@@ -41,8 +41,8 @@ function setup(handlers: Record<string, (r: Request) => Response>, path = "/", t
 }
 const banner = () => screen.findByTestId("plan-banner");
 const planCalls = (f: ReturnType<typeof mockApi>) => f.calls.filter((c) => c.key === PLAN).length;
-const denied = (method: string, tid: string, code = "plan.read_only") =>
-  notePlanDenial(new Request("http://x/api/v1/x", { method, headers: { Authorization: `Bearer ${jwt(tid)}` } }), problem(403, code));
+const denied = (method: string, tid: string, code = "plan.read_only", path = "/api/v1/x") =>
+  notePlanDenial(new Request(`http://x${path}`, { method, headers: { Authorization: `Bearer ${jwt(tid)}` } }), problem(403, code));
 
 beforeEach(() => {
   localStorage.clear();
@@ -51,6 +51,15 @@ beforeEach(() => {
 afterEach(() => vi.unstubAllGlobals());
 
 describe("Banner paket di shell", () => {
+  it("penolakan milik tenant pengundang tidak menandai tenant aktif", async () => {
+    setup({ [PLAN]: () => problem(403, "permission.denied") });
+    const b = await banner();
+    await act(() => denied("POST", T1, undefined, "/api/v1/iam/invitations/accept"));
+    expect(b).toBeEmptyDOMElement();
+    await act(() => denied("POST", T1)); // pembanding: penolakan biasa menampilkan banner
+    await waitFor(() => expect(b).not.toBeEmptyDOMElement());
+  });
+
   it("trial <= 7 hari: sisa hari + tautan ke halaman paket, lolos axe", async () => {
     setup({ [PLAN]: () => jsonResponse(200, plan({ trial_ends_at: inDays(3) })) });
     const b = await banner();

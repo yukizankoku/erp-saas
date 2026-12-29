@@ -13,6 +13,10 @@ export type MemberListItem = components["schemas"]["MemberListItem"];
 export type MemberPage = components["schemas"]["MemberPage"];
 export type MemberScope = components["schemas"]["MemberScope"];
 export type MemberStatus = "active" | "inactive";
+export type Invitation = components["schemas"]["InvitationRead"];
+export type InvitationPage = components["schemas"]["InvitationPage"];
+export type InvitationCreate = components["schemas"]["InvitationCreate"];
+export type InvitationLink = components["schemas"]["InvitationLink"];
 /** `readOnly`: paket baca-saja, hanya menonaktifkan anggota yang masih boleh (ADR 0020 §6). */
 export interface MemberAccess {
   edit: boolean;
@@ -122,6 +126,37 @@ export function createIamApi(client: ApiClient["client"]) {
     },
     async reactivate(id: string): Promise<void> {
       await client.POST("/api/v1/iam/members/{membership_id}/reactivate", { params: { path: { membership_id: id } } });
+    },
+    async invitations(page: number, pageSize: number): Promise<InvitationPage> {
+      const { data } = await client.GET("/api/v1/iam/invitations", { params: { query: { page, page_size: pageSize } } });
+      return data!;
+    },
+    /** Uji izin seperti `canCreate`; `null` = boleh, tetapi paket sedang baca-saja. */
+    async canInvite(): Promise<boolean | null> {
+      try {
+        await client.POST("/api/v1/iam/invitations", { body: {} as InvitationCreate });
+      } catch (e) {
+        if (e instanceof ApiError && e.code === "plan.read_only") return null;
+        if (e instanceof ApiError && e.status === 422) return true;
+        if (isForbidden(e)) return false;
+        throw e;
+      }
+      return true;
+    },
+    async invite(body: InvitationCreate): Promise<Invitation> {
+      const { data } = await client.POST("/api/v1/iam/invitations", { body });
+      return data!;
+    },
+    async resendInvitation(id: string): Promise<Invitation> {
+      const { data } = await client.POST("/api/v1/iam/invitations/{invitation_id}/resend", { params: { path: { invitation_id: id } } });
+      return data!;
+    },
+    async invitationLink(id: string): Promise<InvitationLink> {
+      const { data } = await client.POST("/api/v1/iam/invitations/{invitation_id}/link", { params: { path: { invitation_id: id } } });
+      return data!;
+    },
+    async revokeInvitation(id: string): Promise<void> {
+      await client.DELETE("/api/v1/iam/invitations/{invitation_id}", { params: { path: { invitation_id: id } } });
     },
     /** Uji izin seperti `canEdit` (tanpa `If-Match` = tidak menulis); izin dicek server sebelum status paket. */
     async memberAccess(): Promise<MemberAccess> {

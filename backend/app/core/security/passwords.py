@@ -65,6 +65,17 @@ def check_password_policy(password: str) -> None:
         raise PasswordPolicyError(f"password must be at least {MIN_PASSWORD_LENGTH} characters")
     if len(password) > MAX_PASSWORD_LENGTH:
         raise PasswordPolicyError(f"password must be at most {MAX_PASSWORD_LENGTH} characters")
+    if not _encodable(password):
+        raise PasswordPolicyError("password contains invalid unicode text")
+
+
+def _encodable(password: str) -> bool:
+    """False untuk surrogate tak berpasangan (`"\\ud800"` di JSON): Argon2 menerima UTF-8 saja."""
+    try:
+        password.encode("utf-8")
+    except UnicodeEncodeError:
+        return False
+    return True
 
 
 def hash_password(password: str) -> str:
@@ -79,7 +90,8 @@ def rehash_password(password: str) -> str:
 
 def verify_password(password_hash: str | None, password: str) -> bool:
     """True bila cocok. Akun tanpa password (`None`) tetap menghabiskan waktu verifikasi."""
-    if password_hash is None:
+    # Yang tidak bisa di-encode tidak pernah tersimpan sebagai kata sandi.
+    if password_hash is None or not _encodable(password):
         _burn(password)
         return False
     try:
@@ -103,5 +115,9 @@ def needs_rehash(password_hash: str) -> bool:
 
 
 def _burn(password: str) -> None:
+    """Satu verifikasi yang pasti gagal. Tidak pernah melempar: galat di sini tetapi tidak di
+    `verify_password` akan membedakan email terdaftar dari yang tidak."""
+    if not _encodable(password):
+        password = ""
     with contextlib.suppress(VerificationError):
         _hasher.verify(_DUMMY_HASH, password)
