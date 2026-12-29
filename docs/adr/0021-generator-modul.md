@@ -71,8 +71,8 @@ Pagar supaya modul baru tidak salah diam-diam:
   dokumen terposting masih bisa ditambah, diubah, dihapus, atau dipulihkan; perubahan atribut ORM langsung juga lolos.
   Perlu pemeriksaan induk di keempat jalur itu dan listener `before_flush`, dengan pengecualian sempit untuk jurnal balik.
   Hal yang sama berlaku untuk persetujuan (§8): baris anak belum ikut terkunci atau menggugurkan persetujuan induknya.
-- Modul hasil generate adalah modul non-core: setiap rute memakai `require_module`, dan modul otomatis masuk paket Starter,
-  Business, dan Enterprise, tidak Trial. Pembagian modul per paket perlu keputusan PO sebelum modul pertama dirilis.
+- Modul hasil generate adalah modul non-core: setiap rute memakai `require_module`, dan modul otomatis masuk semua
+  paket, termasuk Trial (keputusan PO 29 Des 2026, ADR 0020 Keputusan 12).
 - Migrasi modul memberi izin barunya ke role Admin tenant lama (`app/core/iam/admin_sync.py`, Keputusan PO 10 di ADR 0020).
 - Generator mengirim `access` di setiap panggilan create/update/list. Tanpa `access`, service menganggapnya
   penulisan sistem dan tidak menegakkan field kustom wajib.

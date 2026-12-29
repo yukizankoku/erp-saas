@@ -86,13 +86,9 @@ def test_every_plan_has_every_key_with_the_right_type(code: str) -> None:
 
 
 @pytest.mark.parametrize("code", PLAN_CODES)
-def test_plan_modules_are_registered_non_core(code: str) -> None:
-    assert PLANS[code].entitlements.modules <= _non_core()
-
-
-def test_enterprise_and_business_allow_every_non_core_module() -> None:
-    assert PLANS["enterprise"].entitlements.modules == _non_core()
-    assert PLANS["business"].entitlements.modules == _non_core()
+def test_every_plan_allows_every_non_core_module(code: str) -> None:
+    """Keputusan PO 29 Des 2026 (ADR 0020 Keputusan 12): modul baru untuk semua paket."""
+    assert PLANS[code].entitlements.modules == _non_core()
 
 
 def test_trial_matches_po_decision() -> None:

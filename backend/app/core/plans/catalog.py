@@ -50,16 +50,15 @@ class Plan:
 
 
 # Semua modul Fase 1 = core; modul non-core berasal dari `scripts/new_module.py` (ADR 0021) dan
-# otomatis masuk Starter/Business/Enterprise, tidak Trial. Pembagian modul per paket = keputusan PO
-# sebelum modul pertama dirilis;
-# meta-test memaksa Business/Enterprise memuat semua modul non-core dan Trial ⊂ registry non-core.
+# otomatis masuk semua paket, termasuk Trial (keputusan PO 29 Des 2026, ADR 0020 Keputusan 12;
+# dijaga meta-test). Modul khusus paket tertentu = keputusan PO baru.
 _ALL_NON_CORE_MODULES: Final[frozenset[str]] = GENERATED_MODULES
 
 TRIAL = Plan(
     code="trial",
-    # Keputusan PO 1, 3 & 11 (ADR 0020): 30 hari (diubah PO 26 Des 2026 dari 14), 5 user,
+    # Keputusan PO 1, 3, 11 & 12 (ADR 0020): 30 hari (diubah PO 26 Des 2026 dari 14), 5 user,
     # 1 company, 2 branch, 2 gudang, 200 MB,
-    # import 1.000 baris, retensi audit (visibilitas) 90 hari, modul = modul Fase 2 inti.
+    # import 1.000 baris, retensi audit (visibilitas) 90 hari, semua modul.
     entitlements=Entitlements(
         max_users=5,
         max_companies=1,
@@ -68,8 +67,7 @@ TRIAL = Plan(
         attachment_bytes=200 * MiB,
         audit_retention_days=90,
         import_max_rows=1_000,
-        # Belum ada modul Fase 2 terdaftar → kosong; isi dengan modul Fase 2 inti saat tersedia.
-        modules=frozenset(),
+        modules=_ALL_NON_CORE_MODULES,
     ),
     trial_days=30,
 )
