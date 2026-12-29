@@ -206,6 +206,8 @@ Partisi bulanan dipakai bersama semua tenant (ADR 0010 §2), jadi retensi dipisa
 11. **Durasi trial 30 hari** (menggantikan 14 hari di Keputusan 1). Katalog `trial_days = 30` dan migrasi `0021`
     mengganti `platform_start_trial` (`CREATE OR REPLACE`, hak & `SECURITY DEFINER` tetap; downgrade kembali ke 14 hari).
     Baris trial yang sudah ada tidak diperpanjang (produksi belum punya baris trial).
+12. **Modul baru tersedia untuk semua paket, termasuk Trial** (PO 29 Des 2026). Katalog memberi setiap paket semua modul
+    non-core; meta-test menjaganya. Modul khusus paket tertentu butuh keputusan PO baru.
 
 ## Catatan implementasi (tugas lanjutan 1, #167)
 - `tenant_plans` berkunci `tenant_id` tanpa RLS: meta-test RLS/FK (`test_rls_meta.py`, `tests/fk_meta.py`)
@@ -216,7 +218,7 @@ Partisi bulanan dipakai bersama semua tenant (ADR 0010 §2), jadi retensi dipisa
   `modules` = daftar string.
 - Port baru memuat `current`/`limit`/`allowed_modules`; `ensure_capacity`/`ensure_writable` ditambahkan bersama
   penegakannya (tugas 5 & 6). Belum ada modul non-core terdaftar, jadi allowlist semua paket masih kosong
-  (meta-test memaksa Business/Enterprise = semua modul non-core saat modul Fase 2 terdaftar).
+  (meta-test memaksa semua paket = semua modul non-core, Keputusan 12).
 - Hasil review #168: `platform_start_trial` hanya melayani tenant konteks (`app.tenant_id` = argumen) berstatus
   `active` (signup #26 wajib mengikat konteks dulu); cache `current()` berumur satu transaksi (dibuang saat
   commit/rollback); override `modules` disaring ke modul non-core terdaftar.
