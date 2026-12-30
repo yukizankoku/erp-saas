@@ -5,7 +5,7 @@ description = "[APP_NAME] ERP SaaS — backend (FastAPI, modular MVC)"
 readme = "README.md"
 requires-python = ">=3.12"
 dependencies = [
-    "fastapi>=0.165",
+    "fastapi>=0.115",
     "uvicorn>=0.30",
     "pydantic>=2.8",
     "pydantic-settings>=2.4",
