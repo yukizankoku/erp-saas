@@ -8,6 +8,8 @@ import { I18nProvider } from "../i18n-context";
 import { warehouseMeta } from "../org/metaFixtures";
 import { RouterProvider } from "../router";
 import { AuthProvider, useAuth } from "./AuthProvider";
+import type { AuthValue } from "./AuthProvider";
+import { readLastTenant, writeLastTenant } from "./tenantStore";
 import { jsonResponse, mockApi, problem, TOKEN } from "./test-utils";
 
 /** Halaman dirakit ulang saat sesi berganti, jadi elemen dicari lagi sampai tampilannya tenang. */
@@ -203,6 +205,47 @@ describe("sesi berganti pemilik", () => {
     await waitFor(() => expect(current).toBe("Beni Baru"));
     await expect(old!(T2)).rejects.toThrow("session changed");
     expect(f.calls.some((c) => c.key === "POST /api/v1/auth/switch-tenant")).toBe(false);
+  });
+});
+
+describe("tenant terakhir saat akun berganti di tengah permintaan (#373)", () => {
+  /** Ani memilih tenant; `key` tertahan di server sampai Beni masuk lewat tab lain. */
+  async function takeover(key: string, start: (auth: AuthValue) => Promise<unknown>, answer: Response) {
+    let auth!: AuthValue;
+    function Probe() {
+      const value = useAuth();
+      useEffect(() => { auth = value; });
+      return null;
+    }
+    const held = hold();
+    let changed = false;
+    vi.stubGlobal("fetch", mockApi({
+      "POST /api/v1/auth/refresh": () => jsonResponse(200, { ...(changed ? BENI : ANI), access_token: jwt({ sub: changed ? "beni" : "ani" }) }),
+      "GET /api/v1/auth/tenants": () => jsonResponse(200, TENANTS),
+      [key]: held.answer,
+    }));
+    render(<RouterProvider><I18nProvider><AuthProvider><Probe /></AuthProvider></I18nProvider></RouterProvider>);
+    await waitFor(() => expect(auth.tenantSelectionRequired).toBe(true));
+    writeLastTenant(BENI.user.id, T1);
+    const done = start(auth).then(() => "ok", (e: Error) => e.message);
+    changed = true;
+    act(() => void window.dispatchEvent(new StorageEvent("storage", { key: "erp.tenantSignal", newValue: `${T2}:1` })));
+    await waitFor(() => expect(auth.user?.id).toBe(BENI.user.id));
+    await held.release(answer);
+    return { result: await done, active: auth.activeTenantId };
+  }
+
+  it("jawaban ganti tenant milik Ani yang terlambat tidak dipakai Beni", async () => {
+    const late = jsonResponse(200, { access_token: jwt({ sub: "ani", tid: T2 }), token_type: "bearer", expires_in: 900 });
+    const { result, active } = await takeover("POST /api/v1/auth/switch-tenant", (auth) => auth.switchTenant(T2), late);
+    expect([result, active]).toEqual(["session changed", null]);
+    expect([readLastTenant(TOKEN.user.id), readLastTenant(BENI.user.id)]).toEqual([null, T1]);
+  });
+
+  it("Ani keluar: hanya pilihannya sendiri yang dihapus", async () => {
+    writeLastTenant(TOKEN.user.id, T2);
+    await takeover("POST /api/v1/auth/logout", (auth) => auth.logout(), jsonResponse(204));
+    expect([readLastTenant(TOKEN.user.id), readLastTenant(BENI.user.id)]).toEqual([null, T1]);
   });
 });
 
