@@ -104,7 +104,11 @@ class Cast:
         return UUID(flow["id"])
 
     async def submit(
-        self, amount: Decimal, creator: UUID | None = None, company: UUID | None = None
+        self,
+        amount: Decimal,
+        creator: UUID | None = None,
+        company: UUID | None = None,
+        branch: UUID | None = None,
     ) -> tuple[UUID, UUID]:
         who = creator or self.submitter
         async with act(self.factory, self.tenant_id, who) as s:
@@ -112,6 +116,7 @@ class Cast:
                 {
                     "number": f"PO-{uuid4().hex[:6]}",
                     "company_id": company or self.world.company_x,
+                    "branch_id": branch,
                     "total_amount": amount,
                 }
             )
@@ -343,9 +348,12 @@ async def test_a_request_is_shown_to_those_involved_or_allowed_to_see_the_docume
     assert await seen() == [200, 404, 404, 404, 404, 404]
 
 
-async def _scoped(cast: Cast, company_id: UUID, perms: list[str]) -> dict[str, str]:
+async def _scoped(
+    cast: Cast, company_id: UUID, perms: list[str], *more: ScopeSpec, whole: bool = True
+) -> dict[str, str]:
+    scopes = [ScopeSpec(company_id)] if whole else []
     user_id, email, *_ = await add_member(
-        cast.admin, cast.tenant_id, permissions=perms, scopes=[ScopeSpec(company_id)]
+        cast.admin, cast.tenant_id, permissions=perms, scopes=[*scopes, *more]
     )
     return await tenant_headers(cast.app, cast.client, user_id, email, cast.tenant_id)
 
@@ -449,6 +457,24 @@ async def test_requests_of_every_company_in_scope_are_listed_and_decided(cast: C
     assert (hidden.status_code, await _status(cast, doc_y)) == (404, "pending")
     done = await cast.post(cast.mgr1_h, f"/requests/{req_y}/approve", body)
     assert (done.status_code, await _status(cast, doc_y)) == (200, "approved")
+
+
+async def test_a_branch_member_without_an_active_company_stays_in_the_branch(cast: Cast) -> None:
+    await cast.configure()
+    w, c = cast.world, cast.client
+    mine, _ = await cast.submit(Decimal("10"), branch=w.branch_a)
+    other, doc = await cast.submit(Decimal("10"), branch=w.branch_b)
+    none, _ = await cast.submit(Decimal("10"))
+    far, _ = await cast.submit(Decimal("10"), company=w.company_y)
+    branch = ScopeSpec(w.company_x, branch_id=w.branch_a)
+    h = await _scoped(cast, w.company_x, [VIEW, CONF, APPROVE], branch, whole=False)
+    listed = (await c.get(f"{API}/requests", headers=h)).json()["items"]
+    assert [i["id"] for i in listed] == [str(mine)]
+    for req in (other, none, far):
+        assert (await c.get(f"{API}/requests/{req}", headers=h)).status_code == 404
+        for action, body in (("cancel", {"reason": "macet"}), ("approve", {"expected_level": 1})):
+            assert (await cast.post(h, f"/requests/{req}/{action}", body)).status_code == 404
+    assert await _status(cast, doc) == "pending"
 
 
 async def test_inbox_requester_name_excludes_non_members(cast: Cast) -> None:
