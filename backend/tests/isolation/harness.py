@@ -97,6 +97,8 @@ class IsolationSpec:
     # Status member tenant A tanpa permission. Rute `require_permission`: 403. Rute `member` yang
     # memeriksa permission entitas di service (mis. meta, ADR 0019): 404 identik (tanpa oracle);
     # `extra_permissions` wajib berisi permission entitas itu.
+    # 200 hanya untuk rute `member` yang memang terbuka bagi semua anggota atas keputusan PO, dengan
+    # test isi dan cakupan tersendiri (mis. `/org/companies/choices`, ADR 0008 §13).
     no_permission_status: int = 403
     # Opsional: setelah serangan lintas-tenant, data A harus tetap utuh (rute mutasi).
     intact: Callable[[SeedEnv], Awaitable[bool]] | None = None

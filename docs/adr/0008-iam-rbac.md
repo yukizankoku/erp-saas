@@ -430,3 +430,15 @@ Keputusan PO 29 Des 2026: undangan dikirim lewat **email dan/atau tautan yang di
   termasuk yang ditolak.
 - **Tanpa mengubah CSP.** Web mengambil foto lewat API ber-token lalu menggambarnya di `<canvas>`. (`img-src` baru
   mengizinkan `blob:` sejak pratinjau lampiran, ADR 0009 addendum #319.)
+
+## 13. Addendum: pemilih perusahaan untuk semua anggota (30 Des 2026, #351, keputusan PO)
+
+- **Masalah:** halaman modul meminta perusahaan aktif, tetapi pemilihnya membaca `GET /org/companies` yang butuh
+  `org.company.view`. Anggota yang hanya punya izin modul tidak bisa memilih perusahaan, jadi modulnya tidak terpakai.
+- **Keputusan:** setiap anggota boleh membaca **kode dan nama** perusahaan di dalam cakupan datanya sendiri, tanpa izin
+  tambahan, lewat `GET /org/companies/choices` (`require_member`). Cakupan cabang atau gudang ikut memperlihatkan
+  perusahaannya. Data lain (NPWP, alamat, pengaturan) tetap butuh `org.company.view`.
+- Endpoint ini tidak menerima pencarian, urutan, atau filter, karena hasil saringan bisa membocorkan field yang tidak
+  dikirim. Menambah field ke `CompanyChoice` butuh keputusan PO.
+- **Alternatif yang ditolak:** editor role menambahkan `org.company.view` untuk modul per perusahaan. Anggota jadi melihat
+  seluruh data perusahaan hanya supaya bisa memilihnya.

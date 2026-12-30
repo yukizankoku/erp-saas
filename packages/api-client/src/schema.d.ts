@@ -1836,6 +1836,27 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/org/companies/choices": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Company Choices
+         * @description Isi pemilih perusahaan: setiap anggota, hanya kode dan nama, hanya dalam cakupannya
+         *     (keputusan PO, ADR 0008 §13). `X-Company-Id` diabaikan: pilihan basi tak menggagalkannya.
+         */
+        get: operations["company_choices_api_v1_org_companies_choices_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/org/companies/export": {
         parameters: {
             query?: never;
@@ -2461,6 +2482,44 @@ export interface components {
         CommentBody: {
             /** Text */
             text: string;
+        };
+        /**
+         * CompanyChoice
+         * @description Isi pemilih perusahaan. Terlihat semua anggota tanpa `org.company.view` (ADR 0008 §13):
+         *     jangan menambah field di sini tanpa keputusan PO.
+         */
+        CompanyChoice: {
+            /** Code */
+            code: string;
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Legal Name */
+            legal_name: string;
+        };
+        /** CompanyChoicePage */
+        CompanyChoicePage: {
+            /** Groups */
+            groups?: components["schemas"]["ListGroup"][] | null;
+            /**
+             * Groups Truncated
+             * @default false
+             */
+            groups_truncated: boolean;
+            /** Has More */
+            has_more: boolean;
+            /** Items */
+            items: components["schemas"]["CompanyChoice"][];
+            /** Page */
+            page: number;
+            /** Page Size */
+            page_size: number;
+            /** Total */
+            total: number;
+            /** Total Exact */
+            total_exact: boolean;
         };
         /** CompanyCreate */
         CompanyCreate: {
@@ -9075,6 +9134,40 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["CompanyRead"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    company_choices_api_v1_org_companies_choices_get: {
+        parameters: {
+            query?: {
+                page?: number;
+                page_size?: number;
+            };
+            header?: {
+                "X-Company-Id"?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CompanyChoicePage"];
                 };
             };
             /** @description Validation Error */

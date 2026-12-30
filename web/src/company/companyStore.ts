@@ -44,5 +44,5 @@ export function shouldSendCompanyHeader(url: string, origin: string = window.loc
   const p = u.pathname;
   // Riwayat satu record: entri tanpa company (mis. data perusahaan) atau milik company lain yang
   // boleh diakses akan tersaring bila header dikirim; server tetap membatasi menurut scope user.
-  return !p.startsWith("/api/v1/auth/") && !p.startsWith("/api/v1/audit/records/") && p !== "/api/v1/org/companies";
+  return !p.startsWith("/api/v1/auth/") && !p.startsWith("/api/v1/audit/records/") && p !== "/api/v1/org/companies" && p !== "/api/v1/org/companies/choices";
 }

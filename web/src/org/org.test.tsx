@@ -3,7 +3,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { seriousViolations } from "../axe";
 import { App } from "../App";
-import { jsonResponse, mockApi, problem, TOKEN } from "../auth/test-utils";
+import { CHOICES, jsonResponse, mockApi, problem, TOKEN } from "../auth/test-utils";
 import { maskNpwp } from "./api";
 import { COMPANY_META_PATH, companyMeta } from "./metaFixtures";
 
@@ -82,7 +82,8 @@ describe("Halaman perusahaan", () => {
       default_language: "id",
       fiscal_year_start_month: 1,
     });
-    expect(f.calls.filter((c) => c.key === LIST).length).toBeGreaterThanOrEqual(3);
+    expect(f.calls.filter((c) => c.key === LIST).length).toBeGreaterThanOrEqual(2);
+    expect(f.calls.filter((c) => c.key === CHOICES).length).toBeGreaterThanOrEqual(2); // pemilih di bilah atas ikut disegarkan
   });
 
   it("422 per field ditampilkan di field terkait", async () => {

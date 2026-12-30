@@ -8,13 +8,14 @@ import { clearMetaCache } from "../records/metaCache";
 import { useMenu } from "../shell/MenuContext";
 import { readActiveCompany, setCurrentCompanyId, writeActiveCompany } from "./companyStore";
 
-export type Company = components["schemas"]["CompanyRead"];
+/** Hanya kode dan nama: terlihat semua anggota tanpa izin Perusahaan (ADR 0008 §13). */
+export type Company = components["schemas"]["CompanyChoice"];
 export type CompanyStatus = "idle" | "loading" | "ready" | "hidden" | "error";
 
 interface CompanyValue {
   companyId: string | undefined;
   companies: Company[];
-  /** `hidden` = tanpa izin (403) atau endpoint tak ada (404): pemilih disembunyikan. */
+  /** `hidden` = ditolak (403) atau endpoint tak ada (404): pemilih disembunyikan. */
   status: CompanyStatus;
   setCompany: (id: string) => void;
   /** Muat ulang daftar company (mis. setelah membuat/mengubah company). */
@@ -29,7 +30,7 @@ const PAGE_SIZE = 200;
 const MAX_PAGES = 50;
 
 /**
- * Company aktif untuk tenant aktif. Daftar dari `GET /org/companies`; pilihan tersimpan per tenant,
+ * Company aktif untuk tenant aktif. Daftar dari `GET /org/companies/choices`; pilihan tersimpan per tenant,
  * pilihan basi (tak ada di daftar) → company pertama. Ganti company → konteks berubah dan menu disegarkan.
  * Header `X-Company-Id` dikirim klien API dari `companyStore`.
  */
@@ -56,7 +57,7 @@ export function CompanyProvider({ children }: { children: ReactNode }) {
       try {
         const all: Company[] = [];
         for (let page = 1; page <= MAX_PAGES; page++) {
-          const { data } = await client.GET("/api/v1/org/companies", { params: { query: { page, page_size: PAGE_SIZE } } });
+          const { data } = await client.GET("/api/v1/org/companies/choices", { params: { query: { page, page_size: PAGE_SIZE } } });
           all.push(...(data?.items ?? []));
           if (!data?.has_more) break;
         }
