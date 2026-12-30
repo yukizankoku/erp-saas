@@ -51,7 +51,7 @@ describe("ListView", () => {
     fireEvent.click(screen.getByLabelText("Pilih baris C-09999"));
     expect(screen.getByText("bulk 1")).toBeInTheDocument();
     fireEvent.click(screen.getByLabelText("Sejak"));
-    expect(JSON.parse(localStorage.getItem("erp.cols.demo_customer")!)).toContain("since");
+    expect(JSON.parse(localStorage.getItem("erp.user.demo.-.cols.demo_customer")!)).toContain("since");
     expect(screen.getByRole("button", { name: "Impor" })).toBeDisabled();
     expect(screen.getByRole("button", { name: "Ekspor" })).toBeDisabled();
   });
