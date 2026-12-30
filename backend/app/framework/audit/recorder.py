@@ -8,7 +8,8 @@ dengan perubahan datanya (ikut commit/rollback/savepoint). Memakai `after_flush`
 Aksi otomatis: INSERT → `create`; UPDATE → `update`, `status_change` bila kolom `status` berubah,
 `delete`/`restore` bila `deleted_at` berubah NULL↔terisi; DELETE fisik → `delete`
 (`purge` bila ditandai `PURGE_INFO_KEY`, Recycle Bin). `tenant_id`
-baris audit = `tenant_id` entitas (RLS `WITH CHECK` menolak bila ≠ konteks transaksi). Kolom noise
+baris audit = `tenant_id` entitas (RLS `WITH CHECK` menolak bila ≠ konteks transaksi). `company_id`
+baris audit = company pemilik record; untuk company itu sendiri = `id`-nya (#287). Kolom noise
 (`updated_at`, `updated_by`, `version`, kolom sistem identitas) tidak masuk diff; UPDATE tanpa
 perubahan nyata tidak menghasilkan baris. Insert memakai Core `insert()` pada tabel (bukan objek
 ORM) sehingga tidak memicu flush/listener lagi dan tak melalui filter ORM.
@@ -41,6 +42,7 @@ from app.framework.audit.models import ACTIONS, AuditLog
 from app.framework.audit.redaction import REDACTED, audit_value, is_sensitive_name, to_jsonable
 from app.framework.custom_fields.models import CustomFieldDefinition
 from app.framework.record import BaseRecord
+from app.framework.scope import company_of
 
 # Tidak masuk diff/snapshot: dikelola framework & terlihat dari kolom baris audit itu sendiri.
 NOISE_COLUMNS: frozenset[str] = frozenset(
@@ -240,7 +242,7 @@ def _entity_row(entity: BaseRecord, action: str, changes: Mapping[str, Any]) -> 
         action=action,
         entity_type=type(entity).__tablename__,  # type: ignore[attr-defined]
         entity_id=entity.id,
-        company_id=getattr(entity, "company_id", None),
+        company_id=company_of(entity, getattr(entity, "company_id", None)),
         changes=changes,
     )
 
