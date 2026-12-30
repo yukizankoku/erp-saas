@@ -1,7 +1,8 @@
 """Endpoint `/api/v1/org/*`: company, cabang, gudang (P1-02, PRD §6.4/§7.1). Controller tipis.
 
 Setiap endpoint `require_permission` (membuka konteks tenant+scope; `X-Company-Id` opsional →
-company aktif membatasi list cabang/gudang, bukan list company). Update memakai `If-Match: <versi>`
+company aktif membatasi list cabang/gudang, bukan list company), kecuali `/companies/choices` yang
+cukup keanggotaan tenant. Update memakai `If-Match: <versi>`
 (optimistic locking, ADR 0004); respons membawa `ETag`. `DELETE` = soft delete (If-Match wajib,
 204); record masuk Recycle Bin, dipulihkan/dipurge lewat `/api/v1/recycle-bin`. Induk yang masih
 punya anak aktif → 409 `record.in_use`.
@@ -11,7 +12,7 @@ from collections.abc import Callable
 from typing import Annotated
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, Request, Response, status
+from fastapi import APIRouter, Depends, Query, Request, Response, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import Settings, get_settings
@@ -32,15 +33,28 @@ from app.framework.list_import import (
     import_params,
     import_template,
 )
-from app.framework.list_query import ListParams, list_params_dependency
+from app.framework.list_query import (
+    DEFAULT_PAGE_SIZE,
+    MAX_PAGE,
+    MAX_PAGE_SIZE,
+    ListParams,
+    list_params_dependency,
+)
 from app.framework.resource import page_meta, read_records
 from app.framework.resource_files import ResourceImport, export_resource
-from app.modules.iam.access import AccessContext, match_active_company, require_permission
+from app.modules.iam.access import (
+    AccessContext,
+    match_active_company,
+    require_member,
+    require_permission,
+)
 from app.modules.org.schemas import (
     BranchCreate,
     BranchPage,
     BranchRead,
     BranchUpdate,
+    CompanyChoice,
+    CompanyChoicePage,
     CompanyCreate,
     CompanyPage,
     CompanyRead,
@@ -86,6 +100,20 @@ async def list_companies(
     return CompanyPage(
         **page_meta(result), items=await read_records(CompanyRead, result.items, session, access)
     )
+
+
+@router.get("/companies/choices", response_model=CompanyChoicePage)
+async def company_choices(
+    access: Annotated[AccessContext, Depends(require_member(company="none"))],
+    session: Session,
+    page: Annotated[int, Query(ge=1, le=MAX_PAGE)] = 1,
+    page_size: Annotated[int, Query(ge=1, le=MAX_PAGE_SIZE)] = DEFAULT_PAGE_SIZE,
+) -> CompanyChoicePage:
+    """Isi pemilih perusahaan: setiap anggota, hanya kode dan nama, hanya dalam cakupannya
+    (keputusan PO, ADR 0008 §13). `X-Company-Id` diabaikan: pilihan basi tak menggagalkannya."""
+    result = await CompanyService(session).choices(page, page_size)
+    items = [CompanyChoice.model_validate(c, from_attributes=True) for c in result.items]
+    return CompanyChoicePage(**page_meta(result), items=items)
 
 
 @router.post("/companies", response_model=CompanyRead, status_code=status.HTTP_201_CREATED)

@@ -7,6 +7,7 @@ gagal). Pengecualian hanya untuk rute publik/terautentikasi-tanpa-tenant/interna
 
 from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
+from dataclasses import replace
 from datetime import UTC, date, datetime, time, timedelta
 from uuid import UUID
 
@@ -476,6 +477,13 @@ SPECS.update(
             "warehouses", "warehouse", "warehouses", _fresh_warehouse
         ),
         ("GET", f"{_ORG}/companies"): _list_spec("companies", _fresh_company),
+        # Rute `member`: tanpa permission pun 200 (keputusan PO, ADR 0008 §13). `extra_permissions`
+        # hanya syarat harness; isi dan cakupannya diuji di tests/integration/test_org_api.py.
+        ("GET", f"{_ORG}/companies/choices"): replace(
+            _list_spec("companies/choices", _fresh_company),
+            extra_permissions=("org.company.view",),
+            no_permission_status=200,
+        ),
         ("GET", f"{_ORG}/companies/{{company_id}}"): _get_spec("companies", _fresh_company),
         ("DELETE", f"{_ORG}/companies/{{company_id}}"): _delete_spec(
             "companies", "companies", _fresh_company

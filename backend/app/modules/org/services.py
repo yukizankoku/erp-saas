@@ -175,6 +175,12 @@ class CompanyService:
         params, custom = await custom_filters(self.session, "org.company", params, None, access)
         return await self.companies.search(params, permissions, *custom)
 
+    async def choices(self, page: int, page_size: int) -> ListResult[Company]:
+        """Perusahaan dalam cakupan pemanggil. Tanpa cari, urut, dan filter: hasil saringan bisa
+        membocorkan field yang tidak dikirim (mis. NPWP)."""
+        params = ListParams(page=page, page_size=page_size)
+        return await self.companies.search(params, frozenset())
+
     async def create(
         self,
         data: CompanyCreate,

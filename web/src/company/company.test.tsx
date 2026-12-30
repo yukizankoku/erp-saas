@@ -3,7 +3,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { App } from "../App";
 import { seriousViolations } from "../axe";
-import { jsonResponse, mockApi, problem, TOKEN } from "../auth/test-utils";
+import { CHOICES, jsonResponse, mockApi, problem, TOKEN } from "../auth/test-utils";
+import { warehouseMeta } from "../org/metaFixtures";
 import { readActiveCompany, shouldSendCompanyHeader, writeActiveCompany } from "./companyStore";
 
 const T1 = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
@@ -56,6 +57,7 @@ describe("companyStore", () => {
     const o = "http://x";
     expect(shouldSendCompanyHeader("http://x/api/v1/auth/refresh", o)).toBe(false);
     expect(shouldSendCompanyHeader("http://x/api/v1/org/companies?page=1", o)).toBe(false);
+    expect(shouldSendCompanyHeader("http://x/api/v1/org/companies/choices?page=1", o)).toBe(false);
     expect(shouldSendCompanyHeader("http://x/api/v1/modules", o)).toBe(true);
     expect(shouldSendCompanyHeader("/api/v1/modules", o)).toBe(true);
     expect(shouldSendCompanyHeader("/api/v1/audit/records/branches/x", o)).toBe(false);
@@ -74,7 +76,7 @@ describe("pemilih company", () => {
     expect(screen.getByRole("option", { name: "PT Beta" })).toBeInTheDocument();
     await waitFor(() => expect(readActiveCompany(T1)).toBe(C1));
     expect(await seriousViolations(container)).toEqual([]);
-    expect(f.seen.find((s) => s.key === "GET /api/v1/org/companies")?.company).toBeNull();
+    expect(f.seen.find((s) => s.key === CHOICES)?.company).toBeNull();
     expect(f.seen.filter((s) => s.key.includes("/auth/")).every((s) => s.company === null)).toBe(true);
   });
 
@@ -108,11 +110,26 @@ describe("pemilih company", () => {
     await waitFor(() => expect(readActiveCompany(T1)).toBe(C1));
   });
 
+  it("anggota tanpa izin Perusahaan tetap bisa memilih perusahaan dan membuka modulnya (#351)", async () => {
+    window.history.replaceState(null, "", "/demo/items");
+    const f = spy(handlers(T1, () => problem(403, "permission.denied"), {
+      [CHOICES]: () => page([co(C1, "PT Alfa"), co(C2, "PT Beta")]),
+      "GET /api/v1/modules/menu": () => jsonResponse(200, [{ key: "demo.item", label: "menu.org.warehouse", module: "demo", icon: "box", order: 1, route: "/demo/items", model: "demo.item", children: [] }]),
+      "GET /api/v1/meta/models/demo.item": () => jsonResponse(200, { ...warehouseMeta(false), key: "demo.item", endpoints: { base: "/demo/items" } }),
+      "GET /api/v1/demo/items": () => page([{ id: "w1", version: 1, company_id: C1, code: "WH1", name: "Gudang Utama", branch_id: null }]),
+    }));
+    render(<App fetchFn={f} />);
+    expect(await screen.findByText("Gudang Utama")).toBeInTheDocument();
+    expect(screen.queryByText("Pilih perusahaan aktif di bilah atas terlebih dahulu.")).not.toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText("Perusahaan"), { target: { value: C2 } });
+    await waitFor(() => expect(f.seen.some((s) => s.key === "GET /api/v1/demo/items" && s.company === C2)).toBe(true));
+    expect(f.seen.some((s) => s.key === "GET /api/v1/org/companies")).toBe(false);
+  });
   it("403 menyembunyikan pemilih", async () => {
     const f = mockApi(handlers(T1, () => problem(403, "auth.forbidden")));
     render(<App fetchFn={f} />);
     await screen.findByText("PT Satu");
-    await waitFor(() => expect(f.calls.some((c) => c.key === "GET /api/v1/org/companies")).toBe(true));
+    await waitFor(() => expect(f.calls.some((c) => c.key === CHOICES)).toBe(true));
     expect(screen.queryByLabelText("Perusahaan")).not.toBeInTheDocument();
   });
 

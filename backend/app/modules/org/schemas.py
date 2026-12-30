@@ -263,6 +263,19 @@ class CompanyPage(ListPage):
     items: list[CompanyRead]
 
 
+class CompanyChoice(BaseModel):
+    """Isi pemilih perusahaan. Terlihat semua anggota tanpa `org.company.view` (ADR 0008 §13):
+    jangan menambah field di sini tanpa keputusan PO."""
+
+    id: UUID
+    code: str
+    legal_name: str
+
+
+class CompanyChoicePage(ListPage):
+    items: list[CompanyChoice]
+
+
 class BranchPage(ListPage):
     items: list[BranchRead]
 

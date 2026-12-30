@@ -319,6 +319,78 @@ async def test_scope_limits_reads_and_writes(
     assert (out.status_code, _code(out)) == (403, "company.access_denied")
 
 
+async def _choices(client: httpx.AsyncClient, h: dict[str, str], **q: object) -> list[Any]:
+    r = await client.get(f"{API}/companies/choices", headers=h, params=q)  # type: ignore[arg-type]
+    assert r.status_code == 200, r.text
+    return list(r.json()["items"])
+
+
+async def test_company_choices_need_membership_only_and_expose_code_and_name(
+    app: Any, client: httpx.AsyncClient, admin_engine: AsyncEngine, world: World
+) -> None:
+    assert (await client.get(f"{API}/companies/choices")).status_code == 401
+    owner = await _hdr(app, client, admin_engine, world)
+    secret = {"npwp": "012345678901000", "address": "Jalan Rahasia 1"}
+    body = {"code": "RHS", "legal_name": "PT Rahasia", **secret}
+    made = await client.post(f"{API}/companies", json=body, headers=owner)
+    assert made.status_code == 201, made.text
+    h = await _hdr(app, client, admin_engine, world, [])  # anggota tanpa izin apa pun
+    items = await _choices(client, h)
+    assert {str(world.company_x), str(world.company_y)} <= {i["id"] for i in items}
+    assert {"id": made.json()["id"], "code": "RHS", "legal_name": "PT Rahasia"} in items
+    assert all(set(i) == {"id", "code", "legal_name"} for i in items)
+    # Data lengkapnya tetap butuh izin.
+    for path in ("companies", f"companies/{made.json()['id']}"):
+        assert (await client.get(f"{API}/{path}", headers=h)).status_code == 403
+    # Tidak bisa dipakai menebak field yang tidak dikirim: parameter saringan tidak berpengaruh.
+    for q in ({"q": "01234"}, {"filter[npwp]": "000000000000000"}, {"sort": "npwp"}):
+        assert await _choices(client, h, **q) == items
+    # Pilihan basi (company lain tenant / terhapus) tidak menggagalkan pemilih.
+    assert await _choices(client, {**h, "X-Company-Id": str(uuid7())}) == items
+    first = await client.get(
+        f"{API}/companies/choices", headers=h, params={"page": 1, "page_size": 1}
+    )
+    assert first.json()["items"] == items[:1] and first.json()["has_more"] is True
+
+
+async def test_company_choices_stay_within_scope(
+    app: Any, client: httpx.AsyncClient, admin_engine: AsyncEngine, world: World
+) -> None:
+    x = {str(world.company_x)}
+    for scopes, expected in (
+        ([ScopeSpec(world.company_x)], x),
+        ([ScopeSpec(world.company_x, branch_id=world.branch_a)], x),
+        ([ScopeSpec(world.company_x, warehouse_id=world.wh_a)], x),
+        ([], set()),
+    ):
+        h = await _hdr(app, client, admin_engine, world, [], scopes=scopes)
+        assert {i["id"] for i in await _choices(client, h)} == expected
+        # Yang ditawarkan pemilih memang bisa dipakai sebagai company aktif.
+        for company in (world.company_x, world.company_y):
+            hh = {**h, "X-Company-Id": str(company)}
+            status = (await client.get("/api/v1/modules/menu", headers=hh)).status_code
+            assert status == (200 if str(company) in expected else 403)
+
+
+async def test_company_choices_hide_deleted_and_other_tenants(
+    app: Any, client: httpx.AsyncClient, admin_engine: AsyncEngine, world: World
+) -> None:
+    owner = await _hdr(app, client, admin_engine, world, [*ALL, "org.company.delete"])
+    made = await client.post(
+        f"{API}/companies", json={"code": "DEL", "legal_name": "PT Hapus"}, headers=owner
+    )
+    gone = made.json()["id"]
+    h = await _hdr(app, client, admin_engine, world, [])
+    assert gone in {i["id"] for i in await _choices(client, h)}
+    r = await client.delete(f"{API}/companies/{gone}", headers={**owner, "If-Match": "1"})
+    assert r.status_code == 204, r.text
+    assert gone not in {i["id"] for i in await _choices(client, h)}
+    other = await build_world(admin_engine)
+    theirs = await _hdr(app, client, admin_engine, other, [])
+    seen = {i["id"] for i in await _choices(client, theirs)}
+    assert seen == {str(other.company_x), str(other.company_y)}
+
+
 async def test_settings_limits_depth_merged_nan_nul(
     app: Any, client: httpx.AsyncClient, admin_engine: AsyncEngine, world: World
 ) -> None:
