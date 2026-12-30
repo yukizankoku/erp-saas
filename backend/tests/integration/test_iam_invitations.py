@@ -5,6 +5,7 @@ import asyncio
 import json
 from datetime import UTC, datetime, timedelta
 from typing import Any
+from unittest.mock import AsyncMock
 from uuid import UUID, uuid4
 
 import httpx
@@ -14,6 +15,7 @@ from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
 
 from app.core.config import get_settings
 from app.core.email_outbox import render_template
+from app.modules.auth.services import AuthService
 from app.modules.iam import invitations
 from app.modules.iam.provisioning import OwnerEmailUnverified, provision_tenant
 from app.modules.iam.services import ScopeSpec
@@ -497,8 +499,6 @@ async def test_parallel_acceptance_creates_one_member(
 async def test_rate_limits(
     client: httpx.AsyncClient, world: World, owner: Headers, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    from app.modules.iam import invitations
-
     monkeypatch.setattr(invitations, "EMAIL_PER_RECIPIENT", (2, 86400))
     email = _email()
     created = await _invite(client, owner, email, send_email=True)
@@ -580,8 +580,6 @@ async def test_revoking_works_on_a_read_only_plan(
 async def test_email_limits_count_only_accepted_requests(
     client: httpx.AsyncClient, world: World, owner: Headers, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    from app.modules.iam import invitations
-
     monkeypatch.setattr(invitations, "EMAIL_PER_RECIPIENT", (2, 86400))
     name = f"kotak-{uuid4().hex}"
     first = f"{name}+1@example.com"
@@ -600,19 +598,68 @@ async def test_email_limits_count_only_accepted_requests(
     assert (await _invite(client, owner)).status_code == 201  # tautan tidak terpengaruh
 
 
-async def test_a_trial_tenant_has_a_small_daily_limit(
-    client: httpx.AsyncClient, world: World, owner: Headers, admin_engine: AsyncEngine
-) -> None:
-    """Siapa saja bisa membuat tenant Trial, jadi undangan lewat tautan pun ikut dihitung (#384)."""
-    from app.modules.iam import invitations
-
-    assert invitations.INVITES_PER_TRIAL == (20, 86400)
-    async with admin_engine.begin() as conn:
+async def _on_trial(admin: AsyncEngine, tenant_id: UUID) -> None:
+    async with admin.begin() as conn:
         sql = (
             "UPDATE tenant_plans SET plan_code = 'trial', status = 'trial', "
             "trial_ends_at = now() + interval '30 days' WHERE tenant_id = :t"
         )
-        await conn.execute(text(sql), {"t": world.tenant_id})
+        await conn.execute(text(sql), {"t": tenant_id})
+
+
+async def test_all_trial_tenants_share_one_email_limit(
+    app: Any,
+    client: httpx.AsyncClient,
+    world: World,
+    owner: Headers,
+    admin_engine: AsyncEngine,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Satu orang bisa membuat beberapa tenant Trial (#389). Undangan lewat tautan tetap bisa, dan
+    paket berbayar tidak ikut terhalang."""
+    other = await build_world(admin_engine)
+    email = await _scalar(admin_engine, "SELECT email FROM users WHERE id = :u", u=other.owner_id)
+    theirs = await tenant_headers(app, client, other.owner_id, email, other.tenant_id)
+    for tenant_id in (world.tenant_id, other.tenant_id):
+        await _on_trial(admin_engine, tenant_id)
+    async with admin_engine.begin() as conn:
+        await conn.execute(text("DELETE FROM auth_throttles"))
+    settings = get_settings().model_copy(update={"trial_invite_emails_per_day": 3})
+    app.dependency_overrides[get_settings] = lambda: settings
+
+    async def blocked(headers: Headers, invitation_id: str | None = None) -> bool:
+        if invitation_id is None:
+            response = await _invite(client, headers, send_email=True)
+        else:
+            response = await client.post(f"{API}/{invitation_id}/resend", headers=headers)
+        if response.status_code in (200, 201):
+            return False
+        code = response.json()["code"]
+        assert (response.status_code, code) == (429, "iam.invitation_email_limit")
+        assert int(response.headers["Retry-After"]) > 0
+        return True
+
+    first = await _invite(client, owner, send_email=True)
+    assert first.status_code == 201, first.text
+    assert not await blocked(owner, first.json()["id"])  # kirim ulang ikut dihitung
+    assert not await blocked(theirs)
+    assert await blocked(theirs) and await blocked(owner)
+    assert await blocked(owner, first.json()["id"])
+    # jatah terakhir diambil tenant lain di antara pemeriksaan dan pencatatan
+    with monkeypatch.context() as patched:
+        patched.setattr(AuthService, "check_rate", AsyncMock())
+        assert await blocked(theirs)
+    assert (await _invite(client, theirs)).status_code == 201  # tanpa email
+    await set_plan(admin_engine, world.tenant_id, "business")
+    assert not await blocked(owner)
+
+
+async def test_a_trial_tenant_has_a_small_daily_limit(
+    client: httpx.AsyncClient, world: World, owner: Headers, admin_engine: AsyncEngine
+) -> None:
+    """Siapa saja bisa membuat tenant Trial, jadi undangan lewat tautan pun ikut dihitung (#384)."""
+    assert invitations.INVITES_PER_TRIAL == (20, 86400)
+    await _on_trial(admin_engine, world.tenant_id)
     first = await _invite(client, owner, send_email=True)
     assert first.status_code == 201, first.text
     url = f"{API}/{first.json()['id']}"
@@ -647,8 +694,6 @@ async def test_lookup_does_not_wait_forever_for_an_admin_change(
     admin_engine: AsyncEngine,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    from app.modules.iam import invitations
-
     monkeypatch.setattr(invitations, "AUTHZ_LOCK_TIMEOUT", "200ms")
     _, token = await _new_link(client, owner)
     async with admin_engine.begin() as conn:

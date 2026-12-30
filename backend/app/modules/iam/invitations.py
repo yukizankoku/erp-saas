@@ -33,6 +33,7 @@ from app.core.tenancy.session import ensure_tenant_bound
 from app.framework.errors import (
     AlreadyMember,
     InvitationAccountExists,
+    InvitationEmailLimit,
     InvitationInvalid,
     InvitationOtherAccount,
     PermissionDenied,
@@ -41,6 +42,7 @@ from app.framework.errors import (
     RecordReferenceInvalid,
 )
 from app.framework.repository import Page, TenantRepository
+from app.modules.auth.errors import TooManyAttempts
 from app.modules.auth.models import User
 from app.modules.auth.services import (
     AuthService,
@@ -303,13 +305,26 @@ async def _limit_sending(
 ) -> None:
     """Setelah guard dan sebelum menulis apa pun (lihat `enforce_rate`)."""
     tenant = str(require_tenant_id())
-    if (await EntitlementService(session).current()).status == "trial":
+    trial = (await EntitlementService(session).current()).status == "trial"
+    total = (auth.settings.trial_invite_emails_per_day, 86_400)
+    if trial and by_email:
+        # Diperiksa lebih dulu, supaya penolakan karena tenant lain tidak memakan jatah tenant ini.
+        try:
+            await auth.check_rate("invite-trial-total", "all", total)
+        except TooManyAttempts:
+            raise InvitationEmailLimit() from None
+    if trial:
         await auth.enforce_rate("invite-trial", tenant, INVITES_PER_TRIAL, commit=False)
     if by_email:
         await auth.enforce_rate("invite-tenant", tenant, EMAIL_PER_TENANT, commit=False)
         await auth.enforce_rate(
             "invite-email", mailbox_of(email), EMAIL_PER_RECIPIENT, commit=False
         )
+    if trial and by_email:  # terakhir: barisnya dipakai semua tenant Trial, jadi dikunci sebentar
+        try:
+            await auth.enforce_rate("invite-trial-total", "all", total, commit=False)
+        except TooManyAttempts:  # jatah terakhir diambil tenant lain sejak diperiksa di atas
+            raise InvitationEmailLimit() from None
 
 
 async def _is_listed(session: AsyncSession, email: str) -> bool:

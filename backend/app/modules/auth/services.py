@@ -308,6 +308,12 @@ async def restart_account(
     return mfa_removed
 
 
+async def drop_photo(session: AsyncSession, user: User) -> None:
+    """Hapus foto profil. Pemanggil sudah mengunci baris user dan meng-commit."""
+    await session.execute(delete(UserPhoto).where(UserPhoto.user_id == user.id))
+    user.photo_updated_at = None
+
+
 class AuthService:
     def __init__(
         self,
@@ -630,7 +636,7 @@ class AuthService:
         if user.photo_updated_at is None:
             await self.session.commit()
             return user
-        await self.session.execute(delete(UserPhoto).where(UserPhoto.user_id == user.id))
+        await drop_photo(self.session, user)
         return await self._photo_changed(user, None, principal, meta)
 
     async def _own_user_locked(self, principal: Principal) -> User:

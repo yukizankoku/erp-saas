@@ -470,6 +470,16 @@ _MESSAGES: dict[str, dict[str, tuple[str, str]]] = {
         "id": ("Sudah punya akun", "Email ini sudah punya akun. Masuk dengan akun itu."),
         "en": ("Account already exists", "This email already has an account. Sign in with it."),
     },
+    "iam.invitation_email_limit": {
+        "id": (
+            "Batas email undangan tercapai",
+            "Batas harian email undangan sudah tercapai. Kirim undangannya lewat tautan.",
+        ),
+        "en": (
+            "Invitation email limit reached",
+            "Today's limit for invitation emails has been reached. Send the invitation as a link.",
+        ),
+    },
     "iam.invitation_account_exists": {
         "id": (
             "Sudah punya akun",
@@ -1370,6 +1380,14 @@ class InvitationInvalid(ProblemError):
 
     code = "iam.invitation_invalid"
     status_code = 400
+
+
+class InvitationEmailLimit(ProblemError):
+    """Jatah harian email undangan semua tenant Trial habis; undangan tanpa email tetap bisa."""
+
+    code = "iam.invitation_email_limit"
+    status_code = 429
+    retry_after = 3600
 
 
 class InvitationAccountExists(ProblemError):

@@ -27,6 +27,7 @@ from app.modules.auth.services import (
     AuthService,
     RequestMeta,
     create_user,
+    drop_photo,
     hash_new_password,
     ip_rate_key,
     mailbox_of,
@@ -154,6 +155,7 @@ async def complete(
         now = _now()
         if await restart_account(session, user, password_hash, now, lang=lang):
             _log(session, "mfa.disabled", meta, user_id=user.id, reason="email_first_verified")
+        await drop_photo(session, user)  # nama dan foto lama milik orang yang membuat akunnya
         user.full_name = full_name
         user.locale = lang
         _log(session, "signup.account_claimed", meta, user_id=user.id)

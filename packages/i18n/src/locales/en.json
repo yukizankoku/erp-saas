@@ -67,6 +67,7 @@
   "errors.iam.signup_invalid": "The sign-up link is wrong, already used, or expired. Request a new one.",
   "errors.iam.signup_account_exists": "This email already has an account. Sign in with it.",
   "errors.iam.invitation_invalid": "The invitation link is wrong, already used, revoked, or expired. Ask an administrator for a new one.",
+  "errors.iam.invitation_email_limit": "Today's limit for invitation emails has been reached. Send the invitation as a link instead: leave the email box unticked, or choose Create link.",
   "errors.iam.invitation_account_exists": "This email already has an account. Sign in with it, then accept the invitation.",
   "errors.iam.invitation_other_account": "This invitation is for a different email address. Sign in with the invited account.",
   "errors.iam.already_member": "This email is already a member or already has a pending invitation.",

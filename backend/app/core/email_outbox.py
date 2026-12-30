@@ -91,8 +91,8 @@ class TemplateError(RuntimeError):
 
 
 def register_template(name: str, renderer: TemplateRenderer, *, yields: bool = False) -> None:
-    """`yields`: email yang bisa dipicu siapa saja tanpa akun, dikirim setelah semua email lain
-    supaya banjir permintaannya tidak menahan email reset kata sandi."""
+    """`yields`: email yang bisa dipicu siapa saja (pendaftaran, atau undangan dari tenant Trial),
+    dikirim setelah semua email lain supaya banjirnya tidak menahan email reset kata sandi."""
     _templates[name] = renderer
     if yields:
         _yielding.add(name)

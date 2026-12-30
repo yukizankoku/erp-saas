@@ -34,18 +34,21 @@ tenant lain, dan tanpa memberi tahu siapa saja yang sudah menjadi pelanggan.
 - **Undangan setelah pendaftaran dibuka (#384, keputusan PO 30 Des 2026):** siapa saja bisa menjadi admin tenant, jadi:
   1. **Akun yang emailnya belum terbukti bisa diambil alih** lewat tautan pendaftaran, sama seperti lewat reset kata sandi
      (`restart_account`): kata sandi diganti; sesi, token reset, dan MFA lama mati; pemiliknya diberi tahu lewat email.
-     Halaman menyebutkannya lebih dulu. Keanggotaannya di tenant lain tetap, karena bisa jadi itu memang tempat ia
-     bekerja. Akun yang sudah terbukti atau dinonaktifkan tidak pernah diambil alih.
+     Foto profil lama dihapus. Halaman menyebutkannya lebih dulu. Keanggotaannya di tenant lain tetap, karena bisa jadi
+     itu memang tempat ia bekerja. Akun yang sudah terbukti atau dinonaktifkan tidak pernah diambil alih.
   2. **Tautan undangan yang disalin tidak menyebut apakah emailnya punya akun** (`has_account: null`); halaman menawarkan
      membuat akun dan masuk. Token yang dikirim lewat email tetap menyebutnya.
   3. **Tenant Trial: 20 undangan per hari**, dihitung untuk email, kirim ulang, dan undangan yang tautannya disalin.
 - **Sisa risiko undangan:** mendaftar lewat tautan salinan untuk email yang sudah punya akun tetap ditolak 409, jadi admin
   masih bisa menebak dengan mencoba mendaftarkan. Biayanya satu undangan per email dan, bila emailnya bebas, sebuah akun
   yang bisa diambil alih pemiliknya; kegagalan lain dijawab sama untuk keduanya. Pemilik email yang mengambil
-  alih akun masih melihat tenant asing di daftar tenantnya, beserta foto profil lamanya (#389).
-- **Sebelum dibuka:** batasi email undangan semua tenant Trial bersama-sama (#389): satu orang bisa membuat beberapa tenant
-  dan menghabiskan kuota email harian. `CLIENT_IP_HEADER` juga wajib benar di produksi; tanpa itu semua pengunjung
-  berbagi satu batas laju.
+  alih akun masih melihat tenant asing di daftar tenantnya, dan belum bisa keluar sendiri dari sana.
+- **Email undangan semua tenant Trial dibatasi bersama-sama** (#389): 30 per hari (`TRIAL_INVITE_EMAILS_PER_DAY`), karena satu
+  orang bisa membuat beberapa tenant. Bila habis, undangan tetap bisa dikirim lewat tautan; paket berbayar tidak terhalang.
+  Email undangan juga keluar setelah email lain, seperti email pendaftaran. Sisa risiko: dua tenant Trial cukup untuk
+  menghabiskan jatah hari itu bagi tenant Trial lain, yang lalu hanya bisa mengundang lewat tautan.
+- **Sebelum dibuka:** batasi email reset kata sandi per hari (#393), dan `CLIENT_IP_HEADER` wajib benar di produksi; tanpa
+  itu semua pengunjung berbagi satu batas laju.
 - **Sisa risiko:** batas seluruh server bisa dihabiskan dengan banyak alamat dan IP, sehingga pendaftaran berhenti sampai
   hari berikutnya; email lain tetap jalan. Alamat berbeda milik orang yang sama (mis. `nama+1@gmail.com`) tetap bisa mendapat
   Trial baru. Tidak ada captcha; ditinjau lagi sebelum pendaftaran dibuka.
