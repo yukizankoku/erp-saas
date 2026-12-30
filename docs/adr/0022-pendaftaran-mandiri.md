@@ -48,11 +48,17 @@ tenant lain, dan tanpa memberi tahu siapa saja yang sudah menjadi pelanggan.
   Email undangan juga keluar setelah email lain, seperti email pendaftaran. Sisa risiko: dua tenant Trial cukup untuk
   menghabiskan jatah hari itu bagi tenant Trial lain, yang lalu hanya bisa mengundang lewat tautan.
 - **Email reset kata sandi maksimal 5 per hari per kotak surat** (#393), supaya satu akun tidak menghabiskan kuota email.
-  Sisa risiko: banyak akun bersama-sama masih bisa.
+  **Ke alamat yang belum terbukti maksimal 10 per hari untuk seluruh server** (#400, `UNPROVEN_RESET_EMAILS_PER_DAY`), karena
+  satu tenant bisa membuat banyak akun beralamat karangan lewat tautan undangan. Sisa risiko: bila jatah itu dihabiskan
+  orang lain, pemilik akun yang belum terbukti menunggu sampai besok atau memakai tautan pendaftaran. Jatah itu juga bisa
+  dipakai menebak apakah sebuah email punya akun yang belum terbukti; setara dengan tebakan lewat undangan di atas. Banyak
+  akun terbukti bersama-sama masih bisa menghabiskan kuota (#402).
 - **Email notifikasi tenant Trial juga dibatasi** per tenant dan bersama-sama (#397, ADR 0017 §6).
-- **Kuota penyedia 100 email per hari** dibagi: pendaftaran 40, undangan Trial 20, notifikasi Trial 10. Sisanya untuk reset kata
-  sandi dan tenant berbayar, karena urutan kirim (`yields`) tidak menyisihkan kuota.
-- **Sebelum dibuka:** `CLIENT_IP_HEADER` wajib benar di produksi; tanpa itu semua pengunjung berbagi satu batas laju.
+- **Kuota penyedia 100 email per hari** dibagi: pendaftaran 40, undangan Trial 20, notifikasi Trial 10, dan reset ke alamat
+  yang belum terbukti 10 (menjadi 20 bila semuanya diselesaikan, karena pemberitahuannya ikut dikirim). Sisanya untuk reset
+  kata sandi lain dan tenant berbayar, karena urutan kirim (`yields`) tidak menyisihkan kuota.
+- **Sebelum dibuka:** putuskan #402, dan `CLIENT_IP_HEADER` wajib benar di produksi; tanpa itu semua pengunjung berbagi satu
+  batas laju.
 - **Sisa risiko:** batas seluruh server bisa dihabiskan dengan banyak alamat dan IP, sehingga pendaftaran berhenti sampai
   hari berikutnya; email lain tetap jalan. Alamat berbeda milik orang yang sama (mis. `nama+1@gmail.com`) tetap bisa mendapat
   Trial baru. Tidak ada captcha; ditinjau lagi sebelum pendaftaran dibuka.

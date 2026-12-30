@@ -23,7 +23,7 @@ from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 from sqlalchemy.pool import NullPool
 
 from app.core.adapters.mailer import MemoryMailer
-from app.core.config import Settings
+from app.core.config import Settings, get_settings
 from app.core.db import get_session
 from app.core.email_outbox import OutboxDispatcher
 from app.core.ids import uuid7
@@ -993,6 +993,42 @@ async def test_reset_emails_per_mailbox_are_capped_daily(
     assert await ask(*([plain] * (limit + 2))) == limit
 
 
+async def test_reset_emails_to_unproven_addresses_share_one_daily_limit(
+    app: Any,
+    client: httpx.AsyncClient,
+    factory: Factory,
+    mailer: MemoryMailer,
+    admin_engine: AsyncEngine,
+) -> None:
+    """#400: satu tenant bisa membuat banyak akun beralamat karangan lewat tautan undangan."""
+    async with admin_engine.begin() as conn:
+        await conn.execute(text("DELETE FROM auth_throttles"))
+    settings = get_settings().model_copy(update={"unproven_reset_emails_per_day": 2})
+    app.dependency_overrides[get_settings] = lambda: settings
+    unproven = [await _new_user(factory, email_verified=False) for _ in range(3)]
+    proven = [await _new_user(factory) for _ in range(3)]
+
+    async def ask(*emails: str) -> list[str]:
+        for email in emails:
+            r = await client.post("/api/v1/auth/password-reset/request", json={"email": email})
+            assert (r.status_code, r.content) == (202, neutral)
+        mailer.sent.clear()
+        await _flush(factory, mailer)
+        return sorted(m.to[0] for m in mailer.sent)
+
+    unknown = {"email": f"{uuid7().hex}@example.com"}
+    neutral = (await client.post("/api/v1/auth/password-reset/request", json=unknown)).content
+    assert await ask(*proven) == sorted(proven)  # tidak ikut dihitung
+    assert await ask(unproven[0]) == [unproven[0]]
+    token = _token_from(mailer)
+    assert await ask(unproven[1], unproven[2], unproven[0]) == [unproven[1]]
+    assert await ask(proven[0]) == [proven[0]]  # dan tidak terhalang
+    # Permintaan yang tidak dikirim tidak mematikan tautan yang sudah sampai.
+    body = {"token": token, "new_password": "sandi baru yang panjang 2026"}
+    done = await client.post("/api/v1/auth/password-reset/confirm", json=body)
+    assert done.status_code == 204, done.text
+
+
 async def test_secrets_never_reach_logs(
     client: httpx.AsyncClient,
     factory: Factory,
@@ -1185,7 +1221,6 @@ async def test_dispatch_endpoint_runs_prune_job(
     admin_engine: AsyncEngine,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    from app.core.config import get_settings
 
     secret = "p" * 40
     monkeypatch.setenv("OUTBOX_DISPATCH_SECRET", secret)

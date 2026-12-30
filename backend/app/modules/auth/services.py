@@ -824,6 +824,14 @@ class AuthService:
             self._log("password_reset.requested", meta, details={"email": mask_email(email)})
             await self.session.commit()
             return
+        # Alamat yang belum terbukti bisa dikarang siapa saja lewat tautan undangan, jadi jatahnya
+        # dipakai bersama; juga diam-diam. Tautan yang sudah terkirim tetap berlaku.
+        if user.email_verified_at is None and await self._over_limit(
+            "reset-unproven-total", "all", (self.settings.unproven_reset_emails_per_day, 86400), now
+        ):
+            self._log("password_reset.over_limit", meta, user_id=user.id)
+            await self.session.commit()
+            return
         # Satu token aktif per user: token lama dimatikan.
         await self.session.execute(
             update(PasswordReset)
