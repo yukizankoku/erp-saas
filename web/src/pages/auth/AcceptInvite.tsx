@@ -188,12 +188,18 @@ function Invitation({ token }: { token: string }) {
         </p>
       ) : (
         <>
-          {/* Nama tenant diisi pelanggan: baris sendiri, supaya tidak bisa menyaru sebagai bagian kalimat. */}
+          {/* Nama tenant dan pengundang diisi pelanggan: di luar kalimat, supaya tidak bisa menyaru sebagai bagiannya. */}
           <p>{t("auth.invite.intro")}</p>
           <p className="my-1 break-words text-lg font-semibold">
             <bdi>{offer.tenant_name}</bdi>
           </p>
+          {offer.invited_by_name ? (
+            <p className="break-words">
+              {t("auth.invite.invited_by")} <bdi className="font-medium">{offer.invited_by_name}</bdi>
+            </p>
+          ) : null}
           <p className="break-words">{t("auth.invite.for_email", { email: offer.email })}</p>
+          <p className="text-sm text-muted">{t("auth.invite.unknown_sender")}</p>
           <p className="mb-4 text-sm text-muted">{t("auth.invite.expires", { date: formatDateTime(offer.expires_at, timeZone, locale) })}</p>
           {other ? (
             <>

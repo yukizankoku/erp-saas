@@ -3453,6 +3453,8 @@ export interface components {
             expires_at: string;
             /** Has Account */
             has_account: boolean;
+            /** Invited By Name */
+            invited_by_name: string | null;
             /** Tenant Name */
             tenant_name: string;
         };
