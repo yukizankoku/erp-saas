@@ -5,7 +5,7 @@ import { App } from "../App";
 import { seriousViolations } from "../axe";
 import { jsonResponse, mockApi, problem, TOKEN } from "../auth/test-utils";
 import { warehouseMeta } from "../org/metaFixtures";
-import { clearDrafts, draftKey, fits, readDraft, writeDraft } from "./drafts";
+import { clearDrafts, draftKey, fits, loadDraft, readDraft, writeDraft } from "./drafts";
 import type { FieldMeta } from "./meta";
 
 const C1 = "0192a000-0000-7000-8000-000000000001";
@@ -189,6 +189,24 @@ describe("Draf isian form", () => {
     expect(await screen.findByDisplayValue("Gudang Timur")).toBeInTheDocument();
     expect(screen.getByText(/dikembalikan: Nama\. Data pribadi tidak disimpan di browser, jadi isi lagi: Kode\./)).toBeInTheDocument();
     expect(screen.getByDisplayValue("WH1")).toBeInTheDocument();
+    // Field lain disunting lagi: pengingatnya tidak hilang, kecuali drafnya dibuang.
+    type(screen.getByDisplayValue("Gudang Timur"), "Gudang Barat");
+    expect(readDraft(key(R1))).toEqual({ version: 3, values: { name: "Gudang Barat" }, omitted: ["code"] });
+    click("Buang isian");
+    type(screen.getByDisplayValue("Gudang Utama"), "Gudang Selatan");
+    expect(readDraft(key(R1))).toEqual({ version: 3, values: { name: "Gudang Selatan" } });
+  });
+
+  it("draf lama yang memuat data pribadi dibersihkan saat form dibuka", async () => {
+    const fields = (meta.fields as unknown as FieldMeta[]).map((x) => (x.key === "code" ? { ...x, personal: true } : x));
+    writeDraft(key(R1), { version: 3, values: { name: "Gudang Timur", code: "rahasia" } });
+    writeDraft(key(), { values: { code: "rahasia" } });
+    setup(`${PAGE}?id=${R1}`, { [META]: () => jsonResponse(200, { ...meta, fields }) });
+    expect(await screen.findByDisplayValue("Gudang Timur")).toBeInTheDocument();
+    expect(screen.getByText(/jadi isi lagi: Kode\./)).toBeInTheDocument();
+    expect(readDraft(key(R1))).toEqual({ version: 3, values: { name: "Gudang Timur" }, omitted: ["code"] });
+    expect(loadDraft(key(), fields)).toBeNull();
+    expect(JSON.stringify(sessionStorage)).not.toContain("rahasia");
   });
 
   it("nilai yang tidak lagi cocok dengan field-nya dibuang", () => {

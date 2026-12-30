@@ -200,7 +200,8 @@ Autosave draft (CORE-UX-03, `records/drafts.ts`) untuk setiap form yang boleh di
 - Yang disimpan hanya isian yang diubah pengguna dan versi record-nya, bukan salinan record. Saat form dibuka lagi, sisanya
   mengikuti data terbaru; pengguna diberi tahu isian mana yang dikembalikan dan bila versinya sudah berubah.
 - Kolom redaksi (`exportable: false`, mis. NPWP) dan data pribadi (`personal: true`) tidak pernah ditulis. Draf hanya
-  mencatat nama field-nya, supaya pengguna diberi tahu isian mana yang harus diketik lagi.
+  mencatat nama field-nya, supaya pengguna diberi tahu isian mana yang harus diketik lagi. Draf yang lebih tua dari tandanya
+  dibersihkan saat formnya dibuka.
 - Dibuang setelah server menerima simpanan, saat Batal atau "Buang isian", saat logout, dan saat pengguna lain masuk di tab
   yang sama. Sesi yang berakhir sendiri tidak membuangnya, supaya isian kembali setelah masuk lagi.
 - Batas: logout hanya membersihkan tab itu. Tab lain yang masih terbuka menyimpan drafnya sampai ditutup atau pengguna lain

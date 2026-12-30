@@ -14,7 +14,7 @@ import { asMoney, customChange, isHiddenRef } from "./custom";
 import { AttachmentsPanel } from "./AttachmentsPanel";
 import { HistoryPanel } from "./HistoryPanel";
 import { DateInput, INCOMPLETE, MoneyInput, MultiChoice } from "./CustomInputs";
-import { draftable, draftKey, fits, readDraft, writeDraft } from "./drafts";
+import { draftable, draftKey, fits, loadDraft, writeDraft } from "./drafts";
 import { Lookup } from "./Lookup";
 import { allowedActions, canWrite, labelText, readableFields, rebase } from "./meta";
 import type { ActionMeta, Can, FieldMeta, LookupSource, ModelMeta, Row } from "./meta";
@@ -234,7 +234,7 @@ function Form({
     const base: Row = { ...(initial ?? {}) };
     if (wf && base[wf.field] === undefined) base[wf.field] = wf.states[0]?.value;
     if (!initial) for (const f of model.fields) if (f.defaultValue !== undefined && canWrite(f, can)) base[f.key] = f.defaultValue;
-    const saved = draft ? readDraft(draft) : null;
+    const saved = draft ? loadDraft(draft, model.fields) : null;
     // Hanya isian yang (masih) boleh ditulis dan memang berbeda dari data terbaru.
     const kept = model.fields.filter((f) => saved && Object.hasOwn(saved.values, f.key) && canWrite(f, can)
       && !(existing && f.immutable) && f.key !== wf?.field && draftable(f) && fits(f, saved.values[f.key]) && !same(saved.values[f.key], base[f.key]));
@@ -252,6 +252,8 @@ function Form({
   const dirty = useRef(false);
   /** Versi saat isian mulai diubah: bertahan sampai disimpan atau dibuang, supaya perubahan orang lain tetap diperingatkan. */
   const since = useRef<{ version: unknown } | null>(init.kept.length > 0 ? { version: init.version } : null);
+  /** Isian yang hilang saat pemulihan: tetap diingatkan sampai draf ini selesai. */
+  const lost = useRef(init.omitted.map((f) => f.key));
   // Errors server hilang begitu field-nya diubah.
   const [edited, setEdited] = useState<{ of: unknown; keys: Set<string> }>({ of: serverErrors, keys: new Set() });
   if (edited.of !== serverErrors) setEdited({ of: serverErrors, keys: new Set() });
@@ -277,12 +279,12 @@ function Form({
   useEffect(() => {
     if (!dirty.current || !draft || busy) return;
     const changed: Row = {};
-    const omitted: string[] = [];
+    const omitted = new Set(lost.current);
     for (const f of fields) {
       const v = values[f.key];
       if (!canWrite(f, can) || v === INCOMPLETE || same(v, start[f.key])) continue;
       if (!draftable(f)) {
-        omitted.push(f.key);
+        omitted.add(f.key);
         continue;
       }
       changed[f.key] = v ?? null;
@@ -290,7 +292,7 @@ function Form({
     }
     if (Object.keys(changed).length === 0) since.current = null;
     else since.current ??= { version: start.version };
-    writeDraft(draft, since.current && { version: since.current.version, values: changed, ...(omitted.length > 0 ? { omitted } : {}) });
+    writeDraft(draft, since.current && { version: since.current.version, values: changed, ...(omitted.size > 0 ? { omitted: [...omitted] } : {}) });
   }, [values, fields, can, draft, busy, start, api]);
 
   const errors: Record<string, FieldIssue | null> = {};
@@ -311,6 +313,7 @@ function Form({
     if (draft) writeDraft(draft, null);
     dirty.current = false;
     since.current = null;
+    lost.current = [];
     setRestored(false);
   };
   const discard = () => {

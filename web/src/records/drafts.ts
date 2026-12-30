@@ -51,6 +51,18 @@ export function writeDraft(key: string, draft: Draft | null): void {
   }
 }
 
+/** `readDraft` tanpa nilai yang tidak boleh disimpan: draf bisa lebih tua dari tanda di metadata. Penyimpanannya ikut dibersihkan. */
+export function loadDraft(key: string, fields: FieldMeta[]): Draft | null {
+  const d = readDraft(key);
+  const secret = d ? fields.filter((f) => !draftable(f) && Object.hasOwn(d.values, f.key)).map((f) => f.key) : [];
+  if (!d || secret.length === 0) return d;
+  const values = Object.fromEntries(Object.entries(d.values).filter(([k]) => !secret.includes(k)));
+  const omitted = [...new Set([...(Array.isArray(d.omitted) ? d.omitted : []), ...secret])];
+  const clean = Object.keys(values).length > 0 ? { ...d, values, omitted } : null;
+  writeDraft(key, clean);
+  return clean;
+}
+
 /** Buang semua draf, kecuali milik `userId`: sesi yang berakhir lalu masuk lagi tidak menghilangkan isian. */
 export function clearDrafts(userId?: string): void {
   try {
