@@ -38,9 +38,6 @@ from app.modules.iam.provisioning import provision_tenant
 LINK_HOURS = 24
 # (maks. permintaan, panjang jendela detik), lihat `AuthService.enforce_rate`.
 REQUEST_PER_IP = (10, 3600)
-# Seluruh server: siapa saja bisa memicu email ini, jadi jumlahnya dibatasi supaya kuota pengirim
-# email tidak habis untuk pendaftaran.
-REQUEST_TOTAL = (100, 3600)
 REQUEST_PER_EMAIL = (3, 3600)
 REQUEST_PER_EMAIL_DAILY = (5, 86_400)
 TOKEN_PER_IP = (20, 900)
@@ -72,14 +69,21 @@ async def request(auth: AuthService, email: str, meta: RequestMeta, lang: str) -
     session = auth.session
     email = normalize_email(email)
     await auth.enforce_rate("signup-ip", ip_rate_key(meta.ip_address), REQUEST_PER_IP)
-    # Sebelum batas per email: 429 di sini tidak bergantung pada alamatnya.
-    await auth.enforce_rate("signup-total", "all", REQUEST_TOTAL)
+    # Diperiksa sebelum batas per email, supaya 429 di sini tidak bergantung pada alamatnya.
+    total = (auth.settings.signup_emails_per_day, 86_400)
+    await auth.check_rate("signup-total", "all", total)
+    # Alias `+` dihitung bersama, tetapi terpisah dari alamat polosnya: orang lain yang menghabiskan
+    # jatah alias tidak menghalangi pemilik alamat itu mendaftar.
     mailbox = mailbox_of(email)
+    kind = "email" if mailbox == email else "alias"
     try:
-        await auth.enforce_rate("signup-email", mailbox, REQUEST_PER_EMAIL)
-        await auth.enforce_rate("signup-email-day", mailbox, REQUEST_PER_EMAIL_DAILY)
+        await auth.enforce_rate(f"signup-{kind}", mailbox, REQUEST_PER_EMAIL)
+        await auth.enforce_rate(f"signup-{kind}-day", mailbox, REQUEST_PER_EMAIL_DAILY)
     except TooManyAttempts:
         return  # diam-diam: 429 di sini memberi tahu bahwa alamat ini sudah dicoba orang lain
+    # Dihitung hanya untuk email yang benar-benar dikirim: permintaan yang dibuang di atas tidak
+    # ikut menghabiskan jatah semua orang.
+    await auth.enforce_rate("signup-total", "all", total)
     now = _now()
     expires_at = now + timedelta(hours=LINK_HOURS)
     params: dict[str, object] = {"lang": lang}

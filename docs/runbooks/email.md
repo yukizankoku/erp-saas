@@ -14,6 +14,7 @@ Endpoint auth tidak menunggu pengiriman (selalu 202 untuk reset). Batas paket: `
 | `OUTBOX_DISPATCH_SECRET` | acak >= 32 karakter | **Secret** — melindungi endpoint dispatch. Kosong/pendek = endpoint 404. |
 | `OUTBOX_RECIPIENT_RETENTION_DAYS` | opsional (30) | Setelah N hari penerima baris selesai disamarkan. |
 | `OUTBOX_BATCH_SIZE`, `OUTBOX_MAX_ATTEMPTS`, `OUTBOX_LEASE_SECONDS` | opsional (20 / 6 / 300) | |
+| `SIGNUP_EMAILS_PER_DAY` | opsional (50) | Email pendaftaran per hari untuk seluruh server. Di bawah kuota harian penyedia (`limits.md`), supaya email lain tetap terkirim. |
 
 Bangkitkan secret: `python -c "import secrets; print(secrets.token_urlsafe(48))"`.
 

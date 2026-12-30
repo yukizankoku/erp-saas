@@ -209,11 +209,11 @@ async def test_rejected_details_create_nothing(
 async def test_rate_limits(opened: httpx.AsyncClient, admin_engine: AsyncEngine) -> None:
     email = _email()
     name, _, domain = email.partition("@")
-    aliases = [email, f"{name}+a@{domain}", f"{name}+b@{domain}", f"{name}+c@{domain}", email]
+    aliases = [f"{name}+{label}@{domain}" for label in "abcd"]
     for alias in aliases:  # per kotak surat: diam-diam, jawabannya tetap sama
         assert (await opened.post(API, json={"email": alias})).status_code == 202
-    sent = [len(await _outbox(admin_engine, alias)) for alias in aliases[:4]]
-    assert sent == [1, 1, 1, 0]
+    assert [len(await _outbox(admin_engine, alias)) for alias in aliases] == [1, 1, 1, 0]
+    await _token(opened, admin_engine, email)  # jatah alias habis; pemilik alamatnya tetap bisa
     tokens = [await _token(opened, admin_engine, _email()) for _ in range(5)]
     assert (await opened.post(API, json={"email": _email()})).status_code == 429  # per IP
     async with admin_engine.begin() as conn:
@@ -224,14 +224,18 @@ async def test_rate_limits(opened: httpx.AsyncClient, admin_engine: AsyncEngine)
 
 
 async def test_total_limit_does_not_depend_on_the_address(
-    opened: httpx.AsyncClient, admin_engine: AsyncEngine, monkeypatch: pytest.MonkeyPatch
+    app: Any, opened: httpx.AsyncClient, admin_engine: AsyncEngine
 ) -> None:
     async with admin_engine.begin() as conn:
         await conn.execute(text("DELETE FROM auth_throttles"))
-    monkeypatch.setattr("app.modules.iam.signup.REQUEST_TOTAL", (4, 3600))
+    settings = app.dependency_overrides[get_settings]().model_copy(
+        update={"signup_emails_per_day": 4}
+    )
+    app.dependency_overrides[get_settings] = lambda: settings
     known = _email()
-    for _ in range(4):  # yang keempat sudah melewati batas per email
+    for _ in range(5):  # dua terakhir dibuang diam-diam, jadi tidak menghabiskan jatah semua orang
         assert (await opened.post(API, json={"email": known})).status_code == 202
+    await _token(opened, admin_engine, _email())
     codes = [(await opened.post(API, json={"email": e})).status_code for e in (known, _email())]
     assert codes == [429, 429]
 

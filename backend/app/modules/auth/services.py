@@ -149,6 +149,11 @@ def normalize_email(email: str) -> str:
     return email.strip().lower()
 
 
+def _window_start(now: datetime, window: int) -> datetime:
+    epoch = int(now.timestamp())
+    return datetime.fromtimestamp(epoch - epoch % window, UTC)
+
+
 def mailbox_of(email: str) -> str:
     """Kunci batas laju per kotak surat: `a+1@x` = `a@x`, label `+` sampai ke tempat yang sama."""
     local, _, domain = email.rpartition("@")
@@ -1071,8 +1076,7 @@ class AuthService:
     ) -> datetime | None:
         """Catat satu hit; kembalikan akhir jendela bila batas terlampaui, selain itu None."""
         limit, window = rule
-        epoch = int(now.timestamp())
-        window_start = datetime.fromtimestamp(epoch - epoch % window, UTC)
+        window_start = _window_start(now, window)
         count = await self.session.scalar(
             pg_insert(Throttle)
             .values(
@@ -1105,6 +1109,19 @@ class AuthService:
         await self._enforce_rate(namespace, value, rule, _now())
         if commit:
             await self.session.commit()
+
+    async def check_rate(self, namespace: str, value: str, rule: tuple[int, int]) -> None:
+        """Tolak bila batas `enforce_rate` untuk kunci ini sudah habis, tanpa mencatat hit."""
+        limit, window = rule
+        now = _now()
+        window_start = _window_start(now, window)
+        used = await self.session.scalar(
+            select(Throttle.count).where(
+                Throttle.bucket == _bucket(namespace, value), Throttle.window_start == window_start
+            )
+        )
+        if used is not None and used >= limit:
+            raise TooManyAttempts(_seconds_until(window_start + timedelta(seconds=window), now))
 
     async def _enforce_rate(
         self, namespace: str, value: str, rule: tuple[int, int], now: datetime

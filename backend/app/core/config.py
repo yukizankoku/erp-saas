@@ -98,6 +98,9 @@ class Settings(BaseSettings):
     auth_password_reset_ttl_minutes: int = Field(default=30, ge=5, le=60)
     # Pendaftaran mandiri (ADR 0022): tertutup kecuali PO memerintahkan membukanya.
     signup_enabled: bool = False
+    # Email pendaftaran per hari untuk seluruh server. Siapa saja bisa memicunya, jadi sisakan kuota
+    # pengirim email untuk reset kata sandi dan undangan (docs/runbooks/limits.md).
+    signup_emails_per_day: int = Field(default=50, ge=1)
     # MFA TOTP (ADR 0007). Kunci enkripsi field `kid1:base64(32 byte),kid0:...` (pertama = aktif).
     # Wajib valid di staging/production (gagal tertutup); kosong di lokal/test = kunci dev publik.
     field_encryption_keys: SecretStr | None = None
