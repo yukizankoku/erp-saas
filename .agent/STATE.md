@@ -1,7 +1,7 @@
 # STATE — status terkini proyek
 > Diperbarui setiap checkpoint oleh PM Agent. Maks. 150 baris; ganti isi lama, jangan menumpuk riwayat.
 
-**Diperbarui:** 2026-12-30 WIB (run 2026-12-30T2314 manual; notifikasi untuk semua anggota #377, pendaftaran mandiri #26 backend dan web, tertutup)
+**Diperbarui:** 2026-12-31 WIB (run 2026-12-30T2357 manual; pengamanan undangan #384, sisa notifikasi #383, batas tunggu test web #380)
 **Fase aktif:** 1 — Platform Inti · **Mode:** active
 **Batas pemakaian:** berhenti bila mingguan ≥ 65% Sen–Jum; Sab–Min WIB s.d. 100% (keputusan PO 25 Nov). Terakhir: mingguan 6% (30 Nov 20:42 WIB).
 
@@ -13,7 +13,7 @@
 - #71 lampiran via `require_permission` (PR #116); #87 GC lampiran; #88 prune throttles; #21 B1 saved view (PR #106);
   #17 B web notifikasi (PR #108); #18 B2 bahasa web (PR #103). Sisa #69: `stat`/HEAD storage. Status "Vercel" `pending` — abaikan.
 - **Merged PO 14 Des:** PR #74 (tenant di token, migrasi `0008`), #80 (Recycle Bin, migrasi `0012`), #97 (API org + `X-Company-Id`), #100 (API
-  menu/konfigurasi modul), #96 (pemilih tenant web). Head migrasi develop = `0031`; Neon produksi = `0030` (30 Des, run 52778335879).
+  menu/konfigurasi modul), #96 (pemilih tenant web). Head migrasi develop = `0031`; Neon produksi = `0031` (31 Des, run 52797153461).
 - #18 kurs & mata uang (PR #101/#118/#119, ADR 0016, migrasi `0014`), #17 A notifikasi (PR #104, ADR 0017, migrasi `0015`), #8 B menu web (PR #121), #65 profil (PR #122, migrasi `0016`).
 - #16 approval bagian A (PR #123, ADR 0018, migrasi `0017`: 6 tabel RLS FORCE, `approval_actions` append-only): hook `__approval__` + `approval_status` milik
   engine (409 `record.approval_pending`). Default fail-closed: tak ada route cocok → 422 `approval.no_route` (auto-approve hanya bila
@@ -22,10 +22,8 @@
   (**#18 ditutup**), #136 `/settings/modules`, #138 pemilih company (`X-Company-Id` hanya origin sendiri), #140–#144 halaman org + ADR 0019,
   #146 UI-META-1, #149 UI-META-3. Detail: git log/ADR.
 - **22–25 Des:** #153 audit `login` per tenant (ADR 0010 addendum C), #155, #158, #159, #162 route dev `/_local-storage/{key}` (ADR 0009), #163. Sisa: Sentry (PO), GC unggahan logo yatim.
-- **Run 0011 (26 Des):** #168/#170 ADR 0020 tugas 1–2 (katalog `app/core/plans/catalog.py`, `EntitlementService` fail-closed). Detail: ADR 0020.
 - **26 Des (run 0511/1011/1511):** #174 halaman paket, #175 cache entitlement savepoint, #177 `scripts/plan.py`, #181 aksesibilitas TopBar,
-  #182/#184 API & halaman penomoran, #187 cabut sesi lain, #188 editor kondisi approval, #191 seri unik (migrasi `0019`). Detail: git log.
-  #171 sisa 1 butir: guard GUC 42501 (hanya kode galat; gabung migrasi berikutnya).
+  #182/#184 API & halaman penomoran, #187 cabut sesi lain, #188 editor kondisi approval, #191 seri unik (migrasi `0019`). #171 sisa 1 butir: guard GUC 42501 (kode galat).
 - **Sesi PO 26 Des (run 2026-12-26T1559, manual):** #151, #82 (migrasi `0013`), #94, #98, #128, #193 (ADR 0020 Keputusan PO 8–10, migrasi `0020`; offline `--sql`
   melewati sinkronisasi role), #195 (#72 butir 4: batas scope aktor saat memberi akses), #196 (trial 30 hari, migrasi `0021`). Detail: git log/ADR.
 - **Run 2026-12-26T1852:** #203 (#201) semua penulis IAM ambil advisory lock `iam_authz:<tenant>` PERTAMA (ADR 0008); #204 (#190) pemilih company/cabang by nama;
@@ -104,16 +102,18 @@
 - **Run 2026-12-30T2314:** **#377 ditutup** (#382 `08c9b10`, PO, ADR 0017 §3): notifikasi tanpa izin (`require_member`, `MenuItem.everyone`); kode `core.notifications.*` dilepas dan
   tak dihitung di guard IAM. Rute tanpa izin wajib `Call.ids` di IsolationSpec. **#26** (ADR 0022, PO): backend #385 `a6091bc` (migrasi `0031`; tenant hanya lewat fungsi
   `platform_create_tenant`) dan web #386 `4577740` (`/signup`). Tertutup kecuali `SIGNUP_ENABLED`; `SIGNUP_EMAILS_PER_DAY` di bawah kuota penyedia email. Template email yang bisa dipicu tanpa akun: `register_template(yields=True)`.
+- **Run 2026-12-30T2357:** **#384 ditutup** (#388 `a299c3e`, PO, ADR 0022): akun yang emailnya belum terbukti diambil alih lewat `restart_account` (reset dan pendaftaran); `has_account` null
+  untuk tautan salinan; Trial 20 undangan/hari. **#383 ditutup** (#391 `414c118`, ADR 0017). **#380 ditutup** (#390 `ba95b0e`): batas tunggu uji web hanya di `test-setup.ts` dan `vitest.config.ts`.
 - **#165 ADR 0020 Diterima** (PO 25 Des): Trial 30 hr (PO 26 Des, migrasi `0021`; awalnya 14)/5 user/1 co/2 cab/2 gdg/200 MB; tenant lama `business`; audit lihat 90 hr,
   simpan fisik min 1 thn; baca-saja +profil/password/MFA/paket; arsip 30 hr→purge manual; user suspend tak dihitung. Tugas 1–7, 8A, 9, 10A, 10B selesai (`lifecycle` belum terjadwal: butuh secret owner → PO). 8B, 11 belum ada issue. Job partisi audit (8) tak mendesak (partisi s.d. 2028-12; butuh jalur owner). Nit #171 masih terbuka.
 ## Berikutnya (urutan)
 0. Pekerja job (`get_job_runner`) belum ada di deployment: pengingat, purge, dan GC hanya mengantre (#248 butir 3, #247).
 1. #26 sisa: template industri dan data contoh (menunggu modul Akuntansi), panduan perusahaan pertama. #25 backup. #21 sisa: view bersama (PO), aksi massal dari filter. #350 sebelum HR/payroll.
-   Syarat modul dokumen keuangan sudah lengkap. Kecil: #380 (batas tunggu test web 1 detik, CI kadang merah), #383, #323, #330, #339. #23 terbuka hanya untuk menutup milestone Fase 1.
+   Syarat modul dokumen keuangan sudah lengkap. Kecil: #323, #330, #339. #23 terbuka hanya untuk menutup milestone Fase 1.
    Lalu 8B job `audit.prune_partitions` (jalur owner; tak mendesak s.d. 2027). Penulis IAM baru WAJIB `_serialize_authz_changes` pertama (ADR 0008);
    penambahan record ber-kuota hanya lewat repository/`ensure_capacity` (guard flush menolak selain itu, ADR 0020 §5 + catatan #217).
-2. #16 sisa: tautan email, HR. Detail undangan: ADR 0008 addendum. **Menunggu PO:** #384 (pengamanan undangan; wajib sebelum pendaftaran dibuka),
-   migrasi produksi `0031`. Membuka pendaftaran juga butuh `CLIENT_IP_HEADER` di Vercel dan email produksi (HOLD).
+2. #16 sisa: tautan email, HR. Detail undangan: ADR 0008 addendum. **Sebelum pendaftaran dibuka** (keputusan PO):
+   #389 (batas gabungan email undangan Trial), `CLIENT_IP_HEADER` di Vercel, email produksi (HOLD).
 3. Adapter storage nyata (S3-kompatibel; biaya/layanan → PO; prasyarat #247); route local-storage dev selesai (#162). Frontend: UI `settings` company. Pemilih cabang
    butuh desain konteks cabang di backend (belum ada `X-Branch-Id`) — perlu architect dulu.
 ## Keputusan PO (26 Des 2026, chat)
