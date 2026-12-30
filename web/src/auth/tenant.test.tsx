@@ -6,7 +6,7 @@ import { App } from "../App";
 import { buildLoginBody } from "./AuthProvider";
 import { safeNext } from "./safeNext";
 import { jsonResponse, mockApi, problem, TOKEN } from "./test-utils";
-import { tenantIdFromToken } from "./tenantStore";
+import { readLastTenant, tenantIdFromToken, writeLastTenant } from "./tenantStore";
 
 const REFRESH = "POST /api/v1/auth/refresh";
 const LOGIN = "POST /api/v1/auth/login";
@@ -63,7 +63,7 @@ describe("tenant di login", () => {
   });
 
   it(">1 tenant: pemilih muncul, memilih memanggil switch-tenant, token disimpan di memori saja", async () => {
-    localStorage.setItem("erp.lastTenantId", T2);
+    writeLastTenant(TOKEN.user.id, T2);
     const fetchFn = mockApi({
       ...noSession,
       [LOGIN]: () => jsonResponse(200, TOKEN),
@@ -79,8 +79,27 @@ describe("tenant di login", () => {
     fireEvent.click(screen.getByRole("button", { name: "Lanjut" }));
     await waitFor(() => expect(window.location.pathname).toBe("/account/sessions"));
     expect(fetchFn.calls.find((c) => c.key === SWITCH)!.body).toEqual({ tenant_id: T1 });
-    expect(localStorage.getItem("erp.lastTenantId")).toBe(T1);
+    expect(readLastTenant(TOKEN.user.id)).toBe(T1);
     expect(JSON.stringify({ ...localStorage, ...sessionStorage })).not.toContain("access-");
+  });
+
+  it("pengguna berikutnya di browser yang sama tidak mewarisi tenant terakhir pengguna sebelumnya", async () => {
+    const BENI = { ...TOKEN, user: { ...TOKEN.user, id: "22222222-2222-4222-8222-222222222222", full_name: "Beni Baru" } };
+    localStorage.setItem("erp.lastTenantId", T2); // versi lama, pemiliknya tidak diketahui: dibuang
+    writeLastTenant(TOKEN.user.id, T2); // sesi Ani berakhir tanpa keluar
+    const open = async (who: typeof TOKEN) => {
+      go("/login");
+      const view = render(<App fetchFn={mockApi({ ...noSession, [LOGIN]: () => jsonResponse(200, who), [TENANTS]: () => jsonResponse(200, LIST) })} />);
+      await signIn();
+      await screen.findByRole("heading", { name: "Pilih tenant" });
+      return view;
+    };
+    const beni = await open(BENI);
+    expect(screen.getByRole("radio", { name: "PT Satu" })).toBeChecked();
+    expect(localStorage.getItem("erp.lastTenantId")).toBeNull();
+    beni.unmount();
+    await open(TOKEN);
+    expect(screen.getByRole("radio", { name: "PT Dua" })).toBeChecked(); // pilihan Ani tetap ada untuknya
   });
 
   it("login -> MFA -> pemilih tenant", async () => {
@@ -128,7 +147,7 @@ describe("ganti tenant dari top bar", () => {
     expect(screen.queryByRole("heading", { name: "Sesi perangkat" })).not.toBeInTheDocument();
     expect((screen.getByLabelText("Ganti tenant") as HTMLSelectElement).value).toBe(T2);
     expect(fetchFn.calls.find((c) => c.key === SWITCH)!.body).toEqual({ tenant_id: T2 });
-    expect(localStorage.getItem("erp.lastTenantId")).toBe(T2);
+    expect(readLastTenant(TOKEN.user.id)).toBe(T2);
     expect(JSON.stringify({ ...localStorage, ...sessionStorage })).not.toContain("access-t2");
     // permintaan berikutnya memakai token baru
     window.history.pushState(null, "", "/account/sessions");
@@ -148,7 +167,7 @@ describe("ganti tenant dari top bar", () => {
     expect(await screen.findByText("Anda tidak memiliki akses ke tenant ini.")).toBeInTheDocument();
     expect(window.location.pathname).toBe("/account/sessions");
     expect((screen.getByLabelText("Ganti tenant") as HTMLSelectElement).value).toBe(T1);
-    expect(localStorage.getItem("erp.lastTenantId")).toBeNull();
+    expect(readLastTenant(TOKEN.user.id)).toBeNull();
   });
 });
 
@@ -268,13 +287,13 @@ describe("keamanan tambahan", () => {
 
   it("logout menghapus tenant terakhir dari localStorage", async () => {
     go("/");
-    localStorage.setItem("erp.lastTenantId", T1);
+    writeLastTenant(TOKEN.user.id, T1);
     const fetchFn = mockApi({ [REFRESH]: () => jsonResponse(200, TOKEN), "POST /api/v1/auth/logout": () => jsonResponse(204) });
     render(<App fetchFn={fetchFn} />);
     await screen.findByRole("heading", { level: 1 });
     fireEvent.click(screen.getByRole("button", { name: "Menu profil" }));
     fireEvent.click(await screen.findByRole("button", { name: "Keluar" }));
     await waitFor(() => expect(window.location.pathname).toBe("/login"));
-    expect(localStorage.getItem("erp.lastTenantId")).toBeNull();
+    expect(readLastTenant(TOKEN.user.id)).toBeNull();
   });
 });

@@ -1,27 +1,29 @@
-/** Tenant terakhir yang dipakai: hanya ID (bukan token/rahasia), per-browser; selalu aman bila storage tak tersedia. */
-const KEY = "erp.lastTenantId";
+import { userKey } from "./userStorage";
+
+/** Tenant terakhir yang dipakai: hanya ID (bukan token/rahasia), per pengguna di browser ini; aman bila storage tak tersedia. */
+const keyOf = (userId: string) => userKey({ user: { id: userId }, activeTenantId: null }, "lastTenant");
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
-export function readLastTenant(): string | null {
+export function readLastTenant(userId: string): string | null {
   try {
-    const v = localStorage.getItem(KEY);
+    const v = localStorage.getItem(keyOf(userId));
     return v && UUID.test(v) ? v : null;
   } catch {
     return null;
   }
 }
 
-export function writeLastTenant(id: string): void {
+export function writeLastTenant(userId: string, id: string): void {
   try {
-    localStorage.setItem(KEY, id);
+    localStorage.setItem(keyOf(userId), id);
   } catch {
     /* storage diblokir: abaikan */
   }
 }
 
-export function clearLastTenant(): void {
+export function clearLastTenant(userId: string): void {
   try {
-    localStorage.removeItem(KEY);
+    localStorage.removeItem(keyOf(userId));
   } catch {
     /* abaikan */
   }

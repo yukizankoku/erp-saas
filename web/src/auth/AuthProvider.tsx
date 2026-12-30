@@ -285,7 +285,7 @@ export function AuthProvider({ children, fetchFn }: { children: ReactNode; fetch
           try {
             await applySwitch(used, list[0]!.tenant_id);
             active = list[0]!.tenant_id;
-            writeLastTenant(active);
+            if (owner) writeLastTenant(owner, active);
           } catch {
             needs = true;
           }
@@ -353,7 +353,7 @@ export function AuthProvider({ children, fetchFn }: { children: ReactNode; fetch
       await applySwitch(api, tenantId);
       renewClient();
       apiRef.current.setAccessToken(tokenRef.current);
-      writeLastTenant(tenantId);
+      if (userRef.current) writeLastTenant(userRef.current, tenantId);
       setActive(tenantId);
       setTenantSelectionRequired(false);
       setSessionNotice((n) => (n === "user" ? n : null)); // pengguna baru yang masih harus memilih tenant tetap diberi tahu
@@ -373,6 +373,7 @@ export function AuthProvider({ children, fetchFn }: { children: ReactNode; fetch
   }, [status, refreshSession]);
 
   const logout = useCallback(async () => {
+    const owner = userRef.current;
     clearDrafts(); // tidak menunggu jaringan; diulang di bawah untuk isian yang diketik selagi menunggu
     try {
       await api.client.POST("/api/v1/auth/logout");
@@ -382,7 +383,7 @@ export function AuthProvider({ children, fetchFn }: { children: ReactNode; fetch
     navigate("/login", { replace: true });
     hadSession.current = false;
     setSessionExpired(false);
-    clearLastTenant();
+    if (owner) clearLastTenant(owner);
     clearDrafts();
     clear();
   }, [api, navigate, clear]);

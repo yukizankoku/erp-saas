@@ -18,7 +18,7 @@ export default function SelectTenant() {
   const { tenants, switchTenant, logout, sessionNotice, user } = useAuth();
   const { navigate, search } = useRouter();
   const list = tenants ?? [];
-  const last = readLastTenant();
+  const last = readLastTenant(user?.id ?? "");
   const [chosen, setChosen] = useState<string>(() => (list.some((x) => x.tenant_id === last) ? last! : (list[0]?.tenant_id ?? "")));
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
