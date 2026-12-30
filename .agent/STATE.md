@@ -103,9 +103,8 @@
   halaman Persetujuan tidak mengikuti perusahaan aktif (`NO_COMPANY` di `companyStore.ts`), ada filter perusahaan. `module_enabled(company_id=)` = modul di perusahaan datanya.
 - **Run 2026-12-30T1621:** **#361 ditutup** (#363 `b83c323`, ADR 0018): cakupan kotak masuk disaring di SQL, `truncated` bila batas 1000 tercapai; tautan dokumen
   memuat `?company=` (dibaca `CompanyContext`). **#353 ditutup** (#364 `4945363`, ADR 0019): preferensi di `localStorage` WAJIB lewat `auth/userStorage.ts` (kunci per pengguna).
-- **Run 2026-12-30T1811 (mode hemat):** **#367 ditutup** (#369 `3fbe88a`, ADR 0019 §3 addendum): saved view pribadi di server (`saved_views`, migrasi `0030`,
-  `/api/v1/views`, maks. 50/pengguna/model, `__audit_disabled__`, butuh izin `view` model via `meta.service.authorize_model`). Web memindah localStorage sekali.
-  PR #368 ditutup: gitleaks positif palsu (`access.company_id` sebagai argumen) → tulis ulang baris, bukan `.gitleaksignore`. Sisa #21: view bersama (PO), aksi massal filter, keyset.
+- **Run 2026-12-30T1811:** **#367 ditutup** (#369 `3fbe88a`, ADR 0019 §3): saved view di server (`saved_views`, migrasi `0030`, `/api/v1/views`, maks. 50, tak diaudit,
+  izin `view` via `meta.service.authorize_model`). Gitleaks positif palsu → tulis ulang baris, bukan `.gitleaksignore`. Sisa #21: view bersama (PO), aksi massal filter, keyset.
 - **#165 ADR 0020 Diterima** (PO 25 Des): Trial 30 hr (PO 26 Des, migrasi `0021`; awalnya 14)/5 user/1 co/2 cab/2 gdg/200 MB; tenant lama `business`; audit lihat 90 hr,
   simpan fisik min 1 thn; baca-saja +profil/password/MFA/paket; arsip 30 hr→purge manual; user suspend tak dihitung. Tugas 1–7, 8A, 9, 10A, 10B selesai (`lifecycle` belum terjadwal: butuh secret owner → PO). 8B, 11 belum ada issue. Job partisi audit (8) tak mendesak (partisi s.d. 2028-12; butuh jalur owner). Nit #171 masih terbuka.
 ## Berikutnya (urutan)
@@ -138,16 +137,14 @@
 - Uji web yang memicu muat ulang `ListView`: bungkus pengecekan jumlah GET dengan `waitFor` (CI #230 sempat gagal).
 - **Suite backend terbagi (#292, PR #296):** `uv run pytest --shard 1/3` per file, tiap bagian butuh cluster PostgreSQL sendiri (lokal: `PG_DEV_PORT`/`PG_DEV_DIR` berbeda). CI ±6 mnt; check `test` = gabungan
   `suite` + `checks`. File sangat lambat: tambahkan bobotnya di `tests/sharding.py` (`HEAVY`).
-- Uji backend akhir di DB **baru** dengan `CI=true` (grant sisa DB lokal menutupi fixture yang kurang).
-- Tenant test tanpa baris paket = fail-closed (batas 0, baca-saja): fixture pakai `unlimited_plan` (conftest) kecuali menguji paket.
+- Uji backend akhir di DB **baru** dengan `CI=true`. Tenant test tanpa baris paket = fail-closed: fixture pakai `unlimited_plan` kecuali menguji paket.
 - Sesi agent cloud tidak bisa TCP ke Postgres Neon (hanya HTTPS); uji Neon lewat GitHub Actions (`neon-smoke`).
   Migrasi produksi: push commit ke `ops/db-migrate` → PO approve environment `db-production` (runbook neon.md).
   Token agent tidak bisa approve deployment (403) — harus PO di UI.
 - **Neon paket gratis: maks. 10 branch.** Cadangan `pre-migrate-*` hidup 7 hari; bila penuh, `smoke` dan migrasi produksi gagal. Menghapus cadangan butuh izin PO.
-- PostgreSQL uji lokal: `PG_DEV_DIR=/var/tmp/erp-pg eval "$(scripts/dev_pg.sh)"` — jangan di bawah `/tmp/claude-0`
+- Operasi agent: `.agent/ROUTINES.md`. PostgreSQL uji lokal: `PG_DEV_DIR=/var/tmp/erp-pg eval "$(scripts/dev_pg.sh)"` — jangan di bawah `/tmp/claude-0`
   (izinnya berkala kembali ke 700 → server crash).
 - GitHub **tidak menjalankan workflow `pull_request` bila PR konflik** (`mergeable_state: dirty`) → selesaikan konflik
   (merge develop ke branch), bukan close/reopen.
 - **Header keamanan web (#291, PR #297):** `vercel.json` harus persis sama dengan `scripts/check-web-headers.mjs` (dicek saat build). Skrip/gaya inline diblokir CSP; `vite preview` memakai header itu.
-- Uji migrasi naik/turun hanya di DB bersih: user ber-MFA dari data test membuat downgrade `0005` menolak (ADR 0007).
-- Operasi agent: lihat `.agent/ROUTINES.md`.
+- Uji migrasi naik/turun hanya di DB bersih (user ber-MFA membuat downgrade `0005` menolak, ADR 0007).
