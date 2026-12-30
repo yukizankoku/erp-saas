@@ -646,21 +646,19 @@ class CustomFieldService:
         nilai lama di company lain masuk log audit apa adanya."""
         await ensure_tenant_bound(self.session)
         table = CustomFieldDefinition
-        key = sa.tuple_(table.model_key, table.field_key)
+        own = table.tenant_id == require_tenant_id(), table.company_id == company_id
+        models = sa.select(table.model_key).where(*own).distinct().order_by(table.model_key)
+        for model_key in (await self.session.scalars(models)).all():
+            await self._lock(model_key)  # sebelum membaca: tanda bisa sedang dipasang
         marked = (
             sa.select(table.model_key, table.field_key)
-            .where(
-                table.tenant_id == require_tenant_id(),
-                table.company_id == company_id,
-                table.personal.is_(True),
-            )
+            .where(*own, table.personal.is_(True))
             .distinct()
         )
         keys = [(row.model_key, row.field_key) for row in await self.session.execute(marked)]
         if not keys:
             return
-        for model_key in sorted({model for model, _ in keys}):
-            await self._lock(model_key)
+        key = sa.tuple_(table.model_key, table.field_key)
         others = sa.select(table).where(
             table.tenant_id == require_tenant_id(),
             key.in_(keys),

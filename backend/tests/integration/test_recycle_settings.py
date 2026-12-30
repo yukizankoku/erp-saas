@@ -1,6 +1,7 @@
 # ruff: noqa: F811
 """Purge perusahaan/cabang yang punya pengaturan (#323, CORE-REC-05, ADR 0013 §5)."""
 
+import asyncio
 from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 from typing import Any
@@ -17,6 +18,7 @@ from app.core.ids import uuid7
 from app.core.tenancy.context import tenant_context
 from app.core.tenancy.scope import DataScope
 from app.framework.custom_fields.models import CustomFieldDefinition
+from app.framework.custom_fields.service import CustomFieldService
 from app.framework.recycle import run_purge_job
 from app.modules.approval.models import (
     ApprovalFlow,
@@ -210,6 +212,43 @@ async def test_personal_mark_outlives_the_company_that_set_it(
         assert {(m.field_key, m.personal) for m in marks} == {
             ("hobby", True), ("gone", True), ("color", False),
         }  # fmt: skip
+
+
+async def test_mark_set_while_the_purge_runs_is_kept(
+    app: Any, client: httpx.AsyncClient, admin_engine: AsyncEngine, world: World, factory: Factory
+) -> None:
+    company = world.company_y
+    field = {"model_key": "org.company", "field_type": "text", "label": {"id": "A", "en": "A"}}
+    marked = CustomFieldDefinition(id=uuid7(), field_key="hobby", company_id=company, **field)
+    shared = CustomFieldDefinition(id=uuid7(), field_key="hobby", **field)
+    marked_id, shared_id = marked.id, shared.id
+    async with AsyncSession(admin_engine) as session:
+        with tenant_context(world.tenant_id, user_id=world.owner_id):
+            session.add_all([marked, shared])
+            await session.commit()
+    await _delete_company(factory, world, company)
+    h = await _hdr(app, client, admin_engine, world, [VIEW, PURGE, *COMPANY])
+    waiting = text("SELECT count(*) FROM pg_locks WHERE NOT granted")
+    async with AsyncSession(admin_engine) as editor, admin_engine.connect() as watch:
+        with tenant_context(world.tenant_id, user_id=world.owner_id):
+            await CustomFieldService(editor)._lock("org.company")
+            row = await editor.get_one(CustomFieldDefinition, marked_id)
+            row.personal = True
+            await editor.flush()
+        purge = asyncio.create_task(client.delete(f"{API}/companies/{company}", headers=h))
+        for _ in range(200):  # sampai purge menunggu perubahan ini
+            if await watch.scalar(waiting):
+                break
+            await asyncio.sleep(0.02)
+        else:
+            pytest.fail("purge tidak menunggu perubahan definisi")
+        await editor.commit()
+        r = await purge
+        assert r.status_code == 204, r.text
+    async with admin_engine.connect() as conn:
+        assert await conn.scalar(
+            text("SELECT personal FROM custom_field_definitions WHERE id = :i"), {"i": shared_id}
+        )
 
 
 @pytest.mark.parametrize("table", ["companies", "branches", "warehouses"])
