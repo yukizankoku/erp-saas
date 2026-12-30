@@ -250,4 +250,23 @@ describe("tampilan dan favorit di browser yang sama (#353)", () => {
     expect(favorites()).toBeInTheDocument();
     await waitFor(() => expect(viewButton()).toBeInTheDocument());
   });
+
+  it("tampilan tersimpan tidak terbawa ke tenant lain milik pengguna yang sama, favorit terbawa", async () => {
+    setup(ANI, { ani: TENANTS, next: TENANTS }, {}, "/demo/items");
+    await menuReady();
+    await screen.findByLabelText("Nama tampilan");
+    fireEvent.click(screen.getByRole("button", { name: `Tambah ${FAVORITE} ke favorit` }));
+    fireEvent.change(screen.getByRole("searchbox", { name: /Cari (?!menu)/ }), { target: { value: "PT Rahasia" } });
+    fireEvent.change(screen.getByLabelText("Nama tampilan"), { target: { value: "Punya Ani" } });
+    fireEvent.click(screen.getByRole("button", { name: "Simpan tampilan saat ini" }));
+    expect(viewButton()).toBeInTheDocument();
+
+    fireEvent.change(screen.getByLabelText("Ganti tenant"), { target: { value: T2 } });
+    await waitFor(() => expect(screen.getByLabelText("Ganti tenant")).toHaveValue(T2));
+    await menuReady();
+    expect(favorites()).toBeInTheDocument();
+    await goToList();
+    expect(viewButton()).toBeNull();
+    expect(screen.queryByDisplayValue("PT Rahasia")).toBeNull();
+  });
 });
