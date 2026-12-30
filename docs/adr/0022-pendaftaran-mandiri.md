@@ -42,7 +42,8 @@ tenant lain, dan tanpa memberi tahu siapa saja yang sudah menjadi pelanggan.
 - **Sisa risiko undangan:** mendaftar lewat tautan salinan untuk email yang sudah punya akun tetap ditolak 409, jadi admin
   masih bisa menebak dengan mencoba mendaftarkan. Biayanya satu undangan per email dan, bila emailnya bebas, sebuah akun
   yang bisa diambil alih pemiliknya; kegagalan lain dijawab sama untuk keduanya. Pemilik email yang mengambil
-  alih akun masih melihat tenant asing di daftar tenantnya, dan belum bisa keluar sendiri dari sana.
+  alih akun masih melihat tenant asing di daftar tenantnya. Anggota tidak bisa keluar sendiri (keputusan PO 31 Des 2026,
+  #395); hanya admin tenant itu yang bisa menonaktifkannya.
 - **Email undangan semua tenant Trial dibatasi bersama-sama** (#389): 20 per hari (`TRIAL_INVITE_EMAILS_PER_DAY`), karena satu
   orang bisa membuat beberapa tenant. Bila habis, undangan tetap bisa dikirim lewat tautan; paket berbayar tidak terhalang.
   Email undangan juga keluar setelah email lain, seperti email pendaftaran. Sisa risiko: dua tenant Trial cukup untuk
