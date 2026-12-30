@@ -1,7 +1,7 @@
 # STATE — status terkini proyek
 > Diperbarui setiap checkpoint oleh PM Agent. Maks. 150 baris; ganti isi lama, jangan menumpuk riwayat.
 
-**Diperbarui:** 2026-12-31 WIB (run 2026-12-31T0219 manual; purge perusahaan beserta pengaturannya #323, field kustom di syarat alur #330)
+**Diperbarui:** 2026-12-31 WIB (run 2026-12-31T0422 manual; syarat alur pada field terbatas #410, hak hapus `iam_*` #408)
 **Fase aktif:** 1 — Platform Inti · **Mode:** active
 **Batas pemakaian:** berhenti bila mingguan ≥ 65% Sen–Jum; Sab–Min WIB s.d. 100% (keputusan PO 25 Nov). Terakhir: mingguan 6% (30 Nov 20:42 WIB).
 
@@ -13,7 +13,7 @@
 - #71 lampiran via `require_permission` (PR #116); #87 GC lampiran; #88 prune throttles; #21 B1 saved view (PR #106);
   #17 B web notifikasi (PR #108); #18 B2 bahasa web (PR #103). Sisa #69: `stat`/HEAD storage. Status "Vercel" `pending` — abaikan.
 - **Merged PO 14 Des:** PR #74 (tenant di token, migrasi `0008`), #80 (Recycle Bin, migrasi `0012`), #97 (API org + `X-Company-Id`), #100 (API
-  menu/konfigurasi modul), #96 (pemilih tenant web). Head migrasi develop = `0032`; Neon produksi = `0031` (31 Des, run 52797153461; `0032` menunggu izin PO).
+  menu/konfigurasi modul), #96 (pemilih tenant web). Head migrasi develop = `0033`; Neon produksi = `0031`; run 52842507334 (`0032`) menunggu PO approve, `0033` menunggu izin PO.
 - #18 kurs & mata uang (PR #101/#118/#119, ADR 0016, migrasi `0014`), #17 A notifikasi (PR #104, ADR 0017, migrasi `0015`), #8 B menu web (PR #121), #65 profil (PR #122, migrasi `0016`).
 - #16 approval bagian A (PR #123, ADR 0018, migrasi `0017`: 6 tabel RLS FORCE, `approval_actions` append-only): hook `__approval__` + `approval_status` milik
   engine (409 `record.approval_pending`). Default fail-closed: tak ada route cocok → 422 `approval.no_route` (auto-approve hanya bila
@@ -22,12 +22,9 @@
   UI-META-1/3, audit `login` per tenant, halaman paket, penomoran, seri unik (migrasi `0019`). Sisa: Sentry (PO), GC unggahan logo yatim, guard GUC 42501 (#171). Detail: git log/ADR.
 - **Sesi PO 26 Des (run 2026-12-26T1559, manual):** #151, #82 (migrasi `0013`), #94, #98, #128, #193 (ADR 0020 Keputusan PO 8–10, migrasi `0020`; offline `--sql`
   melewati sinkronisasi role), #195 (#72 butir 4: batas scope aktor saat memberi akses), #196 (trial 30 hari, migrasi `0021`). Detail: git log/ADR.
-- **Run 2026-12-26T1852:** #203 (#201) semua penulis IAM ambil advisory lock `iam_authz:<tenant>` PERTAMA (ADR 0008); #204 (#190) pemilih company/cabang by nama;
-  #205 (#192) meta memuat field kustom (`meta/custom_fields.py`). Detail: git log/ADR.
-- **Run 2026-12-27T0033 (manual):** ADR 0020 tugas 3, 5, 6: #215 kuota lampiran, #218 kuota user/company/cabang/gudang (`framework/plan_quota.py`), #219 mode baca-saja
-  (`allow_when_read_only`/`allow_when_archived` + meta-test). Tanpa migrasi.
-- **Run 2026-12-27T0511:** ADR 0020 tugas 4, 8A, 10B: #208 retensi audit per paket (`visible_since` wajib di `AuditService`), #211 allowlist modul paket, #223 banner
-  trial/baca-saja/arsip (`web/src/plan/`). Web: pakai `isForbidden` (`auth/errors.ts`), jangan `status === 403`, karena `plan.read_only` bukan larangan izin. Detail: git log.
+- **Run 26 Des 1852 – 27 Des 0511:** #203 semua penulis IAM ambil advisory lock `iam_authz:<tenant>` PERTAMA (ADR 0008); #204, #205 meta memuat field kustom;
+  ADR 0020 tugas 3–6, 8A, 10B: kuota (`framework/plan_quota.py`), mode baca-saja (`allow_when_read_only`/`allow_when_archived` + meta-test), retensi audit
+  (`visible_since` wajib di `AuditService`), allowlist modul, banner. Web: pakai `isForbidden`, jangan `status === 403` (`plan.read_only` bukan larangan izin).
 - **Run 2026-12-27T1011 (terjadwal):** #226 (#213) batas unggahan `pending` per user, #228 (#227) halaman `/audit`, #230 (#225) UI-META-4A `ListView` dari API meta. Detail: git log/ADR.
 - **Run 2026-12-27T1258 (manual):** #233 (#232 ditutup) katalog `en` lazy (`loadLocale`), anggaran JS awal ≤ 200 KB + chunk lazy ≤ 100 KB. #234 (#224
   ditutup) role uji menyalin grant `app_runtime` dari katalog. #235 (#217 ditutup) guard flush kuota (`PlanQuotaNotChecked`); `bulk_*` dilarang di `app/`. #237 (#229 butir 2–3) kuota lampiran `pending` dan restore induk (ADR 0009 addendum).
@@ -100,12 +97,15 @@
 - **Run 2026-12-31T0219:** **#323 ditutup** (#409 `e1081a5`, ADR 0013 §5, migrasi `0032`): tabel pengaturan ber-FK CASCADE ke company/cabang/gudang, didaftarkan di `SETTINGS`
   (`test_recycle_settings.py`); dokumen tetap RESTRICT. Baris yang memuat aturan se-tenant (tanda `personal`) dipindah dulu sebelum purge. Induk aktif tak bisa di-DELETE (trigger).
   **#330 ditutup** (#411 `80ebcb7`, ADR 0018 §2-3): nilai `custom.*` tak disalin ke pengajuan; syarat pada field terbatas atau tak dikenal ditolak. Sisa: #410, #408 (hak DELETE `iam_*`).
+- **Run 2026-12-31T0422:** **#410 ditutup** (#413 `7d9c088`, ADR 0018 §2): `usage.flows` saat field dibatasi; `condition_hidden` bagi yang bukan pengatur alur. Sebelum rilis
+  pertama: pastikan tak ada `custom.*` di `approval_requests.context_snapshot`. **#408 ditutup** (#415 `da32cec`, migrasi `0033`): `app_runtime` tanpa DELETE di `iam_*`; tabel baru yang
+  boleh dihapus didaftarkan di `test_iam_delete_grants.py`. Lanjutan: #414 (PO). **#287** siap di PR terbuka, menunggu PO (riwayat perusahaan bagi pemegangnya).
 - **#165 ADR 0020 Diterima** (PO 25 Des): Trial 30 hr (PO 26 Des, migrasi `0021`; awalnya 14)/5 user/1 co/2 cab/2 gdg/200 MB; tenant lama `business`; audit lihat 90 hr,
   simpan fisik min 1 thn; baca-saja +profil/password/MFA/paket; arsip 30 hr→purge manual; user suspend tak dihitung. Tugas 1–7, 8A, 9, 10A, 10B selesai (`lifecycle` belum terjadwal: butuh secret owner → PO). 8B, 11 belum ada issue. Job partisi audit (8) tak mendesak (partisi s.d. 2028-12; butuh jalur owner). Nit #171 masih terbuka.
 ## Berikutnya (urutan)
 0. Pekerja job (`get_job_runner`) belum ada di deployment: pengingat, purge, dan GC hanya mengantre (#248 butir 3, #247).
 1. #26 sisa: template industri dan data contoh (menunggu modul Akuntansi), panduan perusahaan pertama. #25 backup. #21 sisa: view bersama (PO), aksi massal dari filter.
-   Syarat modul dokumen keuangan sudah lengkap. Kecil: #410, #408. #23 terbuka hanya untuk menutup milestone Fase 1.
+   Syarat modul dokumen keuangan sudah lengkap. Kecil: #274, #414 (PO). #23 terbuka hanya untuk menutup milestone Fase 1.
    Lalu 8B job `audit.prune_partitions` (jalur owner; tak mendesak s.d. 2027). Penulis IAM baru WAJIB `_serialize_authz_changes` pertama (ADR 0008);
    penambahan record ber-kuota hanya lewat repository/`ensure_capacity` (guard flush menolak selain itu, ADR 0020 §5 + catatan #217).
 2. #16 sisa: tautan email, HR. Detail undangan: ADR 0008 addendum. **Sebelum pendaftaran dibuka** (keputusan PO):
