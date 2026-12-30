@@ -149,6 +149,12 @@ def normalize_email(email: str) -> str:
     return email.strip().lower()
 
 
+def mailbox_of(email: str) -> str:
+    """Kunci batas laju per kotak surat: `a+1@x` = `a@x`, label `+` sampai ke tempat yang sama."""
+    local, _, domain = email.rpartition("@")
+    return f"{local.split('+')[0]}@{domain}"
+
+
 def mask_email(email: str) -> str:
     """`a***@domain` — log keamanan tanpa alamat lengkap (bisa saja berisi password salah ketik)."""
     local, sep, domain = email.partition("@")

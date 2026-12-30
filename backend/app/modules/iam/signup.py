@@ -28,6 +28,7 @@ from app.modules.auth.services import (
     create_user,
     hash_new_password,
     ip_rate_key,
+    mailbox_of,
     mask_email,
     normalize_email,
 )
@@ -37,7 +38,11 @@ from app.modules.iam.provisioning import provision_tenant
 LINK_HOURS = 24
 # (maks. permintaan, panjang jendela detik), lihat `AuthService.enforce_rate`.
 REQUEST_PER_IP = (10, 3600)
+# Seluruh server: siapa saja bisa memicu email ini, jadi jumlahnya dibatasi supaya kuota pengirim
+# email tidak habis untuk pendaftaran.
+REQUEST_TOTAL = (100, 3600)
 REQUEST_PER_EMAIL = (3, 3600)
+REQUEST_PER_EMAIL_DAILY = (5, 86_400)
 TOKEN_PER_IP = (20, 900)
 CREATE_PER_IP = (5, 86_400)
 _MAX_TOKEN_CHARS = 128
@@ -67,8 +72,12 @@ async def request(auth: AuthService, email: str, meta: RequestMeta, lang: str) -
     session = auth.session
     email = normalize_email(email)
     await auth.enforce_rate("signup-ip", ip_rate_key(meta.ip_address), REQUEST_PER_IP)
+    # Sebelum batas per email: 429 di sini tidak bergantung pada alamatnya.
+    await auth.enforce_rate("signup-total", "all", REQUEST_TOTAL)
+    mailbox = mailbox_of(email)
     try:
-        await auth.enforce_rate("signup-email", email, REQUEST_PER_EMAIL)
+        await auth.enforce_rate("signup-email", mailbox, REQUEST_PER_EMAIL)
+        await auth.enforce_rate("signup-email-day", mailbox, REQUEST_PER_EMAIL_DAILY)
     except TooManyAttempts:
         return  # diam-diam: 429 di sini memberi tahu bahwa alamat ini sudah dicoba orang lain
     now = _now()
@@ -137,6 +146,7 @@ async def complete(
         session, name=company_name, slug=tenant_slug(company_name), owner_user_id=user.id
     )
     signup.used_at = _now()
+    signup.email = mask_email(signup.email)  # alamat utuhnya sudah ada di akunnya
     signup.industry = industry
     signup.created_tenant_id = tenant.id
     _log(session, "signup.completed", meta, user_id=user.id, tenant_id=str(tenant.id))

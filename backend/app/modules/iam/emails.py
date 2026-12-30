@@ -101,5 +101,5 @@ def render_signup_existing(
 
 
 register_template(INVITATION, render_invitation)
-register_template(SIGNUP_LINK, render_signup_link)
-register_template(SIGNUP_EXISTING, render_signup_existing)
+register_template(SIGNUP_LINK, render_signup_link, yields=True)
+register_template(SIGNUP_EXISTING, render_signup_existing, yields=True)

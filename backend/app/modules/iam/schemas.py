@@ -284,9 +284,18 @@ class InvitationToken(BaseModel):
     token: SecretStr
 
 
-# Nama orang atau perusahaan: satu baris, tanpa karakter kontrol/format.
+def _visible(name: str) -> str:
+    if not any(char.isalnum() and not _hidden(char) for char in name):
+        raise ValueError("name needs at least one letter or digit")
+    return name
+
+
+# Nama orang atau perusahaan: satu baris yang terbaca, tanpa karakter kontrol/format.
 OneLineName = Annotated[
-    str, BeforeValidator(clean_full_name), StringConstraints(min_length=1, max_length=200)
+    str,
+    BeforeValidator(clean_full_name),
+    StringConstraints(min_length=1, max_length=200),
+    AfterValidator(_visible),
 ]
 
 

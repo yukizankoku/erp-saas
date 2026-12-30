@@ -13,8 +13,9 @@ from sqlalchemy import text
 from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import AsyncEngine
 
+from app.core.adapters.mailer import MemoryMailer
 from app.core.config import get_settings
-from app.core.email_outbox import render_template
+from app.core.email_outbox import OutboxDispatcher, render_template
 from app.modules.auth.services import prune_expired_signups
 from app.modules.iam.signup import tenant_slug
 from tests.integration.iam_helpers import PASSWORD, new_user
@@ -124,7 +125,7 @@ async def test_signup_creates_account_tenant_roles_and_trial(
         "active", True, "owner",
     )  # fmt: skip
     assert tenant["email_verified_at"] and tenant["used_at"] and tenant["industry"] == "trading"
-    assert tenant["email"] == email
+    assert tenant["email"] == "d***@example.com"  # alamat utuhnya cukup di akunnya
     login = await opened.post("/api/v1/auth/login", json={"email": email, "password": PASSWORD})
     mine = await opened.get(
         "/api/v1/auth/tenants", headers={"Authorization": f"Bearer {login.json()['access_token']}"}
@@ -197,7 +198,8 @@ async def test_rejected_details_create_nothing(
     token = await _token(opened, admin_engine, email)
     for bad in (
         {"password": "pendek"}, {"company_name": "  "}, {"company_name": "PT\nMaju"},
-        {"company_name": "x" * 201}, {"industry": "lain"}, {"full_name": ""}, {"plan": "business"},
+        {"company_name": "x" * 201}, {"company_name": "\u3164"},
+        {"company_name": "..."}, {"industry": "lain"}, {"full_name": ""}, {"plan": "business"},
     ):  # fmt: skip
         assert (await _complete(opened, token, **bad)).status_code == 422, bad
     assert await _rows(admin_engine, "SELECT id FROM users WHERE email = :e", e=email) == []
@@ -206,9 +208,12 @@ async def test_rejected_details_create_nothing(
 
 async def test_rate_limits(opened: httpx.AsyncClient, admin_engine: AsyncEngine) -> None:
     email = _email()
-    for _ in range(5):  # per email: diam-diam, jawabannya tetap sama
-        assert (await opened.post(API, json={"email": email})).status_code == 202
-    assert len(await _outbox(admin_engine, email)) == 3
+    name, _, domain = email.partition("@")
+    aliases = [email, f"{name}+a@{domain}", f"{name}+b@{domain}", f"{name}+c@{domain}", email]
+    for alias in aliases:  # per kotak surat: diam-diam, jawabannya tetap sama
+        assert (await opened.post(API, json={"email": alias})).status_code == 202
+    sent = [len(await _outbox(admin_engine, alias)) for alias in aliases[:4]]
+    assert sent == [1, 1, 1, 0]
     tokens = [await _token(opened, admin_engine, _email()) for _ in range(5)]
     assert (await opened.post(API, json={"email": _email()})).status_code == 429  # per IP
     async with admin_engine.begin() as conn:
@@ -216,6 +221,34 @@ async def test_rate_limits(opened: httpx.AsyncClient, admin_engine: AsyncEngine)
     tokens.append(await _token(opened, admin_engine, _email()))
     codes = [(await _complete(opened, token)).status_code for token in tokens]
     assert codes == [201] * 5 + [429]
+
+
+async def test_total_limit_does_not_depend_on_the_address(
+    opened: httpx.AsyncClient, admin_engine: AsyncEngine, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async with admin_engine.begin() as conn:
+        await conn.execute(text("DELETE FROM auth_throttles"))
+    monkeypatch.setattr("app.modules.iam.signup.REQUEST_TOTAL", (4, 3600))
+    known = _email()
+    for _ in range(4):  # yang keempat sudah melewati batas per email
+        assert (await opened.post(API, json={"email": known})).status_code == 202
+    codes = [(await opened.post(API, json={"email": e})).status_code for e in (known, _email())]
+    assert codes == [429, 429]
+
+
+async def test_sign_up_mail_never_delays_password_resets(
+    opened: httpx.AsyncClient, factory: Factory, admin_engine: AsyncEngine
+) -> None:
+    async with admin_engine.begin() as conn:
+        await conn.execute(text("DELETE FROM email_outbox"))
+    _, account = await new_user(admin_engine)
+    for _ in range(3):
+        await _token(opened, admin_engine, _email())
+    reset = await opened.post("/api/v1/auth/password-reset/request", json={"email": account})
+    assert reset.status_code == 202
+    mailer = MemoryMailer()
+    await OutboxDispatcher(factory, mailer, get_settings()).dispatch(limit=1)
+    assert [m.to for m in mailer.sent] == [(account,)]
 
 
 async def test_runtime_role_can_only_add_tenants(
@@ -259,18 +292,23 @@ async def test_unfinished_signups_are_forgotten(
     stale, recent, finished = _email(), _email(), _email()
     for email in (stale, recent, finished):
         token = await _token(opened, admin_engine, email)
-    assert (await _complete(opened, token)).status_code == 201
+    done = await _complete(opened, token)
+    assert done.status_code == 201
+    params = {"stale": stale, "recent": recent, "t": done.json()["tenant_id"]}
     async with admin_engine.begin() as conn:
         sql = (
-            "UPDATE auth_signups SET expires_at = now() - interval '25 hours' WHERE email = ANY(:e)"
+            "UPDATE auth_signups SET expires_at = now() - interval '25 hours' "
+            "WHERE email = :stale OR created_tenant_id = :t"
         )
-        await conn.execute(text(sql), {"e": [stale, finished]})
+        await conn.execute(text(sql), {"stale": stale, "t": params["t"]})
     async with factory() as session:
         assert await prune_expired_signups(session) >= 1
         await session.commit()
-    sql = "SELECT email FROM auth_signups WHERE email = ANY(:e)"
-    left = await _rows(admin_engine, sql, e=[stale, recent, finished])
-    assert {r["email"] for r in left} == {recent, finished}
+    sql = (
+        "SELECT email FROM auth_signups WHERE email IN (:stale, :recent) OR created_tenant_id = :t"
+    )
+    left = {r["email"] for r in await _rows(admin_engine, sql, **params)}
+    assert left == {recent, "d***@example.com"}
 
 
 def test_slug_is_valid_and_never_reveals_whether_a_name_is_taken() -> None:

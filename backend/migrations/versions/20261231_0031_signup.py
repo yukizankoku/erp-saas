@@ -24,7 +24,7 @@ CREATE_TENANT_FN = """
 CREATE FUNCTION platform_create_tenant(p_name text, p_slug text) RETURNS uuid
 LANGUAGE plpgsql
 SECURITY DEFINER
-SET search_path = pg_catalog, public, pg_temp
+SET search_path = pg_catalog, pg_temp
 AS $fn$
 DECLARE
   v_id uuid;

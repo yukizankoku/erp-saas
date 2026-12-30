@@ -33,7 +33,7 @@ async def test_up_down_up_and_runtime_grants(clean_db: AsyncEngine) -> None:  # 
                 )
             )
         ).one()
-        assert fn[0] is True and fn[1] == ["search_path=pg_catalog, public, pg_temp"]
+        assert fn[0] is True and fn[1] == ["search_path=pg_catalog, pg_temp"]
         assert not [a for a in fn[2] if a.startswith("=")], fn[2]  # PUBLIC tanpa EXECUTE
         assert any(a.startswith(f"{ROLE}=X/") for a in fn[2]), fn[2]
     async with clean_db.begin() as conn:

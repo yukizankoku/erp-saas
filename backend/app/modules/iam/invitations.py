@@ -49,6 +49,7 @@ from app.modules.auth.services import (
     create_user,
     hash_new_password,
     ip_rate_key,
+    mailbox_of,
     mask_email,
     normalize_email,
 )
@@ -298,13 +299,10 @@ async def _manageable(
 
 
 async def _limit_email(delivery: EmailDelivery, email: str) -> None:
-    """Setelah guard dan sebelum menulis apa pun (lihat `enforce_rate`). `a+1@x` = `a@x`: label
-    `+` sampai ke kotak surat yang sama."""
-    local, _, domain = email.rpartition("@")
-    mailbox = f"{local.split('+')[0]}@{domain}"
+    """Setelah guard dan sebelum menulis apa pun (lihat `enforce_rate`)."""
     limit = delivery.auth.enforce_rate
     await limit("invite-tenant", str(require_tenant_id()), EMAIL_PER_TENANT, commit=False)
-    await limit("invite-email", mailbox, EMAIL_PER_RECIPIENT, commit=False)
+    await limit("invite-email", mailbox_of(email), EMAIL_PER_RECIPIENT, commit=False)
 
 
 async def _is_listed(session: AsyncSession, email: str) -> bool:

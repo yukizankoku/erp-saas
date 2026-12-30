@@ -19,13 +19,19 @@ tenant lain, dan tanpa memberi tahu siapa saja yang sudah menjadi pelanggan.
    EXECUTE hanya untuk `app_runtime`) memeriksa isinya, membuat UUIDv7 sendiri, dan hanya bisa menambah baris aktif. Hak
    `app_runtime` di `tenants` tetap SELECT. `iam.provisioning.provision_tenant` adalah satu-satunya pemanggilnya.
 5. **`auth_signups`** (global, tanpa RLS): hash token, bukan tokennya; satu tautan aktif per email (yang baru mematikan yang
-   lama). Email yang tidak menyelesaikan pendaftaran dihapus sehari setelah tautannya kedaluwarsa. Barisnya mencatat tenant
-   yang dibuat dan pilihan industri, untuk template industri nanti.
+   lama). Email yang tidak menyelesaikan pendaftaran dihapus sehari setelah tautannya kedaluwarsa; yang selesai disamarkan,
+   karena alamat utuhnya sudah ada di akunnya. Penerima di `email_outbox` disamarkan setelah 30 hari, seperti email lain.
+   Barisnya mencatat tenant yang dibuat dan pilihan industri, untuk template industri nanti.
 6. **Slug** dibuat dari nama perusahaan dan selalu berakhiran acak. Slug polos akan membocorkan nama yang sudah terpakai.
-7. **Batas laju:** 10 permintaan per jam per IP, 3 per jam per email (diam-diam), dan 5 tenant per hari per IP.
+7. **Batas laju:** 10 permintaan per jam per IP, 100 per jam untuk seluruh server, 3 per jam dan 5 per hari per kotak surat
+   (`a+1@x` = `a@x`, diam-diam), dan 5 tenant per hari per IP. Email yang bisa dipicu tanpa akun dikirim setelah semua email
+   lain (`register_template(yields=True)`), supaya banjir permintaan tidak menahan email reset kata sandi.
 
 ## Konsekuensi
 - Email pendaftaran tidak memuat isian pengunjung, karena alamatnya belum terbukti miliknya.
+- **Sebelum dibuka** (menunggu keputusan PO, #384): undangan dirancang saat admin tenant masih pelanggan yang dikenal. Setelah
+  pendaftaran dibuka, siapa saja bisa menjadi admin dan (a) menduduki email orang lain lewat tautan undangan yang disalin,
+  (b) menebak email yang sudah punya akun, dan (c) mengirim banyak undangan. `CLIENT_IP_HEADER` juga wajib benar di produksi.
 - **Sisa risiko:** alamat berbeda milik orang yang sama (mis. `nama+1@gmail.com`) tetap bisa mendapat Trial baru. Tidak ada
   captcha; ditinjau lagi sebelum pendaftaran dibuka.
 - Belum ada: halaman web, perusahaan pertama (sementara dibuat di halaman Perusahaan setelah masuk), template industri, dan
