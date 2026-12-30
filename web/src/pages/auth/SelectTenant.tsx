@@ -15,7 +15,7 @@ import { useRouter } from "../../router";
 export default function SelectTenant() {
   const { t } = useI18n();
   const errorMessage = useErrorMessage();
-  const { tenants, switchTenant, logout } = useAuth();
+  const { tenants, switchTenant, logout, sessionNotice, user } = useAuth();
   const { navigate, search } = useRouter();
   const list = tenants ?? [];
   const last = readLastTenant();
@@ -41,6 +41,7 @@ export default function SelectTenant() {
 
   return (
     <AuthLayout title={t("tenant.picker.title")}>
+      {sessionNotice === "user" && <p role="status" className="mb-3 rounded-md bg-surface-2 p-2">{t("auth.user_changed_notice", { name: user?.full_name ?? "" })}</p>}
       {list.length === 0 ? (
         <p className="text-muted">{t("tenant.picker.none")}</p>
       ) : (

@@ -1,7 +1,7 @@
 import { getCurrentCompanyId, shouldSendCompanyHeader } from "../company/companyStore";
 import { createApiClient } from "@erp/api-client";
 import type { ApiClient, components } from "@erp/api-client";
-import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
+import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { ReactNode } from "react";
 
 import { useI18n } from "../i18n-context";
@@ -35,9 +35,9 @@ export interface AuthValue {
   tenantResolved: boolean;
   /** User punya >1 tenant dan belum memilih → arahkan ke /select-tenant. */
   tenantSelectionRequired: boolean;
-  /** Tenant aktif berubah tanpa aksi user di tab ini (mis. refresh / tab lain): tampilkan notice. */
-  tenantChangedNotice: boolean;
-  dismissTenantNotice: () => void;
+  /** Tenant aktif atau pengguna berubah tanpa aksi di tab ini (mis. refresh / tab lain): tampilkan notice. */
+  sessionNotice: "tenant" | "user" | null;
+  dismissSessionNotice: () => void;
   /** Daftar tenant gagal dimuat (jaringan/server). */
   tenantLoadFailed: boolean;
   retryTenants: () => Promise<void>;
@@ -88,10 +88,12 @@ export function AuthProvider({ children, fetchFn }: { children: ReactNode; fetch
   const [tenantResolved, setTenantResolved] = useState(false);
   const [tenantSelectionRequired, setTenantSelectionRequired] = useState(false);
   const [tenantEpoch, setTenantEpoch] = useState(0);
-  const [tenantChangedNotice, setTenantChangedNotice] = useState(false);
+  const [sessionNotice, setSessionNotice] = useState<AuthValue["sessionNotice"]>(null);
   const [tenantLoadFailed, setTenantLoadFailed] = useState(false);
   const activeRef = useRef<string | null>(null);
   const tokenRef = useRef<string | null>(null);
+  const userRef = useRef<string | null>(null);
+  const resolveRef = useRef<((token: string) => Promise<"ok" | "tenant">) | null>(null);
   /** Naik tiap switch-tenant berhasil: refresh yang dimulai sebelumnya sudah basi. */
   const switchGen = useRef(0);
   const setActive = useCallback((id: string | null) => {
@@ -101,15 +103,42 @@ export function AuthProvider({ children, fetchFn }: { children: ReactNode; fetch
 
   const doFetch = useMemo<typeof fetch>(() => fetchFn ?? ((...a) => globalThis.fetch(...a)), [fetchFn]);
   const inflight = useRef<Promise<string | null> | null>(null);
-  const apiRef = useRef<ApiClient | null>(null);
+  const sessionRef = useRef<{ refresh: () => Promise<string | null>; expire: () => void } | null>(null);
+  const createClient = useCallback(
+    () =>
+      createApiClient({
+        baseUrl: window.location.origin,
+        fetch: async (req) => {
+          req.headers.set("Accept-Language", localeRef.current);
+          // Company aktif; pemanggil yang sudah mengirim header eksplisit tidak ditimpa.
+          const cid = getCurrentCompanyId();
+          if (cid && !req.headers.has("X-Company-Id") && shouldSendCompanyHeader(req.url)) req.headers.set("X-Company-Id", cid);
+          const res = await doFetch(req);
+          void notePlanDenial(req, res);
+          return res;
+        },
+        refresh: async () => sessionRef.current?.refresh(),
+        onAuthFailure: () => sessionRef.current?.expire(),
+      }),
+    [doFetch],
+  );
+  const [api, setApi] = useState<ApiClient>(createClient);
+  const apiRef = useRef(api);
+  /** Pengguna atau tenant berganti: langkah yang masih berjalan di client lama ditolak, bukan memakai sesi baru. */
+  const renewClient = useCallback(() => {
+    apiRef.current.close();
+    apiRef.current = createClient();
+    setApi(apiRef.current);
+  }, [createClient]);
 
   const clear = useCallback(() => {
-    apiRef.current?.setAccessToken(null);
+    if (userRef.current) renewClient();
     clearPlanSignal();
     tokenRef.current = null;
     activeRef.current = null;
+    userRef.current = null;
     setTenantLoadFailed(false);
-    setTenantChangedNotice(false);
+    setSessionNotice(null);
     prefsApplied.current = false;
     setUser(null);
     setMfaToken(null);
@@ -118,7 +147,7 @@ export function AuthProvider({ children, fetchFn }: { children: ReactNode; fetch
     setTenantResolved(false);
     setTenantSelectionRequired(false);
     setStatus("anonymous");
-  }, []);
+  }, [renewClient]);
 
   /** Refresh gagal: tandai "sesi berakhir" hanya bila sebelumnya ada sesi aktif. */
   const expire = useCallback(() => {
@@ -127,22 +156,30 @@ export function AuthProvider({ children, fetchFn }: { children: ReactNode; fetch
     clear();
   }, [clear]);
 
-  const accept = useCallback((data: TokenResponse) => {
-    apiRef.current?.setAccessToken(data.access_token);
-    tokenRef.current = data.access_token;
+  /** Pasang sesi baru; `true` bila penggunanya berbeda dari yang sedang tampil, dan semua state miliknya sudah dibuang. */
+  const accept = useCallback((data: TokenResponse): boolean => {
+    const changed = userRef.current !== null && userRef.current !== data.user.id;
+    if (changed) {
+      clear();
+      setTenantEpoch((e) => e + 1);
+    }
     const tid = tenantIdFromToken(data.access_token);
     if (tid) {
       const prev = activeRef.current;
       setActive(tid);
       if (prev && prev !== tid) {
+        renewClient();
         // Tenant berubah di luar aksi user ini (refresh/tab lain): buang state lama, kembali ke beranda.
         clearPlanSignal();
         setTenantEpoch((e) => e + 1);
-        setTenantChangedNotice(true);
+        setSessionNotice("tenant");
         navigate("/", { replace: true });
       }
     }
+    apiRef.current.setAccessToken(data.access_token);
+    tokenRef.current = data.access_token;
     setUser(data.user);
+    userRef.current = data.user.id;
     clearDrafts(data.user.id); // pengguna lain di tab yang sama tidak mewarisi isian form
     // Preferensi tersimpan di server (login & pemulihan sesi) menimpa localStorage.
     // Hanya sekali per sesi: refresh token berkala tidak boleh menimpa pilihan lokal yang gagal tersinkron.
@@ -154,50 +191,45 @@ export function AuthProvider({ children, fetchFn }: { children: ReactNode; fetch
     setSessionExpired(false);
     hadSession.current = true;
     setStatus("authenticated");
-  }, [setActive, navigate, applyServerPrefs]);
+    return changed;
+  }, [clear, setActive, navigate, applyServerPrefs, renewClient]);
 
   /** Tukar cookie refresh (HttpOnly) dengan access token; single-flight (aman untuk StrictMode). */
   const refreshSession = useCallback((): Promise<string | null> => {
     inflight.current ??= (async () => {
       const gen = switchGen.current;
+      const owner = userRef.current;
       try {
         const res = await doFetch(`${API_PREFIX}/auth/refresh`, {
           method: "POST",
           credentials: "same-origin",
           headers: { "X-CSRF-Protection": "1", "Accept-Language": localeRef.current },
         });
-        if (!res.ok) return null;
-        const data = (await res.json()) as TokenResponse;
+        const data = res.ok ? ((await res.json()) as TokenResponse) : null;
+        if (userRef.current !== owner) return tokenRef.current; // keluar atau masuk selagi refresh berjalan
+        if (!data) return null;
         // Switch selesai selagi refresh berjalan: hasilnya (tenant lama) dibuang, pakai token terbaru.
         if (gen !== switchGen.current && tokenRef.current) return tokenRef.current;
-        accept(data);
+        if (accept(data)) {
+          // Orang lain masuk lewat tab lain: halaman yang terbuka milik pengguna sebelumnya, jadi mulai lagi dari beranda.
+          navigate("/", { replace: true });
+          setSessionNotice("user");
+          void resolveRef.current?.(data.access_token);
+        }
         return data.access_token;
       } catch {
-        return null;
+        return userRef.current !== owner ? tokenRef.current : null;
       } finally {
         inflight.current = null;
       }
     })();
     return inflight.current;
-  }, [doFetch, accept]);
+  }, [doFetch, accept, navigate]);
 
-  if (apiRef.current === null) {
-    apiRef.current = createApiClient({
-      baseUrl: window.location.origin,
-      fetch: async (req) => {
-        req.headers.set("Accept-Language", localeRef.current);
-        // Company aktif; pemanggil yang sudah mengirim header eksplisit tidak ditimpa.
-        const cid = getCurrentCompanyId();
-        if (cid && !req.headers.has("X-Company-Id") && shouldSendCompanyHeader(req.url)) req.headers.set("X-Company-Id", cid);
-        const res = await doFetch(req);
-        void notePlanDenial(req, res);
-        return res;
-      },
-      refresh: () => refreshSession(),
-      onAuthFailure: () => expire(),
-    });
-  }
-  const api = apiRef.current;
+  // Layout effect: siap sebelum effect mana pun di halaman memanggil API.
+  useLayoutEffect(() => {
+    sessionRef.current = { refresh: refreshSession, expire };
+  }, [refreshSession, expire]);
 
   // Perubahan bahasa/zona waktu oleh user disimpan ke server selama sesi aktif.
   useEffect(() => {
@@ -211,29 +243,37 @@ export function AuthProvider({ children, fetchFn }: { children: ReactNode; fetch
 
   /** Tukar tenant aktif sesi; token baru hanya di memori. */
   const applySwitch = useCallback(
-    async (tenantId: string) => {
-      const { data } = await api.client.POST("/api/v1/auth/switch-tenant", { body: { tenant_id: tenantId } });
+    async (used: ApiClient, tenantId: string) => {
+      const { data } = await used.client.POST("/api/v1/auth/switch-tenant", { body: { tenant_id: tenantId } });
       if (!data) throw new Error("empty switch response");
-      api.setAccessToken(data.access_token);
+      if (apiRef.current !== used) throw new Error("session changed");
+      used.setAccessToken(data.access_token);
       tokenRef.current = data.access_token;
       switchGen.current += 1;
     },
-    [api],
+    [],
   );
 
   /** Tentukan tenant aktif sesudah sesi terbentuk: 1 tenant → otomatis; >1 tanpa pilihan → minta pilih. */
   const resolveTenants = useCallback(
     async (token: string): Promise<"ok" | "tenant"> => {
       let list: TenantInfo[];
+      const used = apiRef.current;
+      const owner = userRef.current;
+      // Client diganti selagi memuat: tenant berganti di tab lain → ulangi; keluar/berganti pengguna → bukan urusan panggilan ini.
+      const moved = () => apiRef.current !== used;
+      const restart = async () => (owner && owner === userRef.current && resolveRef.current ? resolveRef.current(tokenRef.current!) : "ok");
       try {
-        const { data } = await api.client.GET("/api/v1/auth/tenants");
+        const { data } = await used.client.GET("/api/v1/auth/tenants");
         if (!data) throw new Error("empty tenants response");
         list = data;
       } catch {
+        if (moved()) return restart();
         // Gagal memuat: jangan tampilkan shell tanpa tenant; user bisa mencoba lagi.
         setTenantLoadFailed(true);
         return "ok";
       }
+      if (moved()) return restart();
       setTenantLoadFailed(false);
       let active = tenantIdFromToken(token);
       let needs = false;
@@ -241,13 +281,14 @@ export function AuthProvider({ children, fetchFn }: { children: ReactNode; fetch
         active = null;
         if (list.length === 1) {
           try {
-            await applySwitch(list[0]!.tenant_id);
+            await applySwitch(used, list[0]!.tenant_id);
             active = list[0]!.tenant_id;
             writeLastTenant(active);
           } catch {
             needs = true;
           }
         } else if (list.length > 1) needs = true;
+        if (moved()) return restart();
       }
       setTenants(list);
       setActive(active);
@@ -255,8 +296,12 @@ export function AuthProvider({ children, fetchFn }: { children: ReactNode; fetch
       setTenantResolved(true);
       return needs ? "tenant" : "ok";
     },
-    [api, applySwitch, setActive],
+    [applySwitch, setActive],
   );
+
+  useEffect(() => {
+    resolveRef.current = resolveTenants;
+  }, [resolveTenants]);
 
   const retryTenants = useCallback(async () => {
     setTenantLoadFailed(false);
@@ -302,16 +347,19 @@ export function AuthProvider({ children, fetchFn }: { children: ReactNode; fetch
 
   const switchTenant = useCallback(
     async (tenantId: string) => {
-      await applySwitch(tenantId);
+      if (apiRef.current !== api) throw new Error("session changed"); // langkah lanjutan dari sesi sebelumnya
+      await applySwitch(api, tenantId);
+      renewClient();
+      apiRef.current.setAccessToken(tokenRef.current);
       writeLastTenant(tenantId);
       setActive(tenantId);
       setTenantSelectionRequired(false);
-      setTenantChangedNotice(false);
+      setSessionNotice((n) => (n === "user" ? n : null)); // pengguna baru yang masih harus memilih tenant tetap diberi tahu
       clearPlanSignal();
       setTenantEpoch((e) => e + 1);
       broadcastTenantSwitch(tenantId);
     },
-    [applySwitch, setActive],
+    [api, applySwitch, setActive, renewClient],
   );
 
   // Tab lain berganti tenant: sesi (cookie) ikut berganti → refresh, lalu `accept` me-remount bila tid beda.
@@ -349,8 +397,8 @@ export function AuthProvider({ children, fetchFn }: { children: ReactNode; fetch
       tenantResolved,
       tenantSelectionRequired,
       tenantEpoch,
-      tenantChangedNotice,
-      dismissTenantNotice: () => setTenantChangedNotice(false),
+      sessionNotice,
+      dismissSessionNotice: () => setSessionNotice(null),
       tenantLoadFailed,
       retryTenants,
       login,
@@ -361,7 +409,7 @@ export function AuthProvider({ children, fetchFn }: { children: ReactNode; fetch
       updateUser: setUser,
       loadPhoto: async () => (await api.client.GET("/api/v1/auth/me/photo", { parseAs: "blob" })).data as Blob,
     }),
-    [status, user, api, mfaToken, sessionExpired, tenants, activeTenantId, tenantResolved, tenantSelectionRequired, tenantEpoch, tenantChangedNotice, tenantLoadFailed, retryTenants, login, verifyMfa, switchTenant, logout],
+    [status, user, api, mfaToken, sessionExpired, tenants, activeTenantId, tenantResolved, tenantSelectionRequired, tenantEpoch, sessionNotice, tenantLoadFailed, retryTenants, login, verifyMfa, switchTenant, logout],
   );
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
 }

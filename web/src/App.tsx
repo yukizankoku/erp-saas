@@ -25,7 +25,7 @@ function Routes() {
 /** Penjaga rute: halaman auth tanpa shell; halaman aplikasi butuh sesi, jika tidak → login (+ `next`). */
 function Gate() {
   const { path, search, navigate } = useRouter();
-  const { status, tenantResolved, tenantSelectionRequired, tenantLoadFailed, retryTenants, logout, tenantEpoch, user } = useAuth();
+  const { status, tenantResolved, tenantSelectionRequired, tenantLoadFailed, retryTenants, logout, tenantEpoch } = useAuth();
   const { t } = useI18n();
   const authPage = isAuthPath(path);
   const open = isOpenDevRoute(path);
@@ -68,10 +68,8 @@ function Gate() {
   if (status !== "authenticated" || !tenantResolved || mustPick) {
     return <p role="status" className="p-4 text-muted">{t("page.loading")}</p>;
   }
-  // Pengguna lain bisa masuk di tab yang sama tanpa lewat halaman login (cookie sesi dari tab lain): halaman yang
-  // terbuka, termasuk isian form, milik pengguna sebelumnya.
   return (
-    <AppShell key={`${user?.id}:${tenantEpoch}`}>
+    <AppShell key={tenantEpoch}>
       <Routes />
     </AppShell>
   );

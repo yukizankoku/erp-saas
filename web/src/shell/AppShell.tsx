@@ -73,10 +73,10 @@ function Shell({ children, menu, menuReady }: { children: ReactNode; menu: MenuN
       <div className="flex min-w-0 flex-1 flex-col">
         <TopBar prefs={prefs} onOpenMenu={() => setMobileOpen(true)} onOpenPalette={() => setPaletteOpen(true)} />
         <main id="main" tabIndex={-1} className="min-w-0 flex-1 overflow-y-auto p-4 md:p-6" key={`${path}|${companyId ?? ""}`}>
-          {auth?.tenantChangedNotice ? (
+          {auth?.sessionNotice ? (
             <div role="status" className="mb-3 flex items-center justify-between gap-3 rounded-md bg-surface-2 p-2">
-              <span>{t("tenant.changed_notice")}</span>
-              <button type="button" className="text-primary underline" onClick={auth.dismissTenantNotice}>{t("tenant.notice_dismiss")}</button>
+              <span>{auth.sessionNotice === "user" ? t("auth.user_changed_notice", { name: auth.user?.full_name ?? "" }) : t("tenant.changed_notice")}</span>
+              <button type="button" className="text-primary underline" onClick={auth.dismissSessionNotice}>{t("tenant.notice_dismiss")}</button>
             </div>
           ) : null}
           <PlanBanner menu={menu} menuReady={menuReady} />

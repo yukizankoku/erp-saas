@@ -128,6 +128,7 @@ export function I18nProvider({ children }: { children: ReactNode }) {
   }, []);
   const registerPrefsSync = useCallback((fn: PrefsSync | null) => {
     syncRef.current = fn;
+    if (!fn) pendingRef.current = {}; // sesi berakhir: sisa antrean bukan milik pengguna berikutnya
   }, []);
 
   useEffect(() => {
