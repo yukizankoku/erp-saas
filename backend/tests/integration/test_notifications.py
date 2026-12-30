@@ -28,6 +28,7 @@ from app.core.security.tokens import AccessTokenCodec
 from app.core.tenancy.context import tenant_context
 from app.framework.errors import RecordNotFound
 from app.main import create_app
+from app.modules.iam import services as iam_services
 from app.modules.notifications import controllers as ntf_controllers
 from app.modules.notifications import jobs as ntf_jobs
 from app.modules.notifications.errors import UnknownEventType
@@ -318,6 +319,94 @@ async def test_customer_text_in_an_email_cannot_become_a_link(
     assert mailer.sent[0].text == (
         "Tim www. evil. example mengajukan https evil. example/x (Kontak) untuk Anda setujui."
     )
+
+
+# ------------------------------------------------------------------ batas email harian (#397)
+APPROVAL = "approval.requested"  # dipicu tindakan pengguna, default: in_app + email
+
+
+async def _on_trial(admin: AsyncEngine, *tenant_ids: UUID) -> None:
+    async with admin.begin() as conn:
+        await conn.execute(text("DELETE FROM auth_throttles"))
+        await conn.execute(
+            text(
+                "UPDATE tenant_plans SET plan_code = 'trial', status = 'trial', "
+                "trial_ends_at = now() + interval '30 days' WHERE tenant_id = ANY(:t)"
+            ),
+            {"t": list(tenant_ids)},
+        )
+
+
+async def _emails(
+    env: Env, admin: AsyncEngine, tenant_id: UUID, member: tuple[UUID, str], event: str, times: int
+) -> int:
+    """Terbitkan `times` notifikasi, jalankan jobnya, lalu hitung email baru di antrean kirim."""
+    user_id, email = member
+    count = text("SELECT count(*) FROM email_outbox WHERE recipient = :e")
+    async with admin.connect() as conn:
+        before = await conn.scalar(count, {"e": email})
+    env.queue.jobs.clear()
+    async with app_session(env.factory, tenant_id) as session:
+        for _ in range(times):
+            await env.service(session).notify(event, [user_id], PAYLOAD)
+        await session.commit()
+    ntf_jobs.get_notification_sessions = lambda: env.factory  # type: ignore[assignment]
+    for job in list(env.queue.jobs.values()):
+        with tenant_context(tenant_id):
+            await ntf_jobs.send_notification_email(dict(job.payload))
+    async with admin.connect() as conn:
+        return int(await conn.scalar(count, {"e": email}) or 0) - int(before or 0)
+
+
+async def _in_app(env: Env, tenant_id: UUID, user_id: UUID) -> int:
+    async with app_session(env.factory, tenant_id) as session:
+        return await env.service(session).unread_count(user_id)
+
+
+async def test_trial_tenant_cannot_use_up_the_email_quota(
+    env: Env, world: World, admin_engine: AsyncEngine, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Emailnya berhenti di batas tenant; notifikasinya tetap ada di aplikasi, dan pengingat dari
+    platform tetap dikirim."""
+    member = await _member(admin_engine, world.tenant_id)
+    await _on_trial(admin_engine, world.tenant_id)
+    monkeypatch.setattr(ntf_jobs, "EMAIL_PER_TRIAL", (2, ntf_jobs.DAY))
+    assert await _emails(env, admin_engine, world.tenant_id, member, APPROVAL, 4) == 2
+    assert await _in_app(env, world.tenant_id, member[0]) == 4
+    assert await _emails(env, admin_engine, world.tenant_id, member, "plan.trial_ending", 1) == 1
+
+    # Hanya memilih email: di atas batas, notifikasinya dipindah ke aplikasi, bukan hilang.
+    other = await _member(admin_engine, world.tenant_id)
+    async with app_session(env.factory, world.tenant_id) as session:
+        only_email = PreferenceView(APPROVAL, in_app=False, email=True)
+        await env.service(session).set_preferences(other[0], [only_email])
+        await session.commit()
+    assert await _emails(env, admin_engine, world.tenant_id, other, APPROVAL, 1) == 0
+    async with app_session(env.factory, world.tenant_id) as session:
+        (row,) = (await env.service(session).list_for_user(other[0]))[0]
+    assert (row.event_type, row.payload) == (APPROVAL, PAYLOAD)
+
+
+async def test_all_trial_tenants_share_one_notification_email_limit(
+    env: Env, world: World, admin_engine: AsyncEngine, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Satu orang bisa membuat beberapa tenant Trial. Paket berbayar hanya dibatasi per penerima,
+    dan jatah penerima itu tidak dimakan email yang ditolak di tenant Trial."""
+    second, paid = await build_world(admin_engine), await build_world(admin_engine)
+    await _on_trial(admin_engine, world.tenant_id, second.tenant_id)
+    settings = get_settings().model_copy(update={"trial_notification_emails_per_day": 3})
+    monkeypatch.setattr(ntf_jobs, "get_settings", lambda: settings)
+    monkeypatch.setattr(ntf_jobs, "EMAIL_PER_RECIPIENT", (5, ntf_jobs.DAY))
+    monkeypatch.setattr(ntf_jobs, "EMAIL_PER_TRIAL", (2, ntf_jobs.DAY))
+    first, both = [await _member(admin_engine, t) for t in (world.tenant_id, second.tenant_id)]
+    async with app_session(env.factory, paid.tenant_id) as session:
+        await iam_services.create_membership(session, user_id=both[0], scope_all=True)
+        await session.commit()
+
+    assert await _emails(env, admin_engine, world.tenant_id, first, APPROVAL, 2) == 2
+    assert await _emails(env, admin_engine, second.tenant_id, both, APPROVAL, 9) == 1
+    # Dua jatah penerima terpakai: satu terkirim, satu ditolak batas bersama. Tujuh tidak dihitung.
+    assert await _emails(env, admin_engine, paid.tenant_id, both, APPROVAL, 9) == 3
 
 
 # ------------------------------------------------------------------ AC 3: jam tenang

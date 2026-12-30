@@ -24,7 +24,7 @@ tenant lain, dan tanpa memberi tahu siapa saja yang sudah menjadi pelanggan.
    karena alamat utuhnya sudah ada di akunnya. Penerima di `email_outbox` disamarkan setelah 30 hari, seperti email lain.
    Barisnya mencatat tenant yang dibuat dan pilihan industri, untuk template industri nanti.
 6. **Slug** dibuat dari nama perusahaan dan selalu berakhiran acak. Slug polos akan membocorkan nama yang sudah terpakai.
-7. **Batas laju:** 10 permintaan per jam per IP, 50 email per hari untuk seluruh server (`SIGNUP_EMAILS_PER_DAY`, sesuaikan
+7. **Batas laju:** 10 permintaan per jam per IP, 40 email per hari untuk seluruh server (`SIGNUP_EMAILS_PER_DAY`, sesuaikan
    dengan kuota penyedia email), 3 per jam dan 5 per hari per alamat, sama untuk semua alias `+` di satu kotak surat
    (diam-diam), dan 5 tenant per hari per IP. Email yang bisa dipicu tanpa akun dikirim setelah semua email
    lain (`register_template(yields=True)`), supaya banjir permintaan tidak menahan email reset kata sandi.
@@ -43,14 +43,16 @@ tenant lain, dan tanpa memberi tahu siapa saja yang sudah menjadi pelanggan.
   masih bisa menebak dengan mencoba mendaftarkan. Biayanya satu undangan per email dan, bila emailnya bebas, sebuah akun
   yang bisa diambil alih pemiliknya; kegagalan lain dijawab sama untuk keduanya. Pemilik email yang mengambil
   alih akun masih melihat tenant asing di daftar tenantnya, dan belum bisa keluar sendiri dari sana.
-- **Email undangan semua tenant Trial dibatasi bersama-sama** (#389): 30 per hari (`TRIAL_INVITE_EMAILS_PER_DAY`), karena satu
+- **Email undangan semua tenant Trial dibatasi bersama-sama** (#389): 20 per hari (`TRIAL_INVITE_EMAILS_PER_DAY`), karena satu
   orang bisa membuat beberapa tenant. Bila habis, undangan tetap bisa dikirim lewat tautan; paket berbayar tidak terhalang.
   Email undangan juga keluar setelah email lain, seperti email pendaftaran. Sisa risiko: dua tenant Trial cukup untuk
   menghabiskan jatah hari itu bagi tenant Trial lain, yang lalu hanya bisa mengundang lewat tautan.
 - **Email reset kata sandi maksimal 5 per hari per kotak surat** (#393), supaya satu akun tidak menghabiskan kuota email.
   Sisa risiko: banyak akun bersama-sama masih bisa.
-- **Sebelum dibuka:** batasi email notifikasi per hari (#397), dan `CLIENT_IP_HEADER` wajib benar di produksi; tanpa itu
-  semua pengunjung berbagi satu batas laju.
+- **Email notifikasi tenant Trial juga dibatasi** per tenant dan bersama-sama (#397, ADR 0017 §6).
+- **Kuota penyedia 100 email per hari** dibagi: pendaftaran 40, undangan Trial 20, notifikasi Trial 10. Sisanya untuk reset kata
+  sandi dan tenant berbayar, karena urutan kirim (`yields`) tidak menyisihkan kuota.
+- **Sebelum dibuka:** `CLIENT_IP_HEADER` wajib benar di produksi; tanpa itu semua pengunjung berbagi satu batas laju.
 - **Sisa risiko:** batas seluruh server bisa dihabiskan dengan banyak alamat dan IP, sehingga pendaftaran berhenti sampai
   hari berikutnya; email lain tetap jalan. Alamat berbeda milik orang yang sama (mis. `nama+1@gmail.com`) tetap bisa mendapat
   Trial baru. Tidak ada captcha; ditinjau lagi sebelum pendaftaran dibuka.
