@@ -223,6 +223,23 @@ class DefinitionRepository(TenantRepository[CustomFieldDefinition]):
             (await self.session.scalars(stmt.execution_options(populate_existing=True))).all()
         )
 
+    async def history(self, model_key: str, keys: Collection[str]) -> list[CustomFieldDefinition]:
+        """Semua definisi key ini, yang terhapus dulu (terlama ke terbaru), lalu yang masih ada."""
+        table = CustomFieldDefinition
+        await ensure_tenant_bound(self.session)
+        stmt = (
+            sa.select(table)
+            .where(
+                table.tenant_id == require_tenant_id(),
+                table.model_key == model_key,
+                table.field_key.in_(keys),
+            )
+            .order_by(table.deleted_at.asc().nulls_last(), table.id)
+        )
+        return list(
+            (await self.session.scalars(stmt.execution_options(populate_existing=True))).all()
+        )
+
     async def reload(self, definition_id: UUID) -> CustomFieldDefinition | None:
         """Isi terbaru dari database, dalam scope aktor; mengabaikan salinan di sesi ini."""
         await ensure_tenant_bound(self.session)
@@ -346,14 +363,18 @@ class CustomFieldService:
         """Penjaga untuk definisi yang mulai berlaku, dibuat atau diaktifkan lagi. Nilai di record
         memakai key yang sama di semua level, jadi yang diperiksa: semua definisi yang ada, dan
         definisi terhapus terakhir di tiap level (tenant atau company) yang tidak punya lagi."""
-        self._ensure_unrestricted(await self._governing(model_key, field_key), audience)
+        found = await self._governing(model_key, [field_key])
+        self._ensure_unrestricted(found.get(field_key, []), audience)
 
-    async def _governing(self, model_key: str, field_key: str) -> list[CustomFieldDefinition]:
-        rows = await self.definitions.same_key(model_key, field_key, deleted=False)
-        levels = {row.company_id for row in rows}
-        gone = await self.definitions.same_key(model_key, field_key, deleted=True)
-        latest = {row.company_id: row for row in gone if row.company_id not in levels}
-        return [*rows, *latest.values()]
+    async def _governing(
+        self, model_key: str, keys: Collection[str]
+    ) -> dict[str, list[CustomFieldDefinition]]:
+        """Definisi yang menentukan tiap key; key tanpa definisi tidak ada di hasilnya."""
+        found: dict[str, dict[UUID | None, CustomFieldDefinition]] = {}
+        # Terhapus dulu (terlama ke terbaru), lalu yang ada: yang terakhir di tiap level berlaku.
+        for row in await self.definitions.history(model_key, keys):
+            found.setdefault(row.field_key, {})[row.company_id] = row
+        return {key: list(levels.values()) for key, levels in found.items()}
 
     async def screen_keys(
         self, model_key: str, keys: Collection[str], audience: FieldAudience | None
@@ -363,14 +384,13 @@ class CustomFieldService:
         `_ensure_key_unrestricted`). Untuk fitur yang hasilnya bergantung pada nilai field, mis.
         syarat alur persetujuan (#330)."""
         viewer = audience or NO_ROLES
-        unknown, hidden = set(), set()
-        for key in sorted(keys):
-            rows = await self._governing(model_key, key)
-            if not rows:
-                unknown.add(key)
-            elif not all(is_visible(_spec(row), viewer) for row in rows):
-                hidden.add(key)
-        return frozenset(unknown), frozenset(hidden)
+        found = await self._governing(model_key, keys)
+        hidden = [
+            key
+            for key, rows in found.items()
+            if not all(is_visible(_spec(row), viewer) for row in rows)
+        ]
+        return frozenset(keys) - found.keys(), frozenset(hidden)
 
     def can_manage(
         self,

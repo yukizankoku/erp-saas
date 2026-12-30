@@ -92,7 +92,7 @@ async def get_definition(
 
 @router.get("/definitions/{definition_id}/usage", response_model=DefinitionUsage)
 async def get_usage(definition_id: UUID, access: Configure, session: Session) -> DefinitionUsage:
-    """Berapa data yang terisi field ini, untuk peringatan sebelum menghapusnya."""
+    """Pemakaian field ini: untuk peringatan sebelum menghapusnya dan sesudah membatasinya."""
     return await FieldDefinitionService(session, access).usage(definition_id)
 
 

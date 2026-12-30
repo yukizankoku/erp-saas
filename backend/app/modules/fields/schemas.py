@@ -54,7 +54,9 @@ class DefinitionPage(BaseModel):
 
 
 class DefinitionUsage(BaseModel):
-    """Data aktif yang terisi field ini, dalam scope pemanggil. `capped` = sebenarnya lebih."""
+    """Data aktif yang terisi field ini, dalam scope pemanggil. `capped` = sebenarnya lebih.
+    `flows` = nama alur persetujuan terbit yang memakainya di syarat."""
 
     count: int
     capped: bool
+    flows: list[str]

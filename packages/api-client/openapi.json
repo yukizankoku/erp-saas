@@ -2643,7 +2643,7 @@
         "type": "object"
       },
       "DefinitionUsage": {
-        "description": "Data aktif yang terisi field ini, dalam scope pemanggil. `capped` = sebenarnya lebih.",
+        "description": "Data aktif yang terisi field ini, dalam scope pemanggil. `capped` = sebenarnya lebih.\n`flows` = nama alur persetujuan terbit yang memakainya di syarat.",
         "properties": {
           "capped": {
             "title": "Capped",
@@ -2652,11 +2652,19 @@
           "count": {
             "title": "Count",
             "type": "integer"
+          },
+          "flows": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Flows",
+            "type": "array"
           }
         },
         "required": [
           "count",
-          "capped"
+          "capped",
+          "flows"
         ],
         "title": "DefinitionUsage",
         "type": "object"
@@ -6363,6 +6371,11 @@
             ],
             "title": "Condition"
           },
+          "condition_hidden": {
+            "default": false,
+            "title": "Condition Hidden",
+            "type": "boolean"
+          },
           "id": {
             "format": "uuid",
             "title": "Id",
@@ -7956,7 +7969,7 @@
     },
     "/api/v1/approval/flows/{flow_id}": {
       "get": {
-        "description": "Flow dalam scope user; id approver hanya terlihat bila punya `configure`.",
+        "description": "Flow dalam scope user. Id approver, dan syarat pada field kustom yang tertutup bagi pembaca,\nhanya terlihat bila punya `configure`.",
         "operationId": "get_flow_api_v1_approval_flows__flow_id__get",
         "parameters": [
           {
@@ -13417,7 +13430,7 @@
     },
     "/api/v1/fields/definitions/{definition_id}/usage": {
       "get": {
-        "description": "Berapa data yang terisi field ini, untuk peringatan sebelum menghapusnya.",
+        "description": "Pemakaian field ini: untuk peringatan sebelum menghapusnya dan sesudah membatasinya.",
         "operationId": "get_usage_api_v1_fields_definitions__definition_id__usage_get",
         "parameters": [
           {

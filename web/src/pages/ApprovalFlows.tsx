@@ -557,7 +557,13 @@ function RouteBlock({ r, typeName, onChange }: { r: RouteRead; typeName: (s: str
       </div>
       <p className="break-words text-muted">
         {t("approval_flows.condition")}:{" "}
-        {r.condition === null ? t("approval_flows.condition.default") : model ? describe(model, t, locale, names) : <code className="break-all">{JSON.stringify(r.condition)}</code>}
+        {r.condition_hidden
+          ? t("approval_flows.condition.hidden")
+          : r.condition === null
+            ? t("approval_flows.condition.default")
+            : model
+              ? describe(model, t, locale, names)
+              : <code className="break-all">{JSON.stringify(r.condition)}</code>}
       </p>
       {levels.length === 0 ? (
         <p className="text-muted">{t("approval_flows.levels.empty")}</p>

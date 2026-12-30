@@ -127,7 +127,7 @@ async def test_an_admin_adds_a_field_and_fills_it_in(
     assert made.status_code == 201, made.text
     await client.post(contacts, headers=owner, json=body | {"code": "C2"})
     usage = await client.get(f"{API}/definitions/{field['id']}/usage", headers=owner)
-    assert usage.json() == {"count": 1, "capped": False}
+    assert usage.json() == {"count": 1, "capped": False, "flows": []}
 
     # Dihapus: hilang dari data, tetapi nilainya kembali bila key yang sama dibuat lagi.
     assert (await _delete(client, owner, field)).status_code == 204
