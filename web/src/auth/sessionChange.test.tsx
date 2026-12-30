@@ -1,8 +1,12 @@
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { useEffect } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { App } from "../App";
+import { I18nProvider } from "../i18n-context";
 import { warehouseMeta } from "../org/metaFixtures";
+import { RouterProvider } from "../router";
+import { AuthProvider, useAuth } from "./AuthProvider";
 import { jsonResponse, mockApi, problem, TOKEN } from "./test-utils";
 
 /** Halaman dirakit ulang saat sesi berganti, jadi elemen dicari lagi sampai tampilannya tenang. */
@@ -22,7 +26,21 @@ const TENANTS = [...TENANT, { tenant_id: T2, name: "PT Dua" }];
 const MENU = [{ key: "demo.item", label: "menu.org.warehouse", module: "demo", icon: "box", order: 1, route: "/demo/items", model: "demo.item", children: [] }];
 const page = (items: unknown[]) => jsonResponse(200, { items, page: 1, page_size: 50, has_more: false, total: items.length });
 
-function setup(next: typeof TOKEN = BENI, tenants: { ani: unknown[]; next: unknown[] } = { ani: TENANT, next: TENANT }) {
+type Handlers = Parameters<typeof mockApi>[0];
+/** Jawaban yang ditahan sampai test melepasnya. */
+function hold() {
+  let release: (r: Response) => void = () => {};
+  const answer = new Promise<Response>((done) => { release = done; });
+  return { answer: () => answer, release: (r: Response) => act(async () => { release(r); await new Promise((x) => setTimeout(x, 10)); }) };
+}
+const byBeni = (r: Request) => r.headers.get("authorization") === `Bearer ${BENI.access_token}`;
+const signIn = async () => {
+  fireEvent.change(await screen.findByLabelText("Email"), { target: { value: "beni@example.com" } });
+  fireEvent.change(screen.getByLabelText("Kata sandi"), { target: { value: "rahasia-banget-1" } });
+  fireEvent.click(screen.getByRole("button", { name: "Masuk" }));
+};
+
+function setup(next: typeof TOKEN = BENI, tenants: { ani: unknown[]; next: unknown[] } = { ani: TENANT, next: TENANT }, over: Handlers = {}, path = `/demo/items?id=${R1}`) {
   const state = { changed: false, finishUpload: () => {} };
   const auths: string[] = [];
   const f = mockApi({
@@ -41,9 +59,10 @@ function setup(next: typeof TOKEN = BENI, tenants: { ani: unknown[]; next: unkno
     "PUT /store/1": () => new Promise<Response>((done) => { state.finishUpload = () => done(new Response(null, { status: 200 })); }),
     [CONFIRM]: () => jsonResponse(200, {}),
     [ME]: (r) => { auths.push(r.headers.get("authorization") ?? ""); return state.changed ? problem(401, "auth.unauthenticated") : jsonResponse(200, TOKEN.user); },
+    ...over,
   });
   vi.stubGlobal("fetch", f);
-  window.history.pushState(null, "", `/demo/items?id=${R1}`);
+  window.history.pushState(null, "", path);
   render(<App />);
   const sent = (key: string) => f.calls.filter((c) => c.key === key).length;
   const upload = async () => {
@@ -57,7 +76,7 @@ function setup(next: typeof TOKEN = BENI, tenants: { ani: unknown[]; next: unkno
     fireEvent.click(screen.getByRole("button", { name: "Menu profil" }));
     fireEvent.change(await screen.findByLabelText("Bahasa"), { target: { value: "en" } });
   };
-  return { state, sent, upload, finish, change, auths };
+  return { state, sent, upload, finish, change, auths, calls: f.calls };
 }
 
 beforeEach(() => localStorage.clear());
@@ -107,5 +126,81 @@ describe("sesi berganti pemilik", () => {
     await shows(() => screen.getByText(/is now Beni Baru/));
     fireEvent.click(screen.getByRole("button", { name: "Continue" }));
     await shows(() => screen.getByRole("button", { name: "Dismiss" }));
+  });
+
+  it("masuk di atas sesi lain yang baru pulih: tampilan dan pekerjaan pemilik lama tidak terbawa", async () => {
+    const refresh = hold();
+    const login = hold();
+    const s = setup(BENI, undefined, {
+      "POST /api/v1/auth/refresh": refresh.answer,
+      "POST /api/v1/auth/login": login.answer,
+      "GET /api/v1/modules/menu": (r) => jsonResponse(200, byBeni(r) ? [] : MENU),
+      [`GET /api/v1/demo/items/${R1}`]: (r) => (byBeni(r) ? problem(403, "permission.denied") : jsonResponse(200, { id: R1, version: 1, company_id: "c1", code: "WH1", name: "Gudang Utama", branch_id: null })),
+    }, `/login?next=${encodeURIComponent(`/demo/items?id=${R1}`)}`);
+    await signIn();
+    await refresh.release(jsonResponse(200, ANI));
+    await screen.findByDisplayValue("Gudang Utama");
+    await s.upload();
+    await login.release(jsonResponse(200, BENI));
+    await waitFor(() => expect(screen.queryByDisplayValue("Gudang Utama")).toBeNull());
+    await s.finish();
+    expect(s.sent(CONFIRM)).toBe(0);
+    expect(screen.queryByDisplayValue("Gudang Utama")).toBeNull();
+    expect(s.calls.some((c) => c.key === "GET /api/v1/modules/menu" && c.auth === `Bearer ${BENI.access_token}`)).toBe(true);
+  });
+
+  it("tenant diganti di tab lain selagi daftar tenant dimuat: tab tetap selesai memuat", async () => {
+    const first = hold();
+    const inT2 = { ...ANI, access_token: jwt({ sub: "ani", tid: T2 }) };
+    let loads = 0;
+    const s = setup(inT2, undefined, { "GET /api/v1/auth/tenants": () => (++loads === 1 ? first.answer() : jsonResponse(200, TENANTS)) }, "/");
+    await waitFor(() => expect(loads).toBe(1));
+    s.state.changed = true;
+    act(() => void window.dispatchEvent(new StorageEvent("storage", { key: "erp.tenantSignal", newValue: `${T2}:1` })));
+    await waitFor(() => expect(s.sent("POST /api/v1/auth/refresh")).toBe(2));
+    await first.release(jsonResponse(200, TENANTS));
+    await shows(() => screen.getByLabelText("Ganti tenant"));
+    expect((screen.getByLabelText("Ganti tenant") as HTMLSelectElement).value).toBe(T2);
+    expect(loads).toBe(2);
+  });
+
+  it("pemulihan sesi yang gagal belakangan tidak mengeluarkan pengguna yang sudah masuk", async () => {
+    const refresh = hold();
+    setup(BENI, undefined, {
+      "POST /api/v1/auth/refresh": () => refresh.answer().then(() => { throw new TypeError("jaringan putus"); }),
+      "POST /api/v1/auth/login": () => jsonResponse(200, BENI),
+    }, "/login");
+    await signIn();
+    await shows(() => screen.getByRole("button", { name: "Menu profil" }));
+    await refresh.release(jsonResponse(200));
+    expect(screen.getByRole("button", { name: "Menu profil" })).toBeInTheDocument();
+    expect(window.location.pathname).toBe("/");
+  });
+
+  it("pindah tenant yang diminta sebelum sesi berganti tidak dijalankan untuk pengguna baru", async () => {
+    let old: ((id: string) => Promise<void>) | null = null;
+    let current = "";
+    function Probe() {
+      const { switchTenant, user } = useAuth();
+      useEffect(() => {
+        current = user?.full_name ?? "";
+        if (current === TOKEN.user.full_name) old = switchTenant;
+      });
+      return null;
+    }
+    let changed = false;
+    const f = mockApi({
+      "POST /api/v1/auth/refresh": () => jsonResponse(200, changed ? BENI : ANI),
+      "GET /api/v1/auth/tenants": () => jsonResponse(200, TENANTS),
+      "POST /api/v1/auth/switch-tenant": () => jsonResponse(200, { access_token: jwt({ sub: "beni", tid: T2 }), token_type: "bearer", expires_in: 900 }),
+    });
+    vi.stubGlobal("fetch", f);
+    render(<RouterProvider><I18nProvider><AuthProvider><Probe /></AuthProvider></I18nProvider></RouterProvider>);
+    await waitFor(() => expect(old).not.toBeNull());
+    changed = true;
+    act(() => void window.dispatchEvent(new StorageEvent("storage", { key: "erp.tenantSignal", newValue: `${T2}:1` })));
+    await waitFor(() => expect(current).toBe("Beni Baru"));
+    await expect(old!(T2)).rejects.toThrow("session changed");
+    expect(f.calls.some((c) => c.key === "POST /api/v1/auth/switch-tenant")).toBe(false);
   });
 });

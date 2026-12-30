@@ -93,7 +93,7 @@ export function AuthProvider({ children, fetchFn }: { children: ReactNode; fetch
   const activeRef = useRef<string | null>(null);
   const tokenRef = useRef<string | null>(null);
   const userRef = useRef<string | null>(null);
-  const resolveRef = useRef<((token: string) => Promise<unknown>) | null>(null);
+  const resolveRef = useRef<((token: string) => Promise<"ok" | "tenant">) | null>(null);
   /** Naik tiap switch-tenant berhasil: refresh yang dimulai sebelumnya sudah basi. */
   const switchGen = useRef(0);
   const setActive = useCallback((id: string | null) => {
@@ -156,7 +156,13 @@ export function AuthProvider({ children, fetchFn }: { children: ReactNode; fetch
     clear();
   }, [clear]);
 
-  const accept = useCallback((data: TokenResponse) => {
+  /** Pasang sesi baru; `true` bila penggunanya berbeda dari yang sedang tampil, dan semua state miliknya sudah dibuang. */
+  const accept = useCallback((data: TokenResponse): boolean => {
+    const changed = userRef.current !== null && userRef.current !== data.user.id;
+    if (changed) {
+      clear();
+      setTenantEpoch((e) => e + 1);
+    }
     const tid = tenantIdFromToken(data.access_token);
     if (tid) {
       const prev = activeRef.current;
@@ -185,7 +191,8 @@ export function AuthProvider({ children, fetchFn }: { children: ReactNode; fetch
     setSessionExpired(false);
     hadSession.current = true;
     setStatus("authenticated");
-  }, [setActive, navigate, applyServerPrefs, renewClient]);
+    return changed;
+  }, [clear, setActive, navigate, applyServerPrefs, renewClient]);
 
   /** Tukar cookie refresh (HttpOnly) dengan access token; single-flight (aman untuk StrictMode). */
   const refreshSession = useCallback((): Promise<string | null> => {
@@ -203,24 +210,21 @@ export function AuthProvider({ children, fetchFn }: { children: ReactNode; fetch
         if (!data) return null;
         // Switch selesai selagi refresh berjalan: hasilnya (tenant lama) dibuang, pakai token terbaru.
         if (gen !== switchGen.current && tokenRef.current) return tokenRef.current;
-        if (userRef.current && userRef.current !== data.user.id) {
-          // Orang lain masuk lewat tab lain: semua yang tampil milik pengguna sebelumnya, jadi mulai lagi dari beranda.
-          clear();
+        if (accept(data)) {
+          // Orang lain masuk lewat tab lain: halaman yang terbuka milik pengguna sebelumnya, jadi mulai lagi dari beranda.
           navigate("/", { replace: true });
-          accept(data);
-          setTenantEpoch((e) => e + 1);
           setSessionNotice("user");
           void resolveRef.current?.(data.access_token);
-        } else accept(data);
+        }
         return data.access_token;
       } catch {
-        return null;
+        return userRef.current !== owner ? tokenRef.current : null;
       } finally {
         inflight.current = null;
       }
     })();
     return inflight.current;
-  }, [doFetch, accept, clear, navigate]);
+  }, [doFetch, accept, navigate]);
 
   // Layout effect: siap sebelum effect mana pun di halaman memanggil API.
   useLayoutEffect(() => {
@@ -239,8 +243,7 @@ export function AuthProvider({ children, fetchFn }: { children: ReactNode; fetch
 
   /** Tukar tenant aktif sesi; token baru hanya di memori. */
   const applySwitch = useCallback(
-    async (tenantId: string) => {
-      const used = apiRef.current;
+    async (used: ApiClient, tenantId: string) => {
       const { data } = await used.client.POST("/api/v1/auth/switch-tenant", { body: { tenant_id: tenantId } });
       if (!data) throw new Error("empty switch response");
       if (apiRef.current !== used) throw new Error("session changed");
@@ -256,16 +259,21 @@ export function AuthProvider({ children, fetchFn }: { children: ReactNode; fetch
     async (token: string): Promise<"ok" | "tenant"> => {
       let list: TenantInfo[];
       const used = apiRef.current;
+      const owner = userRef.current;
+      // Client diganti selagi memuat: tenant berganti di tab lain → ulangi; keluar/berganti pengguna → bukan urusan panggilan ini.
+      const moved = () => apiRef.current !== used;
+      const restart = async () => (owner && owner === userRef.current && resolveRef.current ? resolveRef.current(tokenRef.current!) : "ok");
       try {
         const { data } = await used.client.GET("/api/v1/auth/tenants");
         if (!data) throw new Error("empty tenants response");
         list = data;
       } catch {
+        if (moved()) return restart();
         // Gagal memuat: jangan tampilkan shell tanpa tenant; user bisa mencoba lagi.
-        if (apiRef.current === used) setTenantLoadFailed(true);
+        setTenantLoadFailed(true);
         return "ok";
       }
-      if (apiRef.current !== used) return "ok"; // keluar atau berganti pengguna selagi memuat
+      if (moved()) return restart();
       setTenantLoadFailed(false);
       let active = tenantIdFromToken(token);
       let needs = false;
@@ -273,14 +281,14 @@ export function AuthProvider({ children, fetchFn }: { children: ReactNode; fetch
         active = null;
         if (list.length === 1) {
           try {
-            await applySwitch(list[0]!.tenant_id);
+            await applySwitch(used, list[0]!.tenant_id);
             active = list[0]!.tenant_id;
             writeLastTenant(active);
           } catch {
             needs = true;
           }
         } else if (list.length > 1) needs = true;
-        if (apiRef.current !== used) return "ok";
+        if (moved()) return restart();
       }
       setTenants(list);
       setActive(active);
@@ -339,7 +347,8 @@ export function AuthProvider({ children, fetchFn }: { children: ReactNode; fetch
 
   const switchTenant = useCallback(
     async (tenantId: string) => {
-      await applySwitch(tenantId);
+      if (apiRef.current !== api) throw new Error("session changed"); // langkah lanjutan dari sesi sebelumnya
+      await applySwitch(api, tenantId);
       renewClient();
       apiRef.current.setAccessToken(tokenRef.current);
       writeLastTenant(tenantId);
@@ -350,7 +359,7 @@ export function AuthProvider({ children, fetchFn }: { children: ReactNode; fetch
       setTenantEpoch((e) => e + 1);
       broadcastTenantSwitch(tenantId);
     },
-    [applySwitch, setActive, renewClient],
+    [api, applySwitch, setActive, renewClient],
   );
 
   // Tab lain berganti tenant: sesi (cookie) ikut berganti → refresh, lalu `accept` me-remount bila tid beda.
