@@ -644,9 +644,9 @@ SPECS.update(
 # ------------------------------------------------------------------ notifikasi (#17, ADR 0017)
 # Rute notifikasi hanya bekerja atas data milik pemanggil sendiri. Seed kontrol (`env.user_id`
 # terisi) membuat data milik pemanggil kontrol; seed serangan membuat data milik user lain di
-# tenant A, dan `intact` membuktikan data itu tak tersentuh panggilan member tenant B.
+# tenant A, dan `intact` membuktikan data itu tak tersentuh panggilan member tenant B maupun
+# anggota lain di tenant A. Setiap anggota boleh memakainya tanpa izin (#377, ADR 0017 §3).
 _NTF = "/api/v1/notifications"
-_NTF_VIEW = "core.notifications.view"
 _EVENT = "system.announcement"
 _MARK_TZ = "Pacific/Auckland"
 
@@ -703,7 +703,7 @@ def _ntf_list() -> IsolationSpec:
         ids = await _seed_notifications(env, attack, 2)
         return Call("GET", _NTF, ids=tuple(str(i) for i in ids))
 
-    return IsolationSpec(seed=seed, cross_tenant="empty")
+    return IsolationSpec(seed=seed, no_permission_status=200, cross_tenant="empty")
 
 
 def _ntf_unread_count() -> IsolationSpec:
@@ -713,7 +713,7 @@ def _ntf_unread_count() -> IsolationSpec:
         await _seed_notifications(env, attack, 2)
         return Call("GET", f"{_NTF}/unread-count", ids=('"count":2',))
 
-    return IsolationSpec(seed=seed, cross_tenant="empty")
+    return IsolationSpec(seed=seed, no_permission_status=200, cross_tenant="empty")
 
 
 def _ntf_read_all() -> IsolationSpec:
@@ -723,7 +723,9 @@ def _ntf_read_all() -> IsolationSpec:
         await _seed_notifications(env, attack, 2)
         return Call("POST", f"{_NTF}/read-all")
 
-    return IsolationSpec(seed=seed, cross_tenant="self", intact=_unread_intact(attack))
+    return IsolationSpec(
+        seed=seed, no_permission_status=200, cross_tenant="self", intact=_unread_intact(attack)
+    )
 
 
 def _ntf_read_one() -> IsolationSpec:
@@ -733,7 +735,12 @@ def _ntf_read_one() -> IsolationSpec:
         ids = await _seed_notifications(env, attack, 1)
         return Call("POST", f"{_NTF}/{ids[0]}/read")
 
-    return IsolationSpec(seed=seed, cross_tenant="not_found", intact=_unread_intact(attack))
+    return IsolationSpec(
+        seed=seed,
+        cross_tenant="not_found",
+        no_permission_status=404,  # notifikasi milik anggota lain di tenant yang sama
+        intact=_unread_intact(attack),
+    )
 
 
 async def _seed_email_off(env: SeedEnv, attack: _Attack) -> UUID:
@@ -756,7 +763,7 @@ def _ntf_get_preferences() -> IsolationSpec:
         # Default email aktif; hanya kontrol (email dimatikan) yang memuat `"email":false`.
         return Call("GET", f"{_NTF}/preferences", ids=('"email":false',))
 
-    return IsolationSpec(seed=seed, cross_tenant="empty")
+    return IsolationSpec(seed=seed, no_permission_status=200, cross_tenant="empty")
 
 
 def _ntf_put_preferences() -> IsolationSpec:
@@ -777,7 +784,7 @@ def _ntf_put_preferences() -> IsolationSpec:
             )
         return enabled is False
 
-    return IsolationSpec(seed=seed, cross_tenant="self", intact=intact)
+    return IsolationSpec(seed=seed, no_permission_status=200, cross_tenant="self", intact=intact)
 
 
 async def _seed_quiet(env: SeedEnv, attack: _Attack) -> None:
@@ -798,7 +805,7 @@ def _ntf_get_quiet() -> IsolationSpec:
         await _seed_quiet(env, attack)
         return Call("GET", f"{_NTF}/quiet-hours", ids=(_MARK_TZ,))
 
-    return IsolationSpec(seed=seed, cross_tenant="empty")
+    return IsolationSpec(seed=seed, no_permission_status=200, cross_tenant="empty")
 
 
 def _ntf_put_quiet() -> IsolationSpec:
@@ -818,7 +825,7 @@ def _ntf_put_quiet() -> IsolationSpec:
             )
         return tz == _MARK_TZ
 
-    return IsolationSpec(seed=seed, cross_tenant="self", intact=intact)
+    return IsolationSpec(seed=seed, no_permission_status=200, cross_tenant="self", intact=intact)
 
 
 SPECS.update(

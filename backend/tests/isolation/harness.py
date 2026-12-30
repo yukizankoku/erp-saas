@@ -98,7 +98,9 @@ class IsolationSpec:
     # memeriksa permission entitas di service (mis. meta, ADR 0019): 404 identik (tanpa oracle);
     # `extra_permissions` wajib berisi permission entitas itu.
     # 200 hanya untuk rute `member` yang memang terbuka bagi semua anggota atas keputusan PO, dengan
-    # test isi dan cakupan tersendiri (mis. `/org/companies/choices`, ADR 0008 §13).
+    # test isi dan cakupan tersendiri (mis. `/org/companies/choices`, ADR 0008 §13). Rute atas data
+    # pemanggil sendiri (notifikasi, ADR 0017 §3) tidak butuh `extra_permissions`: 200, atau 404
+    # bila rutenya menunjuk data milik anggota lain di tenant yang sama.
     no_permission_status: int = 403
     # Opsional: setelah serangan lintas-tenant, data A harus tetap utuh (rute mutasi).
     intact: Callable[[SeedEnv], Awaitable[bool]] | None = None
@@ -159,7 +161,9 @@ def _spec_problems(
     label: str, kind: str | None, closed: bool, method: str, spec: IsolationSpec
 ) -> list[str]:
     if spec.mode is Mode.TENANT:
-        member_ok = kind == MEMBER and bool(spec.extra_permissions)
+        member_ok = kind == MEMBER and (
+            bool(spec.extra_permissions) or spec.no_permission_status != 403
+        )
         found = (
             []
             if kind == PERMISSION or member_ok
@@ -307,7 +311,8 @@ async def run_isolation(
                 failures.append(f"fail-closed: {who} → {status} (wajib 403)")
         return failures
 
-    assert permission is not None or spec.extra_permissions  # rute `member`: izin dari spec
+    # Rute `member`: izin dari spec, atau memang tanpa izin (kontrol A wajib tetap sukses).
+    assert permission is not None or spec.extra_permissions or spec.no_permission_status != 403
     needed = sorted({*([permission] if permission else []), *spec.extra_permissions})
 
     # Serangan (tanpa token, tanpa permission, tenant B, token palsu) berjalan SEBELUM kontrol A

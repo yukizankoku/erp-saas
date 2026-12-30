@@ -463,7 +463,7 @@ async def test_submit_guards_races_module_rules_and_notifications(
     owner = await _owner(app, client, admin_engine, world)
     boss_id, email, _, role = await add_member(
         admin_engine, world.tenant_id, scope_all=True,
-        permissions=["core.approval.approve", "contacts.contact.view", "core.notifications.view"],
+        permissions=["core.approval.approve", "contacts.contact.view"],
     )  # fmt: skip
     boss = await tenant_headers(app, client, boss_id, email, world.tenant_id)
 

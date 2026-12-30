@@ -27,10 +27,10 @@ def _menu_problems(
             if not item.label:
                 yield f"{label} has no label"
             if item.children:
-                if item.route is not None or item.permission is not None:
+                if item.route is not None or item.permission is not None or item.everyone:
                     yield f"{label} is a group: no route/permission allowed"
-            elif item.route is None or item.permission is None:
-                yield f"{label} is a leaf: route and permission are required"
+            elif item.route is None or (item.permission is None) is not item.everyone:
+                yield f"{label} is a leaf: route and either permission or everyone are required"
             if item.permission is not None and not is_view_permission(item.permission):
                 yield f"{label} permission {item.permission!r} is not a registered view permission"
             yield from check(item.children)

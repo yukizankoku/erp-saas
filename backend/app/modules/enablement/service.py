@@ -236,7 +236,8 @@ class ModuleService:
         *,
         strict_unscoped: bool = False,
     ) -> list[MenuNode]:
-        """Menu: modul aktif ∩ item yang permission `view`-nya dimiliki; grup kosong dibuang.
+        """Menu: modul aktif ∩ item yang permission `view`-nya dimiliki atau yang
+        terbuka bagi setiap anggota; grup kosong dibuang.
 
         `strict_unscoped` = semantik fail-closed `require_module` (tanpa company terpilih, modul
         yang dinonaktifkan di company mana pun tersembunyi); dipakai endpoint HTTP.
@@ -274,7 +275,7 @@ def build_menu(
                 nodes.append(
                     MenuNode(item.key, item.label, module, icon, item.order, None, children)
                 )
-            elif item.permission in permissions:
+            elif item.everyone or item.permission in permissions:
                 nodes.append(
                     MenuNode(
                         item.key,

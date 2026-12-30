@@ -34,6 +34,8 @@ MIGRATION = _migration("20261226_0020_sync_admin_template_permissions")
 IMPORT = _migration("20261228_0022_admin_import_permissions")
 ATTACHMENTS = _migration("20261230_0029_attachment_delete")
 CODES: tuple[str, ...] = MIGRATION.ADMIN_PERMISSIONS
+# Ada di migrasi lama, tetapi sudah dilepas: notifikasi terbuka bagi setiap anggota (#377).
+RETIRED = {"core.notifications.view", "core.notifications.edit"}
 
 
 def test_frozen_lists_cover_the_admin_template() -> None:
@@ -45,7 +47,8 @@ def test_frozen_lists_cover_the_admin_template() -> None:
         assert not any(code.endswith(".purge") for code in codes)
     # Modul hasil generate membawa sinkronisasinya sendiri di migrasi modulnya (ADR 0021).
     by_hand = {c for c in admin.expand(registry) if c.split(".")[0] not in GENERATED_MODULES}
-    assert {code for codes in lists for code in codes} == by_hand
+    assert {code for codes in lists for code in codes} - RETIRED == by_hand
+    assert not RETIRED & registry.codes()
 
 
 def test_every_module_migration_syncs_the_admin_role() -> None:

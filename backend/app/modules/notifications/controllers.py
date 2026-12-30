@@ -1,7 +1,7 @@
 """Endpoint `/api/v1/notifications/*` (CORE-NTF-01/02/04). Controller tipis.
 
 Semua rute hanya untuk user yang sedang masuk (`ctx.user_id`): tidak ada parameter user. Notifikasi
-milik user lain / tenant lain = 404. Permission `core.notifications.view|edit` (swalayan).
+milik user lain / tenant lain = 404. Cukup keanggotaan tenant tanpa izin khusus (#377, ADR 0017 §3).
 """
 
 from typing import Annotated
@@ -16,11 +16,10 @@ from app.core.ports.jobs import JobQueue
 from app.core.ports.providers import get_job_queue, get_realtime
 from app.core.ports.realtime import Realtime
 from app.modules.auth.services import is_email_verified
-from app.modules.iam.access import AccessContext, require_permission
+from app.modules.iam.access import AccessContext, require_member
 from app.modules.notifications import jobs as _jobs  # noqa: F401  (daftar job handler & templat)
 from app.modules.notifications.events import DEFAULT_LANGUAGE, LANGUAGES, events
 from app.modules.notifications.models import Notification
-from app.modules.notifications.permissions import NOTIFICATIONS_EDIT, NOTIFICATIONS_VIEW
 from app.modules.notifications.schemas import (
     MarkAllReadOut,
     NotificationOut,
@@ -35,8 +34,7 @@ from app.modules.notifications.service import NotificationService, PreferenceVie
 
 router = APIRouter(prefix="/notifications", tags=["notifications"])
 
-ViewCtx = Annotated[AccessContext, Depends(require_permission(NOTIFICATIONS_VIEW))]
-EditCtx = Annotated[AccessContext, Depends(require_permission(NOTIFICATIONS_EDIT))]
+Member = Annotated[AccessContext, Depends(require_member())]
 
 
 def _language(accept_language: str | None) -> str:
@@ -80,7 +78,7 @@ def _out(row: Notification, lang: str) -> NotificationOut:
 
 @router.get("", response_model=NotificationPage)
 async def list_notifications(
-    ctx: ViewCtx,
+    ctx: Member,
     service: Service,
     lang: Lang,
     limit: Annotated[int, Query(ge=1, le=100)] = 30,
@@ -94,13 +92,13 @@ async def list_notifications(
 
 
 @router.get("/unread-count", response_model=UnreadCountOut)
-async def unread_count(ctx: ViewCtx, service: Service) -> UnreadCountOut:
+async def unread_count(ctx: Member, service: Service) -> UnreadCountOut:
     return UnreadCountOut(count=await service.unread_count(ctx.user_id))
 
 
 @router.post("/read-all", response_model=MarkAllReadOut)
 @allow_when_read_only  # status pribadi pengguna, bukan data bisnis (ADR 0020 §6)
-async def mark_all_read(ctx: EditCtx, service: Service) -> MarkAllReadOut:
+async def mark_all_read(ctx: Member, service: Service) -> MarkAllReadOut:
     updated = await service.mark_all_read(ctx.user_id)
     await service.session.commit()
     return MarkAllReadOut(updated=updated)
@@ -109,7 +107,7 @@ async def mark_all_read(ctx: EditCtx, service: Service) -> MarkAllReadOut:
 @router.post("/{notification_id}/read", response_model=NotificationOut)
 @allow_when_read_only  # status pribadi pengguna, bukan data bisnis (ADR 0020 §6)
 async def mark_read(
-    notification_id: UUID, ctx: EditCtx, service: Service, lang: Lang
+    notification_id: UUID, ctx: Member, service: Service, lang: Lang
 ) -> NotificationOut:
     row = await service.mark_read(ctx.user_id, notification_id)
     out = _out(row, lang)
@@ -135,14 +133,14 @@ async def _preferences_out(
 
 
 @router.get("/preferences", response_model=PreferencesOut)
-async def get_preferences(ctx: ViewCtx, service: Service, lang: Lang) -> PreferencesOut:
+async def get_preferences(ctx: Member, service: Service, lang: Lang) -> PreferencesOut:
     return await _preferences_out(service, ctx.user_id, lang)
 
 
 @router.put("/preferences", response_model=PreferencesOut)
 @allow_when_read_only  # status pribadi pengguna, bukan data bisnis (ADR 0020 §6)
 async def put_preferences(
-    body: PreferencesIn, ctx: EditCtx, service: Service, lang: Lang
+    body: PreferencesIn, ctx: Member, service: Service, lang: Lang
 ) -> PreferencesOut:
     await service.set_preferences(
         ctx.user_id, [PreferenceView(i.event_type, i.in_app, i.email) for i in body.items]
@@ -153,14 +151,14 @@ async def put_preferences(
 
 
 @router.get("/quiet-hours", response_model=QuietHoursModel)
-async def get_quiet_hours(ctx: ViewCtx, service: Service) -> QuietHoursModel:
+async def get_quiet_hours(ctx: Member, service: Service) -> QuietHoursModel:
     q = await service.get_quiet_hours(ctx.user_id)
     return QuietHoursModel(start=q.start, end=q.end, timezone=q.timezone)
 
 
 @router.put("/quiet-hours", response_model=QuietHoursModel)
 @allow_when_read_only  # status pribadi pengguna, bukan data bisnis (ADR 0020 §6)
-async def put_quiet_hours(body: QuietHoursModel, ctx: EditCtx, service: Service) -> QuietHoursModel:
+async def put_quiet_hours(body: QuietHoursModel, ctx: Member, service: Service) -> QuietHoursModel:
     saved = await service.set_quiet_hours(
         ctx.user_id, QuietHours(body.start, body.end, body.timezone)
     )

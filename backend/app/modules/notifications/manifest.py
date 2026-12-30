@@ -8,14 +8,13 @@ manifest = ModuleManifest(
     version="1.0.0",
     icon="bell",
     core=True,
-    permissions="app.modules.notifications.permissions",
     menu=(
         MenuItem(
             key="notifications.preferences",
             label="menu.notifications.preferences",
             order=90,
-            route="/settings/notifications",
-            permission="core.notifications.view",
+            route="/notifications/preferences",
+            everyone=True,
         ),
     ),
 )

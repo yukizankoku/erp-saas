@@ -30,7 +30,7 @@ def factory(
 
 ORG = "/api/v1/org"
 COMPANY = {"code": "NEW", "legal_name": "PT Baru"}
-ORG_PERMS = ["org.company.view", "org.company.create", "core.notifications.edit", VIEW]
+ORG_PERMS = ["org.company.view", "org.company.create", VIEW]
 
 
 async def _denied(response: httpx.Response) -> None:
