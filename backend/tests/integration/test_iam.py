@@ -78,14 +78,14 @@ WH_VIEW, WH_CREATE = "org.warehouse.view", "org.warehouse.create"
 
 @pytest.fixture(scope="session")
 def iam_tables(database_url: str, auth_tables: None) -> Iterator[None]:  # noqa: F811
-    """Hak DML role uji = hak default `app_runtime` pada tabel baru (tanpa GRANT di migrasi)."""
+    """Hak role uji = hak `app_runtime` sejak migrasi 0033: tanpa DELETE (#408)."""
 
     async def setup() -> None:
         engine = create_async_engine(database_url, poolclass=NullPool)
         try:
             async with engine.begin() as conn:
                 await conn.execute(
-                    text(f"GRANT SELECT, INSERT, UPDATE, DELETE ON {', '.join(IAM_TABLES)} "
+                    text(f"GRANT SELECT, INSERT, UPDATE ON {', '.join(IAM_TABLES)} "
                          f"TO {APP_TEST_ROLE}")
                 )  # fmt: skip
         finally:

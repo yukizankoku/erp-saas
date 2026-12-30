@@ -41,7 +41,7 @@ bentrok, dan hapus permanen hanya lewat jalur terkontrol (retensi, permission te
    **Pengaturan mengikuti induknya (#323, migrasi `0032`):** seri nomor (+ counter), alur persetujuan (+ versi, jalur,
    jenjang), kurs, modul per company, definisi field kustom, dan cakupan akses anggota memakai FK `ON DELETE CASCADE` ke
    company/cabang/gudang. DB menghapusnya bersama induk yang di-purge, dan trigger menolak DELETE induk yang belum masuk
-   Recycle Bin. `app_runtime` tetap tanpa DELETE pada tabel pengaturan (kecuali `iam_*`, celah lama: #408). Tiap tabel dicatat sebagai satu baris ringkasan `purge` (`details`: induk,
+   Recycle Bin. `app_runtime` tetap tanpa DELETE pada tabel pengaturan (`iam_*` sejak migrasi `0033`, #408). Tiap tabel dicatat sebagai satu baris ringkasan `purge` (`details`: induk,
    jumlah). Dokumen, pengajuan persetujuan, dan data modul tetap `RESTRICT`: purge ditolak dan `errors[].loc` menyebut
    jenis data yang menahan (`["used_by", "contacts"]`). Tabel baru yang merujuk company/cabang/gudang otomatis menahan;
    daftar tabel CASCADE dikunci test. Anggota yang semua cakupannya hilang tidak punya akses data (`scope_all` tetap false)

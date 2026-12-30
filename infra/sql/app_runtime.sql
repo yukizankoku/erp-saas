@@ -86,6 +86,15 @@ BEGIN
   IF to_regclass('public.user_photos') IS NOT NULL THEN
     REVOKE TRUNCATE ON public.user_photos FROM app_runtime;
   END IF;
+  -- IAM (migrasi 0033, ADR 0008): tanpa DELETE (soft delete); baris cakupan company yang di-purge ikut
+  -- hilang lewat FK CASCADE, yang berjalan sebagai pemilik tabel.
+  IF to_regclass('public.iam_roles') IS NOT NULL THEN
+    REVOKE DELETE, TRUNCATE ON public.iam_roles, public.iam_memberships, public.iam_membership_roles,
+      public.iam_membership_scopes FROM app_runtime;
+  END IF;
+  IF to_regclass('public.iam_invitations') IS NOT NULL THEN
+    REVOKE DELETE, TRUNCATE ON public.iam_invitations FROM app_runtime;
+  END IF;
   -- Outbox email global (migrasi 0004): SELECT/INSERT/UPDATE saja; baris lama dipangkas role owner.
   IF to_regclass('public.email_outbox') IS NOT NULL THEN
     REVOKE DELETE, TRUNCATE ON public.email_outbox FROM app_runtime;
@@ -246,6 +255,12 @@ BEGIN
      OR COALESCE(has_table_privilege('app_runtime', to_regclass('public.auth_password_resets'),
                                      'DELETE, TRUNCATE'), false) THEN
     RAISE EXCEPTION 'app_runtime can still DELETE/TRUNCATE auth tables';
+  END IF;
+  IF EXISTS (
+       SELECT FROM pg_class c
+        WHERE c.relnamespace = 'public'::regnamespace AND c.relkind = 'r' AND c.relname LIKE 'iam\_%'
+          AND has_table_privilege('app_runtime', c.oid, 'DELETE, TRUNCATE')) THEN
+    RAISE EXCEPTION 'app_runtime can still DELETE/TRUNCATE iam tables';
   END IF;
   IF COALESCE(has_table_privilege('app_runtime', to_regclass('public.user_mfa'),
                                   'DELETE, TRUNCATE'), false)
