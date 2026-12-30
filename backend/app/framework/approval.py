@@ -70,6 +70,8 @@ class ApprovalSpec:
     label_column: str | None = None
     # Izin melihat jenis data ini; kosong = diturunkan dari `__ui__`.
     view_permission: str | None = None
+    # Nama jenis data (id, en) untuk teks notifikasi, sama dengan kunci i18n `model.<kunci>`.
+    names: tuple[str, str] | None = None
 
 
 def approval_status_column() -> Mapped[str]:
@@ -100,6 +102,12 @@ def spec_of(model: type | object) -> ApprovalSpec | None:
 
 def registered_documents() -> Mapping[str, type[BaseRecord]]:
     return dict(_REGISTRY)
+
+
+def document_name(document_type: str, lang: str) -> str:
+    """Nama jenis data dalam `lang`; jenis yang tidak punya nama memakai kodenya."""
+    spec = spec_of(_REGISTRY.get(document_type))
+    return spec.names[lang == "en"] if spec and spec.names else document_type
 
 
 def model_for(document_type: str) -> type[BaseRecord] | None:

@@ -86,6 +86,7 @@ class Contact(BaseRecord, Base):
         context={"amount": "credit_limit", "branch_id": "branch_id"},
         link="/contacts/contacts?id={id}",
         label_column="code",
+        names=("Kontak", "Contact"),
     )
     __audit_personal__: ClassVar[frozenset[str]] = frozenset({"email", "phone", "address", "notes"})
     __attachment_parent__ = "contacts.contact"

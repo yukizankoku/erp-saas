@@ -124,7 +124,7 @@ Pagar supaya modul baru tidak salah diam-diam:
 
 ### 8. Persetujuan dari spesifikasi
 - `approval: {amount: <field money>}` (atau `{}` tanpa nominal) memberi model `__approval__` serta kolom `approval_status` dan `approval_editors` (ADR 0018 §6),
-  dengan jenis dokumen = kunci model. Cabang record ikut menjadi syarat alur. Hanya untuk data per company.
+  dengan jenis dokumen = kunci model dan `names` = label model untuk teks notifikasi (#337). Cabang record ikut menjadi syarat alur. Hanya untuk data per company.
 - Controller hasil generate mendapat `POST /{id}/submit`: izin `edit` modul itu (ADR 0018 §8) dan `If-Match`. Urutannya
   terlihat (404) → scope tulis (403) → versi (409) → kait `before_submit(record)` → engine. Baris dikunci lebih dulu,
   jadi yang diajukan persis versi yang dilihat pengaju. Tunggu kunci paling lama 3 detik, lalu 409; `before_submit` tidak
