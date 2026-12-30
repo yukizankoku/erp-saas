@@ -172,7 +172,8 @@ lama tanpa pemilik dihapus saat masuk. Preferensi baru di `localStorage` yang me
 model, hapus permanen) dan mensyaratkan izin `view` model-nya (404 seperti metadata). Model ini sengaja tidak diaudit
 (`__audit_disabled__`): definisi dan nama bisa memuat nilai filter field `personal`. Isolasi antar-pengguna di repository;
 RLS hanya antar-tenant. Tampilan bersama tetap di luar lingkup (butuh keputusan PO). Tampilan lama di `localStorage` diunggah sekali saat daftarnya dibuka, lalu kunci
-lokalnya dihapus (yang ditolak karena nama/batas/isi dibuang).
+lokalnya dihapus (yang ditolak karena nama/batas/isi/model tak boleh diakses dibuang). `definition` = JSONB biasa tanpa enkripsi
+field dan tidak ikut terhapus saat anggota dikeluarkan; sebelum HR/payroll tinjau bersama #350 (nilai filter field `personal`).
 
 ### 4. Panel samping
 Metadata `panels[]` hanya berisi panel yang (a) didukung model dan (b) permission panelnya dimiliki user; setiap

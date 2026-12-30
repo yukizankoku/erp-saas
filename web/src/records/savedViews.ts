@@ -84,9 +84,9 @@ const fromServer = ({ id, name, definition: d, is_default }: ViewRead): SavedVie
   isDefault: is_default || undefined,
 });
 
-/** Penolakan yang tak akan berubah bila diulang: nama sudah ada, batas jumlah, isi tak diterima. */
+/** Penolakan yang tak akan berubah bila diulang: nama sudah ada, batas jumlah, isi tak diterima, model tak boleh diakses. */
 const hopeless = (e: unknown) =>
-  e instanceof ApiError && ["view.name_conflict", "view.limit_reached", "request.invalid"].includes(e.code ?? "");
+  e instanceof ApiError && ["view.name_conflict", "view.limit_reached", "request.invalid", "meta.model_unknown"].includes(e.code ?? "");
 
 export interface ApiSavedViewOptions {
   /** Klien milik pengguna dan tenant ini (ADR 0006): jangan diganti setelah menunggu jaringan. */
