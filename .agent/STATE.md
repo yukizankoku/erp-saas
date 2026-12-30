@@ -1,7 +1,7 @@
 # STATE — status terkini proyek
 > Diperbarui setiap checkpoint oleh PM Agent. Maks. 150 baris; ganti isi lama, jangan menumpuk riwayat.
 
-**Diperbarui:** 2026-12-31 WIB (run 2026-12-30T2357 manual; pengamanan undangan #384, sisa notifikasi #383, batas tunggu test web #380)
+**Diperbarui:** 2026-12-31 WIB (run 2026-12-31T0038 manual; batas email undangan Trial #389, data pribadi di draf #350, batas email reset #393)
 **Fase aktif:** 1 — Platform Inti · **Mode:** active
 **Batas pemakaian:** berhenti bila mingguan ≥ 65% Sen–Jum; Sab–Min WIB s.d. 100% (keputusan PO 25 Nov). Terakhir: mingguan 6% (30 Nov 20:42 WIB).
 
@@ -32,11 +32,7 @@
   (`allow_when_read_only`/`allow_when_archived` + meta-test). Tanpa migrasi.
 - **Run 2026-12-27T0511:** ADR 0020 tugas 4, 8A, 10B: #208 retensi audit per paket (`visible_since` wajib di `AuditService`), #211 allowlist modul paket, #223 banner
   trial/baca-saja/arsip (`web/src/plan/`). Web: pakai `isForbidden` (`auth/errors.ts`), jangan `status === 403`, karena `plan.read_only` bukan larangan izin. Detail: git log.
-- **Run 2026-12-27T1011 (terjadwal):** #226 (`3aa95d1`, #213 ditutup) batas unggahan `pending` per user (2 × ukuran maks & 100 baris; 409
-  `attachment.pending_limit`; Sec PWN, sisa → #229). #228 (`5a63913`, #227 ditutup) halaman `/audit` + `actor_name` di API audit, `startOfDay`
-  di `@erp/i18n` (QA PWN, diperbaiki). #230 (`75753b8`, #225 ditutup) UI-META-4A: `ListView` dari API meta untuk Cabang & Gudang
-  (`records/{api,parseMeta,metaCache,useListPages}.ts`, `org/useOrgList.ts`; QA browser + backend nyata 10 ribu cabang PWN). `cf.*` ditandai
-  filterable di metadata tetapi `list_query.py` 422 → web tidak menawarkan (#231). Tanpa migrasi.
+- **Run 2026-12-27T1011 (terjadwal):** #226 (#213) batas unggahan `pending` per user, #228 (#227) halaman `/audit`, #230 (#225) UI-META-4A `ListView` dari API meta. Detail: git log/ADR.
 - **Run 2026-12-27T1258 (manual):** #233 (#232 ditutup) katalog `en` lazy (`loadLocale`), anggaran JS awal ≤ 200 KB + chunk lazy ≤ 100 KB. #234 (#224
   ditutup) role uji menyalin grant `app_runtime` dari katalog. #235 (#217 ditutup) guard flush kuota (`PlanQuotaNotChecked`); `bulk_*` dilarang di `app/`. #237 (#229 butir 2–3) kuota lampiran `pending` dan restore induk (ADR 0009 addendum).
 - **Run 2026-12-27T1511 (terjadwal):** #240 (`749aa41`, #238 ditutup) restore Recycle Bin memulihkan lampiran `ready` sebatch, dalam batas
@@ -104,16 +100,19 @@
   `platform_create_tenant`) dan web #386 `4577740` (`/signup`). Tertutup kecuali `SIGNUP_ENABLED`; `SIGNUP_EMAILS_PER_DAY` di bawah kuota penyedia email. Template email yang bisa dipicu tanpa akun: `register_template(yields=True)`.
 - **Run 2026-12-30T2357:** **#384 ditutup** (#388 `a299c3e`, PO, ADR 0022): akun yang emailnya belum terbukti diambil alih lewat `restart_account` (reset dan pendaftaran); `has_account` null
   untuk tautan salinan; Trial 20 undangan/hari. **#383 ditutup** (#391 `414c118`, ADR 0017). **#380 ditutup** (#390 `ba95b0e`): batas tunggu uji web hanya di `test-setup.ts` dan `vitest.config.ts`.
+- **Run 2026-12-31T0038:** **#389 ditutup** (#394 `91cce28`, ADR 0022): email undangan semua tenant Trial maks. 30/hari (`TRIAL_INVITE_EMAILS_PER_DAY`), lewat itu pakai tautan.
+  **#350 ditutup** (#396 `1d04216`, ADR 0019 §2, §5): metadata `personal: true` (`__audit_personal__`, field kustom `personal`); nilainya tidak ditulis ke penyimpanan browser.
+  **#393 ditutup** (#398 `7810f3e`, ADR 0006): email reset maks. 5/hari per kotak surat; perubahan akun sendiri lewat `_own_user_locked` (kunci + cek sesi).
 - **#165 ADR 0020 Diterima** (PO 25 Des): Trial 30 hr (PO 26 Des, migrasi `0021`; awalnya 14)/5 user/1 co/2 cab/2 gdg/200 MB; tenant lama `business`; audit lihat 90 hr,
   simpan fisik min 1 thn; baca-saja +profil/password/MFA/paket; arsip 30 hr→purge manual; user suspend tak dihitung. Tugas 1–7, 8A, 9, 10A, 10B selesai (`lifecycle` belum terjadwal: butuh secret owner → PO). 8B, 11 belum ada issue. Job partisi audit (8) tak mendesak (partisi s.d. 2028-12; butuh jalur owner). Nit #171 masih terbuka.
 ## Berikutnya (urutan)
 0. Pekerja job (`get_job_runner`) belum ada di deployment: pengingat, purge, dan GC hanya mengantre (#248 butir 3, #247).
-1. #26 sisa: template industri dan data contoh (menunggu modul Akuntansi), panduan perusahaan pertama. #25 backup. #21 sisa: view bersama (PO), aksi massal dari filter. #350 sebelum HR/payroll.
+1. #26 sisa: template industri dan data contoh (menunggu modul Akuntansi), panduan perusahaan pertama. #25 backup. #21 sisa: view bersama (PO), aksi massal dari filter.
    Syarat modul dokumen keuangan sudah lengkap. Kecil: #323, #330, #339. #23 terbuka hanya untuk menutup milestone Fase 1.
    Lalu 8B job `audit.prune_partitions` (jalur owner; tak mendesak s.d. 2027). Penulis IAM baru WAJIB `_serialize_authz_changes` pertama (ADR 0008);
    penambahan record ber-kuota hanya lewat repository/`ensure_capacity` (guard flush menolak selain itu, ADR 0020 §5 + catatan #217).
 2. #16 sisa: tautan email, HR. Detail undangan: ADR 0008 addendum. **Sebelum pendaftaran dibuka** (keputusan PO):
-   #389 (batas gabungan email undangan Trial), `CLIENT_IP_HEADER` di Vercel, email produksi (HOLD).
+   #397 (batas email notifikasi per hari), `CLIENT_IP_HEADER` di Vercel, email produksi (HOLD). **Menunggu PO:** #395 (anggota keluar sendiri dari tenant).
 3. Adapter storage nyata (S3-kompatibel; biaya/layanan → PO; prasyarat #247); route local-storage dev selesai (#162). Frontend: UI `settings` company. Pemilih cabang
    butuh desain konteks cabang di backend (belum ada `X-Branch-Id`) — perlu architect dulu.
 ## Keputusan PO (26 Des 2026, chat)
