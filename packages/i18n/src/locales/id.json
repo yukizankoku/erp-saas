@@ -289,6 +289,7 @@
   "records.attachments.preview": "Pratinjau",
   "records.attachments.preview_of": "Pratinjau {name}",
   "records.attachments.preview_error": "Pratinjau gagal dimuat. Coba unduh berkasnya.",
+  "records.attachments.preview_too_large": "Gambar ini terlalu besar untuk ditampilkan di sini. Unduh berkasnya untuk membukanya.",
   "records.attachments.open_pdf": "Buka PDF di tab baru",
   "records.attachments.download_btn": "Unduh",
   "records.attachments.late": "Ditambah setelah persetujuan terakhir",

@@ -34,6 +34,13 @@ function setup(panel: object | null, handlers: Record<string, (r: Request) => Re
   return Object.assign(f, render(<App />));
 }
 
+/** Kepala berkas PNG saja: cukup untuk membaca ukurannya. */
+function pngHead(width: number, height: number) {
+  const head = new DataView(new ArrayBuffer(33));
+  [0x89504e47, 0x0d0a1a0a, 13, 0x49484452, width, height].forEach((word, i) => head.setUint32(i * 4, word));
+  return head.buffer;
+}
+
 const panel = async () => within(await screen.findByRole("complementary", { name: "Lampiran" }));
 
 beforeEach(() => localStorage.clear());
@@ -110,15 +117,17 @@ describe("Panel lampiran", () => {
       [LIST]: () => jsonResponse(200, [
         file("f1", "foto.png", { content_type: "image/png" }), file("f2", "kontrak.pdf"), file("f3", "rusak.png", { content_type: "image/png" }),
         file("f4", "halaman.pdf", { content_type: "text/html" }), file("f5", "x", { content_type: "constructor" }), file("f6", "y", { content_type: null }),
+        file("f7", "raksasa.png", { content_type: "image/png" }),
       ]),
-      ...link("f1"), ...link("f2"), ...link("f3"),
+      ...link("f1"), ...link("f2"), ...link("f3"), ...link("f7"),
       // Penyimpanan selalu menjawab tipe opak; isinya tidak menentukan tipe tampilan.
-      "GET /store/f1": () => new Response("<script>", { headers: { "Content-Type": "text/html" } }),
+      "GET /store/f1": () => new Response(pngHead(321, 123), { headers: { "Content-Type": "text/html" } }),
       "GET /store/f2": () => new Response("isi"),
       "GET /store/f3": () => new Response(null, { status: 403 }),
+      "GET /store/f7": () => new Response(pngHead(30_000, 30_000)),
     });
     const side = await panel();
-    expect((await side.findAllByRole("button", { name: /^Pratinjau/ })).map((b) => b.getAttribute("aria-label"))).toEqual(["Pratinjau foto.png", "Pratinjau kontrak.pdf", "Pratinjau rusak.png"]);
+    expect((await side.findAllByRole("button", { name: /^Pratinjau/ })).map((b) => b.getAttribute("aria-label"))).toEqual(["Pratinjau foto.png", "Pratinjau kontrak.pdf", "Pratinjau rusak.png", "Pratinjau raksasa.png"]);
     const open = async (name: string) => {
       fireEvent.click(side.getByRole("button", { name: `Pratinjau ${name}` }));
       return within(await screen.findByRole("dialog", { name }));
@@ -139,6 +148,12 @@ describe("Panel lampiran", () => {
 
     dialog = await open("rusak.png");
     expect(await dialog.findByRole("alert")).toHaveTextContent("Pratinjau gagal dimuat.");
+    fireEvent.click(dialog.getByRole("button", { name: "Tutup" }));
+
+    dialog = await open("raksasa.png"); // tidak pernah diberikan ke peramban, tetapi tetap bisa diunduh
+    expect(await dialog.findByRole("alert")).toHaveTextContent("Gambar ini terlalu besar untuk ditampilkan di sini.");
+    expect(dialog.queryByRole("img")).toBeNull();
+    expect(dialog.getByRole("button", { name: "Unduh" })).toBeEnabled();
     expect(made).toHaveLength(2);
   });
 

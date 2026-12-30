@@ -3,6 +3,7 @@ import { useEffect, useRef, useState } from "react";
 
 import { useErrorMessage } from "../auth/errors";
 import { useI18n } from "../i18n-context";
+import { imageFit } from "./imageSize";
 
 /** Hanya tipe yang pasti tidak menjalankan skrip di origin aplikasi: tanpa HTML dan SVG (ADR 0009). */
 const PREVIEWS: Record<string, "image" | "pdf"> = {
@@ -27,20 +28,22 @@ interface PreviewProps {
 export function PreviewDialog({ name, type, load, onDownload, onClose }: PreviewProps) {
   const { t } = useI18n();
   const [url, setUrl] = useState<string | null>(null);
-  const [failed, setFailed] = useState(false);
+  const [failure, setFailure] = useState<"error" | "too_large" | null>(null);
   const loader = useRef(load);
 
   useEffect(() => {
     const stop = new AbortController();
     let made = "";
     loader.current(stop.signal).then(
-      (blob) => {
+      async (blob) => {
+        // Dilihat sebelum gambarnya diberikan ke peramban (#339).
+        const fit = previewKind(type) === "image" ? await imageFit(blob, type) : "ok";
         if (stop.signal.aborted) return;
+        if (fit !== "ok") return setFailure(fit);
         made = URL.createObjectURL(blob.slice(0, blob.size, type));
         setUrl(made);
       },
-      () => stop.signal.aborted || setFailed(true),
-    );
+    ).catch(() => stop.signal.aborted || setFailure("error"));
     return () => {
       stop.abort();
       // Tab PDF yang baru dibuka masih membacanya sebentar.
@@ -52,12 +55,12 @@ export function PreviewDialog({ name, type, load, onDownload, onClose }: Preview
     <Dialog open onOpenChange={(o) => (o ? undefined : onClose())}>
       <DialogContent title={name} className="break-words sm:max-w-3xl">
         <div className="px-4 pt-3">
-          {failed ? (
-            <p role="alert" className="text-danger">{t("records.attachments.preview_error")}</p>
+          {failure ? (
+            <p role="alert" className="text-danger">{t(failure === "error" ? "records.attachments.preview_error" : "records.attachments.preview_too_large")}</p>
           ) : !url ? (
             <p role="status" className="text-muted">{t("page.loading")}</p>
           ) : previewKind(type) === "image" ? (
-            <img src={url} alt={name} onError={() => setFailed(true)} className="mx-auto max-h-[60vh] max-w-full object-contain" />
+            <img src={url} alt={name} onError={() => setFailure("error")} className="mx-auto max-h-[60vh] max-w-full object-contain" />
           ) : (
             <a href={url} target="_blank" rel="noopener" className="text-primary underline">{t("records.attachments.open_pdf")}</a>
           )}
