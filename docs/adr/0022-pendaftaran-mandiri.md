@@ -47,8 +47,10 @@ tenant lain, dan tanpa memberi tahu siapa saja yang sudah menjadi pelanggan.
   orang bisa membuat beberapa tenant. Bila habis, undangan tetap bisa dikirim lewat tautan; paket berbayar tidak terhalang.
   Email undangan juga keluar setelah email lain, seperti email pendaftaran. Sisa risiko: dua tenant Trial cukup untuk
   menghabiskan jatah hari itu bagi tenant Trial lain, yang lalu hanya bisa mengundang lewat tautan.
-- **Sebelum dibuka:** batasi email reset kata sandi per hari (#393), dan `CLIENT_IP_HEADER` wajib benar di produksi; tanpa
-  itu semua pengunjung berbagi satu batas laju.
+- **Email reset kata sandi maksimal 5 per hari per kotak surat** (#393), supaya satu akun tidak menghabiskan kuota email.
+  Sisa risiko: banyak akun bersama-sama masih bisa.
+- **Sebelum dibuka:** batasi email notifikasi per hari (#397), dan `CLIENT_IP_HEADER` wajib benar di produksi; tanpa itu
+  semua pengunjung berbagi satu batas laju.
 - **Sisa risiko:** batas seluruh server bisa dihabiskan dengan banyak alamat dan IP, sehingga pendaftaran berhenti sampai
   hari berikutnya; email lain tetap jalan. Alamat berbeda milik orang yang sama (mis. `nama+1@gmail.com`) tetap bisa mendapat
   Trial baru. Tidak ada captcha; ditinjau lagi sebelum pendaftaran dibuka.

@@ -149,8 +149,10 @@ async def client(app: Any, ip: str) -> AsyncIterator[httpx.AsyncClient]:
         yield c
 
 
-async def _new_user(factory: Factory, *, active: bool = True, email_verified: bool = True) -> str:
-    email = f"user-{uuid7().hex}@example.com"
+async def _new_user(
+    factory: Factory, *, active: bool = True, email_verified: bool = True, email: str | None = None
+) -> str:
+    email = email or f"user-{uuid7().hex}@example.com"
     async with factory() as session:
         user = await create_user(
             session,
@@ -962,6 +964,33 @@ async def test_reset_requests_per_email_are_capped_silently(
         assert response.status_code == 202
     await _flush(factory, mailer)
     assert len(mailer.sent) == services.RESET_REQUEST_PER_EMAIL[0]
+
+
+async def test_reset_emails_per_mailbox_are_capped_daily(
+    client: httpx.AsyncClient,
+    factory: Factory,
+    mailer: MemoryMailer,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """#393: satu kotak surat tidak bisa menghabiskan kuota email harian. Alias `+` berbagi satu
+    jatah, tetapi tidak menghabiskan jatah alamat polosnya."""
+    monkeypatch.setattr(services, "RESET_REQUEST_PER_EMAIL", (100, 3600))
+    monkeypatch.setattr(services, "RESET_REQUEST_PER_IP", (100, 900))
+    plain = await _new_user(factory)
+    name, _, domain = plain.partition("@")
+    aliases = [await _new_user(factory, email=f"{name}+{i}@{domain}") for i in range(2)]
+    limit = services.RESET_REQUEST_PER_MAILBOX_DAILY[0]
+
+    async def ask(*emails: str) -> int:
+        for email in emails:
+            r = await client.post("/api/v1/auth/password-reset/request", json={"email": email})
+            assert r.status_code == 202  # jawabannya sama walau tidak dikirim
+        before = len(mailer.sent)
+        await _flush(factory, mailer)
+        return len(mailer.sent) - before
+
+    assert await ask(*(aliases * limit)) == limit
+    assert await ask(*([plain] * (limit + 2))) == limit
 
 
 async def test_secrets_never_reach_logs(

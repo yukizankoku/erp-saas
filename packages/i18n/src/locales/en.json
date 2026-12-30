@@ -340,7 +340,7 @@
   "auth.forgot.title": "Forgot password",
   "auth.forgot.intro": "Enter your account email. We will send you a link to reset your password.",
   "auth.forgot.submit": "Send link",
-  "auth.forgot.sent": "If that email is registered, a link to reset your password has been sent. Check your inbox.",
+  "auth.forgot.sent": "If that email is registered, a link to reset your password has been sent. Check your inbox and spam folder. The number of emails per day is limited, so if nothing arrives, try again tomorrow.",
   "auth.reset.title": "Reset password",
   "auth.reset.new_password": "New password",
   "auth.reset.confirm_password": "Repeat new password",

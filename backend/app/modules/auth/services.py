@@ -78,6 +78,8 @@ LOGIN_PER_IP = (30, 300)
 REFRESH_PER_IP = (120, 300)
 RESET_REQUEST_PER_IP = (10, 900)
 RESET_REQUEST_PER_EMAIL = (3, 3600)
+# Kuota email penyedia dipakai bersama: satu akun tidak boleh menghabiskannya dengan reset.
+RESET_REQUEST_PER_MAILBOX_DAILY = (5, 86400)
 RESET_CONFIRM_PER_IP = (20, 900)
 PHOTO_PER_USER = (20, 3600)
 
@@ -598,8 +600,9 @@ class AuthService:
         """Ubah profil user sendiri (`full_name`, `locale`, `timezone`); hanya kunci yang ada.
 
         `users` global (bukan BaseRecord): tidak diaudit otomatis; hanya `updated_at` diperbarui.
+        Akunnya dikunci dulu: sesi lama tidak boleh menimpa nama pemilik yang baru mengambil alih.
         """
-        user = await self.current_user(principal)
+        user = await self._own_user_locked(principal)
         allowed = {"full_name", "locale", "timezone"}
         changed: list[str] = []
         for key, value in changes.items():
@@ -647,7 +650,7 @@ class AuthService:
             .with_for_update(key_share=True)
             .execution_options(populate_existing=True)
         )
-        # Dicek ulang: sesi bisa dicabut selagi foto masih dikirim.
+        # Dicek ulang: sesi bisa dicabut selagi foto masih dikirim atau kunci ini ditunggu.
         live = await self.session.scalar(
             select(AuthSession.id).where(
                 AuthSession.id == principal.session_id, AuthSession.revoked_at.is_(None)
@@ -805,7 +808,14 @@ class AuthService:
         await self._enforce_rate(
             "reset-ip", ip_rate_key(meta.ip_address), RESET_REQUEST_PER_IP, now
         )
-        if await self._over_limit("reset-email", email, RESET_REQUEST_PER_EMAIL, now):
+        mailbox = mailbox_of(email)
+        # Alias `+` berbagi satu jatah, terpisah dari alamat polosnya (sama dengan pendaftaran).
+        kind = "email" if mailbox == email else "alias"
+        if await self._over_limit(
+            "reset-email", email, RESET_REQUEST_PER_EMAIL, now
+        ) or await self._over_limit(
+            f"reset-{kind}-day", mailbox, RESET_REQUEST_PER_MAILBOX_DAILY, now
+        ):
             await self.session.commit()
             return  # diam-diam (tanpa 429) agar tidak menjadi oracle keberadaan email
         # FOR UPDATE: permintaan paralel untuk user yang sama diserialkan → satu token aktif.
@@ -1166,6 +1176,7 @@ def throttle_retention() -> timedelta:
         REFRESH_PER_IP[1],
         RESET_REQUEST_PER_IP[1],
         RESET_REQUEST_PER_EMAIL[1],
+        RESET_REQUEST_PER_MAILBOX_DAILY[1],
         RESET_CONFIRM_PER_IP[1],
     )
     longest = max(
