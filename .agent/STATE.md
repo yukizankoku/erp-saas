@@ -1,7 +1,7 @@
 # STATE — status terkini proyek
 > Diperbarui setiap checkpoint oleh PM Agent. Maks. 150 baris; ganti isi lama, jangan menumpuk riwayat.
 
-**Diperbarui:** 2026-12-30 WIB (run 2026-12-30T1313 manual; draf isian & hapus massal #21, sesi ganti akun #349)
+**Diperbarui:** 2026-12-30 WIB (run 2026-12-30T1439 manual; pemilih perusahaan #351, Log Audit #357 & Persetujuan #358 lintas perusahaan)
 **Fase aktif:** 1 — Platform Inti · **Mode:** active
 **Batas pemakaian:** berhenti bila mingguan ≥ 65% Sen–Jum; Sab–Min WIB s.d. 100% (keputusan PO 25 Nov). Terakhir: mingguan 6% (30 Nov 20:42 WIB).
 
@@ -99,12 +99,14 @@
   FK ke dokumen WAJIB `__recycle_children__` atau `__document_links__` (startup gagal). **#337 ditutup** (#344) nama jenis data di notifikasi. **#324 ditutup** (#345) teks multi-baris ekspor→impor utuh.
 - **Run 2026-12-30T1313:** **#349 ditutup** (#352 `f0634cd`, ADR 0006): web memakai satu klien API per pengguna per tenant; berganti atau keluar = klien ditutup (`auth.session_changed`).
   Semua sesi baru lewat `accept()`; kode yang menunggu jaringan jangan mengambil klien baru. **#21:** draf isian form (#348 `1d072d3`), hapus massal (#354 `39ce4df`, satu `DELETE` per baris).
+- **Run 2026-12-30T1439:** **#351 ditutup** (#356 `1bfa9bf`, PO, ADR 0008 §13): `GET /org/companies/choices` = kode & nama perusahaan dalam cakupan sendiri untuk semua anggota;
+  field baru di sana butuh PO. **#357 ditutup** (#359 `5f5cc0c`, ADR 0010) & **#358 ditutup** (#360 `8ffd9c0`, ADR 0018): Log Audit dan
+  halaman Persetujuan tidak mengikuti perusahaan aktif (`NO_COMPANY` di `companyStore.ts`), ada filter perusahaan. `module_enabled(company_id=)` = modul di perusahaan datanya.
 - **#165 ADR 0020 Diterima** (PO 25 Des): Trial 30 hr (PO 26 Des, migrasi `0021`; awalnya 14)/5 user/1 co/2 cab/2 gdg/200 MB; tenant lama `business`; audit lihat 90 hr,
   simpan fisik min 1 thn; baca-saja +profil/password/MFA/paket; arsip 30 hr→purge manual; user suspend tak dihitung. Tugas 1–7, 8A, 9, 10A, 10B selesai (`lifecycle` belum terjadwal: butuh secret owner → PO). 8B, 11 belum ada issue. Job partisi audit (8) tak mendesak (partisi s.d. 2028-12; butuh jalur owner). Nit #171 masih terbuka.
 ## Berikutnya (urutan)
 0. Pekerja job (`get_job_runner`) belum ada di deployment: pengingat, purge, dan GC hanya mengantre (#248 butir 3, #247).
-1. **#351 (bug p1, menunggu PO):** anggota tanpa `org.company.view` tidak bisa memilih perusahaan, jadi Kontak dan modul per perusahaan tidak terpakai olehnya.
-   Lalu #353 (tampilan tersimpan & favorit per pengguna), #26 signup, #25 backup. #21 sisa: saved view di backend, aksi massal dari filter. #350 sebelum HR/payroll.
+1. #361 (batas pindai kotak masuk persetujuan), #353 (tampilan tersimpan & favorit per pengguna), #26 signup, #25 backup. #21 sisa: saved view di backend, aksi massal dari filter. #350 sebelum HR/payroll.
    Syarat modul dokumen keuangan sudah lengkap. Kecil: #323, #330, #339. #23 terbuka hanya untuk menutup milestone Fase 1.
    Lalu 8B job `audit.prune_partitions` (jalur owner; tak mendesak s.d. 2027). Penulis IAM baru WAJIB `_serialize_authz_changes` pertama (ADR 0008);
    penambahan record ber-kuota hanya lewat repository/`ensure_capacity` (guard flush menolak selain itu, ADR 0020 §5 + catatan #217).
@@ -127,7 +129,7 @@
 - Tenant/company aktif (#3 B): **tenant dikunci di access token** (dipilih saat login / endpoint ganti tenant → token
   baru, cek keanggotaan); **company aktif lewat header `X-Company-Id`** divalidasi ke hak akses user tiap request.
 - Penyedia email production: **Resend** → #59. `db-production` Required reviewers aktif.
-## Menunggu PO: #351 (baca kode & nama perusahaan dalam cakupan sendiri tanpa izin tambahan?); rilis ke `main`. HOLD (jangan diingatkan): Resend (domain, secret, `MAILER_BACKEND`, `OUTBOX_DISPATCH_SECRET`) & penjadwal outbox.
+## Menunggu PO: rilis ke `main`. HOLD (jangan diingatkan): Resend (domain, secret, `MAILER_BACKEND`, `OUTBOX_DISPATCH_SECRET`) & penjadwal outbox.
 ## Catatan teknis
 - Uji web yang memicu muat ulang `ListView`: bungkus pengecekan jumlah GET dengan `waitFor` (CI #230 sempat gagal).
 - **Suite backend terbagi (#292, PR #296):** `uv run pytest --shard 1/3` per file, tiap bagian butuh cluster PostgreSQL sendiri (lokal: `PG_DEV_PORT`/`PG_DEV_DIR` berbeda). CI ±6 mnt; check `test` = gabungan
