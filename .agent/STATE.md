@@ -1,7 +1,7 @@
 # STATE — status terkini proyek
 > Diperbarui setiap checkpoint oleh PM Agent. Maks. 150 baris; ganti isi lama, jangan menumpuk riwayat.
 
-**Diperbarui:** 2026-12-30 WIB (run 2026-12-30T1811 terjadwal, mode hemat; saved view di server #367)
+**Diperbarui:** 2026-12-30 WIB (run 2026-12-30T1941 manual; perusahaan aktif per pengguna #365, nama di undangan #26 bagian 1)
 **Fase aktif:** 1 — Platform Inti · **Mode:** active
 **Batas pemakaian:** berhenti bila mingguan ≥ 65% Sen–Jum; Sab–Min WIB s.d. 100% (keputusan PO 25 Nov). Terakhir: mingguan 6% (30 Nov 20:42 WIB).
 
@@ -30,11 +30,8 @@
 - **Sesi PO 26 Des (run 2026-12-26T1559, manual):** #151, #82 (migrasi `0013`), #94, #98, #128, #193 (ADR 0020 Keputusan PO 8–10, migrasi `0020`; offline `--sql`
   melewati sinkronisasi role), #195 (#72 butir 4: batas scope aktor saat memberi akses), #196 (trial 30 hari, migrasi `0021`). Detail: git log/ADR.
 - **Run 2026-12-26T1755:** #198 (scope perubahan member), #199 (re-auth MFA), #200 (kondisi approval). Detail: git log/ADR.
-- **Run 2026-12-26T1852 (manual, PO "lanjutkan"):** #203 (`3e11cd8`, #201 ditutup) semua penulis IAM (termasuk `create_role`/`update_role`)
-  ambil advisory lock `iam_authz:<tenant>` PERTAMA; `lock_timeout` 3s bila kosong; tolak isolasi > READ COMMITTED; `_lock_target`
-  `populate_existing`. Sec 2 putaran PWN. #204 (`e4ff3d9`, #190 ditutup) pemilih company/cabang by nama + daftar nominal campuran.
-  #205 (`295fa49`, #192 ditutup) meta memuat field kustom nyata (adapter `meta/custom_fields.py`, `require_member` kini isi `role_ids`/
-  `grants_all`, ETag = digest field terlihat; `file` dilewati). Sec PWN. Tanpa migrasi.
+- **Run 2026-12-26T1852:** #203 (#201) semua penulis IAM ambil advisory lock `iam_authz:<tenant>` PERTAMA (ADR 0008); #204 (#190) pemilih company/cabang by nama;
+  #205 (#192) meta memuat field kustom (`meta/custom_fields.py`). Detail: git log/ADR.
 - **Run 2026-12-27T0033 (manual):** ADR 0020 tugas 3, 5, 6: #215 kuota lampiran, #218 kuota user/company/cabang/gudang (`framework/plan_quota.py`), #219 mode baca-saja
   (`allow_when_read_only`/`allow_when_archived` + meta-test). Tanpa migrasi.
 - **Run 2026-12-27T0511 (terjadwal):** ADR 0020 tugas 4, 8A, 10B selesai. #208 (`efa517d`, #207 ditutup) retensi audit per paket di API audit
@@ -105,15 +102,17 @@
   memuat `?company=` (dibaca `CompanyContext`). **#353 ditutup** (#364 `4945363`, ADR 0019): preferensi di `localStorage` WAJIB lewat `auth/userStorage.ts` (kunci per pengguna).
 - **Run 2026-12-30T1811:** **#367 ditutup** (#369 `3fbe88a`, ADR 0019 §3): saved view di server (`saved_views`, migrasi `0030`, `/api/v1/views`, maks. 50, tak diaudit,
   izin `view` via `meta.service.authorize_model`). Gitleaks positif palsu → tulis ulang baris, bukan `.gitleaksignore`. Sisa #21: view bersama (PO), aksi massal filter, keyset.
+- **Run 2026-12-30T1941:** **#365 ditutup** (#371 `9528cff`, ADR 0019): perusahaan aktif di browser per pengguna dan tenant; satu `shellKey` di `App.tsx`.
+  **#26 bagian 1** (#374 `ef8dd4d`, ADR 0008 §11): nama yang diisi pelanggan dan dibaca orang luar WAJIB lewat `iam.emails.plain_name`, di baris sendiri; undangan menyebut pengundang.
 - **#165 ADR 0020 Diterima** (PO 25 Des): Trial 30 hr (PO 26 Des, migrasi `0021`; awalnya 14)/5 user/1 co/2 cab/2 gdg/200 MB; tenant lama `business`; audit lihat 90 hr,
   simpan fisik min 1 thn; baca-saja +profil/password/MFA/paket; arsip 30 hr→purge manual; user suspend tak dihitung. Tugas 1–7, 8A, 9, 10A, 10B selesai (`lifecycle` belum terjadwal: butuh secret owner → PO). 8B, 11 belum ada issue. Job partisi audit (8) tak mendesak (partisi s.d. 2028-12; butuh jalur owner). Nit #171 masih terbuka.
 ## Berikutnya (urutan)
 0. Pekerja job (`get_job_runner`) belum ada di deployment: pengingat, purge, dan GC hanya mengantre (#248 butir 3, #247).
-1. #26 signup, #25 backup. Kecil: #365 (perusahaan aktif per pengguna di browser). #21 sisa: saved view di backend, aksi massal dari filter. #350 sebelum HR/payroll.
-   Syarat modul dokumen keuangan sudah lengkap. Kecil: #323, #330, #339, #370 (batas body HTTP). #23 terbuka hanya untuk menutup milestone Fase 1.
+1. #26 signup (trial **30 hari**, bukan 14 seperti isi issue; #372 wajib sebelum dibuka), #25 backup. #21 sisa: view bersama (PO), aksi massal dari filter. #350 sebelum HR/payroll.
+   Syarat modul dokumen keuangan sudah lengkap. Kecil: #323, #330, #339, #370 (batas body HTTP), #373 (tenant terakhir per pengguna). #23 terbuka hanya untuk menutup milestone Fase 1.
    Lalu 8B job `audit.prune_partitions` (jalur owner; tak mendesak s.d. 2027). Penulis IAM baru WAJIB `_serialize_authz_changes` pertama (ADR 0008);
    penambahan record ber-kuota hanya lewat repository/`ensure_capacity` (guard flush menolak selain itu, ADR 0020 §5 + catatan #217).
-2. #16 sisa: tautan email, HR. Sebelum signup #26: saring URL di nama tenant & tampilkan nama pengundang (ADR 0008 §11). Detail undangan: ADR 0008 addendum.
+2. #16 sisa: tautan email, HR. Detail undangan: ADR 0008 addendum. **Menunggu PO:** #372 (email notifikasi hanya ke alamat yang terbukti), migrasi produksi `0030`.
 3. Adapter storage nyata (S3-kompatibel; biaya/layanan → PO; prasyarat #247); route local-storage dev selesai (#162). Frontend: UI `settings` company. Pemilih cabang
    butuh desain konteks cabang di backend (belum ada `X-Branch-Id`) — perlu architect dulu.
 ## Keputusan PO (26 Des 2026, chat)
