@@ -24,7 +24,8 @@ export function mockApi(handlers: Record<string, Handler>) {
     const text = await req.clone().text();
     calls.push({ key, body: !text ? null : req.headers.get("content-type")?.includes("json") ? JSON.parse(text) : text, auth: req.headers.get("authorization"), lang: req.headers.get("accept-language"), ifMatch: req.headers.get("if-match"), search: new URL(req.url).search });
     // Pemilih perusahaan memakai data yang sama dengan daftar perusahaan, kecuali test mengaturnya sendiri.
-    const h = handlers[key] ?? (key === CHOICES ? handlers["GET /api/v1/org/companies"] : undefined) ?? (key === "GET /api/v1/auth/tenants" ? () => jsonResponse(200, []) : undefined);
+    const h = handlers[key] ?? (key === CHOICES ? handlers["GET /api/v1/org/companies"] : undefined) ?? (key === "GET /api/v1/auth/tenants" ? () => jsonResponse(200, []) : undefined)
+      ?? (key === "GET /api/v1/views" ? () => jsonResponse(200, { items: [] }) : undefined);
     return h ? h(req) : jsonResponse(404, { code: "not_found" }, "application/problem+json");
   });
   return Object.assign(fn as unknown as typeof fetch, { calls });

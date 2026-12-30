@@ -163,13 +163,16 @@ target. Tanpa permission itu, field tampil read-only dengan label dari baris ind
 menyertakan `<field>_label` (hanya label/`title_field` target, tidak ada kolom lain) — label referensi dianggap
 bagian dari record yang sudah boleh dibaca user.
 
-**Saved view:** tetap `SavedViewStore` di frontend (localStorage) di fase ini; penyimpanan backend pribadi/bersama
-menjadi issue terpisah. Saved view yang menyebut field yang kini tak terlihat diabaikan diam-diam saat dimuat.
-Saved view dan pilihan kolom disimpan per pengguna, tenant, dan model; favorit menu per pengguna (`auth/userStorage.ts`, #353).
-Di komputer bersama, pengguna berikutnya tidak melihatnya di aplikasi, tetapi isinya tetap ada di penyimpanan browser itu. Kunci
+**Saved view:** disimpan di server (addendum #367); web memakai `SavedViewStore` ber-API, `localStorage` hanya untuk halaman
+contoh tanpa API. Saved view yang menyebut field yang kini tak terlihat diabaikan diam-diam saat dimuat.
+Pilihan kolom disimpan per pengguna, tenant, dan model; favorit menu per pengguna (`auth/userStorage.ts`, #353). Kunci
 lama tanpa pemilik dihapus saat masuk. Preferensi baru di `localStorage` yang memuat isian atau kebiasaan pengguna wajib memakainya.
-Berbeda dari draf, tampilan tersimpan tidak dibuang saat keluar dan bisa memuat nilai filter field `personal`. Sebelum modul
-HR/payroll, nilai itu harus dikecualikan (#350) atau penyimpanannya pindah ke server (#21).
+
+**Addendum (#367):** saved view pribadi kini tersimpan di server (`saved_views`, `/api/v1/views`; maks. 50 per pengguna dan
+model, hapus permanen) dan mensyaratkan izin `view` model-nya (404 seperti metadata). Model ini sengaja tidak diaudit
+(`__audit_disabled__`): definisi dan nama bisa memuat nilai filter field `personal`. Isolasi antar-pengguna di repository;
+RLS hanya antar-tenant. Tampilan bersama tetap di luar lingkup (butuh keputusan PO). Tampilan lama di `localStorage` diunggah sekali saat daftarnya dibuka, lalu kunci
+lokalnya dihapus (yang ditolak karena nama/batas/isi dibuang).
 
 ### 4. Panel samping
 Metadata `panels[]` hanya berisi panel yang (a) didukung model dan (b) permission panelnya dimiliki user; setiap

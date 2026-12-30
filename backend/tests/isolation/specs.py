@@ -9,6 +9,7 @@ from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
 from dataclasses import replace
 from datetime import UTC, date, datetime, time, timedelta
+from typing import Any
 from uuid import UUID
 
 import sqlalchemy as sa
@@ -56,6 +57,7 @@ from app.modules.org.schemas import (
 )
 from app.modules.org.services import BranchService, CompanyService, WarehouseService
 from app.modules.registry import MANIFESTS
+from app.modules.views.models import SavedView
 from tests.integration.iam_helpers import add_member, add_photo, new_user, tenant_session
 from tests.integration.models import DOC_VIEW, ApprovalDoc, ApprovalDocRepository
 from tests.isolation.generated import generated_specs
@@ -1801,5 +1803,110 @@ SPECS.update(
         ("DELETE", f"{_INV}/{{invitation_id}}"): _invitation_spec("DELETE", ""),
     }
 )
+
+# ------------------------------------------------------------------ saved view (#367)
+# Rute `member`; izin `view` model diperiksa service (404). Seed serangan = view milik user lain di
+# tenant A; seed kontrol = milik pemanggil kontrol.
+_VIEWS = "/api/v1/views"
+_VIEW_MODEL = ("org.company.view",)
+
+
+class _SeededView:
+    """View yang dibuat seed serangan terakhir (dibaca `intact`)."""
+
+    def __init__(self) -> None:
+        self.row: tuple[UUID, str, bool, int] | None = None
+
+
+async def _seed_view(env: SeedEnv, holder: _SeededView, *, is_default: bool = False) -> UUID:
+    user_id = env.user_id or (await new_user(env.admin))[0]
+    name = f"iso-{uuid7().hex}"
+    async with tenant_session(env.admin, env.tenant_id) as session:
+        row = SavedView(
+            user_id=user_id,
+            model_key="org.company",
+            name=name,
+            definition={},
+            is_default=is_default,
+        )
+        session.add(row)
+        await session.flush()
+        view_id = row.id
+        await session.commit()
+    if env.user_id is None:
+        holder.row = (view_id, name, is_default, 1)
+    return view_id
+
+
+def _view_spec(
+    method: str, suffix: str = "", *, is_default: bool = False, **call: Any
+) -> IsolationSpec:
+    holder = _SeededView()
+
+    async def seed(env: SeedEnv) -> Call:
+        view_id = await _seed_view(env, holder, is_default=is_default)
+        return Call(method, f"{_VIEWS}/{view_id}{suffix}", **call)
+
+    async def intact(env: SeedEnv) -> bool:
+        assert holder.row is not None
+        async with env.admin.connect() as conn:
+            row = (
+                await conn.execute(
+                    text("SELECT id, name, is_default, version FROM saved_views WHERE id = :i"),
+                    {"i": holder.row[0]},
+                )
+            ).one_or_none()
+        return row is not None and tuple(row) == holder.row
+
+    return IsolationSpec(
+        seed=seed, intact=intact, extra_permissions=_VIEW_MODEL, no_permission_status=404
+    )
+
+
+async def _views_list_seed(env: SeedEnv) -> Call:
+    view_id = await _seed_view(env, _SeededView())
+    return Call("GET", _VIEWS, params={"model": "org.company"}, ids=(str(view_id),))
+
+
+def _views_post_spec() -> IsolationSpec:
+    async def seed(env: SeedEnv) -> Call:
+        body = {"model": "org.company", "name": f"iso-{uuid7().hex}", "definition": {}}
+        return Call("POST", _VIEWS, json=body)
+
+    async def intact(env: SeedEnv) -> bool:
+        async with env.admin.connect() as conn:
+            sql = "SELECT count(*) FROM saved_views WHERE tenant_id = :t"
+            return await conn.scalar(text(sql), {"t": env.tenant_id}) == 0
+
+    return IsolationSpec(
+        seed=seed,
+        intact=intact,
+        cross_tenant="own_tenant",
+        own_table="saved_views",
+        extra_permissions=_VIEW_MODEL,
+        no_permission_status=404,
+    )
+
+
+SPECS.update(
+    {
+        ("GET", _VIEWS): IsolationSpec(
+            seed=_views_list_seed,
+            cross_tenant="empty",
+            extra_permissions=_VIEW_MODEL,
+            no_permission_status=404,
+        ),
+        ("POST", _VIEWS): _views_post_spec(),
+        ("PUT", f"{_VIEWS}/{{view_id}}"): _view_spec(
+            "PUT", json={"name": "diubah"}, headers={"If-Match": "1"}
+        ),
+        ("DELETE", f"{_VIEWS}/{{view_id}}"): _view_spec("DELETE"),
+        ("PUT", f"{_VIEWS}/{{view_id}}/default"): _view_spec("PUT", "/default"),
+        ("DELETE", f"{_VIEWS}/{{view_id}}/default"): _view_spec(
+            "DELETE", "/default", is_default=True
+        ),
+    }
+)
+
 
 SPECS.update(generated_specs())

@@ -210,6 +210,19 @@ describe("tampilan dan favorit di browser yang sama (#353)", () => {
   const viewButton = () => screen.queryByRole("button", { name: "Terapkan tampilan Punya Ani" });
   const favorites = () => screen.queryByRole("heading", { name: "Favorit" });
   const menuReady = () => screen.findAllByRole("button", { name: new RegExp(`${FAVORITE} (ke|dari) favorit$`) });
+  /** Server saved view: daftar milik pemegang token (pengguna + tenant). */
+  const viewsApi = (): Handlers => {
+    const owned = new Map<string, unknown[]>();
+    const of = (r: Request) => owned.get(r.headers.get("authorization")!) ?? [];
+    return {
+      "GET /api/v1/views": (r) => jsonResponse(200, { items: of(r) }),
+      "POST /api/v1/views": async (r) => {
+        const item = { ...((await r.clone().json()) as object), id: "v1", version: 1 };
+        owned.set(r.headers.get("authorization")!, [...of(r), item]);
+        return jsonResponse(201, item);
+      },
+    };
+  };
   const goToList = async () => {
     fireEvent.click(screen.getAllByRole("link", { name: FAVORITE })[0]!);
     await screen.findByLabelText("Nama tampilan");
@@ -220,7 +233,8 @@ describe("tampilan dan favorit di browser yang sama (#353)", () => {
     localStorage.setItem(LEGACY[0]!, JSON.stringify(["demo.item"]));
     localStorage.setItem(LEGACY[1]!, JSON.stringify([{ name: "Punya Ani", search: "", filters: {}, sort: null, columns: ["code"], groupBy: null }]));
     localStorage.setItem(LEGACY[2]!, JSON.stringify(["code"]));
-    const s = setup(BENI, { ani: TENANT, next: TENANT }, {}, "/demo/items");
+    const views = viewsApi();
+    const s = setup(BENI, { ani: TENANT, next: TENANT }, views, "/demo/items");
     await menuReady();
     await screen.findByLabelText("Nama tampilan");
     // Peninggalan versi lama tidak jelas pemiliknya: dibuang.
@@ -232,7 +246,7 @@ describe("tampilan dan favorit di browser yang sama (#353)", () => {
     fireEvent.change(screen.getByRole("searchbox", { name: /Cari (?!menu)/ }), { target: { value: "PT Rahasia" } });
     fireEvent.change(screen.getByLabelText("Nama tampilan"), { target: { value: "Punya Ani" } });
     fireEvent.click(screen.getByRole("button", { name: "Simpan tampilan saat ini" }));
-    expect(viewButton()).toBeInTheDocument();
+    await waitFor(() => expect(viewButton()).toBeInTheDocument());
 
     s.state.changed = true;
     fireEvent.click(screen.getByRole("button", { name: "Menu profil" }));
@@ -245,21 +259,21 @@ describe("tampilan dan favorit di browser yang sama (#353)", () => {
     expect(screen.queryByDisplayValue("PT Rahasia")).toBeNull();
 
     cleanup();
-    setup(BENI, { ani: TENANT, next: TENANT }, {}, "/demo/items");
+    setup(BENI, { ani: TENANT, next: TENANT }, views, "/demo/items");
     await menuReady();
     expect(favorites()).toBeInTheDocument();
     await waitFor(() => expect(viewButton()).toBeInTheDocument());
   });
 
   it("tampilan tersimpan tidak terbawa ke tenant lain milik pengguna yang sama, favorit terbawa", async () => {
-    setup(ANI, { ani: TENANTS, next: TENANTS }, {}, "/demo/items");
+    setup(ANI, { ani: TENANTS, next: TENANTS }, viewsApi(), "/demo/items");
     await menuReady();
     await screen.findByLabelText("Nama tampilan");
     fireEvent.click(screen.getByRole("button", { name: `Tambah ${FAVORITE} ke favorit` }));
     fireEvent.change(screen.getByRole("searchbox", { name: /Cari (?!menu)/ }), { target: { value: "PT Rahasia" } });
     fireEvent.change(screen.getByLabelText("Nama tampilan"), { target: { value: "Punya Ani" } });
     fireEvent.click(screen.getByRole("button", { name: "Simpan tampilan saat ini" }));
-    expect(viewButton()).toBeInTheDocument();
+    await waitFor(() => expect(viewButton()).toBeInTheDocument());
 
     fireEvent.change(screen.getByLabelText("Ganti tenant"), { target: { value: T2 } });
     await waitFor(() => expect(screen.getByLabelText("Ganti tenant")).toHaveValue(T2));

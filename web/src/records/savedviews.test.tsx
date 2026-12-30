@@ -31,14 +31,16 @@ describe("saved view", () => {
     fireEvent.change(screen.getByLabelText("Kelompokkan"), { target: { value: "kind" } });
     fireEvent.change(screen.getByRole("searchbox"), { target: { value: "Pelanggan 1" } });
     saveView("Grosir saya");
-    expect(screen.getByRole("button", { name: "Terapkan tampilan Grosir saya" })).toBeInTheDocument();
+    expect(await screen.findByRole("button", { name: "Terapkan tampilan Grosir saya" })).toBeInTheDocument();
     const stored = JSON.parse(localStorage.getItem("erp.user.demo.-.views.demo_customer")!);
     expect(stored[0]).toMatchObject({ name: "Grosir saya", search: "Pelanggan 1", groupBy: "kind" });
 
     fireEvent.click(screen.getByRole("button", { name: "Jadikan Grosir saya default" }));
+    await screen.findByRole("button", { name: "Jadikan Grosir saya default", pressed: true });
     unmount();
     wrap(list());
     // default dipakai saat mount
+    await screen.findByRole("button", { name: "Terapkan tampilan Grosir saya" });
     expect(screen.getByLabelText("Kelompokkan")).toHaveValue("kind");
     expect(screen.getByRole("searchbox")).toHaveValue("Pelanggan 1");
     await screen.findAllByTestId("group");
@@ -50,7 +52,7 @@ describe("saved view", () => {
     expect(screen.getByLabelText("Kelompokkan")).toHaveValue("kind");
 
     fireEvent.click(screen.getByRole("button", { name: "Hapus tampilan Grosir saya" }));
-    expect(screen.queryByRole("button", { name: "Terapkan tampilan Grosir saya" })).toBeNull();
+    await waitFor(() => expect(screen.queryByRole("button", { name: "Terapkan tampilan Grosir saya" })).toBeNull());
     expect(JSON.parse(localStorage.getItem("erp.user.demo.-.views.demo_customer")!)).toEqual([]);
   });
 
@@ -62,6 +64,7 @@ describe("saved view", () => {
     saveView("x".repeat(61));
     expect(screen.getByRole("alert")).toHaveTextContent("maksimal 60");
     saveView("A");
+    await screen.findByRole("button", { name: "Terapkan tampilan A" });
     saveView("a");
     expect(screen.getByRole("alert")).toHaveTextContent("sudah ada");
     expect(validateViewName("B", [])).toBeNull();
@@ -71,7 +74,7 @@ describe("saved view", () => {
     localStorage.setItem("erp.user.demo.-.views.demo_customer", "{rusak");
     const get = vi.spyOn(Storage.prototype, "getItem").mockImplementation(() => { throw new Error("blocked"); });
     const set = vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => { throw new Error("full"); });
-    expect(createLocalSavedViewStore("m").list()).toEqual([]);
+    expect(await createLocalSavedViewStore("m").list()).toEqual([]);
     wrap(list());
     await screen.findAllByTestId("row");
     saveView("Aman");
@@ -81,12 +84,12 @@ describe("saved view", () => {
   });
 
   it("view lama dengan field tanpa izin baca dibersihkan saat diterapkan", async () => {
-    createLocalSavedViewStore("erp.user.demo.-.views.demo_customer").save({
+    await createLocalSavedViewStore("erp.user.demo.-.views.demo_customer").save({
       name: "Lama", search: "", filters: {}, sort: { key: "credit_limit", dir: "asc" }, columns: ["name", "credit_limit"], groupBy: "credit_limit",
     });
     wrap(list({ can: () => false }));
     await screen.findAllByTestId("row");
-    fireEvent.click(screen.getByRole("button", { name: "Terapkan tampilan Lama" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Terapkan tampilan Lama" }));
     expect(screen.queryByRole("columnheader", { name: /Batas kredit/ })).toBeNull();
     expect(screen.getByLabelText("Kelompokkan")).toHaveValue("");
   });
