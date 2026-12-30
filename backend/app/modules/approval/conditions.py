@@ -28,6 +28,7 @@ MAX_PREDICATES = 50
 MAX_GROUP = 20
 MAX_LIST = 100
 MAX_CUSTOM_KEY = 64
+CUSTOM_PREFIX = "custom."
 
 Op = Literal[
     "eq", "ne", "gt", "gte", "lt", "lte", "in", "not_in", "between", "is_empty", "contains_any"
@@ -84,8 +85,8 @@ NotOf.model_rebuild()
 def _field_spec(field: str) -> tuple[str, frozenset[str]]:
     if field in FIELD_TYPES:
         return FIELD_TYPES[field]
-    if field.startswith("custom."):
-        key = field[len("custom.") :]
+    if field.startswith(CUSTOM_PREFIX):
+        key = field.removeprefix(CUSTOM_PREFIX)
         if 1 <= len(key) <= MAX_CUSTOM_KEY and key.replace("_", "").isalnum():
             return "custom", _CUSTOM_OPS
     raise ConditionInvalid(f"field not allowed: {field[:80]!r}")

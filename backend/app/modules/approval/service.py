@@ -6,7 +6,7 @@ sesudah commit (ADR 0017). Urutan kunci baris tetap: dokumen -> request.
 """
 
 import json
-from collections.abc import Collection, Mapping, Sequence
+from collections.abc import Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from decimal import Decimal
@@ -31,6 +31,8 @@ from app.framework.approval import (
 )
 from app.framework.attachments.service import count_deleted_files
 from app.framework.audit.recorder import record_event
+from app.framework.custom_fields.service import CustomFieldService
+from app.framework.custom_fields.visibility import FieldAudience
 from app.framework.errors import (
     CompanyAccessDenied,
     PermissionDenied,
@@ -43,10 +45,17 @@ from app.framework.repository import TenantRepository
 from app.framework.ui_meta import ModelUI, permission_code
 from app.modules.approval import events as ev
 from app.modules.approval import resolvers
-from app.modules.approval.conditions import condition_fields, evaluate, validate_condition
+from app.modules.approval.conditions import (
+    CUSTOM_PREFIX,
+    condition_fields,
+    evaluate,
+    validate_condition,
+)
 from app.modules.approval.errors import (
     ApproverTypeUnavailable,
     CommentInvalid,
+    ConditionInvalid,
+    ConditionRestricted,
     DocumentTypeUnknown,
     FlowExists,
     FlowInvalid,
@@ -323,9 +332,11 @@ class ApprovalService:
         name: str,
         priority: int,
         condition: Mapping[str, Any] | None = None,
+        audience: FieldAudience | None = None,
     ) -> ApprovalFlowRoute:
         await self._draft(version_id)
         normalized = await self._check_route(version_id, None, priority, condition)
+        await self._ensure_fields_visible(version_id, [normalized], audience)
         return await self._create(
             self.routes,
             {
@@ -352,6 +363,38 @@ class ApprovalService:
             raise FlowInvalid()
         return normalized
 
+    async def _ensure_fields_visible(
+        self,
+        version_id: UUID,
+        conditions: Iterable[Mapping[str, Any] | None],
+        audience: FieldAudience | None,
+    ) -> None:
+        """Jalur yang terpilih membocorkan nilai field di syaratnya. Jadi syarat pada field kustom
+        yang dibatasi role hanya boleh dibuat oleh yang boleh melihat field itu (#330). Field yang
+        belum ada ditolak: syaratnya bisa ditanam sebelum field itu dibuat dan dibatasi."""
+        keys = {
+            name.removeprefix(CUSTOM_PREFIX)
+            for condition in conditions
+            if condition is not None
+            for name in condition_fields(condition)
+            if name.startswith(CUSTOM_PREFIX)
+        }
+        if not keys:
+            return
+        version = await self.versions.get(version_id)
+        flow = await self.flows.get(version.flow_id) if version is not None else None
+        model = model_for(flow.document_type) if flow is not None else None
+        model_key = getattr(model, "__custom_fields_model__", None)
+        if model_key is None:
+            raise ConditionInvalid()
+        unknown, hidden = await CustomFieldService(self.session).screen_keys(
+            model_key, keys, audience
+        )
+        if hidden:
+            raise ConditionRestricted()
+        if unknown:
+            raise ConditionInvalid()
+
     async def _draft_route(self, route_id: UUID) -> ApprovalFlowRoute:
         """Route pada draf yang sudah dikunci; dibaca ulang karena bisa terhapus saat menunggu."""
         route = await self.routes.get(route_id)
@@ -364,7 +407,12 @@ class ApprovalService:
         raise RecordNotFound()
 
     async def update_route(
-        self, route_id: UUID, changes: Mapping[str, Any], *, expected_version: int
+        self,
+        route_id: UUID,
+        changes: Mapping[str, Any],
+        *,
+        expected_version: int,
+        audience: FieldAudience | None = None,
     ) -> ApprovalFlowRoute:
         """Ubah `name`/`priority`/`condition` (None = route default) pada draf."""
         route = await self._draft_route(route_id)
@@ -377,6 +425,8 @@ class ApprovalService:
         values = dict(changes)
         if "condition" in values:
             values["condition"] = condition
+            if condition != route.condition:  # syarat lama buatan orang lain boleh tetap ada
+                await self._ensure_fields_visible(route.version_id, [condition], audience)
         return await self.routes.update(route_id, values, expected_version=expected_version)
 
     async def delete_route(self, route_id: UUID, *, expected_version: int) -> None:
@@ -489,7 +539,9 @@ class ApprovalService:
         if not active:
             raise FlowInvalid()
 
-    async def publish(self, version_id: UUID) -> ApprovalFlowVersion:
+    async def publish(
+        self, version_id: UUID, *, audience: FieldAudience | None = None
+    ) -> ApprovalFlowVersion:
         """Validasi penuh lalu terbitkan; versi terbit sebelumnya menjadi `retired`."""
         actor = _actor()
         version = await self._draft(version_id)
@@ -510,8 +562,11 @@ class ApprovalService:
                 raise ApproverTypeUnavailable()
             for lv in levels:  # approver user/role harus aktif & ada saat publish
                 await self._ensure_approver_active(lv)
+        previous = await self.versions.published(flow.id)
+        live = await self.routes.for_version(previous.id) if previous is not None else []
+        added = [r.condition for r in routes if r.condition not in [p.condition for p in live]]
+        await self._ensure_fields_visible(version_id, added, audience)
         try:
-            previous = await self.versions.published(flow.id)
             if previous is not None:
                 previous.status = "retired"
                 await self.session.flush()  # bebaskan unik parsial "satu terbit per flow"
@@ -614,7 +669,13 @@ class ApprovalService:
             levels = await self.levels.for_route(chosen.id)
             if not levels:
                 raise FlowInvalid()
-            snapshot = {k: _jsonable(v) for k, v in context.items() if k in wanted}
+            # Nilai field kustom tidak disalin: pengajuan tidak pernah di-purge, dan nilainya bisa
+            # data pribadi (#330). Jalur yang terpilih sudah tercatat di `route_id`.
+            snapshot = {
+                k: _jsonable(v)
+                for k, v in context.items()
+                if k in wanted and not k.startswith(CUSTOM_PREFIX)
+            }
             return version, chosen, levels, snapshot
         if ever_published:
             raise NoRoute()  # alur pernah terbit tetapi kini nonaktif/tanpa versi terbit
@@ -631,8 +692,8 @@ class ApprovalService:
             context.update(hook())
         custom = getattr(doc, "custom_fields", None) or {}
         for name in wanted:
-            if name.startswith("custom."):
-                context[name] = custom.get(name[len("custom.") :])
+            if name.startswith(CUSTOM_PREFIX):
+                context[name] = custom.get(name.removeprefix(CUSTOM_PREFIX))
         return context
 
     @staticmethod

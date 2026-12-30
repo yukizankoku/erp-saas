@@ -45,8 +45,9 @@ Semua tabel `BaseRecord` + `enable_tenant_rls` (ENABLE + FORCE, kebijakan standa
   (`[{level_no, name, approver_type, membership_id|role_id|ref}]`) + nilai konteks yang dievaluasi ke
   `context_snapshot`. Engine **hanya membaca snapshot** untuk instance berjalan, sehingga perubahan definisi
   (bahkan perbaikan langsung di DB) tidak memengaruhinya. FK `flow_version_id` RESTRICT menjaga jejak.
-  `context_snapshot` tidak ikut ke log audit, dan `custom.*` di dalamnya tidak dikirim API: isinya bisa data pribadi
-  atau field yang dibatasi role (ADR 0014 §14, #318).
+  `context_snapshot` tidak ikut ke log audit. Nilai `custom.*` **tidak disalin** ke sana: bisa data pribadi atau field
+  yang dibatasi role, sedangkan pengajuan tidak pernah di-purge (ADR 0014 §14, #330). Jalur yang terpilih tetap
+  tercatat di `route_id`. Baris lama yang masih memuatnya tidak dikirim API.
 
 ### 3. Kondisi cabang — JSON terstruktur, bukan ekspresi
 Divalidasi Pydantic (`extra="forbid"`) saat simpan & publish; dievaluasi oleh fungsi murni Python:
@@ -62,6 +63,13 @@ Divalidasi Pydantic (`extra="forbid"`) saat simpan & publish; dievaluasi oleh fu
   diambil dari definisi dynamic field bila sudah ada; sampai itu, string/Decimal/bool literal). Operator tak
   cocok dengan tipe → 422 saat publish. Saat evaluasi, field tak tersedia/NULL → predikat `false` (kecuali
   `is_empty`), tidak pernah exception.
+- **Field kustom yang dibatasi role (#330):** jalur yang terpilih membocorkan nilai field di syaratnya. Syarat baru atau
+  yang diubah ditolak (422 `approval.condition_restricted`) bila pembuatnya tidak boleh melihat field itu di salah
+  satu definisinya, di company mana pun dan termasuk definisi terhapus terakhir (aturan yang sama dengan ADR 0014 §14).
+  Menerbitkan juga ditolak bila drafnya memuat syarat seperti itu yang belum ada di versi terbit. Syarat buatan orang
+  lain yang sudah terbit boleh dipertahankan. Syarat pada field yang belum pernah didefinisikan ditolak
+  (`approval.condition_invalid`), supaya tidak ditanam sebelum field itu dibuat dan dibatasi. Diterima untuk sementara
+  (#410): syarat yang dibuat sebelum field dibatasi tetap berlaku, dan semua yang boleh membuka alur melihat syaratnya.
 - Pemilihan jalur: route berurutan `priority` naik, kondisi pertama yang benar menang; route default terakhir.
 - Flow dipilih: flow aktif untuk `(document_type, company dokumen)` lebih dulu, lalu `company_id IS NULL`;
   versi = yang `published`.

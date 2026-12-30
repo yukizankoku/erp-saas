@@ -46,7 +46,12 @@ from app.framework.custom_fields.filters import custom_filter_criteria
 from app.framework.custom_fields.models import CustomFieldDefinition
 from app.framework.custom_fields.registry import customizable
 from app.framework.custom_fields.validated import ValidatedCustomFields
-from app.framework.custom_fields.visibility import FieldAudience, is_editable, is_visible
+from app.framework.custom_fields.visibility import (
+    NO_ROLES,
+    FieldAudience,
+    is_editable,
+    is_visible,
+)
 from app.framework.errors import (
     CodeConflict,
     CompanyAccessDenied,
@@ -341,11 +346,31 @@ class CustomFieldService:
         """Penjaga untuk definisi yang mulai berlaku, dibuat atau diaktifkan lagi. Nilai di record
         memakai key yang sama di semua level, jadi yang diperiksa: semua definisi yang ada, dan
         definisi terhapus terakhir di tiap level (tenant atau company) yang tidak punya lagi."""
+        self._ensure_unrestricted(await self._governing(model_key, field_key), audience)
+
+    async def _governing(self, model_key: str, field_key: str) -> list[CustomFieldDefinition]:
         rows = await self.definitions.same_key(model_key, field_key, deleted=False)
         levels = {row.company_id for row in rows}
         gone = await self.definitions.same_key(model_key, field_key, deleted=True)
         latest = {row.company_id: row for row in gone if row.company_id not in levels}
-        self._ensure_unrestricted([*rows, *latest.values()], audience)
+        return [*rows, *latest.values()]
+
+    async def screen_keys(
+        self, model_key: str, keys: Collection[str], audience: FieldAudience | None
+    ) -> tuple[frozenset[str], frozenset[str]]:
+        """(key yang tak pernah didefinisikan, key yang tersembunyi dari `audience`; None = tanpa
+        role). Tersembunyi = dibatasi di salah satu definisinya, company mana pun (aturan
+        `_ensure_key_unrestricted`). Untuk fitur yang hasilnya bergantung pada nilai field, mis.
+        syarat alur persetujuan (#330)."""
+        viewer = audience or NO_ROLES
+        unknown, hidden = set(), set()
+        for key in sorted(keys):
+            rows = await self._governing(model_key, key)
+            if not rows:
+                unknown.add(key)
+            elif not all(is_visible(_spec(row), viewer) for row in rows):
+                hidden.add(key)
+        return frozenset(unknown), frozenset(hidden)
 
     def can_manage(
         self,
