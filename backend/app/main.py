@@ -19,6 +19,7 @@ from app.core.ports.providers import warn_unsafe_backends
 from app.core.tenancy import session as _tenancy_session  # noqa: F401
 from app.framework.attachments import gc as _attachments_gc  # noqa: F401  (daftar job handler)
 from app.framework.audit.middleware import AuditContextMiddleware, internal_error_response
+from app.framework.documents import check_documents
 from app.framework.errors import register_record_error_handlers
 from app.framework.local_storage import local_storage_routes_enabled
 from app.framework.local_storage import router as local_storage_router
@@ -106,6 +107,7 @@ def create_app() -> FastAPI:
     for generated_router in generated.generated_routers():
         app.include_router(generated_router, prefix=settings.api_prefix)
     resources.check()
+    check_documents()
     register_resource_attachments()
     app.include_router(internal_router, prefix="/api")  # /api/internal/* (bukan versi publik)
     if local_storage_routes_enabled(settings):  # URL bertanda tangan adapter dev (#161)

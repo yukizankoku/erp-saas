@@ -32,17 +32,22 @@ from app.core.tenancy.session import ensure_tenant_bound
 from app.framework.approval import ensure_not_approval_locked, ensure_status_not_written
 from app.framework.audit import recorder as _audit_recorder  # noqa: F401  # after_flush listener
 from app.framework.custom_fields.validated import ValidatedCustomFields
+from app.framework.documents import ensure_amendable  # sekaligus memasang penjaga flush-nya
 from app.framework.errors import (
     RecordConflict,
     RecordNotFound,
-    RecordPostedLocked,
     RecordReferenceInvalid,
     ScopeDenied,
     VersionConflict,
 )
 from app.framework.plan_quota import ensure_record_capacity
 from app.framework.record import SYSTEM_COLUMNS, BaseRecord
-from app.framework.recycle import collect_cascade, ensure_deletable, is_posted, mark_deleted
+from app.framework.recycle import (
+    collect_cascade,
+    ensure_deletable,
+    mark_deleted,
+    together_with,
+)
 from app.framework.scope import active_company_criteria, row_in_scope, scope_criteria
 
 DEFAULT_PAGE_SIZE = 50
@@ -153,8 +158,7 @@ class TenantRepository[T: BaseRecord]:
         self._check_values(values, allow_id=False)
         ensure_status_not_written(self.model, values, creating=False)
         record = await self._get_for_write(id, expected_version)
-        if is_posted(record):  # dikoreksi lewat jurnal balik, tidak pernah diedit
-            raise RecordPostedLocked()
+        ensure_amendable(record, values)
         self.check_write_scope(
             lambda attr: values[attr] if attr in values else getattr(record, attr)
         )
@@ -190,7 +194,8 @@ class TenantRepository[T: BaseRecord]:
         mark_deleted(record, batch, at=now)
         for child in children:
             mark_deleted(child, batch, at=now)
-        await self._flush()  # version ikut naik → perubahan terlihat oleh sinkron (§6.6)
+        with together_with(record):
+            await self._flush()  # version ikut naik → perubahan terlihat oleh sinkron (§6.6)
         await self._hide_attachments([record, *children], batch)
         return batch
 

@@ -77,10 +77,7 @@ Pagar supaya modul baru tidak salah diam-diam:
   Generator menolak spesifikasi seperti itu lebih awal.
 - Meta-test: setiap turunan `ResourceService` di `app` terdaftar, dan setiap kunci `ref` punya target.
 - `TenantRepository.update` menolak dokumen terposting (`record.posted_locked`), seperti `soft_delete`.
-- **Syarat sebelum modul dokumen pertama** (belum dikerjakan): `is_posted` hanya menilai baris itu sendiri. Baris anak
-  dokumen terposting masih bisa ditambah, diubah, dihapus, atau dipulihkan; perubahan atribut ORM langsung juga lolos.
-  Perlu pemeriksaan induk di keempat jalur itu dan listener `before_flush`, dengan pengecualian sempit untuk jurnal balik.
-  Hal yang sama berlaku untuk persetujuan (§8): baris anak belum ikut terkunci atau menggugurkan persetujuan induknya.
+- Baris dokumen terkunci bersama dokumennya, juga terhadap perubahan atribut ORM langsung (§10).
 - Modul hasil generate adalah modul non-core: setiap rute memakai `require_module`, dan modul otomatis masuk semua
   paket, termasuk Trial (keputusan PO 29 Des 2026, ADR 0020 Keputusan 12).
 - Migrasi modul memberi izin barunya ke role Admin tenant lama (`app/core/iam/admin_sync.py`, Keputusan PO 10 di ADR 0020).
@@ -142,6 +139,46 @@ Pagar supaya modul baru tidak salah diam-diam:
 ### 9. Lampiran
 Setiap model hasil generate menyatakan `__attachment_parent__` = kuncinya. Hak akses, penghapusan, dan pemulihannya mengikuti
 record induk tanpa kode modul (ADR 0009, addendum #23).
+
+### 10. Dokumen dan barisnya (#341)
+`framework/documents.py` menjaga isi dokumen di `before_flush`, jadi semua jalur tulis ORM ikut diperiksa.
+- **Dokumen** = model ber-`__approval__`, atau yang bisa terposting (`is_posted()`/`__posted_statuses__`). **Barisnya** = anak di
+  `__recycle_children__`, berapa pun tingkatnya (pajak → baris → faktur). Tidak ada deklarasi tambahan.
+- Menambah, mengubah, menghapus, atau memulihkan baris mengikuti keadaan dokumennya:
+
+  | Keadaan dokumen | Baris berubah |
+  |---|---|
+  | terposting | ditolak, 422 `record.posted_locked` |
+  | menunggu persetujuan | ditolak, 409 `record.approval_pending` |
+  | disetujui | lewat `ResourceService` atau Recycle Bin: dokumen kembali ke `draft`; kode modul memilih `keep_approval(dokumen)`; tanpa pilihan ditolak |
+  | lainnya | boleh |
+
+- Pengubah baris dicatat di `approval_editors` dokumennya, jadi ia tidak bisa menyetujuinya (Keputusan PO #310).
+- `version` dokumen naik setiap barisnya berubah. Yang mengajukan atau memposting dengan versi lama mendapat 409, jadi yang
+  disahkan selalu isi yang sudah dilihat. Form dokumen yang sedang terbuka perlu dimuat ulang setelah barisnya diubah orang lain.
+- **Kunci:** baris dokumen dikunci (`FOR NO KEY UPDATE`, tunggu maks. 3 detik → 409) sebelum barisnya ditulis, lalu statusnya
+  dibaca ulang dari database. Urutannya selalu dokumen dulu; `ResourceRepository.locked` melakukan hal yang sama untuk baris.
+  Bila sesi memegang salinan dokumen yang lebih lama, penulisnya mendapat 409. Kode yang memposting memanggil `locked(id)`
+  dulu, baru memeriksa isi dan statusnya.
+- **Jurnal balik:** `amend_posted(dokumen, "kolom", ...)` membuka hanya kolom yang disebut, mis. tautan ke jurnal baliknya.
+  Dokumennya harus tetap terposting, dan barisnya tetap terkunci. Jurnal baliknya sendiri boleh disimpan langsung terposting
+  bersama barisnya dalam satu flush.
+- Baris yang terhapus atau pulih bersama dokumennya bukan perubahan isi. Baris yang dihapus sendiri bisa di-purge, tetapi yang
+  terhapus bersama dokumennya hanya ikut purge dokumennya (`recycle.purge_blocked`): yang pulih harus utuh.
+- Baris tidak bisa pindah ke dokumen lain: hapus lalu buat baru.
+- **Startup gagal** (`check_documents()`) bila baris punya lampiran sendiri, bila dokumen dan barisnya dihubungkan `relationship()`,
+  bila schema ubah memuat kolom dokumennya, bila keadaan terposting tidak terbaca dari kolomnya (`is_posted` bukan metode,
+  `__posted_statuses__` tanpa kolomnya), atau bila ada FK ke dokumen yang tidak jelas maksudnya. FK semacam itu harus berupa
+  baris (`__recycle_children__`), rujukan (`FieldUI(ref=...)`), atau tautan (`__document_links__`). FK wajib ke dokumen yang bisa
+  terposting tidak cukup dengan `ref`, karena biasanya itu baris yang lupa dideklarasikan.
+- **Batas:**
+  - `text()` dan `connection().execute()` tidak melewati penjaga ini, sama seperti penjaga persetujuan (ADR 0018 §5). Modul jurnal
+    perlu mempertimbangkan trigger database.
+  - Menyimpan banyak baris satu per satu mengunci dan menaikkan versi dokumen setiap kali; simpan sekaligus dalam satu flush.
+  - Transaksi yang menulis baris beberapa dokumen dalam beberapa flush bisa deadlock dengan transaksi serupa; hasilnya 409.
+  - Dokumen yang hanya ber-`__approval__`: FK wajib ke sana yang ber-`ref` dianggap rujukan biasa (mis. kontak). Bila itu
+    sebenarnya baris isi, startup tidak memperingatkan; daftarkan di `__recycle_children__`.
+  - Model yang sekaligus dokumen dan baris dokumen lain aman, tetapi mengajukannya saat induknya disetujui adalah galat program.
 
 ## Konsekuensi
 - Perbaikan di `ResourceService` berlaku ke semua modul sekaligus; sebaliknya, regresi di sana juga. Karena itu perubahan

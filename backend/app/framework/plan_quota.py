@@ -51,7 +51,12 @@ async def prepare_quota_lock(session: AsyncSession, what: str = "plan quota") ->
     """Syarat sebelum kunci advisory kuota: READ COMMITTED (COUNT sesudah kunci harus melihat commit
     transaksi lain; isolasi lebih tinggi → tolak, fail closed) dan `lock_timeout` lokal transaksi
     3 detik bila pemanggil belum memasangnya (55P03 → 409). Dipakai juga kuota lampiran (#229)."""
-    isolation = await session.scalar(_PRECHECK_SQL, {"t": QUOTA_LOCK_TIMEOUT})
+    await session.run_sync(lock_precheck, what)
+
+
+def lock_precheck(session: Session, what: str) -> None:
+    """`prepare_quota_lock` untuk kode sinkron, mis. listener `before_flush`."""
+    isolation = session.scalar(_PRECHECK_SQL, {"t": QUOTA_LOCK_TIMEOUT})
     if isolation != "read committed":
         raise RuntimeError(f"{what} checks require READ COMMITTED isolation")
 

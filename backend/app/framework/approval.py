@@ -13,7 +13,8 @@ semua INSERT/UPDATE/DELETE ORM massal, `UnguardedDocumentWrite`: galat program, 
 
 `approval_editors` (`approval_editors_column()`) mencatat siapa yang membuat atau mengubah isinya
 sejak terakhir disetujui orang; mereka tidak boleh menyetujuinya (Keputusan PO 30 Des 2026, #310).
-Mengunggah lampiran termasuk mengubah isi (`note_file_editors`, #325).
+Mengunggah lampiran termasuk mengubah isi (`note_file_editors`, #325), begitu pula baris dokumen
+(`line_changed`, dipanggil `framework.documents`, #341).
 """
 
 from collections.abc import Iterable, Iterator, Mapping
@@ -40,9 +41,17 @@ from sqlalchemy import (
     update,
 )
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy.orm import Mapped, Mapper, ORMExecuteState, Session, mapped_column
+from sqlalchemy.orm import (
+    Mapped,
+    Mapper,
+    ORMExecuteState,
+    Session,
+    mapped_column,
+    object_session,
+)
 from sqlalchemy.orm.attributes import set_committed_value
 from sqlalchemy.orm.util import identity_key
+from sqlalchemy.sql.elements import ClauseElement
 
 from app.core.tenancy.context import current_user_id
 from app.framework.errors import ApprovalStatusProtected, RecordApprovalPending
@@ -163,14 +172,22 @@ def reopen_on_change() -> Iterator[None]:
 def keep_approval(record: Any) -> Iterator[None]:
     """Kode modul melanjutkan `record` yang `approved` (mis. posting) tanpa menggugurkan
     persetujuannya; dokumen lain tetap dijaga. Jangan meneruskan isian pengguna di dalamnya:
-    perubahan yang belum di-flush saat masuk ditolak, karena ikut tersimpan di dalam blok ini."""
-    if _changed_columns(inspect(record)):
+    perubahan apa pun di sesi yang belum di-flush saat masuk (termasuk baris dokumennya) ditolak,
+    karena ikut tersimpan di dalam blok ini."""
+    if changed_columns(inspect(record)) or _has_unsaved_changes(object_session(record)):
         raise UnguardedDocumentWrite("unsaved changes would skip the approval")
     token = _kept.set((*_kept.get(), record))
     try:
         yield
     finally:
         _kept.reset(token)
+
+
+def _has_unsaved_changes(session: Session | None) -> bool:
+    if session is None:
+        return False
+    edited = any(session.is_modified(obj) for obj in session.dirty)
+    return bool(session.new or session.deleted) or edited
 
 
 def ensure_not_approval_locked(record: BaseRecord) -> None:
@@ -189,9 +206,10 @@ def content_editors(record: BaseRecord) -> set[UUID]:
 def _note_editor(record: BaseRecord) -> None:
     """Tambahkan pelaku ke `approval_editors`; hanya persetujuan final oleh orang yang
     mengosongkannya (engine), bukan persetujuan otomatis tanpa alur."""
-    before: list[UUID] = getattr(record, EDITORS_COLUMN) or []  # baris baru: None
+    before: Any = getattr(record, EDITORS_COLUMN) or []  # baris baru: None
     actor = current_user_id()  # None = sistem
-    if actor is None or actor in before:
+    # Ekspresi SQL: pelakunya sudah dicatat di flush ini (dokumen dan barisnya berubah bersama).
+    if actor is None or isinstance(before, ClauseElement) or actor in before:
         return
     state = inspect(record)
     if not state.persistent:
@@ -271,8 +289,32 @@ async def file_parent(
     return FileParent(document_type, inspect(model).local_table.description, row[0], row[1])
 
 
-def _changed_columns(state: Any) -> set[str]:
+def changed_columns(state: Any) -> set[str]:
     return {a.key for a in state.attrs if a.history.has_changes()}
+
+
+def _content_changed(record: BaseRecord, status: Any) -> None:
+    """Isi dokumen berubah: catat penyuntingnya, dan gugurkan persetujuannya bila `approved`."""
+    spec = spec_of(record)
+    assert spec is not None
+    _note_editor(record)
+    if status != APPROVED or any(record is kept for kept in _kept.get()):
+        return
+    if not _reopen.get():
+        raise UnguardedDocumentWrite(f"approved {spec.document_type} changed")
+    setattr(record, spec.status_column, "draft")
+
+
+def line_changed(document: BaseRecord, status: str) -> None:
+    """Baris `document` berubah (#341): aturannya sama dengan isi dokumennya sendiri. `status` =
+    yang tersimpan di database, dibaca setelah barisnya dikunci."""
+    spec = spec_of(document)
+    assert spec is not None
+    if status == PENDING:
+        raise RecordApprovalPending()
+    if _engine_transition.get() and spec.status_column in changed_columns(inspect(document)):
+        raise UnguardedDocumentWrite(f"{spec.document_type} lines changed together with its status")
+    _content_changed(document, status)
 
 
 @event.listens_for(Session, "before_flush")
@@ -297,7 +339,7 @@ def _guard_documents(session: Session, flush_context: Any, instances: Any) -> No
         if spec is None or not isinstance(obj, BaseRecord) or not session.is_modified(obj):
             continue
         state = inspect(obj)
-        changed = _changed_columns(state)
+        changed = changed_columns(state)
         # Atribut kadaluwarsa/tak termuat: status asli tak diketahui -> tolak (fail-closed).
         history = state.attrs[spec.status_column].history
         if changed and not (history.deleted or history.unchanged):
@@ -313,12 +355,7 @@ def _guard_documents(session: Session, flush_context: Any, instances: Any) -> No
             raise UnguardedDocumentWrite(f"{spec.document_type} changed together with its status")
         if not business - {"deleted_at"}:  # hapus/pulih tidak mengubah isi
             continue
-        _note_editor(obj)
-        if loaded != APPROVED or any(obj is kept for kept in _kept.get()):
-            continue
-        if not _reopen.get():
-            raise UnguardedDocumentWrite(f"approved {spec.document_type} changed")
-        setattr(obj, spec.status_column, "draft")
+        _content_changed(obj, loaded)
 
 
 @event.listens_for(Session, "do_orm_execute")

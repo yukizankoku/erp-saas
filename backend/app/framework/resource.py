@@ -21,6 +21,7 @@ from app.framework.approval import reopen_on_change
 from app.framework.custom_fields.errors import NotFilterable
 from app.framework.custom_fields.service import CustomFieldService
 from app.framework.custom_fields.visibility import FieldAudience
+from app.framework.documents import document_owners, lock_documents_of
 from app.framework.errors import CodeConflict, RecordInUse, RecordNotFound, VersionConflict
 from app.framework.list_query import (
     DEFAULT_LIST_PARAMS,
@@ -207,10 +208,16 @@ class ResourceRepository[T: BaseRecord](TenantRepository[T]):
     async def locked(self, record_id: UUID, *, for_delete: bool = False) -> T | None:
         """Baris terbaru yang terlihat pemanggil, dikunci sampai transaksi selesai. Tunggu dibatasi
         (3 detik → 409); `key_share`: baris lain yang merujuknya (FK) tidak saling menunggu.
-        `for_delete`: penulis rujukan (`referenced`) justru ditunggu."""
+        `for_delete`: penulis rujukan (`referenced`) justru ditunggu. Untuk baris dokumen,
+        dokumennya dikunci lebih dulu."""
         await ensure_tenant_bound(self.session)
         await prepare_quota_lock(self.session, "record lock")
         query = self.select().where(self.model.id == record_id)
+        if document_owners(self.model):
+            line = (await self.session.scalars(query)).one_or_none()
+            if line is None:
+                return None
+            await lock_documents_of(self.session, line)
         stmt = query.with_for_update(key_share=not for_delete)
         rows = await self.session.scalars(stmt.execution_options(populate_existing=True))
         return rows.one_or_none()
@@ -330,7 +337,8 @@ class ResourceService[T: BaseRecord, C: BaseModel, U: BaseModel]:
         )
         if is_numbered(self.repository.model) and values.get("code") is None:
             values["code"] = await self._next_code(values)
-        return await saved(self.records.create(values))
+        with reopen_on_change():  # baris baru mengubah isi dokumennya (#341)
+            return await saved(self.records.create(values))
 
     async def update(
         self,
@@ -362,7 +370,8 @@ class ResourceService[T: BaseRecord, C: BaseModel, U: BaseModel]:
         self.records.check_write_scope(lambda attr: getattr(record, attr))
         await self.ensure_unused(record_id)
         await self.before_delete(record)
-        return await self.records.soft_delete(record_id, expected_version=expected_version)
+        with reopen_on_change():
+            return await self.records.soft_delete(record_id, expected_version=expected_version)
 
     async def ensure_unused(self, record_id: UUID) -> None:
         """Kunci baris untuk dihapus, lalu tolak (409) selama data aktif lain masih merujuknya."""
