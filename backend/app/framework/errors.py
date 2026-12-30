@@ -208,6 +208,20 @@ _MESSAGES: dict[str, dict[str, tuple[str, str]]] = {
         "id": ("Jenis notifikasi tidak dikenal", "Jenis event notifikasi tidak terdaftar."),
         "en": ("Unknown notification type", "The notification event type is not registered."),
     },
+    "view.name_conflict": {
+        "id": ("Nama sudah dipakai", "Sudah ada tampilan bernama sama. Gunakan nama lain."),
+        "en": ("Name already in use", "A view with this name already exists. Use another name."),
+    },
+    "view.limit_reached": {
+        "id": (
+            "Batas tampilan tercapai",
+            "Maksimal 50 tampilan tersimpan per daftar. Hapus salah satu lalu coba lagi.",
+        ),
+        "en": (
+            "View limit reached",
+            "You can save at most 50 views per list. Delete one and try again.",
+        ),
+    },
     "export.too_many_rows": {
         "id": (
             "Data terlalu banyak",

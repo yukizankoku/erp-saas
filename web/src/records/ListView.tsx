@@ -1,8 +1,8 @@
 import { Badge, Button, Input, Select } from "@erp/ui";
-import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Suspense, lazy, useCallback, useEffect, useEffectEvent, useMemo, useRef, useState } from "react";
 import type { ReactNode } from "react";
 
-import { isForbidden } from "../auth/errors";
+import { isForbidden, useErrorMessage } from "../auth/errors";
 import { useOptionalAuth } from "../auth/AuthProvider";
 import { tenantUserKey } from "../auth/userStorage";
 import { useI18n } from "../i18n-context";
@@ -12,7 +12,7 @@ import { ExportMenu } from "./ExportMenu";
 import { formatCell, isNumeric } from "./format";
 import { Lookup } from "./Lookup";
 import { groupableFields, isSortable, labelText, readableFields, rowTitle, safeGet, safeSet, shortId } from "./meta";
-import { VIEW_NAME_MAX, createLocalSavedViewStore, validateViewName } from "./savedViews";
+import { VIEW_NAME_MAX, createApiSavedViewStore, createLocalSavedViewStore, validateViewName } from "./savedViews";
 import type { SavedView, SavedViewStore } from "./savedViews";
 import { useListPages } from "./useListPages";
 import type { ListFilter, PagesState } from "./useListPages";
@@ -56,7 +56,7 @@ export interface ListViewProps {
   height?: number;
   pageSize?: number;
   debounceMs?: number;
-  /** Penyimpanan saved view; default localStorage per pengguna, tenant, dan model. */
+  /** Penyimpanan saved view; default server (mode API), atau localStorage pada halaman contoh. */
   viewStore?: SavedViewStore;
   /** Kolom aksi di ujung baris. */
   rowActions?: (row: Row) => ReactNode;
@@ -118,7 +118,14 @@ export function ListView({
   const auth = useOptionalAuth();
   const colsKey = tenantUserKey(auth, `cols.${model.key}`);
   const viewsKey = tenantUserKey(auth, `views.${model.key}`);
-  const store = useMemo(() => viewStore ?? createLocalSavedViewStore(viewsKey), [viewStore, viewsKey]);
+  const client = auth?.api;
+  const store = useMemo(
+    () => viewStore ?? (client && companyId !== undefined
+      ? createApiSavedViewStore({ client, model: model.key, companyId, legacyKey: viewsKey })
+      : createLocalSavedViewStore(viewsKey)),
+    [viewStore, client, companyId, model.key, viewsKey],
+  );
+  const errorMessage = useErrorMessage();
   const groupable = useMemo(() => groupableFields(model, can), [model, can]);
   const readableKeys = useMemo(() => new Set(readable.map((f) => f.key)), [readable]);
   /** Buang referensi ke field yang tak boleh dibaca/diurutkan/difilter (berubah sejak view disimpan). */
@@ -129,13 +136,7 @@ export function ListView({
     columns: readable.map((f) => f.key).filter((k) => v.columns.includes(k)),
     groupBy: v.groupBy && groupable.some((f) => f.key === v.groupBy) ? v.groupBy : null,
   });
-  // Default saved view dipakai saat mount.
-  const [initView] = useState(() => {
-    const d = store.list().find((v) => v.isDefault);
-    return d ? sanitize(d) : null;
-  });
   const [visible, setVisible] = useState<string[]>(() => {
-    if (initView) return initView.columns;
     const keys = readable.map((f) => f.key);
     return loadCols(colsKey, keys) ?? readable.filter((f) => f.listDefault !== false).map((f) => f.key);
   });
@@ -147,12 +148,12 @@ export function ListView({
   });
   const [picked, setPicked] = useState<Record<string, string>>({});
 
-  const [search, setSearch] = useState(initView?.search ?? "");
+  const [search, setSearch] = useState("");
   const dSearch = useDebounced(search, debounceMs).trim();
-  const [filters, setFilters] = useState<Record<string, string>>(initView?.filters ?? {});
+  const [filters, setFilters] = useState<Record<string, string>>({});
   const dFilters = useDebounced(filters, debounceMs);
-  const [sort, setSort] = useState<ListQuery["sort"]>(initView?.sort ?? null);
-  const [groupBy, setGroupBy] = useState<string | null>(initView?.groupBy ?? null);
+  const [sort, setSort] = useState<ListQuery["sort"]>(null);
+  const [groupBy, setGroupBy] = useState<string | null>(null);
   const [collapsed, setCollapsed] = useState<Set<string>>(new Set());
   const [page, setPage] = useState(1);
   const maxSize = dataSource.maxPageSize ?? Infinity;
@@ -181,7 +182,12 @@ export function ListView({
 
   const visibleFirst = Math.max(0, Math.floor(scrollTop / ROW_H) - OVERSCAN);
   const visibleLast = Math.ceil((scrollTop + height) / ROW_H) + OVERSCAN;
+  // Baris pertama diminta setelah saved view diketahui (atau gagal), agar default tidak memuat daftar dua kali.
+  const [viewsLoaded, setViewsLoaded] = useState(false);
+  const [ready, setReady] = useState(false);
+  if (!ready && viewsLoaded && dSearch === search.trim() && dFilters === filters) setReady(true);
   const wanted = (s: PagesState, fresh: boolean): number[] => {
+    if (!ready) return [];
     if (paged) return [page];
     const lastPage = Math.max(1, Math.ceil(s.total / pageSize));
     const clamp = (n: number) => Math.min(lastPage, Math.max(1, n));
@@ -215,10 +221,13 @@ export function ListView({
     setScrollTop(0);
     if (scroller.current) scroller.current.scrollTop = 0;
   };
-  const toFirst = () => { setPage(1); resetScroll(); };
+  /** Pengguna sudah mengatur daftar sendiri: default yang datang terlambat tidak menimpanya. */
+  const touched = useRef(false);
+  const toFirst = () => { touched.current = true; setPage(1); resetScroll(); };
 
   const chooseCols = (key: string, on: boolean) => {
     const next = readable.map((f) => f.key).filter((k) => (k === key ? on : visible.includes(k)));
+    touched.current = true;
     setVisible(next);
     safeSet(colsKey, JSON.stringify(next));
   };
@@ -227,22 +236,61 @@ export function ListView({
     setCollapsed((c) => { const n = new Set(c); if (n.has(key)) n.delete(key); else n.add(key); return n; });
 
   // Saved views.
-  const [views, setViews] = useState<SavedView[]>(() => store.list());
+  const [views, setViews] = useState<SavedView[]>([]);
   const [viewName, setViewName] = useState("");
   const [viewErr, setViewErr] = useState<"required" | "tooLong" | "duplicate" | null>(null);
-  const refreshViews = () => setViews(store.list());
+  const [loadError, setLoadError] = useState<unknown>(null);
+  const [actionError, setActionError] = useState<unknown>(null);
+  const [viewBusy, setViewBusy] = useState(false);
+  /** Jawaban daftar yang lebih lama tidak menimpa yang lebih baru. */
+  const viewsSeq = useRef(0);
   const applyView = (v: SavedView) => {
     const x = sanitize(v);
     setSearch(x.search); setFilters(x.filters); setSort(x.sort); setVisible(x.columns);
     setGroupBy(x.groupBy); setCollapsed(new Set()); toFirst();
   };
-  const saveView = () => {
-    const err = validateViewName(viewName, store.list());
+  const refreshViews = async () => {
+    const seq = ++viewsSeq.current;
+    try {
+      const list = await store.list();
+      if (seq !== viewsSeq.current) return;
+      setViews(list);
+      setLoadError(null);
+      // Default hanya dipakai saat daftar pertama kali dibuka.
+      const d = list.find((v) => v.isDefault);
+      if (d && !viewsLoaded && !touched.current) applyView(d);
+    } catch (e) {
+      if (seq !== viewsSeq.current) return;
+      setLoadError(e);
+    }
+    setViewsLoaded(true);
+  };
+  const loadViews = useEffectEvent(refreshViews);
+  useEffect(() => {
+    void Promise.resolve().then(() => loadViews());
+  }, [store]);
+  /** Ubah di penyimpanan lalu muat ulang (server juga mengubah default lain). */
+  const changeViews = async (change: () => Promise<void>): Promise<boolean> => {
+    setViewBusy(true);
+    setActionError(null);
+    let ok = true;
+    try {
+      await change();
+    } catch (e) {
+      ok = false;
+      setActionError(e);
+    }
+    await refreshViews();
+    setViewBusy(false);
+    return ok;
+  };
+  const saveView = async () => {
+    if (viewBusy) return;
+    const err = validateViewName(viewName, views);
     setViewErr(err);
     if (err) return;
-    store.save({ name: viewName.trim(), ...sanitize({ name: "", search, filters, sort, columns: visible, groupBy }) });
-    setViewName("");
-    refreshViews();
+    const view = { name: viewName.trim(), ...sanitize({ name: "", search, filters, sort, columns: visible, groupBy }) };
+    if (await changeViews(() => store.save(view))) setViewName("");
   };
   const toggleSort = (key: string) => {
     setSort((s) => (!s || s.key !== key ? { key, dir: "asc" } : s.dir === "asc" ? { key, dir: "desc" } : null));
@@ -369,39 +417,46 @@ export function ListView({
             {t("records.views")}
           </summary>
           <div className="absolute right-0 z-20 mt-1 w-72 space-y-2 rounded-md border border-border bg-surface p-3 shadow-md">
-            {views.length === 0 ? <p className="text-muted">{t("records.views.empty")}</p> : (
+            {!viewsLoaded ? <p role="status" className="text-muted">{t("page.loading")}</p>
+              : loadError ? (
+                <div role="alert" className="flex flex-wrap items-center gap-2 text-danger">
+                  {errorMessage(loadError)}
+                  <Button variant="secondary" onClick={() => void refreshViews()}>{t("org.retry")}</Button>
+                </div>
+              ) : views.length === 0 ? <p className="text-muted">{t("records.views.empty")}</p> : (
               <ul className="space-y-1" aria-label={t("records.views")}>
                 {views.map((v) => (
-                  <li key={v.name} className="flex flex-wrap items-center gap-1">
+                  <li key={v.id ?? v.name} className="flex flex-wrap items-center gap-1">
                     <Button variant="ghost" onClick={() => applyView(v)} aria-label={t("records.views.apply", { name: v.name })}>
                       {v.name}{v.isDefault ? ` (${t("records.views.default")})` : ""}
                     </Button>
-                    <Button variant="ghost" aria-pressed={!!v.isDefault}
+                    <Button variant="ghost" aria-pressed={!!v.isDefault} disabled={viewBusy}
                       aria-label={t("records.views.setDefault", { name: v.name })}
-                      onClick={() => { store.setDefault(v.isDefault ? null : v.name); refreshViews(); }}>
+                      onClick={() => void changeViews(() => store.setDefault(v, !v.isDefault))}>
                       {t("records.views.default")}
                     </Button>
-                    <Button variant="ghost" aria-label={t("records.views.delete", { name: v.name })}
-                      onClick={() => { store.remove(v.name); refreshViews(); }}>
+                    <Button variant="ghost" disabled={viewBusy} aria-label={t("records.views.delete", { name: v.name })}
+                      onClick={() => void changeViews(() => store.remove(v))}>
                       {t("records.views.remove")}
                     </Button>
                   </li>
                 ))}
               </ul>
             )}
+            {actionError !== null && <p role="alert" className="text-danger">{errorMessage(actionError)}</p>}
             <div>
               <label htmlFor={`${model.key}-vn`} className="mb-1 block">{t("records.views.name")}</label>
               <Input id={`${model.key}-vn`} value={viewName} aria-invalid={viewErr ? true : undefined}
                 aria-describedby={viewErr ? `${model.key}-vn-err` : undefined}
                 onChange={(e) => { setViewName(e.target.value); setViewErr(null); }}
-                onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); saveView(); } }} />
+                onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); void saveView(); } }} />
               {viewErr && (
                 <p id={`${model.key}-vn-err`} role="alert" className="mt-1 text-danger">
                   {t(`records.views.err.${viewErr}`, { max: VIEW_NAME_MAX })}
                 </p>
               )}
             </div>
-            <Button variant="primary" onClick={saveView}>{t("records.views.save")}</Button>
+            <Button variant="primary" disabled={viewBusy} onClick={() => void saveView()}>{t("records.views.save")}</Button>
           </div>
         </details>
         <details className="relative">
