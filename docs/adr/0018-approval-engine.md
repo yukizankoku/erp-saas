@@ -267,12 +267,16 @@ Prefix `/api/v1/approval` (`controllers.py`, `schemas.py`; semua perintah lewat 
   (tanpa N+1); paginasi `page/page_size`. Status, company aktif, scope atas dokumennya, dan pengajuan aktor sendiri disaring di
   SQL. Penyetuju dihitung per request (hasilnya dipakai ulang dalam satu pembacaan), jadi pemeriksaan berhenti setelah 1000
   request terlama yang lolos saringan itu; bila masih ada sisanya, respons memuat `truncated` dan halamannya memberi tahu
-  (#361). Daftar pengelola (`/requests`) sepenuhnya disaring dan dipaginasi di SQL, tanpa batas itu. Perlu indeks/kolom hasil
+  (#361). Tanda itu juga diterima pemegang `core.approval.view` yang bukan penyetuju; isinya hanya bahwa ada lebih dari 1000
+  pengajuan dalam cakupannya sendiri. Resolver baru yang bergantung pada pengaju (mis. atasan) wajib memperluas kunci
+  `_KnownApprovers`. Daftar pengelola (`/requests`) sepenuhnya disaring dan dipaginasi di SQL, tanpa batas itu. Perlu indeks/kolom hasil
   resolusi bila volume membesar.
   **Lintas perusahaan (#358, 30 Des 2026):** web tidak mengirim `X-Company-Id` ke `/inbox` dan `/requests/*`, jadi pengajuan dari semua
   perusahaan dalam scope user tampil dan bisa diputuskan; filter perusahaan di halaman itu mengirimnya. Karena pemanggil boleh tanpa
   company aktif, detail menilai modul aktif di perusahaan dokumennya, bukan di semua perusahaan. Tautan dokumen, juga di notifikasi,
   memuat `?company=`; web berpindah ke perusahaan itu bila ada di daftar perusahaan pengguna, lalu membuang parameternya (#361).
+  Selama daftar itu dimuat, ID dari alamat sudah dikirim sebagai `X-Company-Id`, sama seperti pilihan tersimpan yang basi; server
+  menolak perusahaan di luar akses.
 - **Riwayat & detail request:** `core.approval.view`, dokumen induk ter-resolve lewat repository ber-scope (tenant,
   `X-Company-Id`, DataScope; selain itu 404 seragam), dan izin lihat jenis datanya dengan modul yang aktif (Keputusan PO
   30 Des 2026, #310). Izin itu diambil dari `__ui__` atau `ApprovalSpec.view_permission`; tanpa keduanya ditolak. Riwayat

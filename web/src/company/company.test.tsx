@@ -141,6 +141,13 @@ describe("pemilih company", () => {
     });
   });
 
+  it("alamat dengan garis miring ganda tidak mematikan aplikasi", async () => {
+    window.history.replaceState(null, "", `${window.location.origin}//evil.example/x?company=${C2}`);
+    render(<App fetchFn={mockApi(handlers(T1, () => page([co(C1, "PT Alfa"), co(C2, "PT Beta")])))} />);
+    expect(await screen.findByLabelText("Perusahaan")).toHaveValue(C2);
+    await waitFor(() => expect(window.location.href).toBe(`${window.location.origin}/evil.example/x`));
+  });
+
   it("anggota tanpa izin Perusahaan tetap bisa memilih perusahaan dan membuka modulnya (#351)", async () => {
     window.history.replaceState(null, "", "/demo/items");
     const f = spy(handlers(T1, () => problem(403, "permission.denied"), {

@@ -14,6 +14,7 @@ import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import AsyncEngine
 
 from app.modules.approval import service as approval_service
+from app.modules.approval.models import ApprovalRequest
 from app.modules.approval.service import ApprovalService
 from app.modules.iam import services as iam
 from app.modules.iam.services import ScopeSpec
@@ -533,6 +534,47 @@ async def test_a_truncated_inbox_says_so(cast: Cast, monkeypatch: pytest.MonkeyP
         listed += [i["id"] for i in got["items"]]
         assert got["has_more"] is more
     assert listed == reqs
+
+
+async def test_the_scan_limit_reveals_nothing_out_of_reach(
+    cast: Cast, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`has_more`/`truncated` hanya menghitung pengajuan yang dokumennya terlihat aktor."""
+    monkeypatch.setattr(approval_service, "INBOX_SCAN_LIMIT", 1)
+    monkeypatch.setattr(approval_service, "INBOX_BATCH", 1)
+    await cast.configure()
+    w, c = cast.world, cast.client
+    made = [await cast.submit(Decimal("10"), branch=w.branch_a) for _ in range(4)]
+    for _ in range(2):
+        await cast.submit(Decimal("10"), branch=w.branch_b)
+        await cast.submit(Decimal("10"))
+    async with cast.admin.begin() as conn:
+        gone = [doc for _, doc in made[:2]]
+        deleted = sa.update(ApprovalDoc).where(ApprovalDoc.id.in_(gone))
+        await conn.execute(deleted.values(deleted_at=sa.func.now()))
+        unknown = sa.update(ApprovalRequest).where(ApprovalRequest.id.in_([r for r, _ in made[2:]]))
+        await conn.execute(unknown.values(document_type="gone.document"))
+    branch = ScopeSpec(w.company_x, branch_id=w.branch_a)
+    viewer = await _scoped(cast, w.company_x, [VIEW, CONF, APPROVE], branch, whole=False)
+    _, approver = await cast.role_member(cast.role_id, branch)
+    for h, path in ((viewer, "inbox"), (viewer, "requests"), (approver, "inbox")):
+        for extra in ({}, {"X-Company-Id": str(w.company_x)}):
+            page = (await c.get(f"{API}/{path}", params={"page_size": 1}, headers=h | extra)).json()
+            assert (page["items"], page["has_more"]) == ([], False)
+            assert not page.get("truncated")
+
+
+async def test_requests_submitted_at_the_same_moment_are_listed_once(
+    cast: Cast, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    await cast.configure()
+    made = {str((await cast.submit(Decimal("10")))[0]) for _ in range(5)}
+    async with cast.admin.begin() as conn:
+        await conn.execute(sa.update(ApprovalRequest).values(submitted_at=sa.func.now()))
+    for size in (1, 2, 3):
+        monkeypatch.setattr(approval_service, "INBOX_BATCH", size)
+        box = (await cast.client.get(f"{API}/inbox", headers=cast.mgr1_h)).json()
+        assert [i["id"] for i in box["items"]] == sorted(made)
 
 
 async def test_document_links_name_the_company_of_the_document(cast: Cast) -> None:
