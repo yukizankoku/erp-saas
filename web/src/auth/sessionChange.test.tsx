@@ -3,6 +3,7 @@ import { useEffect } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { App } from "../App";
+import { activeCompanyKey, readActiveCompany, writeActiveCompany } from "../company/companyStore";
 import { I18nProvider } from "../i18n-context";
 import { warehouseMeta } from "../org/metaFixtures";
 import { RouterProvider } from "../router";
@@ -314,6 +315,30 @@ describe("perusahaan aktif dan halaman contoh di browser yang sama (#365)", () =
     cleanup();
     setup(BENI, undefined, over, "/");
     await waitFor(() => expect(company()).toHaveValue(C2));
+  });
+
+  it("pindah antara halaman contoh dan halaman biasa tidak memuat ulang shell", async () => {
+    const s = setup(BENI, undefined, { "GET /api/v1/org/companies": () => page(COMPANIES) }, "/");
+    await waitFor(() => expect(company()).toHaveValue(C1));
+    const menus = s.sent("GET /api/v1/modules/menu");
+    act(() => { window.history.pushState(null, "", "/_records"); window.dispatchEvent(new PopStateEvent("popstate")); });
+    await screen.findByRole("searchbox", { name: "Cari" }, { timeout: 3000 });
+    expect(company()).toHaveValue(C1);
+    expect(s.sent("GET /api/v1/modules/menu")).toBe(menus);
+  });
+
+  it("pilihan sendiri tetap dipakai bila tenant baru terpilih setelah halaman contoh tampil", async () => {
+    const key = activeCompanyKey({ user: TOKEN.user, activeTenantId: T1 });
+    writeActiveCompany(key, C2);
+    const slow = (body: unknown) => new Promise<Response>((done) => setTimeout(() => done(jsonResponse(200, body)), 25));
+    setup(BENI, undefined, {
+      "POST /api/v1/auth/refresh": () => slow({ ...ANI, access_token: jwt({ sub: "ani" }) }),
+      "GET /api/v1/auth/tenants": () => slow(TENANT),
+      "POST /api/v1/auth/switch-tenant": () => slow({ access_token: ANI.access_token, token_type: "bearer", expires_in: 900 }),
+      "GET /api/v1/org/companies": () => page(COMPANIES),
+    }, "/_records");
+    await waitFor(() => expect(company()).toHaveValue(C2));
+    expect(readActiveCompany(key)).toBe(C2);
   });
 
   it("isian di halaman contoh tidak tertinggal setelah sesi berakhir", async () => {

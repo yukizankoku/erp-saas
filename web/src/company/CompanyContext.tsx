@@ -31,7 +31,7 @@ const PAGE_SIZE = 200;
 const MAX_PAGES = 50;
 
 /**
- * Company aktif untuk tenant aktif. Daftar dari `GET /org/companies/choices`; pilihan tersimpan per tenant,
+ * Company aktif untuk tenant aktif. Daftar dari `GET /org/companies/choices`; pilihan tersimpan per pengguna dan tenant,
  * pilihan basi (tak ada di daftar) → company pertama. Ganti company → konteks berubah dan menu disegarkan.
  * Tautan dokumen (`?company=`) memindahkan company aktif bila company itu ada di daftar pengguna.
  * Header `X-Company-Id` dikirim klien API dari `companyStore`.
