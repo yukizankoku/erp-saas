@@ -155,7 +155,9 @@ async def test_deleted_definitions_still_hide_their_values(
     draft = (await flow.draft(manager))["id"]
     r = await flow.route(manager, draft, 1, "salary")
     assert _code(r) == (422, "approval.condition_restricted")
-    assert (await flow.route(manager, draft, 1, "never_defined")).status_code == 201
+    # Field yang belum ada juga ditolak: syarat tidak bisa ditanam sebelum fieldnya dibatasi.
+    r = await flow.route(manager, draft, 1, "never_defined")
+    assert _code(r) == (422, "approval.condition_invalid")
 
 
 async def test_request_does_not_copy_custom_field_values(

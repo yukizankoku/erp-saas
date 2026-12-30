@@ -54,6 +54,7 @@ from app.modules.approval.conditions import (
 from app.modules.approval.errors import (
     ApproverTypeUnavailable,
     CommentInvalid,
+    ConditionInvalid,
     ConditionRestricted,
     DocumentTypeUnknown,
     FlowExists,
@@ -369,7 +370,8 @@ class ApprovalService:
         audience: FieldAudience | None,
     ) -> None:
         """Jalur yang terpilih membocorkan nilai field di syaratnya. Jadi syarat pada field kustom
-        yang dibatasi role hanya boleh dibuat oleh yang boleh melihat field itu (#330)."""
+        yang dibatasi role hanya boleh dibuat oleh yang boleh melihat field itu (#330). Field yang
+        belum ada ditolak: syaratnya bisa ditanam sebelum field itu dibuat dan dibatasi."""
         keys = {
             name.removeprefix(CUSTOM_PREFIX)
             for condition in conditions
@@ -377,14 +379,21 @@ class ApprovalService:
             for name in condition_fields(condition)
             if name.startswith(CUSTOM_PREFIX)
         }
-        version = await self.versions.get(version_id) if keys else None
+        if not keys:
+            return
+        version = await self.versions.get(version_id)
         flow = await self.flows.get(version.flow_id) if version is not None else None
         model = model_for(flow.document_type) if flow is not None else None
         model_key = getattr(model, "__custom_fields_model__", None)
         if model_key is None:
-            return
-        if await CustomFieldService(self.session).hidden_keys(model_key, keys, audience):
+            raise ConditionInvalid()
+        unknown, hidden = await CustomFieldService(self.session).screen_keys(
+            model_key, keys, audience
+        )
+        if hidden:
             raise ConditionRestricted()
+        if unknown:
+            raise ConditionInvalid()
 
     async def _draft_route(self, route_id: UUID) -> ApprovalFlowRoute:
         """Route pada draf yang sudah dikunci; dibaca ulang karena bisa terhapus saat menunggu."""

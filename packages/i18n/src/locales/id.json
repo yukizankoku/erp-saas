@@ -829,7 +829,7 @@
   "errors.approval.flow_invalid": "Definisi alur tidak valid.",
   "errors.approval.flow_exists": "Jenis dokumen ini sudah punya alur. Buka alur itu lalu buat versi baru.",
   "errors.approval.position_taken": "Prioritas atau urutan ini sudah dipakai di versi yang sama. Pakai angka lain.",
-  "errors.approval.condition_invalid": "Kondisi route tidak valid.",
+  "errors.approval.condition_invalid": "Kondisi route tidak valid. Periksa field, operator, dan nilainya; field kustom harus sudah dibuat.",
   "errors.approval.condition_restricted": "Syarat memakai field kustom yang tidak boleh Anda lihat. Minta Owner atau pemegang peran yang boleh melihatnya untuk membuat syarat ini.",
   "errors.approval.document_type_unknown": "Jenis dokumen belum terdaftar untuk approval.",
   "errors.approval.no_route": "Alur ada tetapi tidak ada route yang cocok.",

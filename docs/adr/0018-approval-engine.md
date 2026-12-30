@@ -67,7 +67,9 @@ Divalidasi Pydantic (`extra="forbid"`) saat simpan & publish; dievaluasi oleh fu
   yang diubah ditolak (422 `approval.condition_restricted`) bila pembuatnya tidak boleh melihat field itu di salah
   satu definisinya, di company mana pun dan termasuk definisi terhapus terakhir (aturan yang sama dengan ADR 0014 §14).
   Menerbitkan juga ditolak bila drafnya memuat syarat seperti itu yang belum ada di versi terbit. Syarat buatan orang
-  lain yang sudah terbit boleh dipertahankan. Diterima: pengatur alur melihat syarat itu dan jalur yang terpilih.
+  lain yang sudah terbit boleh dipertahankan. Syarat pada field yang belum pernah didefinisikan ditolak
+  (`approval.condition_invalid`), supaya tidak ditanam sebelum field itu dibuat dan dibatasi. Diterima untuk sementara
+  (#410): syarat yang dibuat sebelum field dibatasi tetap berlaku, dan semua yang boleh membuka alur melihat syaratnya.
 - Pemilihan jalur: route berurutan `priority` naik, kondisi pertama yang benar menang; route default terakhir.
 - Flow dipilih: flow aktif untuk `(document_type, company dokumen)` lebih dulu, lalu `company_id IS NULL`;
   versi = yang `published`.

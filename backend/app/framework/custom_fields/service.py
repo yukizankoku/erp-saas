@@ -355,22 +355,22 @@ class CustomFieldService:
         latest = {row.company_id: row for row in gone if row.company_id not in levels}
         return [*rows, *latest.values()]
 
-    async def hidden_keys(
+    async def screen_keys(
         self, model_key: str, keys: Collection[str], audience: FieldAudience | None
-    ) -> frozenset[str]:
-        """Key yang tersembunyi dari `audience` (None = tanpa role) di salah satu definisinya,
-        company mana pun (aturan `_ensure_key_unrestricted`). Untuk fitur yang hasilnya bergantung
-        pada nilai field, mis. syarat alur persetujuan (#330)."""
+    ) -> tuple[frozenset[str], frozenset[str]]:
+        """(key yang tak pernah didefinisikan, key yang tersembunyi dari `audience`; None = tanpa
+        role). Tersembunyi = dibatasi di salah satu definisinya, company mana pun (aturan
+        `_ensure_key_unrestricted`). Untuk fitur yang hasilnya bergantung pada nilai field, mis.
+        syarat alur persetujuan (#330)."""
         viewer = audience or NO_ROLES
-        return frozenset(
-            [
-                key
-                for key in sorted(keys)
-                if not all(
-                    is_visible(_spec(row), viewer) for row in await self._governing(model_key, key)
-                )
-            ]
-        )
+        unknown, hidden = set(), set()
+        for key in sorted(keys):
+            rows = await self._governing(model_key, key)
+            if not rows:
+                unknown.add(key)
+            elif not all(is_visible(_spec(row), viewer) for row in rows):
+                hidden.add(key)
+        return frozenset(unknown), frozenset(hidden)
 
     def can_manage(
         self,
