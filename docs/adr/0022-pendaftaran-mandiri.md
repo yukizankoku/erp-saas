@@ -1,4 +1,4 @@
-# ADR 0022 — Pendaftaran mandiri (bagian A: backend)
+# ADR 0022 — Pendaftaran mandiri
 
 **Status:** Diterima (keputusan PO 30 Des 2026) · **Kebutuhan:** CORE-ORG-01, PRD §12 · **Issue:** #26
 
@@ -23,8 +23,9 @@ tenant lain, dan tanpa memberi tahu siapa saja yang sudah menjadi pelanggan.
    karena alamat utuhnya sudah ada di akunnya. Penerima di `email_outbox` disamarkan setelah 30 hari, seperti email lain.
    Barisnya mencatat tenant yang dibuat dan pilihan industri, untuk template industri nanti.
 6. **Slug** dibuat dari nama perusahaan dan selalu berakhiran acak. Slug polos akan membocorkan nama yang sudah terpakai.
-7. **Batas laju:** 10 permintaan per jam per IP, 100 per jam untuk seluruh server, 3 per jam dan 5 per hari per kotak surat
-   (`a+1@x` = `a@x`, diam-diam), dan 5 tenant per hari per IP. Email yang bisa dipicu tanpa akun dikirim setelah semua email
+7. **Batas laju:** 10 permintaan per jam per IP, 50 email per hari untuk seluruh server (`SIGNUP_EMAILS_PER_DAY`, sesuaikan
+   dengan kuota penyedia email), 3 per jam dan 5 per hari per alamat, sama untuk semua alias `+` di satu kotak surat
+   (diam-diam), dan 5 tenant per hari per IP. Email yang bisa dipicu tanpa akun dikirim setelah semua email
    lain (`register_template(yields=True)`), supaya banjir permintaan tidak menahan email reset kata sandi.
 
 ## Konsekuensi
@@ -32,10 +33,11 @@ tenant lain, dan tanpa memberi tahu siapa saja yang sudah menjadi pelanggan.
 - **Sebelum dibuka** (menunggu keputusan PO, #384): undangan dirancang saat admin tenant masih pelanggan yang dikenal. Setelah
   pendaftaran dibuka, siapa saja bisa menjadi admin dan (a) menduduki email orang lain lewat tautan undangan yang disalin,
   (b) menebak email yang sudah punya akun, dan (c) mengirim banyak undangan. `CLIENT_IP_HEADER` juga wajib benar di produksi.
-- **Sisa risiko:** alamat berbeda milik orang yang sama (mis. `nama+1@gmail.com`) tetap bisa mendapat Trial baru. Tidak ada
-  captcha; ditinjau lagi sebelum pendaftaran dibuka.
-- Belum ada: halaman web, perusahaan pertama (sementara dibuat di halaman Perusahaan setelah masuk), template industri, dan
-  data contoh. Dua yang terakhir menunggu modul Akuntansi dan master data Fase 2.
+- **Sisa risiko:** batas seluruh server bisa dihabiskan dengan banyak alamat dan IP, sehingga pendaftaran berhenti sampai
+  hari berikutnya; email lain tetap jalan. Alamat berbeda milik orang yang sama (mis. `nama+1@gmail.com`) tetap bisa mendapat
+  Trial baru. Tidak ada captcha; ditinjau lagi sebelum pendaftaran dibuka.
+- Halaman web: `/signup`; setelah mendaftar, pengguna mendarat di halaman Perusahaan untuk membuat perusahaan pertamanya.
+  Belum ada: template industri dan data contoh (menunggu modul Akuntansi dan master data Fase 2).
 
 ## Alternatif
 - Memberi `app_runtime` hak INSERT di `tenants`: status dan kolom baru nanti ikut terbuka untuk ditulis aplikasi.

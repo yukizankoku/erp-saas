@@ -5,11 +5,13 @@ import { createRoot } from "react-dom/client";
 import { App } from "./App";
 import { captureInviteToken } from "./auth/inviteToken";
 import { captureResetToken } from "./auth/resetToken";
+import { captureSignupToken } from "./auth/signupToken";
 import { initialLocale } from "./i18n-context";
 import "./index.css";
 
 captureResetToken();
 captureInviteToken();
+captureSignupToken();
 
 const root = document.getElementById("root");
 if (!root) throw new Error("Elemen #root tidak ditemukan");

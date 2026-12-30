@@ -4,13 +4,14 @@ import { Suspense, useEffect } from "react";
 import { AuthProvider, useAuth } from "./auth/AuthProvider";
 import { INVITE_PATH } from "./auth/inviteToken";
 import { isAuthPath, loginUrl, safeNext } from "./auth/safeNext";
+import { SIGNUP_PATH } from "./auth/signupToken";
 import { I18nProvider, useI18n } from "./i18n-context";
 import { isOpenDevRoute, renderRoute } from "./routes";
 import { RouterProvider, useRouter } from "./router";
 import { AppShell } from "./shell/AppShell";
 
 /** Halaman dari tautan email: tetap dibuka walau sudah masuk atau belum memilih tenant. */
-const STAY_PATHS: readonly string[] = ["/reset-password", "/forgot-password", INVITE_PATH];
+const STAY_PATHS: readonly string[] = ["/reset-password", "/forgot-password", INVITE_PATH, SIGNUP_PATH];
 
 function Routes() {
   const { path } = useRouter();
