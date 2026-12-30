@@ -340,7 +340,7 @@
   "auth.forgot.title": "Lupa kata sandi",
   "auth.forgot.intro": "Masukkan email akun Anda. Kami akan mengirim tautan untuk mengatur ulang kata sandi.",
   "auth.forgot.submit": "Kirim tautan",
-  "auth.forgot.sent": "Jika email tersebut terdaftar, tautan untuk mengatur ulang kata sandi telah dikirim. Periksa kotak masuk Anda.",
+  "auth.forgot.sent": "Jika email tersebut terdaftar, tautan untuk mengatur ulang kata sandi telah dikirim. Periksa kotak masuk dan folder spam Anda. Jumlah email per hari dibatasi, jadi bila tidak ada yang masuk, coba lagi besok.",
   "auth.reset.title": "Atur ulang kata sandi",
   "auth.reset.new_password": "Kata sandi baru",
   "auth.reset.confirm_password": "Ulangi kata sandi baru",

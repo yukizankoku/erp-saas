@@ -66,7 +66,9 @@ berlebih setiap kali dijalankan dan memverifikasinya. Setiap query sesi selalu m
   siklus kunci (temuan tinggi review Security putaran 1).
   Konsekuensi: pihak lain dapat mengunci akun maksimal 15 menit per siklus (trade-off standar; MFA menyusul).
 - Rate limit jendela tetap per IP: login 30/5 mnt, refresh 120/5 mnt, minta reset 10/15 mnt, konfirmasi reset
-  20/15 mnt; minta reset per email 3/jam (diam-diam, tetap 202).
+  20/15 mnt; minta reset per email 3/jam dan per kotak surat 5/hari (#393; alias `+` berbagi satu jatah sendiri), diam-diam
+  (tetap 202). Konsekuensi: pihak lain bisa menghabiskan jatah reset sebuah alamat, dan pemiliknya harus menunggu
+  hari berikutnya (UTC) kecuali tautan terakhirnya belum lewat 30 menit. Halaman Lupa kata sandi menyebutkannya.
 - IP klien: alamat koneksi, kecuali `CLIENT_IP_HEADER` diisi header milik proxy tepercaya (daftar ber-koma → entri
   paling kanan, satu hop proxy). IPv6 dihitung per /64. **Vercel: set `CLIENT_IP_HEADER=x-real-ip`** (DevOps
   memverifikasi); staging/production tanpa nilai ini dianggap tidak aman (`unsafe_reasons` → endpoint auth menolak).

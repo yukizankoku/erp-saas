@@ -130,6 +130,39 @@ async def test_session_revoked_during_upload_changes_nothing(
     assert not await _rows(admin_engine, "SELECT 1 FROM user_photos WHERE user_id = :u", user_id)
 
 
+async def test_session_revoked_during_a_profile_change_keeps_the_new_name(
+    app: Any, client: httpx.AsyncClient, world: World, admin_engine: AsyncEngine
+) -> None:
+    """#393: sesi lama tidak menimpa nama pemilik yang sedang mengambil alih akunnya."""
+    headers, user_id, _ = await _login(app, client, admin_engine, world.tenant_id)
+    async with admin_engine.begin() as conn:  # pengambilalihan: akun dikunci, sesi dimatikan
+        await conn.execute(
+            text("UPDATE users SET full_name = 'Pemilik' WHERE id = :u"), {"u": user_id}
+        )
+        late = asyncio.create_task(client.patch(ME, headers=headers, json={"full_name": "Lama"}))
+        for _ in range(100):  # tunggu sampai permintaannya menunggu kunci baris akun
+            waiting = await conn.scalar(
+                text(
+                    "SELECT count(*) FROM pg_locks WHERE NOT granted "
+                    "AND transactionid = pg_current_xact_id()::xid"
+                )
+            )
+            if waiting:
+                break
+            await asyncio.sleep(0.02)
+        assert waiting
+        await conn.execute(
+            text(
+                "UPDATE auth_sessions SET revoked_at = now(), revoked_reason = 'revoked' "
+                "WHERE user_id = :u"
+            ),
+            {"u": user_id},
+        )
+    assert (await late).status_code == 401
+    names = await _rows(admin_engine, "SELECT full_name FROM users WHERE id = :u", user_id)
+    assert [n for (n,) in names] == ["Pemilik"]
+
+
 async def test_uploads_are_rate_limited_per_user_even_when_invalid(
     app: Any, client: httpx.AsyncClient, world: World, admin_engine: AsyncEngine
 ) -> None:
