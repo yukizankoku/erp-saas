@@ -7,6 +7,7 @@ export type AuditPage = components["schemas"]["AuditPageRead"];
 export interface AuditQuery {
   action?: string;
   entityType?: string;
+  companyId?: string;
   /** Instan ISO; `from` inklusif, `to` eksklusif. */
   from?: string;
   to?: string;
@@ -36,6 +37,7 @@ export function createAuditApi(client: ApiClient["client"]) {
           query: {
             action: q.action ? [q.action] : undefined,
             entity_type: q.entityType || undefined,
+            company_id: q.companyId || undefined,
             date_from: q.from,
             date_to: q.to,
             cursor: q.cursor,

@@ -30,8 +30,8 @@ export const setCurrentCompanyId = (id: string | null): void => {
 };
 
 /**
- * Endpoint yang tidak boleh membawa header: origin lain, auth, dan daftar company itu sendiri
- * (pilihan basi tak boleh menggagalkannya).
+ * Endpoint yang tidak boleh membawa header: origin lain, auth, daftar company itu sendiri (pilihan
+ * basi tak boleh menggagalkannya), dan log audit.
  */
 export function shouldSendCompanyHeader(url: string, origin: string = window.location.origin): boolean {
   let u: URL;
@@ -42,7 +42,7 @@ export function shouldSendCompanyHeader(url: string, origin: string = window.loc
   }
   if (u.origin !== new URL(origin).origin) return false;
   const p = u.pathname;
-  // Riwayat satu record: entri tanpa company (mis. data perusahaan) atau milik company lain yang
+  // Audit: entri tanpa company (mis. role, anggota, data perusahaan) atau milik company lain yang
   // boleh diakses akan tersaring bila header dikirim; server tetap membatasi menurut scope user.
-  return !p.startsWith("/api/v1/auth/") && !p.startsWith("/api/v1/audit/records/") && p !== "/api/v1/org/companies" && p !== "/api/v1/org/companies/choices";
+  return !p.startsWith("/api/v1/auth/") && !p.startsWith("/api/v1/audit/") && p !== "/api/v1/org/companies" && p !== "/api/v1/org/companies/choices";
 }

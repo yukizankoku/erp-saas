@@ -1084,6 +1084,7 @@
   "audit.redacted": "(disamarkan)",
   "audit.empty_value": "(kosong)",
   "audit.no_changes": "Tidak ada rincian perubahan.",
+  "audit.company": "Perusahaan",
   "audit.record_id": "ID data",
   "audit.ip": "Alamat IP",
   "audit.user_agent": "Perangkat",
