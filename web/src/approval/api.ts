@@ -31,7 +31,7 @@ export function createApprovalApi(client: ApiClient["client"]) {
         params: { query: { page, page_size: pageSize, ...(type ? { document_type: type } : {}) } },
         headers: companyHeaders(companyId),
       });
-      return data ?? { items: [], page, page_size: pageSize, has_more: false, can_manage: false };
+      return data ?? { items: [], page, page_size: pageSize, has_more: false, truncated: false, can_manage: false };
     },
     /** Semua yang menunggu dalam cakupan pengguna (izin kelola alur). */
     async pending(page = 1, pageSize = 25, documentType?: string, companyId = ""): Promise<PendingPage> {

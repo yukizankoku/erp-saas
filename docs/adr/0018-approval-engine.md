@@ -263,14 +263,16 @@ Prefix `/api/v1/approval` (`controllers.py`, `schemas.py`; semua perintah lewat 
   tanpa notifikasi. `GET /requests` menampilkan semua yang menunggu dalam scope (terlama dulu, batas pindai sama dengan inbox);
   `has_approver=false` menandai yang macet. `GET /requests/{id}` memuat `can_decide`, `can_comment`, dan `cancel_as` sebagai petunjuk UI.
 - **Inbox:** request `pending` yang user boleh putuskan pada level berjalan, memakai aturan yang sama dengan aksi
-  (resolver saat aksi, bukan pengaju/pembuat/penyunting, empat mata); disaring di SQL (company aktif/scope, status) sebelum batas,
-  dokumen dan log aksi dimuat sekali (tanpa N+1); dokumen di luar scope dilewati; paginasi `page/page_size`;
-  pemindaian dibatasi 1000 request pending terlama (sisanya tak tampil; fail-closed). Perlu indeks/kolom hasil
+  (resolver saat aksi, bukan pengaju/pembuat/penyunting, empat mata); dokumen dan log aksi dimuat sekali per kelompok
+  (tanpa N+1); paginasi `page/page_size`. Status, company aktif, scope atas dokumennya, dan pengajuan aktor sendiri disaring di
+  SQL. Penyetuju dihitung per request (hasilnya dipakai ulang dalam satu pembacaan), jadi pemeriksaan berhenti setelah 1000
+  request terlama yang lolos saringan itu; bila masih ada sisanya, respons memuat `truncated` dan halamannya memberi tahu
+  (#361). Daftar pengelola (`/requests`) sepenuhnya disaring dan dipaginasi di SQL, tanpa batas itu. Perlu indeks/kolom hasil
   resolusi bila volume membesar.
   **Lintas perusahaan (#358, 30 Des 2026):** web tidak mengirim `X-Company-Id` ke `/inbox` dan `/requests/*`, jadi pengajuan dari semua
   perusahaan dalam scope user tampil dan bisa diputuskan; filter perusahaan di halaman itu mengirimnya. Karena pemanggil boleh tanpa
-  company aktif, detail menilai modul aktif di perusahaan dokumennya, bukan di semua perusahaan. Batas pindai 1000 kini dibagi untuk
-  semua perusahaan; sampai #361 selesai, daftar yang terpotong tidak diberi tanda (saring per perusahaan untuk mempersempit).
+  company aktif, detail menilai modul aktif di perusahaan dokumennya, bukan di semua perusahaan. Tautan dokumen, juga di notifikasi,
+  memuat `?company=`; web berpindah ke perusahaan itu bila ada di daftar perusahaan pengguna, lalu membuang parameternya (#361).
 - **Riwayat & detail request:** `core.approval.view`, dokumen induk ter-resolve lewat repository ber-scope (tenant,
   `X-Company-Id`, DataScope; selain itu 404 seragam), dan izin lihat jenis datanya dengan modul yang aktif (Keputusan PO
   30 Des 2026, #310). Izin itu diambil dari `__ui__` atau `ApprovalSpec.view_permission`; tanpa keduanya ditolak. Riwayat

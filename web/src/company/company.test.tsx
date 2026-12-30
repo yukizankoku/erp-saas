@@ -114,6 +114,33 @@ describe("pemilih company", () => {
     await waitFor(() => expect(readActiveCompany(T1)).toBe(C1));
   });
 
+  describe("tautan ?company= (#361)", () => {
+    const two = () => page([co(C1, "PT Alfa"), co(C2, "PT Beta")]);
+
+    it("membuka tautan memindahkan company, lalu hilang dari alamat tanpa membuang parameter lain", async () => {
+      window.history.replaceState(null, "", `/approvals?id=r1&company=${C2}`);
+      writeActiveCompany(T1, C1);
+      const f = spy(handlers(T1, two, { "GET /api/v1/modules/menu": () => jsonResponse(200, []) }));
+      render(<App fetchFn={f} />);
+      const select = await screen.findByLabelText("Perusahaan", { selector: "#company-switch" });
+      expect(select).toHaveValue(C2);
+      await waitFor(() => expect(window.location.search).toBe("?id=r1"));
+      expect(readActiveCompany(T1)).toBe(C2);
+      expect(f.seen.some((s) => s.company === C1)).toBe(false);
+      fireEvent.change(select, { target: { value: C1 } });
+      await waitFor(() => expect(readActiveCompany(T1)).toBe(C1));
+      expect(select).toHaveValue(C1);
+    });
+
+    it.each(["0192a000-0000-7000-8000-0000000000ff", "bukan-uuid"])("company di luar daftar pengguna diabaikan: %s", async (id) => {
+      window.history.replaceState(null, "", `/?company=${id}`);
+      writeActiveCompany(T1, C2);
+      render(<App fetchFn={mockApi(handlers(T1, two))} />);
+      expect(await screen.findByLabelText("Perusahaan")).toHaveValue(C2);
+      await waitFor(() => expect(readActiveCompany(T1)).toBe(C2));
+    });
+  });
+
   it("anggota tanpa izin Perusahaan tetap bisa memilih perusahaan dan membuka modulnya (#351)", async () => {
     window.history.replaceState(null, "", "/demo/items");
     const f = spy(handlers(T1, () => problem(403, "permission.denied"), {

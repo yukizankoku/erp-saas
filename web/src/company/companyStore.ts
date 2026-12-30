@@ -1,5 +1,6 @@
 /** Company aktif per tenant: hanya ID (bukan rahasia), per-browser; aman bila storage tak tersedia. */
 const PREFIX = "erp.activeCompany.";
+const LINK_PARAM = "company";
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 export function readActiveCompany(tenantId: string | null): string | null {
@@ -20,6 +21,20 @@ export function writeActiveCompany(tenantId: string | null, companyId: string | 
   } catch {
     /* storage diblokir: abaikan */
   }
+}
+
+/** Company yang diminta tautan (`?company=`), mis. dari notifikasi (#361). */
+export function linkedCompany(search: string): string | null {
+  const v = new URLSearchParams(search).get(LINK_PARAM);
+  return v && UUID.test(v) ? v.toLowerCase() : null;
+}
+
+/** Query string tanpa `?company=`: hanya berlaku sekali, saat tautannya dibuka. */
+export function withoutLinkedCompany(search: string): string {
+  const params = new URLSearchParams(search);
+  params.delete(LINK_PARAM);
+  const rest = params.toString();
+  return rest && `?${rest}`;
 }
 
 /** Company aktif untuk header `X-Company-Id` (dibaca klien API saat tiap request; diisi `CompanyProvider`). */
