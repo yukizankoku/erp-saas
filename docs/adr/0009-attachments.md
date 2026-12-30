@@ -137,6 +137,10 @@ ditinggalkan baru bebas setelah TTL (diperpendek di addendum #229).
   membacanya sebagai data dan membuat URL `blob:` dengan tipe dari `content_type` hasil deteksi, hanya untuk PNG, JPEG, GIF,
   WebP, dan PDF. Gambar tampil di dialog (`img-src blob:`); PDF dibuka di tab baru dengan penampil bawaan browser, sehingga
   `frame-src` dan `object-src` tetap tertutup. HTML dan SVG tidak pernah lolos deteksi dan tidak ada di daftar itu.
+  **Batas ukuran gambar (#339):** klien membaca lebar dan tinggi dari kepala berkas sebelum menampilkannya: JPEG maks. 200 MP
+  (foto ponsel), PNG, GIF, dan WebP maks. 50 MP. Di atas itu, atau bila ukurannya tidak terbaca, hanya unduh yang tersedia.
+  Diperiksa di klien karena yang dilindungi tab pengguna itu sendiri; server tidak menyimpan ukurannya. Jumlah frame GIF dan
+  WebP bergerak tidak dibatasi.
 - Daftar membawa nama pengunggah untuk anggota tenant yang masih ada.
 
 ## Addendum (#335): syarat sebelum dokumen keuangan

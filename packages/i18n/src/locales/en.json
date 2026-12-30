@@ -289,6 +289,7 @@
   "records.attachments.preview": "Preview",
   "records.attachments.preview_of": "Preview {name}",
   "records.attachments.preview_error": "The preview could not be loaded. Try downloading the file.",
+  "records.attachments.preview_too_large": "This image is too large to show here. Download the file to open it.",
   "records.attachments.open_pdf": "Open the PDF in a new tab",
   "records.attachments.download_btn": "Download",
   "records.attachments.late": "Added after the last approval",
