@@ -159,7 +159,7 @@ describe("Draf isian form", () => {
     fireEvent.focus(branch);
     type(branch, "Sur");
     await waitFor(() => expect(f.calls.filter((c) => c.key === "POST /api/v1/auth/refresh")).toHaveLength(2), { timeout: 3000 });
-    expect(await screen.findByText(/berganti menjadi Beni Baru/)).toBeInTheDocument();
+    await waitFor(() => expect(screen.getByText(/berganti menjadi Beni Baru/)).toBeInTheDocument());
     expect(window.location.pathname).toBe("/");
     expect(screen.queryByDisplayValue("Rahasia A")).toBeNull();
     expect(sessionStorage).toHaveLength(0);
