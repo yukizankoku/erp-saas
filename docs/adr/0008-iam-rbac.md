@@ -22,7 +22,7 @@ request. Issue berukuran L sehingga dibagi dua bagian (lihat akhir dokumen).
 ### 2. Tabel (migrasi `0006`, `down_revision = "0005"`; rantai linear `0004 → 0007 → 0005 → 0006`)
 Semua tabel di bawah = `BaseRecord` + `enable_tenant_rls()` (RLS + FORCE, ADR 0004 §5), FK antar-tabel bisnis
 komposit lewat `tenant_fk()` (ADR 0004 §4a), unique parsial `WHERE deleted_at IS NULL`. Hapus = soft delete. Hak
-`app_runtime` = DML standar dari `ALTER DEFAULT PRIVILEGES` (tanpa GRANT khusus).
+`app_runtime` = SELECT, INSERT, UPDATE; DELETE bawaan `ALTER DEFAULT PRIVILEGES` dicabut (migrasi `0033`, #408).
 
 | Tabel | Kolom (selain kolom BaseRecord) | Constraint / indeks |
 |---|---|---|
