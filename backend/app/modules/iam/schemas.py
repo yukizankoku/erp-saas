@@ -297,6 +297,7 @@ class InvitationOfferRead(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
     tenant_name: str
+    invited_by_name: str
     email: str
     expires_at: datetime
     has_account: bool

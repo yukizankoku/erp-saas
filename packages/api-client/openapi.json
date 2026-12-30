@@ -3572,6 +3572,10 @@
             "title": "Has Account",
             "type": "boolean"
           },
+          "invited_by_name": {
+            "title": "Invited By Name",
+            "type": "string"
+          },
           "tenant_name": {
             "title": "Tenant Name",
             "type": "string"
@@ -3579,6 +3583,7 @@
         },
         "required": [
           "tenant_name",
+          "invited_by_name",
           "email",
           "expires_at",
           "has_account"

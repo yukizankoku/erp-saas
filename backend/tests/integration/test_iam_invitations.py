@@ -171,6 +171,29 @@ async def test_new_person_joins_with_a_copied_link(
     assert token not in log and token.split(".")[1] not in log
 
 
+async def test_the_offer_names_who_issued_the_token(
+    app: Any, client: httpx.AsyncClient, world: World, owner: Headers, admin_engine: AsyncEngine
+) -> None:
+    """Pengundang = pembuat tautannya, bukan pembuat undangannya; namanya tidak bisa jadi tautan."""
+
+    async def inviter(token: str, name: str) -> Any:
+        async with admin_engine.begin() as conn:
+            sql = (
+                "UPDATE users SET full_name = :n WHERE id = "
+                "(SELECT link_issued_by FROM iam_invitations WHERE id = :i)"
+            )
+            await conn.execute(text(sql), {"n": name, "i": invitation["id"]})
+        offer = await client.post(f"{API}/lookup", json={"token": token})
+        assert offer.status_code == 200, offer.text
+        return offer.json()["invited_by_name"]
+
+    invitation, token = await _new_link(client, owner)
+    assert await inviter(token, "Rina Pemilik") == "Rina Pemilik"
+    other = await _actor(app, client, admin_engine, world)
+    token = await _link(client, other, invitation["id"])
+    assert await inviter(token, "Budi https://evil.example/x") == "Budi https evil. example/x"
+
+
 async def test_email_and_link_tokens_are_separate(
     client: httpx.AsyncClient, world: World, owner: Headers, admin_engine: AsyncEngine
 ) -> None:
@@ -182,7 +205,8 @@ async def test_email_and_link_tokens_are_separate(
     assert mail["template"] == "iam.invitation"
     message = render_template(get_settings(), mail["template"], email, mail["params"])
     first = mail["params"]["token"]
-    assert f"/accept-invite#token={first}" in message.text and 'join "T" on' in message.text
+    assert f"/accept-invite#token={first}" in message.text and "\nTenant: T\n" in message.text
+    assert f"\nInvited by: {mail['params']['inviter']}\n" in message.text
     assert first != link
     for token in (first, link):
         assert (await client.post(f"{API}/lookup", json={"token": token})).status_code == 200

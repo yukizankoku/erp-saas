@@ -346,6 +346,8 @@
   "auth.reset.request_new": "Minta tautan baru",
   "auth.invite.title": "Terima undangan",
   "auth.invite.intro": "Anda diundang bergabung dengan:",
+  "auth.invite.invited_by": "Pengundang:",
+  "auth.invite.unknown_sender": "Jika Anda tidak mengenal pengundangnya, abaikan undangan ini.",
   "auth.invite.for_email": "Undangan ini untuk {email}.",
   "auth.invite.plan_inactive": "Paket tenant ini sedang tidak aktif, jadi anggota baru belum bisa bergabung. Hubungi orang yang mengundang Anda.",
   "auth.invite.expires": "Berlaku sampai {date}.",

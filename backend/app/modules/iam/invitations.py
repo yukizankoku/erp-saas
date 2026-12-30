@@ -51,7 +51,7 @@ from app.modules.auth.services import (
     mask_email,
     normalize_email,
 )
-from app.modules.iam.emails import INVITATION, one_line
+from app.modules.iam.emails import INVITATION, plain_name
 from app.modules.iam.members import Viewer, roles_of, visible_to
 from app.modules.iam.models import INVITED, Invitation, Membership, MembershipScope, Role
 from app.modules.iam.services import (
@@ -118,6 +118,7 @@ class InvitationOffer:
     """Yang dilihat pemegang token sebelum menerima."""
 
     tenant_name: str
+    invited_by_name: str
     email: str
     expires_at: datetime
     has_account: bool
@@ -129,6 +130,7 @@ class _Usable:
     channel: Channel
     expires_at: datetime
     tenant_name: str
+    issued_by: UUID
 
 
 def _now() -> datetime:
@@ -342,6 +344,11 @@ async def _issue(
     return token, expires_at
 
 
+async def _user_name(session: AsyncSession, user_id: UUID) -> str | None:
+    name: str | None = await session.scalar(sa.select(User.full_name).where(User.id == user_id))
+    return name
+
+
 async def _send(session: AsyncSession, invitation: Invitation, actor_id: UUID, lang: str) -> None:
     token, expires_at = await _issue(session, invitation, "email", actor_id)
     tenant = await session.scalar(
@@ -351,7 +358,13 @@ async def _send(session: AsyncSession, invitation: Invitation, actor_id: UUID, l
         session,
         template=INVITATION,
         recipient=invitation.email,
-        params={"token": token, "lang": lang, "tenant": tenant, "days": INVITATION_TTL.days},
+        params={
+            "token": token,
+            "lang": lang,
+            "tenant": tenant,
+            "inviter": await _user_name(session, actor_id),
+            "days": INVITATION_TTL.days,
+        },
         expires_at=expires_at,
     )
 
@@ -416,7 +429,7 @@ async def _usable(session: AsyncSession, token: str) -> _Usable:
     if expires_at is None or expires_at <= _now() or tenant_name is None or issuer is None:
         raise InvitationInvalid()
     await _check_issuer(session, issuer, invitation)
-    return _Usable(invitation, "email" if by_email else "link", expires_at, tenant_name)
+    return _Usable(invitation, "email" if by_email else "link", expires_at, tenant_name, issuer)
 
 
 async def _peek(session: AsyncSession, token: str) -> _Usable:
@@ -450,8 +463,11 @@ async def look_up(auth: AuthService, token: str, meta: RequestMeta) -> Invitatio
     with tenant_context(_tenant_of(token)):
         usable = await _peek(auth.session, token)
         email = usable.invitation.email
+        # Pembuat token ini, bukan pembuat undangan: tautan bisa disalin ulang oleh admin lain.
+        inviter = await _user_name(auth.session, usable.issued_by)
         offer = InvitationOffer(
-            tenant_name=one_line(usable.tenant_name),
+            tenant_name=plain_name(usable.tenant_name),
+            invited_by_name=plain_name(inviter or ""),
             email=email,
             expires_at=usable.expires_at,
             has_account=await _has_account(auth.session, email),

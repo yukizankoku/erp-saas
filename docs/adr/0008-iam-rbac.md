@@ -409,8 +409,13 @@ Keputusan PO 29 Des 2026: undangan dikirim lewat **email dan/atau tautan yang di
   sudah ada tidak dibatasi: hanya Owner tenant itu yang bisa membuatnya.
 - **Sisa risiko (#289):** bila pemilik asli alamat bergabung ke tenant lain dengan akun buatan orang lain, pembuat akun itu
   tetap bisa masuk (juga ke tenant tersebut) selama ia tahu password-nya, sampai pemiliknya mereset password.
-- Sebelum #26: saring URL di nama tenant pada email, dan tampilkan nama pengundang di halaman undangan (nama tenant diisi
-  pelanggan, jadi bisa meniru perusahaan lain).
+- **Nama yang diisi pelanggan (#26):** di email dan halaman undangan, nama tenant dan pengundang selalu lewat
+  `iam.emails.plain_name`: satu baris, maks. 80 karakter, dan titik, `:`, `//`, atau `\` dipisah supaya aplikasi email tidak
+  menjadikannya tautan web. Keduanya di baris sendiri, bukan di dalam kalimat. Pengundang = pembuat tautan, atau pengirim email.
+  Sisa yang diterima: nomor telepon di dalam nama masih bisa diketuk di ponsel, dan nama tetap bisa meniru orang atau
+  perusahaan lain; karena itu penerima diminta mengabaikan undangan dari orang yang tidak dikenal.
+- **Belum tercakup:** email notifikasi memuat nama orang dan dokumen, dan terkirim juga ke alamat yang belum terbukti. Wajib
+  beres sebelum #26 dibuka (#372).
 - Pengundang mengetahui apakah suatu email sudah menjadi member tenantnya; pemegang token mengetahui apakah emailnya punya
   akun.
 

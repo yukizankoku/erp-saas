@@ -16,7 +16,7 @@ const TENANTS = "GET /api/v1/auth/tenants";
 const PASSWORD = "kata sandi panjang 1";
 const noSession = { [REFRESH]: () => problem(401, "auth.unauthenticated") };
 const offer = (has_account: boolean) => ({
-  [`POST ${API}/lookup`]: () => jsonResponse(200, { tenant_name: "PT Alfa", email: "a@example.com", expires_at: "2027-01-01T03:00:00Z", has_account }),
+  [`POST ${API}/lookup`]: () => jsonResponse(200, { tenant_name: "PT Alfa", invited_by_name: "Rina Pemilik", email: "a@example.com", expires_at: "2027-01-01T03:00:00Z", has_account }),
 });
 const joined = {
   [TENANTS]: () => jsonResponse(200, [{ tenant_id: TENANT, name: "PT Alfa", slug: "alfa" }]),
@@ -60,6 +60,8 @@ describe("Terima undangan", () => {
     const f = open({ ...offer(false), [`POST ${API}/register`]: () => jsonResponse(201, { tenant_id: TENANT }), [LOGIN]: () => jsonResponse(200, TOKEN), ...joined });
     expect(await screen.findByText("PT Alfa")).toBeInTheDocument();
     expect(screen.getByText("Undangan ini untuk a@example.com.")).toBeInTheDocument();
+    expect(screen.getByText("Rina Pemilik").parentElement).toHaveTextContent("Pengundang: Rina Pemilik");
+    expect(screen.getByText("Jika Anda tidak mengenal pengundangnya, abaikan undangan ini.")).toBeInTheDocument();
     expect(window.location.href).not.toContain("tok-1");
     expect(await seriousViolations(f.view.container)).toEqual([]);
     await press("Buat akun dan bergabung");

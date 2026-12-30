@@ -346,6 +346,8 @@
   "auth.reset.request_new": "Request a new link",
   "auth.invite.title": "Accept invitation",
   "auth.invite.intro": "You have been invited to join:",
+  "auth.invite.invited_by": "Invited by:",
+  "auth.invite.unknown_sender": "If you do not know the person who invited you, ignore this invitation.",
   "auth.invite.for_email": "This invitation is for {email}.",
   "auth.invite.plan_inactive": "This tenant's plan is not active, so new members cannot join yet. Contact the person who invited you.",
   "auth.invite.expires": "Valid until {date}.",
