@@ -1,7 +1,8 @@
 import { INVITE_PATH } from "./inviteToken";
+import { SIGNUP_PATH } from "./signupToken";
 
 /** Halaman auth publik (tanpa shell). */
-export const AUTH_PATHS = ["/login", "/mfa", "/forgot-password", "/reset-password", INVITE_PATH] as const;
+export const AUTH_PATHS = ["/login", "/mfa", "/forgot-password", "/reset-password", INVITE_PATH, SIGNUP_PATH] as const;
 export const isAuthPath = (path: string): boolean => (AUTH_PATHS as readonly string[]).includes(path);
 
 /**

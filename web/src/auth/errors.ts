@@ -16,6 +16,8 @@ const LIMIT_LABELS: Record<string, string> = {
   attachment_bytes: "plan.resource.attachment_bytes",
 };
 
+export const hasCode = (e: unknown, code: string): boolean => e instanceof ApiError && e.code === code;
+
 type Translate = ReturnType<typeof useI18n>["t"];
 
 function planLimitMessage(details: Record<string, unknown> | null, t: Translate, locale: Locale): string | null {

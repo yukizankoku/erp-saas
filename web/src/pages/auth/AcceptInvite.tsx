@@ -1,4 +1,3 @@
-import { ApiError } from "@erp/api-client";
 import type { components } from "@erp/api-client";
 import { Button } from "@erp/ui";
 import { formatDateTime } from "@erp/i18n";
@@ -7,7 +6,7 @@ import type { FormEvent } from "react";
 
 import { AuthLayout } from "../../auth/AuthLayout";
 import { useAuth } from "../../auth/AuthProvider";
-import { useErrorMessage } from "../../auth/errors";
+import { hasCode, useErrorMessage } from "../../auth/errors";
 import { Field, FormError } from "../../auth/Field";
 import { clearInviteToken, INVITE_PATH, takeInviteToken } from "../../auth/inviteToken";
 import { loginUrl } from "../../auth/safeNext";
@@ -17,7 +16,6 @@ import { Link, useRouter } from "../../router";
 
 type Offer = components["schemas"]["InvitationOfferRead"];
 
-const hasCode = (e: unknown, code: string) => e instanceof ApiError && e.code === code;
 const isInvalid = (e: unknown) => hasCode(e, "iam.invitation_invalid");
 
 function LoginLink({ label, next }: { label: string; next: string }) {
