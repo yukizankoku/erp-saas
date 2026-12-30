@@ -414,6 +414,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.db import get_session
 from app.core.iam.markers import allow_when_archived
+from app.framework.body_limit import SELF_LIMITED
 from app.framework.http_version import IfMatch, set_etag
 from app.framework.list_export import EXPORT_RESPONSES, ExportParams, export_params
 from app.framework.list_import import (IMPORT_BODY, IMPORT_RESPONSES, TEMPLATE_RESPONSES,
@@ -498,6 +499,7 @@ async def {one}_import_template(
     response_model=ImportReport,
     responses=IMPORT_RESPONSES,
     openapi_extra=IMPORT_BODY,
+    max_body_size=SELF_LIMITED,
 )
 async def import_{many}(
     access: Annotated[AccessContext, _perm("{key}.import")],

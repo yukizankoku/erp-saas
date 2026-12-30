@@ -19,6 +19,7 @@ from app.core.ports.providers import warn_unsafe_backends
 from app.core.tenancy import session as _tenancy_session  # noqa: F401
 from app.framework.attachments import gc as _attachments_gc  # noqa: F401  (daftar job handler)
 from app.framework.audit.middleware import AuditContextMiddleware, internal_error_response
+from app.framework.body_limit import BodyLimitMiddleware
 from app.framework.documents import check_documents
 from app.framework.errors import register_record_error_handlers
 from app.framework.local_storage import local_storage_routes_enabled
@@ -79,6 +80,7 @@ def create_app() -> FastAPI:
     )
     register_record_error_handlers(app)
     app.add_exception_handler(Exception, internal_error_response)
+    app.add_middleware(BodyLimitMiddleware)  # di dalam konteks audit: 413 tetap ber-request id
     # IP klien: logika CLIENT_IP_HEADER milik auth (tanpa model kepercayaan baru; ADR 0010 §4).
     app.add_middleware(
         AuditContextMiddleware, ip_resolver=lambda request: client_ip(request, settings)

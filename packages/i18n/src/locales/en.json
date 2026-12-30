@@ -40,6 +40,7 @@
   "errors.imx.field_too_large": "A cell has too much text.",
   "errors.list.field_not_allowed": "The field in this parameter cannot be used for sorting, filtering, grouping or searching.",
   "errors.request.invalid": "Check the submitted fields.",
+  "errors.request.body_too_large": "The submitted data exceeds the size limit. Reduce it and try again.",
   "errors.auth.invalid_credentials": "Incorrect email or password.",
   "errors.auth.too_many_attempts": "Too many attempts. Please try again later.",
   "errors.auth.unauthenticated": "Your session is invalid or has ended. Please sign in again.",

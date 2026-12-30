@@ -20,7 +20,8 @@ from app.modules.views.models import SavedView
 from app.modules.views.schemas import ViewCreate, ViewList, ViewRead, ViewUpdate
 from app.modules.views.service import SavedViewService
 
-router = APIRouter(prefix="/views", tags=["views"])
+# Definisi maksimal 16 KiB; sisanya ruang untuk spasi dan escape JSON.
+router = APIRouter(prefix="/views", tags=["views"], max_body_size=64 * 1024)
 
 Member = Annotated[AccessContext, Depends(require_member())]
 

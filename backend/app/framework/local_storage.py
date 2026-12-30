@@ -21,6 +21,7 @@ from app.core.iam.markers import public_endpoint
 from app.core.ports.providers import get_storage_provider
 from app.core.ports.storage import ObjectStorage
 from app.core.tenancy.context import tenant_context
+from app.framework.body_limit import SELF_LIMITED
 from app.framework.errors import RecordNotFound, StorageBodyTooLarge, StorageUrlInvalid
 
 router = APIRouter(dependencies=[Depends(public_endpoint)], include_in_schema=False)
@@ -81,7 +82,7 @@ async def _read_limited(request: Request, max_bytes: int) -> bytes:
     return bytes(body)
 
 
-@router.put(_PATH, status_code=204)
+@router.put(_PATH, status_code=204, max_body_size=SELF_LIMITED)
 async def upload_object(key: str, request: Request, provider: StorageProvider) -> Response:
     storage = provider()
     content_type = request.headers.get("content-type", "")

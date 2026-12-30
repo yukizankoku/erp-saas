@@ -22,6 +22,7 @@ from app.core.iam.markers import authenticated_only, public_endpoint
 from app.core.ports.providers import get_access_token_codec, get_field_cipher
 from app.core.security.field_crypto import FieldCipher
 from app.core.security.tokens import AccessTokenCodec
+from app.framework.body_limit import SELF_LIMITED
 from app.framework.errors import preferred_language
 from app.modules.auth import jobs as _jobs  # noqa: F401  (mendaftarkan job auth.*)
 from app.modules.auth.errors import (
@@ -283,7 +284,7 @@ async def my_photo(principal: CurrentPrincipal, service: Service) -> Response:
 
 
 @router.put(
-    "/me/photo", response_model=UserOut, openapi_extra=PHOTO_BODY,
+    "/me/photo", response_model=UserOut, openapi_extra=PHOTO_BODY, max_body_size=SELF_LIMITED,
     dependencies=[Depends(authenticated_only)],
 )  # fmt: skip
 async def set_my_photo(

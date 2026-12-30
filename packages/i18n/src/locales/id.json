@@ -40,6 +40,7 @@
   "errors.imx.field_too_large": "Ada sel dengan isi yang terlalu panjang.",
   "errors.list.field_not_allowed": "Field pada parameter ini tidak dapat dipakai untuk mengurutkan, menyaring, mengelompokkan, atau mencari.",
   "errors.request.invalid": "Periksa kembali isian yang dikirim.",
+  "errors.request.body_too_large": "Ukuran data yang dikirim melebihi batas. Kurangi isinya, lalu coba lagi.",
   "errors.auth.invalid_credentials": "Email atau kata sandi salah.",
   "errors.auth.too_many_attempts": "Terlalu banyak percobaan. Coba lagi beberapa saat lagi.",
   "errors.auth.unauthenticated": "Sesi tidak valid atau sudah berakhir. Silakan masuk kembali.",

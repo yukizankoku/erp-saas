@@ -23,6 +23,11 @@ lalu pindah ke VPS tanpa menulis ulang.
 - RLS menambah kompleksitas sesi DB, tetapi menjadi lapisan pertahanan kedua terhadap kebocoran lintas tenant.
 - Adapter fase awal terbatas (tanpa WebSocket/worker permanen) — fitur realtime/job berat menyesuaikan.
 
+**Addendum (#370), ukuran permintaan:** body HTTP dibatasi 1 MiB sebelum isinya dibaca (`framework/body_limit.py`); lebih
+dari itu 413 `request.body_too_large`. Rute boleh memakai batas lain lewat `max_body_size` bawaan FastAPI, misalnya `/views`
+64 KiB. Rute yang membaca body mentah sendiri (impor, foto) memakai `SELF_LIMITED` dan wajib punya batasnya sendiri; daftarnya
+dijaga `tests/test_body_limit.py`.
+
 ## Alternatif yang ditolak
 - Microservices (terlalu berat untuk tim & biaya awal) · Django (ORM sendiri, bertentangan dengan SQLAlchemy/Alembic) ·
   schema/DB per tenant sejak awal (operasional migrasi mahal; tetap terbuka sebagai opsi enterprise).
