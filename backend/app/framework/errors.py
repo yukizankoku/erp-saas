@@ -620,14 +620,18 @@ _MESSAGES: dict[str, dict[str, tuple[str, str]]] = {
     "recycle.purge_blocked": {
         "id": (
             "Penghapusan permanen terblokir",
-            "Data masih dirujuk data lain yang aktif, belum melewati masa retensi, atau terhapus "
-            "bersama data induknya.",
+            "Data masih dipakai data lain (termasuk yang ada di Recycle Bin), belum melewati masa "
+            "retensi, atau terhapus bersama data induknya.",
         ),
         "en": (
             "Permanent deletion blocked",
-            "The record is still referenced by active records or by records still in retention, or "
-            "it was deleted together with its parent.",
+            "Other records (including those in the Recycle Bin) still use it, it is still in "
+            "retention, or it was deleted together with its parent.",
         ),
+    },
+    "recycle.purge_blocked.item.used": {
+        "id": ("Masih dipakai", "Masih ada data jenis ini yang memakainya."),
+        "en": ("Still in use", "Records of this type still use it."),
     },
     "record.in_use": {
         "id": ("Data masih dipakai", "Data tidak dapat dihapus karena masih dipakai data lain."),
@@ -1324,10 +1328,16 @@ class PurgeAttachmentsUnmapped(RecordError):
 
 
 class PurgeBlocked(RecordError):
-    """Purge terhalang rujukan aktif / anak yang belum melewati retensi."""
+    """Purge terhalang rujukan / anak yang belum melewati retensi; `errors[].loc` berakhir dengan
+    jenis data yang menahan bila diketahui (seperti `RecordInUse`)."""
 
     code = "recycle.purge_blocked"
     status_code = 409
+    item_message_prefix = "recycle.purge_blocked.item."
+
+    def __init__(self, used_by: Iterable[str] = ()) -> None:
+        super().__init__(self.code)
+        self.errors = tuple({"loc": ("used_by", kind), "code": "used"} for kind in used_by)
 
 
 class AccessError(ProblemError):

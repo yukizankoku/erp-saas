@@ -16,6 +16,9 @@ Deklarasi model (semua opsional, atribut kelas):
   restore memulihkan lampiran dari batch yang sama, dalam batas kuota byte paket.
 - `__purge_storage_keys__ = ("logo_key",)`: kolom kunci objek storage yang dijadwalkan dihapus saat
   purge (butuh `__attachment_parent__`).
+- Tabel pengaturan (seri nomor, alur persetujuan, kurs, cakupan akses, ...) memakai FK
+  `ondelete="CASCADE"` ke company/cabang/gudang: DB menghapusnya bersama induk yang di-purge, dan
+  jumlahnya dicatat di audit. Dokumen dan pengajuan tetap `RESTRICT`, jadi menahan purge.
 - `__recycle_module__`: kunci modul untuk filter per-modul (default: dari `app.modules.<m>`).
 
 Service tidak commit (transaksi milik pemanggil). Restore/purge satu record memakai savepoint:
@@ -45,7 +48,7 @@ from app.core.ports.storage import InvalidStorageKey, assert_tenant_owned, tenan
 from app.core.tenancy.context import current_user_id, get_context, require_tenant_id
 from app.core.tenancy.session import ensure_tenant_bound
 from app.framework.approval import reopen_on_change
-from app.framework.audit.recorder import PURGE_INFO_KEY
+from app.framework.audit.recorder import PURGE_INFO_KEY, record_event
 from app.framework.errors import (
     TRANSIENT_LOCK_SQLSTATES,
     InvalidInput,
@@ -108,6 +111,24 @@ def record_models() -> dict[str, type[BaseRecord]]:
 def recyclable_models() -> dict[str, type[BaseRecord]]:
     """Hanya model yang opt-in `__recyclable__ = True` (default tidak: IAM/enablement/auth dst.)."""
     return {n: m for n, m in record_models().items() if getattr(m, "__recyclable__", False)}
+
+
+def settings_of(model: type[BaseRecord]) -> list[sa.ForeignKeyConstraint]:
+    """FK tabel pengaturan ke `model`: barisnya dihapus DB (`ON DELETE CASCADE`) saat purge."""
+    parent: sa.Table = model.__table__  # type: ignore[attr-defined]
+    return [
+        fk
+        for _, table in sorted(parent.metadata.tables.items())
+        for fk in sorted(table.foreign_key_constraints, key=lambda fk: str(fk.name))
+        if fk.referred_table is parent and (fk.ondelete or "").upper() == "CASCADE"
+    ]
+
+
+def _violation(exc: IntegrityError, attribute: str) -> str | None:
+    """`constraint_name` / `table_name` dari galat driver (asyncpg atau psycopg)."""
+    orig = exc.orig
+    driver = getattr(orig, "driver_exception", None) or getattr(orig, "__cause__", None)
+    return getattr(driver, attribute, None) or getattr(getattr(orig, "diag", None), attribute, None)
 
 
 def get_model(entity_type: str) -> type[BaseRecord]:
@@ -655,12 +676,8 @@ class RecycleBinService:
 
     @staticmethod
     def _raise_restore_error(exc: IntegrityError) -> None:
-        orig = exc.orig
-        state = getattr(orig, "sqlstate", None)
-        driver = getattr(orig, "driver_exception", None) or getattr(orig, "__cause__", None)
-        constraint = getattr(driver, "constraint_name", None) or getattr(
-            getattr(orig, "diag", None), "constraint_name", None
-        )
+        state = getattr(exc.orig, "sqlstate", None)
+        constraint = _violation(exc, "constraint_name")
         if state == UNIQUE_VIOLATION:
             raise RestoreConflict(constraint) from exc
         if state == FOREIGN_KEY_VIOLATION:
@@ -778,7 +795,8 @@ class RecycleBinService:
                 await self._purge_tree(record, cutoff, summary)
         except IntegrityError as exc:
             if getattr(exc.orig, "sqlstate", None) == FOREIGN_KEY_VIOLATION:
-                raise PurgeBlocked() from exc
+                blocker = _violation(exc, "table_name")  # tabel yang masih merujuk
+                raise PurgeBlocked([blocker] if blocker else ()) from exc
             raise
         finally:
             self.session.info.pop(PURGE_INFO_KEY, None)
@@ -813,6 +831,32 @@ class RecycleBinService:
         if foreign or (keys and parent_model is None):
             raise PurgeAttachmentsUnmapped()
 
+    async def _audit_settings(self, record: BaseRecord) -> None:
+        """Pengaturan yang ikut terhapus oleh DB tak lewat ORM: satu baris ringkasan per tabel."""
+        model = type(record)
+        settings = settings_of(model)
+        if not settings:
+            return
+        counts = [
+            sa.select(sa.func.count())
+            .where(*(e.parent == getattr(record, e.column.key) for e in fk.elements))
+            .scalar_subquery()
+            for fk in settings
+        ]
+        company = scope_columns(model).get("company")
+        parent: str = model.__tablename__  # type: ignore[attr-defined]
+        for fk, count in zip(
+            settings, (await self.session.execute(sa.select(*counts))).one(), strict=True
+        ):
+            if count:
+                await record_event(
+                    self.session,
+                    "purge",
+                    entity_type=fk.table.name,
+                    company_id=getattr(record, company) if company else None,
+                    details={"parent_model": parent, "parent_id": record.id, "count": count},
+                )
+
     async def _purge_tree(
         self, record: BaseRecord, cutoff: datetime | None, summary: PurgeSummary
     ) -> None:
@@ -842,9 +886,10 @@ class RecycleBinService:
                     or child.id not in visible
                     or (cutoff is not None and child.deleted_at > cutoff)
                 ):
-                    raise PurgeBlocked()
+                    raise PurgeBlocked([child_model.__tablename__])  # type: ignore[attr-defined]
                 await self._purge_tree(child, cutoff, summary)
         await self._purge_attachments(record)
+        await self._audit_settings(record)
         self.session.info.setdefault(PURGE_INFO_KEY, set()).add(record)
         await self.session.delete(record)
         await self.session.flush()  # anak lebih dulu dari induk; FK/hak DB dicek di sini

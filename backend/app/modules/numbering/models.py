@@ -27,13 +27,14 @@ class NumberSeries(BaseRecord, Base):
     # Scope data (ADR 0008 §6): baris cabang NULL (seri company) butuh scope company penuh.
     __scope_columns__: ClassVar[dict[str, str]] = {"company": "company_id", "branch": "branch_id"}
     __table_args__ = (
-        tenant_fk("companies", "company_id", ondelete="RESTRICT"),
+        # Pengaturan: ikut hilang saat induknya dihapus permanen (ADR 0013 §5, #323).
+        tenant_fk("companies", "company_id", ondelete="CASCADE"),
         # Cabang wajib satu company; branch_id NULL melewati FK (MATCH SIMPLE).
         ForeignKeyConstraint(
             ["tenant_id", "company_id", "branch_id"],
             ["branches.tenant_id", "branches.company_id", "branches.id"],
             name="fk_number_series_branch_same_company",
-            ondelete="RESTRICT",
+            ondelete="CASCADE",
         ),
         # NULLS NOT DISTINCT (PG 15+): (…, NULL, …) dua kali = duplikat.
         Index(
@@ -66,7 +67,7 @@ class NumberSeriesCounter(BaseRecord, Base):
     __tablename__ = "number_series_counters"
     __audit_disabled__: ClassVar[bool] = True
     __table_args__ = (
-        tenant_fk("number_series", "series_id", ondelete="RESTRICT"),
+        tenant_fk("number_series", "series_id", ondelete="CASCADE"),
         Index(
             "uq_number_series_counters_tenant_id_series_id_period_key",
             "tenant_id",

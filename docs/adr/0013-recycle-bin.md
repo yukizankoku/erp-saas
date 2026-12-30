@@ -38,6 +38,14 @@ bentrok, dan hapus permanen hanya lewat jalur terkontrol (retensi, permission te
    terlewat (lease job 15 menit) (#248). Jumlah yang dilewati dicatat sebagai WARNING. Anak yang terhapus
    sebatch dengan induknya hanya di-purge **lewat induknya**, jadi induk yang dilewati/tertahan tetap bisa dipulihkan utuh.
    Karena itu induk ber-`__recycle_children__` wajib recyclable dan bisa di-DELETE (atau `__purge_exempt__`); dijaga test.
+   **Pengaturan mengikuti induknya (#323, migrasi `0032`):** seri nomor (+ counter), alur persetujuan (+ versi, jalur,
+   jenjang), kurs, modul per company, definisi field kustom, dan cakupan akses anggota memakai FK `ON DELETE CASCADE` ke
+   company/cabang/gudang. DB menghapusnya bersama induk yang di-purge; `app_runtime` tetap tanpa DELETE pada tabelnya, jadi
+   tak ada jalan lain untuk menghapusnya. Tiap tabel dicatat sebagai satu baris ringkasan `purge` (`details`: induk,
+   jumlah). Dokumen, pengajuan persetujuan, dan data modul tetap `RESTRICT`: purge ditolak dan `errors[].loc` menyebut
+   jenis data yang menahan (`["used_by", "contacts"]`). Tabel baru yang merujuk company/cabang/gudang otomatis menahan;
+   daftar tabel CASCADE dikunci test. Anggota yang semua cakupannya hilang tidak punya akses (`scope_all` tetap false).
+   Key data pribadi untuk penyamaran audit dibaca **sebelum** DELETE, karena definisinya bisa ikut terhapus.
 6. **Retensi & job:** `Settings.recycle_retention_days` (default 30, env `RECYCLE_RETENTION_DAYS`), dapat ditimpa per job
    (`payload.retention_days`). Handler `recycle.purge_expired` (`job_handlers`) memanggil `purge_expired` untuk tenant
    konteks job; `enqueue_purge_job(queue)` lewat port `JobQueue` (kunci idempotensi per hari UTC). Penjadwal harian
@@ -129,5 +137,7 @@ aktor dipakai service (company/cabang di luar scope tak terlihat).
 
 ## Alternatif
 - Cascade otomatis dari semua FK: menghapus anak yang seharusnya memblokir (`RecordInUse`) → ditolak, eksplisit dipilih.
+- Menghapus pengaturan lewat service tiap modul saat purge (#323): butuh GRANT DELETE ke tabel pengaturan (atau fungsi
+  SECURITY DEFINER per modul), padahal hak itu hanya diperlukan saat induknya hilang → ditolak; CASCADE per FK dipilih.
 - GRANT DELETE ke semua tabel agar purge universal: melemahkan append-only/soft-delete-only tabel sensitif → ditolak.
 - Purge tanpa aksi audit khusus (`delete`): tak membedakan soft delete dan hapus permanen → ditolak.

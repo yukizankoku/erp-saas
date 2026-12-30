@@ -30,7 +30,8 @@ class CustomFieldDefinition(BaseRecord, Base):
 
     __tablename__ = "custom_field_definitions"
     __table_args__ = (
-        tenant_fk("companies", "company_id", ondelete="RESTRICT"),
+        # Pengaturan: ikut hilang saat induknya dihapus permanen (ADR 0013 §5, #323).
+        tenant_fk("companies", "company_id", ondelete="CASCADE"),
         # NULLS NOT DISTINCT (PG 15+): satu definisi tenant per (model, key).
         Index(
             "uq_custom_field_definitions_scope",

@@ -131,18 +131,19 @@ class MembershipScope(BaseRecord, Base):
     __tablename__ = "iam_membership_scopes"
     __table_args__ = (
         tenant_fk("iam_memberships", "membership_id", ondelete="CASCADE"),
-        tenant_fk("companies", "company_id", ondelete="RESTRICT"),
+        # Pengaturan: ikut hilang saat induknya dihapus permanen (ADR 0013 §5, #323).
+        tenant_fk("companies", "company_id", ondelete="CASCADE"),
         ForeignKeyConstraint(
             ["tenant_id", "company_id", "branch_id"],
             ["branches.tenant_id", "branches.company_id", "branches.id"],
             name="fk_iam_membership_scopes_branch_same_company",
-            ondelete="RESTRICT",
+            ondelete="CASCADE",
         ),
         ForeignKeyConstraint(
             ["tenant_id", "company_id", "warehouse_id"],
             ["warehouses.tenant_id", "warehouses.company_id", "warehouses.id"],
             name="fk_iam_membership_scopes_warehouse_same_company",
-            ondelete="RESTRICT",
+            ondelete="CASCADE",
         ),
         CheckConstraint("branch_id IS NULL OR warehouse_id IS NULL", name="branch_or_warehouse"),
         Index(
