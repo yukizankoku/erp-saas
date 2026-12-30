@@ -42,7 +42,8 @@ def _in(column: str, values: tuple[str, ...]) -> str:
 class ApprovalFlow(BaseRecord, Base):
     __tablename__ = "approval_flows"
     __table_args__ = (
-        tenant_fk("companies", "company_id", ondelete="RESTRICT"),
+        # Pengaturan: ikut hilang saat induknya dihapus permanen (ADR 0013 §5, #323).
+        tenant_fk("companies", "company_id", ondelete="CASCADE"),
         Index(
             "uq_approval_flows_scope",
             "tenant_id",
@@ -62,7 +63,7 @@ class ApprovalFlow(BaseRecord, Base):
 class ApprovalFlowVersion(BaseRecord, Base):
     __tablename__ = "approval_flow_versions"
     __table_args__ = (
-        tenant_fk("approval_flows", "flow_id", ondelete="RESTRICT"),
+        tenant_fk("approval_flows", "flow_id", ondelete="CASCADE"),
         CheckConstraint(_in("status", VERSION_STATUSES), name="status"),
         Index(
             "uq_approval_flow_versions_flow_id_version_no",
@@ -91,7 +92,7 @@ class ApprovalFlowVersion(BaseRecord, Base):
 class ApprovalFlowRoute(BaseRecord, Base):
     __tablename__ = "approval_flow_routes"
     __table_args__ = (
-        tenant_fk("approval_flow_versions", "version_id", ondelete="RESTRICT"),
+        tenant_fk("approval_flow_versions", "version_id", ondelete="CASCADE"),
         # Target FK komposit instance: route wajib milik versi yang sama (ADR 0018 §2).
         UniqueConstraint("tenant_id", "version_id", "id"),
         CheckConstraint("priority >= 0", name="priority"),
@@ -122,7 +123,7 @@ class ApprovalFlowRoute(BaseRecord, Base):
 class ApprovalFlowLevel(BaseRecord, Base):
     __tablename__ = "approval_flow_levels"
     __table_args__ = (
-        tenant_fk("approval_flow_routes", "route_id", ondelete="RESTRICT"),
+        tenant_fk("approval_flow_routes", "route_id", ondelete="CASCADE"),
         tenant_fk("iam_memberships", "approver_membership_id", ondelete="RESTRICT"),
         tenant_fk("iam_roles", "approver_role_id", ondelete="RESTRICT"),
         CheckConstraint(_in("approver_type", APPROVER_TYPES), name="approver_type"),

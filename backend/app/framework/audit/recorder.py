@@ -52,6 +52,8 @@ NOISE_COLUMNS: frozenset[str] = frozenset(
 # `session.info[PURGE_INFO_KEY]`: set instance yang di-hard-delete oleh purge Recycle Bin
 # (aksi audit `purge`, bukan `delete`). Diisi `framework.recycle`.
 PURGE_INFO_KEY = "audit_purge_instances"
+# Key data pribadi yang dibaca sebelum DELETE, dipakai `collect_rows` sesudahnya.
+_PERSONAL_INFO_KEY = "audit_personal_keys"
 logger = logging.getLogger(__name__)
 _AUDIT_TABLE = cast(sa.Table, AuditLog.__table__)
 _FIELDS_TABLE = cast(sa.Table, CustomFieldDefinition.__table__)
@@ -71,7 +73,9 @@ def personal_keys(session: Session) -> PersonalKeys:
     Definisi di company mana pun ikut dihitung, juga yang nonaktif atau terhapus: nilainya masih
     tersimpan di record, dan baris audit tidak bisa diperbaiki belakangan.
     """
-    cache: dict[tuple[UUID, str], frozenset[str]] = {}
+    cache: dict[tuple[UUID, str], frozenset[str]] = getattr(session, "info", {}).setdefault(
+        _PERSONAL_INFO_KEY, {}
+    )
 
     def lookup(entity: BaseRecord) -> frozenset[str]:
         model_key = getattr(type(entity), "__custom_fields_model__", None)
@@ -272,6 +276,17 @@ def collect_rows(session: Session) -> list[dict[str, Any]]:
             lambda e: _entity_row(e, "purge" if e in purged else "delete", snapshot(e, personal)),
         )
     return rows
+
+
+@event.listens_for(Session, "before_flush")
+def _personal_keys_before_delete(session: Session, *_: Any) -> None:
+    """Definisi field milik company ikut terhapus oleh DB bersama company-nya (#323). Dibaca
+    setelah DELETE, nilai pribadinya akan masuk log audit apa adanya."""
+    session.info.pop(_PERSONAL_INFO_KEY, None)
+    personal = personal_keys(session)
+    for entity in session.deleted:
+        if isinstance(entity, BaseRecord) and not _skip(entity):
+            personal(entity)
 
 
 @event.listens_for(Session, "after_flush")

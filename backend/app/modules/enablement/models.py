@@ -16,7 +16,8 @@ class TenantModule(BaseRecord, Base):
 
     __tablename__ = "tenant_modules"
     __table_args__ = (
-        tenant_fk("companies", "company_id", ondelete="RESTRICT"),
+        # Pengaturan: ikut hilang saat induknya dihapus permanen (ADR 0013 §5, #323).
+        tenant_fk("companies", "company_id", ondelete="CASCADE"),
         # NULLS NOT DISTINCT (PG 15+): satu baris tenant-level per modul.
         Index(
             "uq_tenant_modules_scope",

@@ -472,9 +472,8 @@ async def test_filter_uses_gin_index_and_returns_matches(
             plan = "\n".join(row[0] for row in (await admin.execute(Explain(stmt))).all())
     assert "Bitmap Index Scan on ix_companies_custom_fields" in plan, plan
     async with admin_engine.begin() as conn:
-        await conn.execute(
-            text("DELETE FROM companies WHERE tenant_id = :t AND code LIKE 'X%'"), {"t": t}
-        )
+        for sql in ("UPDATE companies SET deleted_at = now()", "DELETE FROM companies"):
+            await conn.execute(text(f"{sql} WHERE tenant_id = :t AND code LIKE 'X%'"), {"t": t})
 
 
 # ------------------------------------------------------------------ visibilitas per role

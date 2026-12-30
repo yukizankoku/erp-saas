@@ -53,7 +53,8 @@ class ExchangeRate(BaseRecord, Base):
 
     __tablename__ = "exchange_rates"
     __table_args__ = (
-        tenant_fk("companies", "company_id", ondelete="RESTRICT"),
+        # Pengaturan: ikut hilang saat induknya dihapus permanen (ADR 0013 §5, #323).
+        tenant_fk("companies", "company_id", ondelete="CASCADE"),
         # NULLS NOT DISTINCT (PG 15+): satu kurs tenant-wide per (pasangan, jenis, tanggal).
         Index(
             "uq_exchange_rates_scope",

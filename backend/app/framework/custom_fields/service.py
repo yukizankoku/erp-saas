@@ -640,6 +640,36 @@ class CustomFieldService:
         found = stmt.with_only_columns(entry.model.id).limit(MAX_USAGE_COUNT).subquery()
         return int(await self.session.scalar(sa.select(sa.func.count()).select_from(found)) or 0)
 
+    async def keep_personal_marks(self, company_id: UUID) -> None:
+        """Sebelum company di-purge: tanda data pribadi definisinya berlaku untuk key itu di seluruh
+        tenant (ADR 0014 §14), jadi dipindah ke definisi yang tersisa, juga yang terhapus. Tanpa ini
+        nilai lama di company lain masuk log audit apa adanya."""
+        await ensure_tenant_bound(self.session)
+        table = CustomFieldDefinition
+        own = table.tenant_id == require_tenant_id(), table.company_id == company_id
+        models = sa.select(table.model_key).where(*own).distinct().order_by(table.model_key)
+        for model_key in (await self.session.scalars(models)).all():
+            await self._lock(model_key)  # sebelum membaca: tanda bisa sedang dipasang
+        marked = (
+            sa.select(table.model_key, table.field_key)
+            .where(*own, table.personal.is_(True))
+            .distinct()
+        )
+        keys = [(row.model_key, row.field_key) for row in await self.session.execute(marked)]
+        if not keys:
+            return
+        key = sa.tuple_(table.model_key, table.field_key)
+        others = sa.select(table).where(
+            table.tenant_id == require_tenant_id(),
+            key.in_(keys),
+            table.company_id.is_distinct_from(company_id),
+            table.personal.is_(False),
+        )
+        for row in await self.session.scalars(others.execution_options(populate_existing=True)):
+            row.personal = True
+        await self.session.flush()
+        self._invalidate()
+
     # ------------------------------------------------------------------ definisi efektif
 
     async def effective_fields(
