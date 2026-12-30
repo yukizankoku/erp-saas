@@ -1,7 +1,7 @@
 # STATE — status terkini proyek
 > Diperbarui setiap checkpoint oleh PM Agent. Maks. 150 baris; ganti isi lama, jangan menumpuk riwayat.
 
-**Diperbarui:** 2026-12-30 WIB (run 2026-12-30T1439 manual; pemilih perusahaan #351, Log Audit #357 & Persetujuan #358 lintas perusahaan)
+**Diperbarui:** 2026-12-30 WIB (run 2026-12-30T1621 manual; kotak masuk persetujuan #361, preferensi browser per pengguna #353)
 **Fase aktif:** 1 — Platform Inti · **Mode:** active
 **Batas pemakaian:** berhenti bila mingguan ≥ 65% Sen–Jum; Sab–Min WIB s.d. 100% (keputusan PO 25 Nov). Terakhir: mingguan 6% (30 Nov 20:42 WIB).
 
@@ -29,8 +29,7 @@
   #171 sisa 1 butir: guard GUC 42501 → gabung migrasi signup #26.
 - **Sesi PO 26 Des (run 2026-12-26T1559, manual):** #151, #82 (migrasi `0013`), #94, #98, #128, #193 (ADR 0020 Keputusan PO 8–10, migrasi `0020`; offline `--sql`
   melewati sinkronisasi role), #195 (#72 butir 4: batas scope aktor saat memberi akses), #196 (trial 30 hari, migrasi `0021`). Detail: git log/ADR.
-- **Run 2026-12-26T1755:** #198 (#194) non-Owner hanya mengubah member yang seluruh scope-nya ⊆ scope aktor; #199 (#189) re-auth MFA cek ulang sesi
-  pemanggil; #200 (#190 butir 1–3) validasi kondisi approval. Detail: git log/ADR.
+- **Run 2026-12-26T1755:** #198 (scope perubahan member), #199 (re-auth MFA), #200 (kondisi approval). Detail: git log/ADR.
 - **Run 2026-12-26T1852 (manual, PO "lanjutkan"):** #203 (`3e11cd8`, #201 ditutup) semua penulis IAM (termasuk `create_role`/`update_role`)
   ambil advisory lock `iam_authz:<tenant>` PERTAMA; `lock_timeout` 3s bila kosong; tolak isolasi > READ COMMITTED; `_lock_target`
   `populate_existing`. Sec 2 putaran PWN. #204 (`e4ff3d9`, #190 ditutup) pemilih company/cabang by nama + daftar nominal campuran.
@@ -102,11 +101,13 @@
 - **Run 2026-12-30T1439:** **#351 ditutup** (#356 `1bfa9bf`, PO, ADR 0008 §13): `GET /org/companies/choices` = kode & nama perusahaan dalam cakupan sendiri untuk semua anggota;
   field baru di sana butuh PO. **#357 ditutup** (#359 `5f5cc0c`, ADR 0010) & **#358 ditutup** (#360 `8ffd9c0`, ADR 0018): Log Audit dan
   halaman Persetujuan tidak mengikuti perusahaan aktif (`NO_COMPANY` di `companyStore.ts`), ada filter perusahaan. `module_enabled(company_id=)` = modul di perusahaan datanya.
+- **Run 2026-12-30T1621:** **#361 ditutup** (#363 `b83c323`, ADR 0018): cakupan kotak masuk disaring di SQL, `truncated` bila batas 1000 tercapai; tautan dokumen
+  memuat `?company=` (dibaca `CompanyContext`). **#353 ditutup** (#364 `4945363`, ADR 0019): preferensi di `localStorage` WAJIB lewat `auth/userStorage.ts` (kunci per pengguna).
 - **#165 ADR 0020 Diterima** (PO 25 Des): Trial 30 hr (PO 26 Des, migrasi `0021`; awalnya 14)/5 user/1 co/2 cab/2 gdg/200 MB; tenant lama `business`; audit lihat 90 hr,
   simpan fisik min 1 thn; baca-saja +profil/password/MFA/paket; arsip 30 hr→purge manual; user suspend tak dihitung. Tugas 1–7, 8A, 9, 10A, 10B selesai (`lifecycle` belum terjadwal: butuh secret owner → PO). 8B, 11 belum ada issue. Job partisi audit (8) tak mendesak (partisi s.d. 2028-12; butuh jalur owner). Nit #171 masih terbuka.
 ## Berikutnya (urutan)
 0. Pekerja job (`get_job_runner`) belum ada di deployment: pengingat, purge, dan GC hanya mengantre (#248 butir 3, #247).
-1. #361 (batas pindai kotak masuk persetujuan), #353 (tampilan tersimpan & favorit per pengguna), #26 signup, #25 backup. #21 sisa: saved view di backend, aksi massal dari filter. #350 sebelum HR/payroll.
+1. #26 signup, #25 backup. Kecil: #365 (perusahaan aktif per pengguna di browser). #21 sisa: saved view di backend, aksi massal dari filter. #350 sebelum HR/payroll.
    Syarat modul dokumen keuangan sudah lengkap. Kecil: #323, #330, #339. #23 terbuka hanya untuk menutup milestone Fase 1.
    Lalu 8B job `audit.prune_partitions` (jalur owner; tak mendesak s.d. 2027). Penulis IAM baru WAJIB `_serialize_authz_changes` pertama (ADR 0008);
    penambahan record ber-kuota hanya lewat repository/`ensure_capacity` (guard flush menolak selain itu, ADR 0020 §5 + catatan #217).
