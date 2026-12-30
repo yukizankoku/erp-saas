@@ -121,16 +121,19 @@ describe("FormView", () => {
   });
 
   it("autosave draft & restore", async () => {
-    const first = wrap(<FormView model={customerModel} can={admin} initial={draftRec} debounceMs={10} />);
+    const draft = "erp.draft.demo:::demo_customer:1";
+    const first = wrap(<FormView model={customerModel} can={admin} initial={draftRec} />);
     fireEvent.change(screen.getByLabelText(/Nama/), { target: { value: "Siti" } });
-    await waitFor(() => expect(localStorage.getItem("erp.draft.demo_customer.1")).toContain("Siti"));
+    expect(sessionStorage.getItem(draft)).toContain("Siti");
+    expect(sessionStorage.getItem(draft)).not.toContain("C-1"); // hanya yang diubah
+    expect(JSON.stringify(localStorage)).not.toContain("Siti");
     first.unmount();
-    wrap(<FormView model={customerModel} can={admin} initial={draftRec} debounceMs={10} />);
+    wrap(<FormView model={customerModel} can={admin} initial={draftRec} />);
     expect(screen.getByLabelText(/Nama/)).toHaveValue("Siti");
-    expect(screen.getByRole("status")).toHaveTextContent("Draft tersimpan");
-    await act(async () => fireEvent.click(screen.getByRole("button", { name: "Buang draft" })));
+    expect(screen.getByRole("status")).toHaveTextContent("belum disimpan sudah dikembalikan");
+    await act(async () => fireEvent.click(screen.getByRole("button", { name: "Buang isian" })));
     expect(screen.getByLabelText(/Nama/)).toHaveValue("Budi");
-    expect(localStorage.getItem("erp.draft.demo_customer.1")).toBeNull();
+    expect(sessionStorage.getItem(draft)).toBeNull();
   });
 
   it("panel samping berisi tab placeholder; axe bersih", async () => {

@@ -5,6 +5,7 @@ import { ApiError } from "@erp/api-client";
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 import type { ReactNode } from "react";
 
+import { useOptionalAuth } from "../auth/AuthProvider";
 import { isForbidden, useErrorMessage } from "../auth/errors";
 import { useI18n } from "../i18n-context";
 import type { RecordSource } from "./api";
@@ -13,8 +14,9 @@ import { asMoney, customChange, isHiddenRef } from "./custom";
 import { AttachmentsPanel } from "./AttachmentsPanel";
 import { HistoryPanel } from "./HistoryPanel";
 import { DateInput, INCOMPLETE, MoneyInput, MultiChoice } from "./CustomInputs";
+import { draftable, draftKey, fits, readDraft, writeDraft } from "./drafts";
 import { Lookup } from "./Lookup";
-import { allowedActions, canWrite, labelText, readableFields, rebase, safeGet, safeSet } from "./meta";
+import { allowedActions, canWrite, labelText, readableFields, rebase } from "./meta";
 import type { ActionMeta, Can, FieldMeta, LookupSource, ModelMeta, Row } from "./meta";
 
 const NUM_RE = /^-?\d+(\.\d+)?$/;
@@ -46,7 +48,6 @@ export interface FormViewProps {
   onCancel?: () => void;
   /** Sumber lookup per `ref.model` untuk field reference. */
   lookups?: Record<string, LookupSource>;
-  debounceMs?: number;
   /** Mode API: record dimuat (bila `id` diisi) dan disimpan lewat endpoint model. */
   record?: { source: RecordSource; companyId: string; id?: string };
   onSaved?: (row: Row) => void;
@@ -70,10 +71,14 @@ export interface RecordContext {
 }
 
 export function FormView(props: FormViewProps) {
-  return props.record ? <ApiForm {...props} record={props.record} /> : <Form {...props} />;
+  const { record, model, initial } = props;
+  if (record) return <ApiForm {...props} record={record} />;
+  const id = initial?.[model.idKey ?? "id"];
+  return <Form {...props} draft={draftKey({ userId: "demo", tenantId: "", companyId: "", model: model.key, id: id === undefined ? undefined : String(id) })} />;
 }
 
 const blank = (v: unknown) => v === undefined || v === null || v === "";
+const same = (a: unknown, b: unknown) => (blank(a) && blank(b)) || JSON.stringify(a) === JSON.stringify(b);
 
 /** Body POST (field terisi) atau PATCH (field yang berubah saja); read-only/immutable tidak dikirim. */
 function requestBody(fields: FieldMeta[], can: Can, values: Row, before: Row | null): Row {
@@ -98,6 +103,7 @@ function ApiForm({ record, model, can, onSaved, onConflict, forbiddenMessage, ex
   const { t } = useI18n();
   const errorMessage = useErrorMessage();
   const { source, id } = record;
+  const auth = useOptionalAuth();
   const [row, setRow] = useState<Row | null>(null);
   const [loadError, setLoadError] = useState<unknown>(null);
   const [attempt, setAttempt] = useState(0);
@@ -131,6 +137,13 @@ function ApiForm({ record, model, can, onSaved, onConflict, forbiddenMessage, ex
     ) : <p role="status" className="text-muted">{t("page.loading")}</p>;
   }
 
+  const wf = model.workflow;
+  const locked = !!wf && !!row && wf.states.some((s) => s.locked && s.value === row[wf.field]);
+  const allowed = !locked && model.actions?.[id ? "edit" : "create"] === true;
+  const draft = allowed && auth?.user && auth.activeTenantId
+    ? draftKey({ userId: auth.user.id, tenantId: auth.activeTenantId, companyId: record.companyId, model: model.key, id })
+    : null;
+
   const save = async (values: Row) => {
     setMessage(null);
     setServerErrors({});
@@ -139,6 +152,7 @@ function ApiForm({ record, model, can, onSaved, onConflict, forbiddenMessage, ex
     setBusy(true);
     try {
       const saved = id && row ? await source.update(id, row.version, body) : await source.create(body);
+      if (draft) writeDraft(draft, null); // sebelum `onSaved`: form berikutnya tidak boleh memulihkannya
       onSaved?.(saved);
     } catch (e) {
       if (id && e instanceof ApiError && (e.code === "record.version_conflict" || e.status === 412)) {
@@ -169,9 +183,6 @@ function ApiForm({ record, model, can, onSaved, onConflict, forbiddenMessage, ex
     }
   };
 
-  const wf = model.workflow;
-  const locked = !!wf && !!row && wf.states.some((s) => s.locked && s.value === row[wf.field]);
-  const allowed = !locked && model.actions?.[id ? "edit" : "create"] === true;
   const entityType = model.panels?.includes("audit") ? model.endpoints?.audit_entity_type : undefined;
   const refresh = () => {
     onConflict?.();
@@ -179,7 +190,7 @@ function ApiForm({ record, model, can, onSaved, onConflict, forbiddenMessage, ex
   };
   const form = (
     <Form {...rest} model={model} can={can} initial={row ?? undefined} companyId={record.companyId} serverErrors={serverErrors}
-      message={message} busy={busy} canSave={allowed} onSave={(v) => void save(v)}
+      message={message} busy={busy} canSave={allowed} draft={draft} onSave={(v) => void save(v)}
       extraNode={row && extra && ((dirty) => extra({ row, replace: setRow, refresh, dirty }))} />
   );
   const attachments = model.panels?.includes("attachments");
@@ -198,24 +209,24 @@ function ApiForm({ record, model, can, onSaved, onConflict, forbiddenMessage, ex
 }
 
 interface FormProps extends FormViewProps {
-  /** Ada = mode API: tanpa draft & panel samping; reference memakai `ApiLookup`. */
+  /** Ada = mode API: tanpa panel samping; reference memakai `ApiLookup`. */
   companyId?: string;
   serverErrors?: Record<string, string>;
   message?: string | null;
   busy?: boolean;
   canSave?: boolean;
+  /** Kunci penyimpanan draf; kosong = isian tidak disimpan. */
+  draft?: string | null;
   extraNode?: ((dirty: boolean) => ReactNode) | null;
 }
 
 function Form({
-  model, can, initial, onSave, onSubmit, onAction, onCancel, lookups, debounceMs = 500, companyId, serverErrors, message, busy, canSave = true, extraNode,
+  model, can, initial, onSave, onSubmit, onAction, onCancel, lookups, draft = null, companyId, serverErrors, message, busy, canSave = true, extraNode,
 }: FormProps) {
   const api = companyId !== undefined;
   const { t, locale } = useI18n();
   const uid = useId();
   const idKey = model.idKey ?? "id";
-  // Data server tidak disimpan di localStorage (ADR 0019 §5).
-  const draftKey = api ? null : `erp.draft.${model.key}.${String(initial?.[idKey] ?? "new")}`;
   const existing = initial?.[idKey] !== undefined;
   const wf = model.workflow;
 
@@ -223,20 +234,23 @@ function Form({
     const base: Row = { ...(initial ?? {}) };
     if (wf && base[wf.field] === undefined) base[wf.field] = wf.states[0]?.value;
     if (!initial) for (const f of model.fields) if (f.defaultValue !== undefined && canWrite(f, can)) base[f.key] = f.defaultValue;
-    const raw = draftKey ? safeGet(draftKey) : null;
-    if (raw) {
-      try {
-        const d: unknown = JSON.parse(raw);
-        if (d && typeof d === "object") return { values: { ...base, ...(d as Row) }, restored: true };
-      } catch { /* draft rusak: abaikan */ }
-    }
-    return { values: base, restored: false };
+    const saved = draft ? readDraft(draft) : null;
+    // Hanya isian yang (masih) boleh ditulis dan memang berbeda dari data terbaru.
+    const kept = model.fields.filter((f) => saved && Object.hasOwn(saved.values, f.key) && canWrite(f, can)
+      && !(existing && f.immutable) && f.key !== wf?.field && draftable(f) && fits(f, saved.values[f.key]) && !same(saved.values[f.key], base[f.key]));
+    const labels = api ? [] : kept.flatMap((f) => (f.ref ? [f.ref.labelField] : []));
+    const values: Row = { ...base };
+    for (const k of [...kept.map((f) => f.key), ...labels]) values[k] = saved!.values[k];
+    return { base, values, kept, version: saved?.version, stale: existing && kept.length > 0 && saved!.version !== base.version };
   });
   const [values, setValues] = useState<Row>(init.values);
-  const [hasDraft, setHasDraft] = useState(init.restored);
+  const [restored, setRestored] = useState(init.kept.length > 0);
+  const formRef = useRef<HTMLFormElement>(null);
   const [touched, setTouched] = useState<Set<string>>(new Set());
   const [pending, setPending] = useState<ActionMeta | null>(null);
   const dirty = useRef(false);
+  /** Versi saat isian mulai diubah: bertahan sampai disimpan atau dibuang, supaya perubahan orang lain tetap diperingatkan. */
+  const since = useRef<{ version: unknown } | null>(init.kept.length > 0 ? { version: init.version } : null);
   // Errors server hilang begitu field-nya diubah.
   const [edited, setEdited] = useState<{ of: unknown; keys: Set<string> }>({ of: serverErrors, keys: new Set() });
   if (edited.of !== serverErrors) setEdited({ of: serverErrors, keys: new Set() });
@@ -257,21 +271,21 @@ function Form({
   const status = wf ? String(values[wf.field] ?? "") : undefined;
   const actions = api ? [] : allowedActions(model, status, can); // mode API: aksi milik pemanggil (`extra`)
 
-  // Autosave draft (debounced). Hanya field yang boleh ditulis & dibaca.
+  // Simpan otomatis isian yang diubah. Selama menyimpan ke server tidak ditulis: draf dibuang begitu berhasil.
+  const start = initial ?? init.base;
   useEffect(() => {
-    if (!dirty.current || !draftKey) return;
-    const id = setTimeout(() => {
-      const draft: Row = {};
-      for (const f of fields) {
-        if (!canWrite(f, can)) continue;
-        draft[f.key] = values[f.key];
-        if (f.ref) draft[f.ref.labelField] = values[f.ref.labelField];
-      }
-      safeSet(draftKey, JSON.stringify(draft));
-      setHasDraft(true);
-    }, debounceMs);
-    return () => clearTimeout(id);
-  }, [values, fields, can, draftKey, debounceMs]);
+    if (!dirty.current || !draft || busy) return;
+    const changed: Row = {};
+    for (const f of fields) {
+      const v = values[f.key];
+      if (!canWrite(f, can) || !draftable(f) || v === INCOMPLETE || same(v, start[f.key])) continue;
+      changed[f.key] = v ?? null;
+      if (!api && f.ref) changed[f.ref.labelField] = values[f.ref.labelField];
+    }
+    if (Object.keys(changed).length === 0) since.current = null;
+    else since.current ??= { version: start.version };
+    writeDraft(draft, since.current && { version: since.current.version, values: changed });
+  }, [values, fields, can, draft, busy, start, api]);
 
   const errors: Record<string, FieldIssue | null> = {};
   for (const f of fields) if (canWrite(f, can)) errors[f.key] = validateField(f, values[f.key]);
@@ -287,19 +301,23 @@ function Form({
     return Object.values(errors).every((e) => !e);
   };
 
-  const discard = () => {
-    if (draftKey) safeSet(draftKey, null);
+  const forget = () => {
+    if (draft) writeDraft(draft, null);
     dirty.current = false;
-    setValues({ ...(initial ?? {}), ...(wf && initial?.[wf.field] === undefined ? { [wf.field]: wf.states[0]?.value } : {}) });
-    setHasDraft(false);
+    since.current = null;
+    setRestored(false);
+  };
+  const discard = () => {
+    forget();
+    setTouched(new Set());
+    setValues({ ...start, ...(wf && start[wf.field] === undefined ? { [wf.field]: wf.states[0]?.value } : {}) });
+    formRef.current?.querySelector<HTMLElement>("input:enabled, select:enabled, textarea:enabled")?.focus(); // tombolnya hilang
   };
   const save = () => {
     if (!canSave || busy) return;
     onSubmit?.();
     if (!valid()) return;
-    if (draftKey) safeSet(draftKey, null);
-    setHasDraft(false);
-    dirty.current = false;
+    if (!api) forget(); // mode API: dibuang setelah server menerima
     onSave?.(values);
   };
   const run = (a: ActionMeta) => {
@@ -352,7 +370,8 @@ function Form({
         <Lookup {...shared} source={source} label={String(values[lf] ?? "")}
           onChange={(rid, rlabel) => { set(f.key, rid); setValues((s) => ({ ...s, [lf]: rlabel })); }} />
       ) : (
-        <ApiLookup {...shared} target={f.ref.model} companyId={companyId!} rowLabel={values[`${f.key}_label`] as string | undefined}
+        <ApiLookup {...shared} target={f.ref.model} companyId={companyId!}
+          rowLabel={v === initial?.[f.key] ? (values[`${f.key}_label`] as string | undefined) : undefined}
           onChange={(rid) => set(f.key, rid)} />
       );
     } else if (f.type === "select" && f.multiple) {
@@ -398,7 +417,7 @@ function Form({
 
   return (
     <div className={api ? "" : "grid gap-4 lg:grid-cols-[1fr_18rem]"}>
-      <form noValidate className="min-w-0 space-y-4" onSubmit={(e) => { e.preventDefault(); save(); }}>
+      <form ref={formRef} noValidate className="min-w-0 space-y-4" onSubmit={(e) => { e.preventDefault(); save(); }}>
         {wf && (
           <ol className="flex flex-wrap gap-2" aria-label={t("records.status")}>
             {wf.states.map((s) => (
@@ -410,9 +429,9 @@ function Form({
             ))}
           </ol>
         )}
-        {hasDraft && (
-          <p role="status" className="flex items-center gap-2 rounded-md bg-info-bg px-3 py-2 text-info">
-            {t("records.draft.saved")}
+        {restored && (
+          <p role="status" className="flex flex-wrap items-center gap-2 rounded-md bg-info-bg px-3 py-2 text-info">
+            {t(init.stale ? "records.draft.restored_stale" : "records.draft.restored", { fields: init.kept.map((f) => labelText(f, t, locale)).join(", ") })}
             <Button variant="ghost" onClick={discard}>{t("records.draft.discard")}</Button>
           </p>
         )}
@@ -437,7 +456,7 @@ function Form({
           {actions.map((a) => (
             <Button key={a.key} variant={a.risky ? "danger" : "secondary"} onClick={() => run(a)}>{t(a.labelKey)}</Button>
           ))}
-          {onCancel && <Button variant="ghost" onClick={onCancel}>{t("common.cancel")}</Button>}
+          {onCancel && <Button variant="ghost" onClick={() => { forget(); onCancel(); }}>{t("common.cancel")}</Button>}
         </div>
       </form>
 

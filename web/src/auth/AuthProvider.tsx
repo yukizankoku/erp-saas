@@ -6,6 +6,7 @@ import type { ReactNode } from "react";
 
 import { useI18n } from "../i18n-context";
 import { clearPlanSignal, notePlanDenial } from "../plan/planSignal";
+import { clearDrafts } from "../records/drafts";
 import { useRouter } from "../router";
 import { broadcastTenantSwitch, clearLastTenant, onTenantSwitched, tenantIdFromToken, writeLastTenant } from "./tenantStore";
 
@@ -142,6 +143,7 @@ export function AuthProvider({ children, fetchFn }: { children: ReactNode; fetch
       }
     }
     setUser(data.user);
+    clearDrafts(data.user.id); // pengguna lain di tab yang sama tidak mewarisi isian form
     // Preferensi tersimpan di server (login & pemulihan sesi) menimpa localStorage.
     // Hanya sekali per sesi: refresh token berkala tidak boleh menimpa pilihan lokal yang gagal tersinkron.
     if (!prefsApplied.current) {
@@ -321,6 +323,7 @@ export function AuthProvider({ children, fetchFn }: { children: ReactNode; fetch
   }, [status, refreshSession]);
 
   const logout = useCallback(async () => {
+    clearDrafts(); // tidak menunggu jaringan; diulang di bawah untuk isian yang diketik selagi menunggu
     try {
       await api.client.POST("/api/v1/auth/logout");
     } catch {
@@ -330,6 +333,7 @@ export function AuthProvider({ children, fetchFn }: { children: ReactNode; fetch
     hadSession.current = false;
     setSessionExpired(false);
     clearLastTenant();
+    clearDrafts();
     clear();
   }, [api, navigate, clear]);
 
