@@ -137,6 +137,41 @@ describe("Cabang", () => {
     expect(within(dialog).getAllByRole("listitem").map((li) => li.textContent)).toEqual(["Gudang", "Kontak"]);
   });
 
+  it("hapus massal: versi & company per baris, yang ditolak disebut, pilihan kosong, daftar dimuat ulang", async () => {
+    const B2 = { ...BRANCH, id: "0192a000-0000-7000-8000-0000000000b2", code: "SBY", name: "Surabaya", version: 7 };
+    const gone = new Set<string>();
+    const f = setup("/org/branches", {
+      [`GET ${BR}`]: () => page([BRANCH, B2].filter((b) => !gone.has(b.id))),
+      [`DELETE ${BR}/${B1}`]: () => problem(409, "record.in_use"),
+      [`DELETE ${BR}/${B2.id}`]: () => { gone.add(B2.id); return new Response(null, { status: 204 }); },
+    });
+    render(<App />);
+    fireEvent.click(await screen.findByLabelText("Pilih baris JKT"));
+    fireEvent.click(screen.getByLabelText("Pilih baris SBY"));
+    fireEvent.click(screen.getByRole("button", { name: "Hapus yang dipilih" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Hapus 2 data" }));
+    expect(await screen.findByText("1 data dipindahkan ke Recycle Bin.")).toBeInTheDocument();
+    expect(within(screen.getByRole("list", { name: "1 data tidak bisa dihapus:" })).getByText("JKT")).toBeInTheDocument();
+    const sent = f.seen.filter((s) => s.key.startsWith("DELETE"));
+    expect(sent.map((s) => [s.key, s.ifMatch, s.company])).toEqual([[`DELETE ${BR}/${B1}`, '"3"', C1], [`DELETE ${BR}/${B2.id}`, '"7"', C1]]);
+    fireEvent.click(screen.getByRole("button", { name: "Tutup" }));
+    await waitFor(() => expect(screen.queryByText("Surabaya")).not.toBeInTheDocument());
+    expect(screen.queryByText("1 dipilih")).not.toBeInTheDocument();
+    expect(screen.getByLabelText("Pilih baris JKT")).not.toBeChecked();
+  });
+
+  it("baris yang dihapus satuan keluar dari pilihan", async () => {
+    const B2 = { ...BRANCH, id: "0192a000-0000-7000-8000-0000000000b2", code: "SBY", name: "Surabaya" };
+    setup("/org/branches", { [`GET ${BR}`]: () => page([BRANCH, B2]), [`DELETE ${BR}/${B1}`]: () => new Response(null, { status: 204 }) });
+    render(<App />);
+    fireEvent.click(await screen.findByLabelText("Pilih baris JKT"));
+    fireEvent.click(screen.getByLabelText("Pilih baris SBY"));
+    expect(screen.getByText("2 dipilih")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Hapus JKT" }));
+    fireEvent.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "Hapus" }));
+    expect(await screen.findByText("1 dipilih")).toBeInTheDocument();
+  });
+
   it("422 tampil per field dan 409 sebagai pesan", async () => {
     let n = 0;
     setup("/org/branches", {

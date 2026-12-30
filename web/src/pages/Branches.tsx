@@ -6,7 +6,9 @@ import { useI18n } from "../i18n-context";
 import { createBranchApi } from "../org/api";
 import type { Branch } from "../org/api";
 import { createApiRecordSource } from "../records/api";
+import { BulkDelete } from "../records/BulkDelete";
 import { ListView } from "../records/ListView";
+import { rowTitle } from "../records/meta";
 import type { Row } from "../records/meta";
 import { DeleteDialog } from "../org/DeleteDialog";
 import { OrgListPage } from "../org/OrgListPage";
@@ -36,6 +38,7 @@ function BranchPageView({ meta, companyId }: OrgListContext) {
   const { t } = useI18n();
   const { api: client } = useAuth();
   const api = useMemo(() => createBranchApi(client), [client]);
+  const [gone, setGone] = useState<string[]>([]);
   const [deleting, setDeleting] = useState<Branch | null>(null);
   const { model, dataSource } = useOrgList(client, meta, companyId, COLUMNS);
   const [reloadKey, setReloadKey] = useState(0);
@@ -79,7 +82,16 @@ function BranchPageView({ meta, companyId }: OrgListContext) {
           model={model}
           dataSource={dataSource}
           can={allowAll}
-          selectable={false}
+          selectable={canDelete}
+          gone={gone}
+          bulkActions={(selected, select) => (
+            <BulkDelete rows={selected} titleOf={(row) => rowTitle(model, row)} remove={(row) => api.remove(companyId, row as unknown as Branch)}
+              onDone={(deleted, rest) => {
+                select(rest);
+                if (deleted.some((row) => row.id === editing)) setEditing(null);
+                reload();
+              }} />
+          )}
           rowActions={canEdit || canDelete ? rowActions : undefined}
           reloadKey={reloadKey}
           onRows={onRows}
@@ -105,6 +117,7 @@ function BranchPageView({ meta, companyId }: OrgListContext) {
           const row = (rows.current.find((x) => x.id === deleting.id) as unknown as Branch | undefined) ?? deleting;
           await api.remove(companyId, row);
           if (editing === deleting.id) setEditing(null);
+          setGone((ids) => [...ids, deleting.id]);
           reload();
         }}
       />

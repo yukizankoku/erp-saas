@@ -1,4 +1,5 @@
-import { fireEvent, render, screen } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { useState } from "react";
 import { beforeEach, describe, expect, it } from "vitest";
 
 import { Badge, Button, Dialog, DialogContent, DialogTrigger, Tabs, TabsContent, TabsList, TabsTrigger } from "./components";
@@ -55,6 +56,32 @@ describe("komponen dasar", () => {
     fireEvent.pointerDown(overlay);
     fireEvent.click(overlay);
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+  });
+
+  it("Dialog yang dibuka lewat state mengembalikan fokus ke tombol pembukanya, kecuali fokus sudah dipindah", async () => {
+    function Page({ onClose }: { onClose?: () => void }) {
+      const [open, setOpen] = useState(false);
+      return (
+        <>
+          <button onClick={() => setOpen(true)}>Hapus</button>
+          <button>Lain</button>
+          <Dialog open={open} onOpenChange={(o) => { setOpen(o); if (!o) onClose?.(); }}><DialogContent title="Judul">isi</DialogContent></Dialog>
+        </>
+      );
+    }
+    const view = render(<Page />);
+    const opener = screen.getByRole("button", { name: "Hapus" });
+    opener.focus();
+    fireEvent.click(opener);
+    fireEvent.keyDown(screen.getByRole("dialog"), { key: "Escape" });
+    await waitFor(() => expect(opener).toHaveFocus());
+
+    view.rerender(<Page onClose={() => setTimeout(() => screen.getByRole("button", { name: "Lain" }).focus())} />);
+    fireEvent.click(opener);
+    fireEvent.keyDown(screen.getByRole("dialog"), { key: "Escape" });
+    await waitFor(() => expect(screen.getByRole("button", { name: "Lain" })).toHaveFocus());
+    await new Promise((done) => setTimeout(done, 20));
+    expect(screen.getByRole("button", { name: "Lain" })).toHaveFocus();
   });
 
   it("Dialog terbuka dari trigger dan menutup dengan Esc", () => {

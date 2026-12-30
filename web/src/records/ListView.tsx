@@ -9,7 +9,7 @@ import type { ListDataSource, ListQuery } from "./datasource";
 import { ExportMenu } from "./ExportMenu";
 import { formatCell, isNumeric } from "./format";
 import { Lookup } from "./Lookup";
-import { groupableFields, isSortable, labelText, readableFields, safeGet, safeSet, shortId } from "./meta";
+import { groupableFields, isSortable, labelText, readableFields, rowTitle, safeGet, safeSet, shortId } from "./meta";
 import { VIEW_NAME_MAX, createLocalSavedViewStore, validateViewName } from "./savedViews";
 import type { SavedView, SavedViewStore } from "./savedViews";
 import { useListPages } from "./useListPages";
@@ -48,8 +48,8 @@ export interface ListViewProps {
   can: Can;
   onOpen?: (row: Row) => void;
   onCreate?: () => void;
-  /** Slot aksi massal; menerima id baris terpilih. */
-  bulkActions?: (selectedIds: string[]) => ReactNode;
+  /** Slot aksi massal. `select(rows)` mengganti pilihan, mis. mengosongkannya setelah aksi selesai. */
+  bulkActions?: (selected: Row[], select: (rows: Row[]) => void) => ReactNode;
   /** Tinggi viewport baris (px). */
   height?: number;
   pageSize?: number;
@@ -58,6 +58,8 @@ export interface ListViewProps {
   viewStore?: SavedViewStore;
   /** Kolom aksi di ujung baris. */
   rowActions?: (row: Row) => ReactNode;
+  /** Id yang sudah dihapus lewat aksi baris: dikeluarkan dari pilihan. */
+  gone?: string[];
   /** `false` = tanpa checkbox pilih baris. */
   selectable?: boolean;
   /** Opsi untuk field reference (label sel/grup + filter dropdown). */
@@ -101,7 +103,7 @@ type Item =
 
 export function ListView({
   model, dataSource, can, onOpen, onCreate, bulkActions, height = 400, pageSize: initialSize = 100, debounceMs = 300, viewStore,
-  rowActions, selectable = true, fieldOptions: pageOptions, messages, reloadKey = 0, onRows, companyId, onImported,
+  rowActions, selectable = true, fieldOptions: pageOptions, messages, reloadKey = 0, onRows, companyId, onImported, gone,
 }: ListViewProps) {
   const { t, locale, timeZone } = useI18n();
   const [importing, setImporting] = useState(false);
@@ -166,7 +168,10 @@ export function ListView({
   // Tanpa group by: scroll virtual kontinu atas `total`. Dengan group by: pager.
   const paged = !!groupBy;
   const generation = useMemo(() => ({ dataSource, filter, pageSize, reloadKey, imports }), [dataSource, filter, pageSize, reloadKey, imports]);
-  const [selected, setSelected] = useState<Set<string>>(new Set());
+  // Barisnya ikut disimpan: halaman yang sudah lewat dibuang dari memori.
+  const [picks, setSelected] = useState<Map<string, Row>>(new Map());
+  const selected = gone?.length ? new Map([...picks].filter(([id]) => !gone.includes(id))) : picks;
+  const [cleared, setCleared] = useState(0);
   const [scrollTop, setScrollTop] = useState(0);
   const scroller = useRef<HTMLDivElement>(null);
 
@@ -282,10 +287,21 @@ export function ListView({
   }
   const ids = loadedRows.map((r) => String(r[idKey]));
   const allLoaded = ids.length > 0 && ids.every((i) => selected.has(i));
-  const toggleRow = (id: string, on: boolean) =>
-    setSelected((s) => { const n = new Set(s); if (on) n.add(id); else n.delete(id); return n; });
+  const select = (change: (next: Map<string, Row>) => void) => setSelected((s) => { const n = new Map(s); change(n); return n; });
+  const toggleRow = (id: string, row: Row, on: boolean) =>
+    select((n) => { if (on) n.set(id, row); else n.delete(id); });
   const toggleLoaded = (on: boolean) =>
-    setSelected((s) => { const n = new Set(s); ids.forEach((i) => (on ? n.add(i) : n.delete(i))); return n; });
+    select((n) => loadedRows.forEach((r) => (on ? n.set(String(r[idKey]), r) : n.delete(String(r[idKey])))));
+  // Versi terbaru bila barisnya sedang dimuat.
+  const chosen = () => { const now = new Map(loadedRows.map((r) => [String(r[idKey]), r])); return [...selected].map(([id, r]) => now.get(id) ?? r); };
+  const choose = (rows: Row[]) => {
+    setSelected(new Map(rows.map((r) => [String(r[idKey]), r])));
+    if (rows.length === 0) setCleared((n) => n + 1);
+  };
+  // Tombol yang baru dipakai ikut hilang bersama bilah pilihan: fokus pindah ke daftar.
+  useEffect(() => {
+    if (cleared) scroller.current?.focus();
+  }, [cleared]);
 
   const pages = Math.max(1, Math.ceil(total / pageSize));
   const label = (f: FieldMeta) => labelText(f, t, locale);
@@ -420,8 +436,8 @@ export function ListView({
       {selected.size > 0 && (
         <div className="flex flex-wrap items-center gap-2 rounded-md bg-surface-2 px-3 py-2" role="region" aria-label={t("records.bulk")}>
           <span>{t("records.selected", { count: selected.size })}</span>
-          {bulkActions?.([...selected])}
-          <Button variant="ghost" onClick={() => setSelected(new Set())}>{t("records.clear")}</Button>
+          {bulkActions?.(chosen(), choose)}
+          <Button variant="ghost" onClick={() => choose([])}>{t("records.clear")}</Button>
         </div>
       )}
 
@@ -483,8 +499,8 @@ export function ListView({
                   className={selected.has(id) ? "bg-surface-2" : "hover:bg-surface-2"}>
                   {selectable && (
                     <td className="border-b border-border px-cell-x">
-                      <input type="checkbox" aria-label={t("records.selectRow", { id })} checked={selected.has(id)}
-                        onChange={(e) => toggleRow(id, e.target.checked)} />
+                      <input type="checkbox" aria-label={t("records.selectRow", { id: rowTitle(model, r) })} checked={selected.has(id)}
+                        onChange={(e) => toggleRow(id, r, e.target.checked)} />
                     </td>
                   )}
                   {columns.map((f, ci) => {

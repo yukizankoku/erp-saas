@@ -10,7 +10,9 @@ import { allowAll } from "../org/useOrgList";
 import { createApiListDataSource, createApiRecordSource } from "../records/api";
 import { ApprovalPanel } from "../records/ApprovalPanel";
 import { FormView } from "../records/FormView";
+import { BulkDelete } from "../records/BulkDelete";
 import { ListView } from "../records/ListView";
+import { rowTitle } from "../records/meta";
 import type { ModelMeta, Row } from "../records/meta";
 import { ModelGate } from "../records/ModelGate";
 import { useRouter } from "../router";
@@ -55,6 +57,7 @@ function Records({ meta, companyId }: { meta: ModelMeta; companyId: string }) {
   const [saved, setSaved] = useState(false);
   const [reloadKey, setReloadKey] = useState(0);
   const reload = () => setReloadKey((n) => n + 1);
+  const [gone, setGone] = useState<string[]>([]);
   const [deleting, setDeleting] = useState<Row | null>(null);
   const rows = useRef<Row[]>([]);
   const onRows = useCallback((next: Row[]) => {
@@ -80,7 +83,7 @@ function Records({ meta, companyId }: { meta: ModelMeta; companyId: string }) {
     };
   }, [client, meta, companyId]);
 
-  const titleOf = (row: Row) => String(row.code ?? row[meta.titleField ?? "name"] ?? "");
+  const titleOf = (row: Row) => rowTitle(meta, row);
   const open = (id: string) => {
     setSaved(false);
     navigate(`${path}?id=${encodeURIComponent(id)}`);
@@ -96,7 +99,16 @@ function Records({ meta, companyId }: { meta: ModelMeta; companyId: string }) {
           model={model}
           dataSource={dataSource}
           can={allowAll}
-          selectable={false}
+          selectable={canDelete}
+          gone={gone}
+          bulkActions={(selected, select) => (
+            <BulkDelete rows={selected} titleOf={titleOf} remove={(row) => source.remove(String(row[meta.idKey ?? "id"]), row.version)}
+              onDone={(_, rest) => {
+                select(rest);
+                setSaved(false);
+                reload();
+              }} />
+          )}
           onOpen={(row) => open(String(row[meta.idKey ?? "id"]))}
           onCreate={meta.actions?.create === true ? () => open(NEW) : undefined}
           rowActions={
@@ -142,6 +154,7 @@ function Records({ meta, companyId }: { meta: ModelMeta; companyId: string }) {
           const row = rows.current.find((r) => String(r[meta.idKey ?? "id"]) === id) ?? deleting;
           await source.remove(id, row.version);
           setSaved(false);
+          setGone((ids) => [...ids, id]);
           reload();
         }}
       />
