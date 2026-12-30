@@ -67,6 +67,7 @@
   "errors.iam.signup_invalid": "Tautan pendaftaran salah, sudah dipakai, atau kedaluwarsa. Minta tautan baru.",
   "errors.iam.signup_account_exists": "Email ini sudah punya akun. Masuk dengan akun itu.",
   "errors.iam.invitation_invalid": "Tautan undangan salah, sudah dipakai, dicabut, atau kedaluwarsa. Minta undangan baru ke admin.",
+  "errors.iam.invitation_email_limit": "Batas harian email undangan sudah tercapai. Kirim undangannya lewat tautan: jangan centang kirim email, atau pilih Buat tautan.",
   "errors.iam.invitation_account_exists": "Email ini sudah punya akun. Masuk dengan akun itu, lalu terima undangannya.",
   "errors.iam.invitation_other_account": "Undangan ini untuk alamat email lain. Masuk dengan akun yang diundang.",
   "errors.iam.already_member": "Email ini sudah menjadi anggota atau sudah punya undangan yang belum diterima.",

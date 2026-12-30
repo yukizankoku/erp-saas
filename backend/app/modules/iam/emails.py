@@ -100,6 +100,6 @@ def render_signup_existing(
     return EmailMessage(to=(recipient,), subject=subject.format(app=settings.app_name), text=text)
 
 
-register_template(INVITATION, render_invitation)
+register_template(INVITATION, render_invitation, yields=True)
 register_template(SIGNUP_LINK, render_signup_link, yields=True)
 register_template(SIGNUP_EXISTING, render_signup_existing, yields=True)

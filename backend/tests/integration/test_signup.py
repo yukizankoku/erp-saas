@@ -15,8 +15,9 @@ from sqlalchemy.ext.asyncio import AsyncEngine
 
 from app.core.adapters.mailer import MemoryMailer
 from app.core.config import get_settings
-from app.core.email_outbox import OutboxDispatcher, render_template
+from app.core.email_outbox import OutboxDispatcher, enqueue_email, render_template
 from app.modules.auth.services import prune_expired_signups
+from app.modules.iam.emails import INVITATION
 from app.modules.iam.signup import tenant_slug
 from tests.integration.iam_helpers import PASSWORD, add_member, build_world, new_user
 from tests.integration.test_auth import auth_tables  # noqa: F401
@@ -206,6 +207,10 @@ async def test_signing_up_claims_an_account_someone_else_made(
     async with admin_engine.begin() as conn:
         sql = "INSERT INTO user_mfa (user_id, secret_enc, enabled_at) VALUES (:u, 'x', now())"
         await conn.execute(text(sql), {"u": user_id})
+        photo = "INSERT INTO user_photos (user_id, data) VALUES (:u, 'x')"
+        await conn.execute(text(photo), {"u": user_id})
+        shown = "UPDATE users SET photo_updated_at = now() WHERE id = :u"
+        await conn.execute(text(shown), {"u": user_id})
     await opened.post("/api/v1/auth/password-reset/request", json={"email": email})
     reset = (await _outbox(admin_engine, email))[-1]["params"]["token"]
 
@@ -232,6 +237,8 @@ async def test_signing_up_claims_an_account_someone_else_made(
     (user,) = await _rows(
         admin_engine,
         "SELECT full_name, email_verified_at IS NOT NULL AS proven, "
+        "photo_updated_at IS NOT NULL OR EXISTS (SELECT FROM user_photos WHERE user_id = u.id) "
+        "AS photo, "
         "(SELECT enabled_at FROM user_mfa WHERE user_id = u.id) AS mfa, "
         "(SELECT status FROM iam_memberships WHERE id = :m) AS elsewhere "
         "FROM users u WHERE id = :u",
@@ -240,7 +247,8 @@ async def test_signing_up_claims_an_account_someone_else_made(
     )
     # keanggotaan lamanya tetap: bisa jadi itu memang tempat ia bekerja
     assert user == {
-        "full_name": "Sari Pemilik", "proven": True, "mfa": None, "elsewhere": "active",
+        "full_name": "Sari Pemilik", "proven": True, "photo": False, "mfa": None,
+        "elsewhere": "active",
     }  # fmt: skip
     events = await _rows(
         admin_engine, "SELECT event_type FROM security_events WHERE user_id = :u", u=user_id
@@ -322,6 +330,10 @@ async def test_sign_up_mail_never_delays_password_resets(
     _, account = await new_user(admin_engine)
     for _ in range(3):
         await _token(opened, admin_engine, _email())
+    async with factory() as session:  # undangan juga mengalah: tenant Trial bisa dibuat siapa saja
+        soon = datetime.now(UTC) + timedelta(hours=1)
+        enqueue_email(session, template=INVITATION, recipient=_email(), params={}, expires_at=soon)
+        await session.commit()
     reset = await opened.post("/api/v1/auth/password-reset/request", json={"email": account})
     assert reset.status_code == 202
     mailer = MemoryMailer()
