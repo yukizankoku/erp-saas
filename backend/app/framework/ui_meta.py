@@ -322,6 +322,8 @@ def _field_meta(
         out["autoNumber"] = True  # kosong saat create = nomor dari seri penomoran
     if is_redacted(model, name):
         out["exportable"] = False  # tampil di layar, tetapi tidak masuk berkas ekspor
+    if name in getattr(model, "__audit_personal__", frozenset()):
+        out["personal"] = True  # data pribadi: web tidak menyimpannya di draf form
     default = None if create_f is None or create_f.is_required() else create_f.default
     if isinstance(default, str | int) and default != "":
         out["defaultValue"] = default  # mengisi form record baru, sama dengan default server

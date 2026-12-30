@@ -50,6 +50,8 @@ export interface FieldMeta {
   readOnly?: boolean;
   /** `false` = tampil di layar, tetapi tidak masuk berkas ekspor. */
   exportable?: boolean;
+  /** Data pribadi (mis. email kontak): tidak ditulis ke penyimpanan browser. */
+  personal?: boolean;
   /** Hanya bisa diisi saat buat. */
   immutable?: boolean;
   /** Operator filter yang diterima server. */

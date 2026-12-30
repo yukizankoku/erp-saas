@@ -9,11 +9,13 @@ berubah.
 
 import hashlib
 import json
+from collections.abc import Set
 from dataclasses import asdict
 from uuid import UUID
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.framework.audit.redaction import is_sensitive_name
 from app.framework.custom_fields.field_types import DEFAULT_TEXT_LENGTH, FieldSpec
 from app.framework.custom_fields.registry import customizable
 from app.framework.custom_fields.service import CustomFieldService
@@ -39,7 +41,9 @@ def _label(raw: dict[str, str]) -> tuple[str, str]:
     return label_id, raw.get("en") or label_id
 
 
-def to_def(spec: FieldSpec, audience: FieldAudience) -> CustomFieldDef | None:
+def to_def(
+    spec: FieldSpec, audience: FieldAudience, personal: Set[str] = frozenset()
+) -> CustomFieldDef | None:
     meta_type = _TYPES.get(spec.field_type)
     if meta_type is None:
         return None
@@ -67,6 +71,8 @@ def to_def(spec: FieldSpec, audience: FieldAudience) -> CustomFieldDef | None:
         scale=0 if spec.field_type == "integer" else spec.config.get("scale"),
         currency=spec.config.get("currency"),
         default=spec.default_value,
+        # Aturan yang sama dengan penyamaran di log audit.
+        personal=spec.key in personal or is_sensitive_name(spec.key),
     )
 
 
@@ -84,10 +90,12 @@ class CustomFieldsMetaSource:
     ) -> CustomFieldSet:
         if not customizable.is_registered(model_key):
             return CustomFieldSet()
-        specs = await CustomFieldService(self.session).effective_fields(model_key, company_id)
+        service = CustomFieldService(self.session)
+        specs = await service.effective_fields(model_key, company_id)
+        personal = await service.personal_keys(model_key) if specs else frozenset()
         visible = sorted(
             (s for s in specs.values() if is_visible(s, audience)),
             key=lambda s: (s.tab or "", s.section or "", s.sort_order, s.key),
         )
-        fields = [d for s in visible if (d := to_def(s, audience)) is not None]
+        fields = [d for s in visible if (d := to_def(s, audience, personal)) is not None]
         return CustomFieldSet(tuple(fields), _marker(fields) if fields else "")

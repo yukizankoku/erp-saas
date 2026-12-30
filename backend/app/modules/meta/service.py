@@ -98,6 +98,8 @@ def _custom_meta(d: CustomFieldDef) -> dict[str, Any]:
         out["currency"] = d.currency
     if d.default is not None:
         out["defaultValue"] = d.default
+    if d.personal:
+        out["personal"] = True
     if d.ref_model is not None:
         pair = ui_models().get(d.ref_model)
         out["ref"] = {"model": d.ref_model, "labelField": pair[0].title_field if pair else "id"}

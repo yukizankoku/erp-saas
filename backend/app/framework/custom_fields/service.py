@@ -227,6 +227,23 @@ class DefinitionRepository(TenantRepository[CustomFieldDefinition]):
         )
         return row
 
+    async def personal_keys(self, model_key: str) -> frozenset[str]:
+        """Key bertanda data pribadi di company mana pun, juga yang nonaktif atau terhapus.
+
+        Sama dengan aturan penyamaran di log audit (`audit.recorder.personal_keys`).
+        """
+        await ensure_tenant_bound(self.session)
+        stmt = (
+            sa.select(CustomFieldDefinition.field_key)
+            .where(
+                CustomFieldDefinition.tenant_id == require_tenant_id(),
+                CustomFieldDefinition.model_key == model_key,
+                CustomFieldDefinition.personal.is_(True),
+            )
+            .distinct()
+        )
+        return frozenset(await self.session.scalars(stmt))
+
     async def count(
         self, model_key: str, company_id: UUID | None, *, active_only: bool = True
     ) -> int:
@@ -630,6 +647,10 @@ class CustomFieldService:
     ) -> dict[str, FieldSpec]:
         """Definisi aktif efektif: tenant + company; definisi company meng-override key sama."""
         return (await self._effective_many(model_key, {company_id}))[company_id]
+
+    async def personal_keys(self, model_key: str) -> frozenset[str]:
+        """Key data pribadi untuk seluruh tenant (`DefinitionRepository.personal_keys`)."""
+        return await self.definitions.personal_keys(model_key)
 
     async def _effective_many(
         self, model_key: str, company_ids: Collection[UUID | None]

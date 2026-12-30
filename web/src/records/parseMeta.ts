@@ -71,6 +71,7 @@ function field(v: unknown): FieldMeta[] {
   if (v.nullable === true) out.nullable = true;
   if (v.autoNumber === true) out.autoNumber = true;
   if (v.exportable === false) out.exportable = false;
+  if (v.personal === true) out.personal = true;
   // `readPerm`/`writePerm` sengaja tak diambil: server sudah menyaring per user (`readOnly`).
   return [out];
 }

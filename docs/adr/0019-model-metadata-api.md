@@ -95,6 +95,8 @@ isolasi tenant.
   - Field bawaan memakai kunci aditif yang sama untuk form: `defaultValue` (default skema `Create`) dan `nullable`
     (kolom boleh kosong; form mengirim `null`, bukan teks kosong). `exportable: false` = kolom redaksi: tampil di
     layar, ditolak di berkas ekspor (ADR 0015 B1); web tidak mengirim kolom itu.
+  - `personal: true` (#350) = data pribadi: kolom `__audit_personal__`, atau field kustom yang key-nya ditandai di
+    perusahaan mana pun atau bernama sensitif. Aturannya sama dengan penyamaran di log audit; ekspor tetap boleh.
   - Web tidak menawarkan filter untuk `datetime` dan uang tanpa mata uang tetap: operatornya hanya cocok-persis.
   - Urutan: `tab`, `section`, `sort_order`, key.
   - Label dan opsi adalah teks bebas dari admin tenant: frontend wajib merendernya sebagai teks saja (bukan HTML,
@@ -197,8 +199,9 @@ Autosave draft (CORE-UX-03, `records/drafts.ts`) untuk setiap form yang boleh di
 `user:tenant:company:model:id`. Tidak ada yang masuk `localStorage` atau cache offline:
 - Yang disimpan hanya isian yang diubah pengguna dan versi record-nya, bukan salinan record. Saat form dibuka lagi, sisanya
   mengikuti data terbaru; pengguna diberi tahu isian mana yang dikembalikan dan bila versinya sudah berubah.
-- Kolom redaksi (`exportable: false`, mis. NPWP) tidak pernah ditulis. Data pribadi yang tidak ditandai di metadata
-  (kontak `__audit_personal__`, field kustom `personal`) masih ikut: tandanya wajib ada sebelum modul HR/payroll.
+- Kolom redaksi (`exportable: false`, mis. NPWP) dan data pribadi (`personal: true`) tidak pernah ditulis. Draf hanya
+  mencatat nama field-nya, supaya pengguna diberi tahu isian mana yang harus diketik lagi. Draf yang lebih tua dari tandanya
+  dibersihkan saat formnya dibuka.
 - Dibuang setelah server menerima simpanan, saat Batal atau "Buang isian", saat logout, dan saat pengguna lain masuk di tab
   yang sama. Sesi yang berakhir sendiri tidak membuangnya, supaya isian kembali setelah masuk lagi.
 - Batas: logout hanya membersihkan tab itu. Tab lain yang masih terbuka menyimpan drafnya sampai ditutup atau pengguna lain

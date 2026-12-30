@@ -10,13 +10,15 @@ export interface Draft {
   /** Versi record saat isian mulai diubah; berbeda = datanya sudah berubah sejak itu. */
   version?: unknown;
   values: Row;
+  /** Field yang ikut diubah tetapi isinya sengaja tidak disimpan. */
+  omitted?: string[];
 }
 
 export const draftKey = (o: { userId: string; tenantId: string; companyId: string; model: string; id?: string }) =>
   PREFIX + [o.userId, o.tenantId, o.companyId, o.model, o.id ?? "new"].join(":");
 
-/** Kolom yang disembunyikan dari ekspor (mis. NPWP) juga tidak ditulis ke penyimpanan browser. */
-export const draftable = (f: FieldMeta) => f.exportable !== false;
+/** Data pribadi dan kolom yang disembunyikan dari ekspor (mis. NPWP) tidak ditulis ke penyimpanan browser. */
+export const draftable = (f: FieldMeta) => f.exportable !== false && !f.personal;
 
 /** Nilai draf masih cocok dengan field-nya: pilihan dan jenis field kustom bisa berubah sejak disimpan. */
 export function fits(f: FieldMeta, v: unknown): boolean {
@@ -47,6 +49,18 @@ export function writeDraft(key: string, draft: Draft | null): void {
   } catch {
     /* penyimpanan diblokir/penuh: abaikan */
   }
+}
+
+/** `readDraft` tanpa nilai yang tidak boleh disimpan: draf bisa lebih tua dari tanda di metadata. Penyimpanannya ikut dibersihkan. */
+export function loadDraft(key: string, fields: FieldMeta[]): Draft | null {
+  const d = readDraft(key);
+  const secret = d ? fields.filter((f) => !draftable(f) && Object.hasOwn(d.values, f.key)).map((f) => f.key) : [];
+  if (!d || secret.length === 0) return d;
+  const values = Object.fromEntries(Object.entries(d.values).filter(([k]) => !secret.includes(k)));
+  const omitted = [...new Set([...(Array.isArray(d.omitted) ? d.omitted : []), ...secret])];
+  const clean = Object.keys(values).length > 0 ? { ...d, values, omitted } : null;
+  writeDraft(key, clean);
+  return clean;
 }
 
 /** Buang semua draf, kecuali milik `userId`: sesi yang berakhir lalu masuk lagi tidak menghilangkan isian. */

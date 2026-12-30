@@ -39,6 +39,7 @@ class CustomFieldDef:
     scale: int | None = None  # digit di belakang koma; 0 = bilangan bulat
     currency: str | None = None  # money dengan mata uang tetap
     default: Any = None  # bentuk JSON kanonik; mengisi form record baru
+    personal: bool = False  # data pribadi: web tidak menyimpannya di draf form
 
 
 @dataclass(frozen=True, slots=True)

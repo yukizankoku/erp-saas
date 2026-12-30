@@ -262,6 +262,7 @@
   "records.choose": "Choose...",
   "records.draft.restored": "Your unsaved input has been restored: {fields}.",
   "records.draft.restored_stale": "Your unsaved input has been restored: {fields}. This record has changed since, so review it before saving.",
+  "records.draft.omitted": "Personal data is not kept in the browser, so enter it again: {fields}.",
   "records.draft.discard": "Discard input",
   "records.form.conflict": "Someone else changed this record. The latest version is loaded; review your input and save again.",
   "records.form.invalid_field": "Invalid value.",
