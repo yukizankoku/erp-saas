@@ -6,6 +6,8 @@ import { seriousViolations } from "../axe";
 import { App } from "../App";
 import { jsonResponse, mockApi, TOKEN } from "../auth/test-utils";
 
+const FAVORITES = `erp.user.${TOKEN.user.id}.favorites`;
+
 beforeEach(() => {
   vi.stubGlobal("fetch", mockApi({ "POST /api/v1/auth/refresh": () => jsonResponse(200, TOKEN) }));
   localStorage.clear();
@@ -114,11 +116,11 @@ describe("sidebar", () => {
   it("favorit tersimpan di localStorage dan tampil di bagian Favorit", async () => {
     await setup();
     fireEvent.click(screen.getByRole("button", { name: "Tambah Stok ke favorit" }));
-    expect(JSON.parse(localStorage.getItem("erp.favorites")!)).toEqual(["inventory.stock"]);
+    expect(JSON.parse(localStorage.getItem(FAVORITES)!)).toEqual(["inventory.stock"]);
     expect(screen.getByRole("heading", { name: "Favorit" })).toBeInTheDocument();
     fireEvent.click(screen.getAllByRole("button", { name: "Hapus Stok dari favorit" })[0]!);
     expect(screen.queryByRole("heading", { name: "Favorit" })).toBeNull();
-    expect(JSON.parse(localStorage.getItem("erp.favorites")!)).toEqual([]);
+    expect(JSON.parse(localStorage.getItem(FAVORITES)!)).toEqual([]);
   });
 
   it("kotak cari menyaring menu", async () => {

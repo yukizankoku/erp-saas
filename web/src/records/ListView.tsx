@@ -3,6 +3,8 @@ import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } fro
 import type { ReactNode } from "react";
 
 import { isForbidden } from "../auth/errors";
+import { useOptionalAuth } from "../auth/AuthProvider";
+import { tenantUserKey } from "../auth/userStorage";
 import { useI18n } from "../i18n-context";
 import { useApiLookupSource, useRefLabels } from "./ApiLookup";
 import type { ListDataSource, ListQuery } from "./datasource";
@@ -54,7 +56,7 @@ export interface ListViewProps {
   height?: number;
   pageSize?: number;
   debounceMs?: number;
-  /** Penyimpanan saved view; default localStorage per model. */
+  /** Penyimpanan saved view; default localStorage per pengguna, tenant, dan model. */
   viewStore?: SavedViewStore;
   /** Kolom aksi di ujung baris. */
   rowActions?: (row: Row) => ReactNode;
@@ -113,8 +115,10 @@ export function ListView({
   const fieldOptions = useMemo<Record<string, FieldOptions>>(() => ({ ...refOptions, ...pageOptions }), [refOptions, pageOptions]);
   const idKey = model.idKey ?? "id";
   const readable = useMemo(() => readableFields(model, can), [model, can]);
-  const colsKey = `erp.cols.${model.key}`;
-  const store = useMemo(() => viewStore ?? createLocalSavedViewStore(model.key), [viewStore, model.key]);
+  const auth = useOptionalAuth();
+  const colsKey = tenantUserKey(auth, `cols.${model.key}`);
+  const viewsKey = tenantUserKey(auth, `views.${model.key}`);
+  const store = useMemo(() => viewStore ?? createLocalSavedViewStore(viewsKey), [viewStore, viewsKey]);
   const groupable = useMemo(() => groupableFields(model, can), [model, can]);
   const readableKeys = useMemo(() => new Set(readable.map((f) => f.key)), [readable]);
   /** Buang referensi ke field yang tak boleh dibaca/diurutkan/difilter (berubah sejak view disimpan). */

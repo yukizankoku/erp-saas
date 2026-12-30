@@ -165,6 +165,9 @@ bagian dari record yang sudah boleh dibaca user.
 
 **Saved view:** tetap `SavedViewStore` di frontend (localStorage) di fase ini; penyimpanan backend pribadi/bersama
 menjadi issue terpisah. Saved view yang menyebut field yang kini tak terlihat diabaikan diam-diam saat dimuat.
+Saved view dan pilihan kolom disimpan per pengguna, tenant, dan model; favorit menu per pengguna (`auth/userStorage.ts`, #353).
+Di komputer bersama, pengguna berikutnya tidak melihatnya di aplikasi, tetapi isinya tetap ada di penyimpanan browser itu. Kunci
+lama tanpa pemilik dihapus saat masuk. Preferensi baru di `localStorage` yang memuat isian atau kebiasaan pengguna wajib memakainya.
 
 ### 4. Panel samping
 Metadata `panels[]` hanya berisi panel yang (a) didukung model dan (b) permission panelnya dimiliki user; setiap

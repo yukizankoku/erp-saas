@@ -9,6 +9,7 @@ import { clearPlanSignal, notePlanDenial } from "../plan/planSignal";
 import { clearDrafts } from "../records/drafts";
 import { useRouter } from "../router";
 import { broadcastTenantSwitch, clearLastTenant, onTenantSwitched, tenantIdFromToken, writeLastTenant } from "./tenantStore";
+import { dropUnownedPrefs } from "./userStorage";
 
 type Schemas = components["schemas"];
 export type AuthUser = Schemas["UserOut"];
@@ -181,6 +182,7 @@ export function AuthProvider({ children, fetchFn }: { children: ReactNode; fetch
     setUser(data.user);
     userRef.current = data.user.id;
     clearDrafts(data.user.id); // pengguna lain di tab yang sama tidak mewarisi isian form
+    dropUnownedPrefs();
     // Preferensi tersimpan di server (login & pemulihan sesi) menimpa localStorage.
     // Hanya sekali per sesi: refresh token berkala tidak boleh menimpa pilihan lokal yang gagal tersinkron.
     if (!prefsApplied.current) {

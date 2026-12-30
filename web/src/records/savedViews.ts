@@ -36,9 +36,8 @@ const isView = (v: unknown): v is SavedView =>
   Array.isArray((v as SavedView).columns) && typeof (v as SavedView).filters === "object" && (v as SavedView).filters !== null &&
   ((v as SavedView).sort === null || typeof (v as SavedView).sort === "object");
 
-/** localStorage per model; aman bila storage melempar/kosong/rusak. */
-export function createLocalSavedViewStore(modelKey: string): SavedViewStore {
-  const key = `erp.views.${modelKey}`;
+/** localStorage di `key` (per pengguna, tenant, dan model); aman bila storage melempar/kosong/rusak. */
+export function createLocalSavedViewStore(key: string): SavedViewStore {
   const read = (): SavedView[] => {
     const raw = safeGet(key);
     if (!raw) return [];

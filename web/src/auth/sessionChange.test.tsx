@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { useEffect } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -202,5 +202,52 @@ describe("sesi berganti pemilik", () => {
     await waitFor(() => expect(current).toBe("Beni Baru"));
     await expect(old!(T2)).rejects.toThrow("session changed");
     expect(f.calls.some((c) => c.key === "POST /api/v1/auth/switch-tenant")).toBe(false);
+  });
+});
+
+describe("tampilan dan favorit di browser yang sama (#353)", () => {
+  const FAVORITE = "Gudang";
+  const viewButton = () => screen.queryByRole("button", { name: "Terapkan tampilan Punya Ani" });
+  const favorites = () => screen.queryByRole("heading", { name: "Favorit" });
+  const menuReady = () => screen.findAllByRole("button", { name: new RegExp(`${FAVORITE} (ke|dari) favorit$`) });
+  const goToList = async () => {
+    fireEvent.click(screen.getAllByRole("link", { name: FAVORITE })[0]!);
+    await screen.findByLabelText("Nama tampilan");
+  };
+
+  it("pengguna berikutnya tidak melihat milik pengguna sebelumnya, dan pemiliknya melihatnya lagi", async () => {
+    const LEGACY = ["erp.favorites", "erp.views.demo.item", "erp.cols.demo.item"];
+    localStorage.setItem(LEGACY[0]!, JSON.stringify(["demo.item"]));
+    localStorage.setItem(LEGACY[1]!, JSON.stringify([{ name: "Punya Ani", search: "", filters: {}, sort: null, columns: ["code"], groupBy: null }]));
+    localStorage.setItem(LEGACY[2]!, JSON.stringify(["code"]));
+    const s = setup(BENI, { ani: TENANT, next: TENANT }, {}, "/demo/items");
+    await menuReady();
+    await screen.findByLabelText("Nama tampilan");
+    // Peninggalan versi lama tidak jelas pemiliknya: dibuang.
+    expect([favorites(), viewButton()]).toEqual([null, null]);
+    expect(LEGACY.map((k) => localStorage.getItem(k))).toEqual([null, null, null]);
+
+    fireEvent.click(screen.getByRole("button", { name: `Tambah ${FAVORITE} ke favorit` }));
+    expect(favorites()).toBeInTheDocument();
+    fireEvent.change(screen.getByRole("searchbox", { name: /Cari (?!menu)/ }), { target: { value: "PT Rahasia" } });
+    fireEvent.change(screen.getByLabelText("Nama tampilan"), { target: { value: "Punya Ani" } });
+    fireEvent.click(screen.getByRole("button", { name: "Simpan tampilan saat ini" }));
+    expect(viewButton()).toBeInTheDocument();
+
+    s.state.changed = true;
+    fireEvent.click(screen.getByRole("button", { name: "Menu profil" }));
+    fireEvent.change(await screen.findByLabelText("Zona waktu"), { target: { value: "Asia/Makassar" } });
+    await shows(() => screen.getByText(/Beni Baru/));
+    await menuReady();
+    expect(favorites()).toBeNull();
+    await goToList();
+    expect(viewButton()).toBeNull();
+    expect(screen.queryByDisplayValue("PT Rahasia")).toBeNull();
+
+    cleanup();
+    setup(BENI, { ani: TENANT, next: TENANT }, {}, "/demo/items");
+    await menuReady();
+    expect(favorites()).toBeInTheDocument();
+    await waitFor(() => expect(viewButton()).toBeInTheDocument());
   });
 });
