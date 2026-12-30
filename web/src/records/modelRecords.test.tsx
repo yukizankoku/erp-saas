@@ -138,6 +138,7 @@ describe("Halaman generik dari metadata", () => {
     expect(await screen.findByRole("button", { name: "WH1" })).toBeVisible();
     expect(screen.queryByRole("button", { name: "Baru" })).toBeNull();
     expect(screen.queryByRole("button", { name: /Hapus/ })).toBeNull();
+    expect(screen.queryByRole("checkbox", { name: /^Pilih/ })).toBeNull();
   });
 
   it("menghapus dengan versi terbaru setelah konflik", async () => {

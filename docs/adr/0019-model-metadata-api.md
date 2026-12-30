@@ -153,6 +153,11 @@ skala ini; *keyset pagination* ditunda sampai ada model > 100 ribu baris/tenant.
 filter" dikirim sebagai **filter**, bukan daftar id, dan dieksekusi server dengan pemeriksaan permission per baris
 (ditunda ke issue aksi massal; v1: aksi massal atas baris terpilih ≤ 200).
 
+**Hapus massal (v1):** web mengirim satu `DELETE` ber-`If-Match` per baris (paling banyak 4 sekaligus), bukan endpoint
+massal. Izin, cakupan, versi, rujukan, dan kunci dokumen jadi diperiksa di jalur yang sama dengan hapus satuan, dan tiap
+baris tercatat sendiri di audit dan Recycle Bin. Akibatnya hasilnya bisa sebagian: baris yang ditolak disebut beserta
+alasannya, dan yang belum diproses (dihentikan, izin dicabut, jaringan putus) tetap terpilih.
+
 **Lookup (field `reference`):** memakai endpoint list model target (`q`, `page_size=20`) dengan permission `view`
 target. Tanpa permission itu, field tampil read-only dengan label dari baris induk. Skema `Read` model induk
 menyertakan `<field>_label` (hanya label/`title_field` target, tidak ada kolom lain) — label referensi dianggap

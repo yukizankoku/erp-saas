@@ -1,6 +1,7 @@
 import * as DialogPrimitive from "@radix-ui/react-dialog";
 import * as TabsPrimitive from "@radix-ui/react-tabs";
 import * as ToastPrimitive from "@radix-ui/react-toast";
+import { useRef } from "react";
 import type { ButtonHTMLAttributes, HTMLAttributes, InputHTMLAttributes, ReactNode, Ref, SelectHTMLAttributes, TdHTMLAttributes, ThHTMLAttributes } from "react";
 
 import { cx } from "./cx";
@@ -74,6 +75,8 @@ export function DialogContent({
   hideTitle,
   className,
   children,
+  onOpenAutoFocus,
+  onCloseAutoFocus,
   ...props
 }: {
   title: string;
@@ -82,6 +85,8 @@ export function DialogContent({
   className?: string;
   children?: ReactNode;
 } & Omit<DialogPrimitive.DialogContentProps, "title">) {
+  // Radix hanya mengembalikan fokus ke `DialogTrigger`; dialog yang dibuka lewat state tidak punya.
+  const opener = useRef<Element | null>(null);
   return (
     <DialogPrimitive.Portal>
       {/* Bukan DialogPrimitive.Overlay: ia mengunci gulir dengan menyisipkan <style>, yang diblokir
@@ -94,6 +99,19 @@ export function DialogContent({
           className,
         )}
         {...props}
+        onOpenAutoFocus={(e) => {
+          opener.current = document.activeElement;
+          onOpenAutoFocus?.(e);
+        }}
+        onCloseAutoFocus={(e) => {
+          onCloseAutoFocus?.(e);
+          const from = opener.current;
+          const free = !document.activeElement || document.activeElement === document.body;
+          if (!e.defaultPrevented && free && from instanceof HTMLElement && from !== document.body && from.isConnected) {
+            e.preventDefault();
+            from.focus();
+          }
+        }}
       >
         <DialogPrimitive.Title className={hideTitle ? "sr-only" : "px-4 pt-4 text-base font-semibold"}>
           {title}

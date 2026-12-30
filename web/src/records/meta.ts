@@ -170,6 +170,9 @@ export function rebase<T extends object>(current: T, before: T, after: T): T {
   return out as T;
 }
 
+/** Sebutan satu record untuk manusia: kode, atau kolom judulnya. */
+export const rowTitle = (model: ModelMeta, row: Row) => String(row.code ?? row[model.titleField ?? "name"] ?? row[model.idKey ?? "id"] ?? "");
+
 /** Pengganti label yang tak tersedia. Ujung id: awal UUIDv7 adalah waktu, sama untuk record berdekatan. */
 export const shortId = (id: string) => id.slice(-8);
 

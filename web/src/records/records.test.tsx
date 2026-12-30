@@ -44,11 +44,11 @@ describe("ListView", () => {
     const spy = vi.spyOn(ds(), "fetchPage");
     const src = { fetchPage: spy as unknown as ReturnType<typeof ds>["fetchPage"] };
     wrap(<ListView model={customerModel} dataSource={src} can={admin} debounceMs={20}
-      bulkActions={(ids) => <button>bulk {ids.length}</button>} />);
+      bulkActions={(rows) => <button>bulk {rows.length}</button>} />);
     await screen.findAllByTestId("row");
     fireEvent.change(screen.getByRole("searchbox"), { target: { value: "Pelanggan 9999" } });
     await waitFor(() => expect(screen.getAllByTestId("row")).toHaveLength(1));
-    fireEvent.click(screen.getByLabelText("Pilih baris 9999"));
+    fireEvent.click(screen.getByLabelText("Pilih baris C-09999"));
     expect(screen.getByText("bulk 1")).toBeInTheDocument();
     fireEvent.click(screen.getByLabelText("Sejak"));
     expect(JSON.parse(localStorage.getItem("erp.cols.demo_customer")!)).toContain("since");
