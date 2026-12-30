@@ -245,6 +245,28 @@ async def test_non_owner_limits_when_changing_access(
     assert (await _put(client, actor, stronger, "roles", {"role_ids": []})).status_code == 403
 
 
+async def test_retired_codes_do_not_block_an_admin(
+    app: Any, client: httpx.AsyncClient, world: World, admin_engine: AsyncEngine
+) -> None:
+    """Role lama bisa menyimpan kode yang sudah dilepas (#377): tidak memberi hak apa pun, jadi admin
+    yang tidak memilikinya tetap boleh memberi role itu, mencabutnya, dan menangguhkan pemegangnya.
+    """
+    tid = world.tenant_id
+    actor, *_ = await _actor(
+        app, client, admin_engine, tid, scope_all=True, permissions=[*ADMIN, "iam.member.delete"]
+    )
+    _, _, holder, old_role = await add_member(admin_engine, tid, permissions=["org.company.view"])
+    async with admin_engine.begin() as conn:
+        sql = "UPDATE iam_roles SET permissions = permissions || :c WHERE id = :i"
+        await conn.execute(text(sql), {"c": ["core.notifications.view"], "i": old_role})
+    _, _, target, _ = await add_member(admin_engine, tid, permissions=[])
+    given = await _put(client, actor, target, "roles", {"role_ids": [str(old_role)]})
+    assert given.status_code == 200, given.text
+    assert (await _put(client, actor, target, "roles", {"role_ids": []})).status_code == 200
+    suspended = await client.post(f"{API}/{holder}/suspend", headers=actor)
+    assert suspended.status_code == 200, suspended.text
+
+
 async def test_only_owner_changes_owner_access(
     app: Any,
     client: httpx.AsyncClient,

@@ -750,14 +750,15 @@ async def _ensure_roles_exist(session: AsyncSession, role_ids: Iterable[UUID]) -
 
 
 async def _role_permissions(session: AsyncSession, role_ids: Iterable[UUID]) -> set[str]:
-    """Gabungan permission role yang belum dihapus, sama dengan yang benar-benar memberi hak."""
+    """Gabungan permission role yang belum dihapus, sama dengan yang benar-benar memberi hak: kode
+    yang sudah dilepas dari registry tidak dihitung, jadi tidak menghalangi admin yang tak punya."""
     ids = set(role_ids)
     if not ids:
         return set()
     await ensure_tenant_bound(session)
     stmt = sa.select(Role.permissions).where(Role.id.in_(ids), Role.deleted_at.is_(None))
     rows = (await session.scalars(stmt)).all()
-    return {code for permissions in rows for code in permissions}
+    return {code for codes in rows for code in codes if registry.is_registered(code)}
 
 
 async def list_roles(session: AsyncSession, *, page: int, page_size: int) -> Page[Role]:
