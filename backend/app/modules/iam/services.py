@@ -198,29 +198,46 @@ async def count_active_members(session: AsyncSession) -> int:
     return int((await session.execute(stmt)).scalar_one())
 
 
-async def active_member_contacts(
-    session: AsyncSession, user_ids: Iterable[UUID]
-) -> dict[UUID, str]:
-    """`user_id -> email` untuk user aktif yang berstatus member aktif di tenant konteks.
+def _active_member(tenant_id: UUID) -> list[sa.ColumnElement[bool]]:
+    return [
+        Membership.tenant_id == tenant_id,
+        Membership.deleted_at.is_(None),
+        Membership.status == "active",
+        User.is_active.is_(True),
+    ]
 
-    API publik untuk modul lain (mis. notifikasi): id yang bukan member aktif tidak muncul.
-    """
+
+async def active_member_ids(session: AsyncSession, user_ids: Iterable[UUID]) -> set[UUID]:
+    """Yang mana dari `user_ids` berstatus member aktif (akun aktif) di tenant konteks. Publik."""
     ids = list(dict.fromkeys(user_ids))
     if not ids:
-        return {}
+        return set()
     tenant_id = await ensure_tenant_bound(session)
     stmt = (
-        sa.select(Membership.user_id, User.email)
+        sa.select(Membership.user_id)
         .join(User, User.id == Membership.user_id)
+        .where(*_active_member(tenant_id), Membership.user_id.in_(ids))
+    )
+    return set(await session.scalars(stmt))
+
+
+async def proven_member_email(session: AsyncSession, user_id: UUID) -> str | None:
+    """Alamat member aktif tenant konteks, hanya bila terbukti miliknya (#372). Publik.
+
+    `None` juga untuk akun dari tautan undangan salinan: alamatnya mungkin milik orang lain yang
+    tidak pernah mendaftar. Jangan mengirim email berisi teks tenant ke alamat dari jalur lain.
+    """
+    tenant_id = await ensure_tenant_bound(session)
+    email: str | None = await session.scalar(
+        sa.select(User.email)
+        .join(Membership, Membership.user_id == User.id)
         .where(
-            Membership.tenant_id == tenant_id,
-            Membership.deleted_at.is_(None),
-            Membership.status == "active",
-            Membership.user_id.in_(ids),
-            User.is_active.is_(True),
+            *_active_member(tenant_id),
+            Membership.user_id == user_id,
+            User.email_verified_at.is_not(None),
         )
     )
-    return {row.user_id: row.email for row in await session.execute(stmt)}
+    return email
 
 
 async def member_display_names(session: AsyncSession, user_ids: Iterable[UUID]) -> dict[UUID, str]:

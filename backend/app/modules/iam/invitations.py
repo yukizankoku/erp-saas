@@ -25,6 +25,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.email_outbox import enqueue_email
+from app.core.plain_name import plain_name
 from app.core.plans.service import WRITABLE_STATUSES, EntitlementService
 from app.core.security.tokens import hash_token, new_opaque_token
 from app.core.tenancy.context import require_tenant_id, tenant_context
@@ -51,7 +52,7 @@ from app.modules.auth.services import (
     mask_email,
     normalize_email,
 )
-from app.modules.iam.emails import INVITATION, plain_name
+from app.modules.iam.emails import INVITATION
 from app.modules.iam.members import Viewer, roles_of, visible_to
 from app.modules.iam.models import INVITED, Invitation, Membership, MembershipScope, Role
 from app.modules.iam.services import (

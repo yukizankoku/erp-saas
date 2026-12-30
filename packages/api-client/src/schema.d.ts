@@ -4170,6 +4170,11 @@ export interface components {
         };
         /** PreferencesOut */
         PreferencesOut: {
+            /**
+             * Email Verified
+             * @description `false` = alamat belum terbukti; email notifikasi tidak dikirim
+             */
+            email_verified: boolean;
             /** Items */
             items: components["schemas"]["PreferenceOut"][];
         };

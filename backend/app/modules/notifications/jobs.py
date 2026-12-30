@@ -2,9 +2,9 @@
 
 Job dijalankan runner dalam `tenant_context` tenant pemilik job (dijadwalkan `run_at` = akhir jam
 tenang bila perlu). Handler memeriksa ULANG preferensi email & keanggotaan saat kirim (preferensi
-yang dimatikan selama penundaan = tidak ada email), lalu mengantre ke `email_outbox` (port Mailer
-lewat dispatcher yang sudah ada). Isi email dirender saat kirim dari `params` yang ditimpa `{}`
-oleh outbox begitu terkirim.
+yang dimatikan selama penundaan = tidak ada email), hanya mengirim ke alamat yang terbukti (#372),
+lalu mengantre ke `email_outbox` (port Mailer lewat dispatcher yang sudah ada). Isi email dirender
+saat kirim dari `params` yang ditimpa `{}` oleh outbox begitu terkirim.
 """
 
 import logging
@@ -18,11 +18,12 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from app.core.config import Settings
 from app.core.db import get_engine
 from app.core.email_outbox import enqueue_email, register_template
+from app.core.plain_name import plain_name
 from app.core.ports.jobs import job_handlers
 from app.core.ports.mailer import EmailMessage
 from app.core.tenancy.context import require_tenant_id
 from app.core.tenancy.session import ensure_tenant_bound
-from app.modules.iam.services import active_member_contacts
+from app.modules.iam.services import proven_member_email
 from app.modules.notifications.events import events
 from app.modules.notifications.repositories import PreferenceRepository
 from app.modules.notifications.service import EMAIL_JOB, validate_link
@@ -72,15 +73,16 @@ async def send_notification_email(payload: dict[str, Any]) -> None:
         return
     async with get_notification_sessions()() as session, session.begin():
         await ensure_tenant_bound(session)
-        contacts = await active_member_contacts(session, [user_id])
-        email = contacts.get(user_id)
-        if email is None:  # bukan member aktif lagi / user nonaktif
+        email = await proven_member_email(session, user_id)
+        if email is None:  # bukan member aktif lagi, user nonaktif, atau alamat belum terbukti
             return
         prefs = await PreferenceRepository(session).for_users([user_id], event.key)
         enabled = {p.channel: p.enabled for p in prefs}.get("email", event.default_email)
         if not enabled:
             return
-        title, body = events.render(event.key, str(payload.get("lang", "id")), payload["payload"])
+        title, body = events.render(
+            event.key, str(payload.get("lang", "id")), payload["payload"], clean=plain_name
+        )
         enqueue_email(
             session,
             template=EMAIL_TEMPLATE,

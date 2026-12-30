@@ -3,6 +3,7 @@
 `title`/`body` = templat per bahasa (`str.format`-style, placeholder dari `payload`; placeholder
 yang tak ada → string kosong). Templat adalah kode terpercaya; nilai payload hanya data. Nilai
 berupa kode diterjemahkan saat ditampilkan lewat `names`: kunci payload → (kode, bahasa) → nama.
+Di email, nilai payload dibersihkan (`clean`) karena bisa diisi pelanggan, kecuali kunci `ours`.
 """
 
 import re
@@ -28,6 +29,9 @@ class EventType:
     # Pengecualian jam tenang (mis. keamanan): email tetap dikirim segera.
     bypass_quiet_hours: bool = False
     names: Mapping[str, Callable[[str, str], str]] = field(default_factory=dict)
+    # Kunci payload berisi teks kami sendiri, bukan isian pelanggan: utuh di email. Pemanggilnya
+    # hanya boleh kode platform, tidak pernah admin tenant.
+    ours: frozenset[str] = frozenset()
 
 
 class _SafeMap(dict[str, Any]):
@@ -66,7 +70,14 @@ class EventRegistry:
     def all_keys(self) -> list[str]:
         return sorted(self._types)
 
-    def render(self, key: str, lang: str, payload: dict[str, Any]) -> tuple[str, str]:
+    def render(
+        self,
+        key: str,
+        lang: str,
+        payload: dict[str, Any],
+        *,
+        clean: Callable[[str], str] | None = None,
+    ) -> tuple[str, str]:
         """(judul, isi) dalam `lang`; jenis yang sudah tak terdaftar → (key, "")."""
         event = self._types.get(key)
         if event is None:
@@ -76,6 +87,8 @@ class EventRegistry:
             k: name(str(payload[k]), language) for k, name in event.names.items() if k in payload
         }
         payload = payload | named
+        if clean is not None:
+            payload = {k: v if k in event.ours else clean(str(v)) for k, v in payload.items()}
         return _format(event.title[language], payload), _format(event.body[language], payload)
 
 
@@ -88,5 +101,6 @@ events.register(
         body={"id": "{message}", "en": "{message}"},
         default_in_app=True,
         default_email=True,
+        ours=frozenset({"title", "message"}),
     )
 )
