@@ -182,11 +182,11 @@ describe("Draf isian form", () => {
       [f({}), "bebas", true], [f({}), null, true], [f({}), { toString: 1 }, false], [f({}), ["a"], false],
       [f({ type: "select", options }), "a", true], [f({ type: "select", options }), "", true], [f({ type: "select", options }), "lama", false],
       [f({ type: "number", options }), 1, true],
-      [f({ type: "select", multiple: true, options }), ["a", "1"], true], [f({ type: "select", multiple: true, options }), ["a", "lama"], false],
+      [f({ type: "select", multiple: true, options }), ["a", "1"], true], [f({ type: "select", multiple: true, options }), ["a", "lama"], true], [f({ type: "select", multiple: true, options }), [{ a: 1 }], false],
       [f({ type: "select", multiple: true, options }), "a", false],
       [f({ type: "boolean" }), true, true], [f({ type: "boolean" }), "true", false],
       [f({ type: "money", custom: true }), { amount: "1", currency: "IDR" }, true], [f({ type: "money", custom: true }), { amount: { a: 1 } }, false],
-      [f({ type: "money", custom: true }), "1", false],
+      [f({ type: "money", custom: true }), "1", false], [f({ type: "money", custom: true }), [], false], [f({ type: "money", custom: true }), { toString: "x" }, false],
     ];
     expect(cases.map(([field, v]) => fits(field, v))).toEqual(cases.map(([, , ok]) => ok));
   });

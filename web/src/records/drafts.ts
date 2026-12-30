@@ -22,9 +22,12 @@ export const draftable = (f: FieldMeta) => f.exportable !== false;
 export function fits(f: FieldMeta, v: unknown): boolean {
   const known = (x: unknown) => !f.options || x === "" || f.options.some((o) => o.value === String(x));
   if (v === null) return true;
-  if (f.multiple) return Array.isArray(v) && v.every((x) => typeof x === "string" && known(x));
+  if (f.multiple) return Array.isArray(v) && v.every((x) => typeof x === "string"); // opsi yang sudah dihapus tampil agar bisa dilepas
   if (f.type === "boolean") return typeof v === "boolean";
-  if (f.type === "money" && f.custom) return typeof v === "object" && Object.values(v).every((x) => typeof x === "string");
+  if (f.type === "money" && f.custom) {
+    const m = v as { amount?: unknown; currency?: unknown };
+    return typeof m.amount === "string" && typeof m.currency === "string";
+  }
   return (typeof v === "string" || typeof v === "number") && known(v);
 }
 
