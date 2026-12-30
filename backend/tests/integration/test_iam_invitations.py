@@ -14,6 +14,7 @@ from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
 
 from app.core.config import get_settings
 from app.core.email_outbox import render_template
+from app.modules.iam import invitations
 from app.modules.iam.provisioning import OwnerEmailUnverified, provision_tenant
 from app.modules.iam.services import ScopeSpec
 from tests.integration.iam_helpers import (
@@ -280,11 +281,6 @@ async def test_existing_account_must_sign_in_and_keeps_its_password(
         mailed = (await _outbox(admin_engine, known))[-1]["params"]["token"]
         offer = await client.post(f"{API}/lookup", json={"token": mailed})
         assert offer.json()["has_account"] is expected
-    # kata sandi yang ditolak tidak bisa dipakai menebak: jawabannya sama dengan email bebas
-    _, free = await _new_link(client, owner, email=_email())
-    for link in (token, free):
-        weak = await _register(client, link, password="x")
-        assert (weak.status_code, weak.json()["code"]) == (422, "auth.password_policy")
     taken = await _register(client, token, password="kata sandi milik orang lain")
     assert (taken.status_code, taken.json()["code"]) == (409, "iam.invitation_account_exists")
     after = await _scalar(admin_engine, "SELECT password_hash FROM users WHERE id = :u", u=user_id)
@@ -319,6 +315,32 @@ async def test_existing_account_must_sign_in_and_keeps_its_password(
     headers = await tenant_headers(app, client, second.owner_id, second_email, second.tenant_id)
     _, token = await _new_link(client, headers, email=email)
     assert (await _register(client, token)).status_code == 409
+
+
+async def test_failed_registration_does_not_reveal_an_account(
+    client: httpx.AsyncClient,
+    owner: Headers,
+    admin_engine: AsyncEngine,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """#384: hanya pendaftaran yang tanpa penghalang lain yang boleh berujung 409; selain itu
+    admin bisa menebak email yang punya akun tanpa pernah membuat akun."""
+    _, taken = await new_user(admin_engine)
+    hashing = invitations.hash_new_password
+    for email in (taken, _email()):
+        created, token = await _new_link(client, owner, email=email)
+        weak = await _register(client, token, password="x")
+        assert (weak.status_code, weak.json()["code"]) == (422, "auth.password_policy")
+
+        async def revoked_meanwhile(password: str, invitation_id: str = created["id"]) -> str:
+            gone = await client.delete(f"{API}/{invitation_id}", headers=owner)
+            assert gone.status_code == 204
+            return await hashing(password)
+
+        monkeypatch.setattr(invitations, "hash_new_password", revoked_meanwhile)
+        late = await _register(client, token)
+        assert (late.status_code, late.json()["code"]) == (400, "iam.invitation_invalid")
+        monkeypatch.setattr(invitations, "hash_new_password", hashing)
 
 
 async def test_duplicates_and_invalid_bodies(

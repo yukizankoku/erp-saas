@@ -197,17 +197,13 @@ def _seconds_until(moment: datetime, now: datetime) -> int:
     return max(1, math.ceil((moment - now).total_seconds()))
 
 
-def ensure_password_policy(password: str) -> None:
+async def hash_new_password(password: str) -> str:
+    """Cek kebijakan lalu hash (Argon2 di thread, slot terbatas). Untuk pembuatan akun; panggil di
+    luar transaksi agar koneksi tidak tertahan selama hashing."""
     try:
         check_password_policy(password)
     except PasswordPolicyError:
         raise PasswordPolicyViolation() from None
-
-
-async def hash_new_password(password: str) -> str:
-    """Cek kebijakan lalu hash (Argon2 di thread, slot terbatas). Untuk pembuatan akun; panggil di
-    luar transaksi agar koneksi tidak tertahan selama hashing."""
-    ensure_password_policy(password)
     try:
         with hashing_slot():
             return await run_in_hasher(hash_password, password)

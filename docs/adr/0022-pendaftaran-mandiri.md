@@ -41,7 +41,7 @@ tenant lain, dan tanpa memberi tahu siapa saja yang sudah menjadi pelanggan.
   3. **Tenant Trial: 20 undangan per hari**, dihitung untuk email, kirim ulang, dan undangan yang tautannya disalin.
 - **Sisa risiko undangan:** mendaftar lewat tautan salinan untuk email yang sudah punya akun tetap ditolak 409, jadi admin
   masih bisa menebak dengan mencoba mendaftarkan. Biayanya satu undangan per email dan, bila emailnya bebas, sebuah akun
-  yang bisa diambil alih pemiliknya; kata sandi yang ditolak dijawab sama untuk keduanya. Pemilik email yang mengambil
+  yang bisa diambil alih pemiliknya; kegagalan lain dijawab sama untuk keduanya. Pemilik email yang mengambil
   alih akun masih melihat tenant asing di daftar tenantnya, beserta foto profil lamanya (#389).
 - **Sebelum dibuka:** batasi email undangan semua tenant Trial bersama-sama (#389): satu orang bisa membuat beberapa tenant
   dan menghabiskan kuota email harian. `CLIENT_IP_HEADER` juga wajib benar di produksi; tanpa itu semua pengunjung

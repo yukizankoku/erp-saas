@@ -47,7 +47,6 @@ from app.modules.auth.services import (
     Principal,
     RequestMeta,
     create_user,
-    ensure_password_policy,
     hash_new_password,
     ip_rate_key,
     mailbox_of,
@@ -496,12 +495,7 @@ async def register(
     await auth.enforce_rate("invite-ip", ip_rate_key(meta.ip_address), TOKEN_PER_IP)
     tenant_id = _tenant_of(token)
     with tenant_context(tenant_id):
-        usable = await _peek(session, token)
-        # Sebelum akunnya diperiksa: kata sandi yang pasti ditolak tidak boleh membedakan 409 dan
-        # 422, karena itu cara menebak akun tanpa membuat akun (#384).
-        ensure_password_policy(password)
-        if await _has_account(session, usable.invitation.email):
-            raise InvitationAccountExists()
+        await _peek(session, token)
         await session.commit()  # tidak menahan koneksi selama Argon2; dicek ulang di bawah kunci
     password_hash = await hash_new_password(password)
     with tenant_context(tenant_id):
@@ -516,7 +510,10 @@ async def register(
                     locale=lang,
                     email_verified=usable.channel == "email",
                 )
-        except IntegrityError:  # akun dibuat bersamaan, mis. undangan dari tenant lain
+        except IntegrityError:
+            # Sengaja baru ketahuan di sini: memeriksa akun lebih awal membuat setiap kegagalan
+            # sesudahnya (kata sandi, undangan dicabut, Trial habis) menjadi cara menebak email
+            # yang punya akun tanpa membuat akun (#384).
             raise InvitationAccountExists() from None
     await _activate(session, tenant_id, usable, user.id)
     await session.commit()
