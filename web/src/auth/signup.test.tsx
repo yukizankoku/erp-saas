@@ -13,7 +13,8 @@ const REFRESH = "POST /api/v1/auth/refresh";
 const LOGIN = "POST /api/v1/auth/login";
 const PASSWORD = "kata sandi panjang 1";
 const isOpen = (open: boolean) => ({ [`GET ${API}`]: () => jsonResponse(200, { open }) });
-const offer = { [`POST ${API}/lookup`]: () => jsonResponse(200, { email: "a@example.com", expires_at: "2027-01-01T03:00:00Z" }) };
+const offered = (existing_account: boolean) => ({ [`POST ${API}/lookup`]: () => jsonResponse(200, { email: "a@example.com", expires_at: "2027-01-01T03:00:00Z", existing_account }) });
+const offer = offered(false);
 const signedIn = {
   [LOGIN]: () => jsonResponse(200, TOKEN),
   "GET /api/v1/auth/tenants": () => jsonResponse(200, [{ tenant_id: TENANT, name: "PT Alfa" }]),
@@ -100,8 +101,15 @@ describe("Daftar: isi data dari tautan", () => {
     release();
     await waitFor(() => expect(window.location.pathname).toBe("/org/companies"));
     expect(f.of(`POST ${API}/complete`).at(-1)?.body).toEqual({ token: "tok-1", full_name: "Sari", company_name: "PT Alfa", password: PASSWORD, industry: "services" });
-    expect(f.of(LOGIN).at(-1)?.body).toMatchObject({ email: "a@example.com", password: PASSWORD });
+    expect(f.of(LOGIN).at(-1)?.body).toMatchObject({ email: "a@example.com", password: PASSWORD, tenant_id: TENANT });
     expect(takeSignupToken()).toBe("");
+  });
+
+  it("akun yang belum terbukti: sebut akibatnya dan tawarkan masuk saja", async () => {
+    const f = open("/signup#token=tok-1", offered(true));
+    expect(await screen.findByText(/kata sandi baru menggantikan yang lama/)).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Masuk dengan akun itu" })).toHaveAttribute("href", "/login");
+    expect(await seriousViolations(f.view.container)).toEqual([]);
   });
 
   it("akun sudah dibuat tetapi gagal masuk otomatis: arahkan ke halaman masuk", async () => {

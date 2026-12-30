@@ -81,6 +81,8 @@ INVITATION_TTL = timedelta(days=3)
 MANAGE_PER_ACTOR = (60, 3600)
 EMAIL_PER_RECIPIENT = (5, 86400)  # lintas tenant: alamat orang lain tidak boleh dibanjiri
 EMAIL_PER_TENANT = (200, 86400)
+# Trial bisa dibuat siapa saja (ADR 0022): semua undangan dihitung, juga yang tautannya disalin.
+INVITES_PER_TRIAL = (20, 86400)
 TOKEN_PER_IP = (60, 900)
 _MAX_TOKEN_CHARS = 128
 _TENANTS = sa.table("tenants", sa.column("id"), sa.column("name"), sa.column("status"))
@@ -90,14 +92,6 @@ Channel = Literal["email", "link"]
 
 class InvitationRepository(TenantRepository[Invitation]):
     model = Invitation
-
-
-@dataclass(frozen=True, slots=True)
-class EmailDelivery:
-    """Kirim undangan lewat email dalam bahasa `lang`; `auth` = pencatat batas lajunya."""
-
-    auth: AuthService
-    lang: str
 
 
 @dataclass(frozen=True, slots=True)
@@ -123,7 +117,7 @@ class InvitationOffer:
     invited_by_name: str
     email: str
     expires_at: datetime
-    has_account: bool
+    has_account: bool | None
 
 
 @dataclass(frozen=True, slots=True)
@@ -198,14 +192,16 @@ async def list_pending(
 async def invite(
     session: AsyncSession,
     *,
+    auth: AuthService,
     actor_id: UUID,
     email: str,
     role_ids: Iterable[UUID],
     scope_all: bool,
     scopes: Iterable[ScopeSpec],
-    delivery: EmailDelivery | None,
+    email_lang: str | None,
 ) -> Invitation:
-    """Buat undangan; tanpa `delivery` tidak ada email (admin menyalin tautan)."""
+    """Buat undangan dan kirim emailnya dalam bahasa `email_lang`; `None` = tanpa email (admin
+    menyalin tautan). `auth` = pencatat batas laju."""
     email = normalize_email(email)
     wanted = {spec.key(): spec for spec in scopes}
     await _serialize_authz_changes(session)
@@ -216,8 +212,7 @@ async def invite(
         raise RecordReferenceInvalid()
     if await _is_listed(session, email):
         raise AlreadyMember()
-    if delivery is not None:
-        await _limit_email(delivery, email)
+    await _limit_sending(session, auth, email, by_email=email_lang is not None)
     membership = await create_membership(
         session, user_id=None, scope_all=scope_all, role_ids=role_ids, actor_id=actor_id
     )
@@ -229,18 +224,23 @@ async def invite(
         {"membership_id": membership.id, "email": email}
     )
     _audit(session, "created", actor_id, invitation)
-    if delivery is not None:
-        await _send(session, invitation, actor_id, delivery.lang)
+    if email_lang is not None:
+        await _send(session, invitation, actor_id, email_lang)
     return invitation
 
 
 async def resend(
-    session: AsyncSession, *, actor_id: UUID, invitation_id: UUID, delivery: EmailDelivery
+    session: AsyncSession,
+    *,
+    auth: AuthService,
+    actor_id: UUID,
+    invitation_id: UUID,
+    email_lang: str,
 ) -> Invitation:
     """Kirim ulang email dengan token baru; tautan di email sebelumnya langsung mati."""
     invitation, _ = await _manageable(session, actor_id, invitation_id)
-    await _limit_email(delivery, invitation.email)
-    await _send(session, invitation, actor_id, delivery.lang)
+    await _limit_sending(session, auth, invitation.email, by_email=True)
+    await _send(session, invitation, actor_id, email_lang)
     _audit(session, "resent", actor_id, invitation)
     return invitation
 
@@ -298,11 +298,18 @@ async def _manageable(
     return invitation, membership
 
 
-async def _limit_email(delivery: EmailDelivery, email: str) -> None:
+async def _limit_sending(
+    session: AsyncSession, auth: AuthService, email: str, *, by_email: bool
+) -> None:
     """Setelah guard dan sebelum menulis apa pun (lihat `enforce_rate`)."""
-    limit = delivery.auth.enforce_rate
-    await limit("invite-tenant", str(require_tenant_id()), EMAIL_PER_TENANT, commit=False)
-    await limit("invite-email", mailbox_of(email), EMAIL_PER_RECIPIENT, commit=False)
+    tenant = str(require_tenant_id())
+    if (await EntitlementService(session).current()).status == "trial":
+        await auth.enforce_rate("invite-trial", tenant, INVITES_PER_TRIAL, commit=False)
+    if by_email:
+        await auth.enforce_rate("invite-tenant", tenant, EMAIL_PER_TENANT, commit=False)
+        await auth.enforce_rate(
+            "invite-email", mailbox_of(email), EMAIL_PER_RECIPIENT, commit=False
+        )
 
 
 async def _is_listed(session: AsyncSession, email: str) -> bool:
@@ -469,7 +476,11 @@ async def look_up(auth: AuthService, token: str, meta: RequestMeta) -> Invitatio
             invited_by_name=plain_name(inviter or ""),
             email=email,
             expires_at=usable.expires_at,
-            has_account=await _has_account(auth.session, email),
+            # Tautan salinan bisa dibuka pembuatnya sendiri: tanpa ini admin tenant mana pun bisa
+            # memeriksa email orang lain (#384). Token dari email hanya sampai ke pemiliknya.
+            has_account=(
+                await _has_account(auth.session, email) if usable.channel == "email" else None
+            ),
         )
         await auth.session.commit()  # lepas kunci baris dari `_check_issuer`
         return offer
@@ -484,9 +495,7 @@ async def register(
     await auth.enforce_rate("invite-ip", ip_rate_key(meta.ip_address), TOKEN_PER_IP)
     tenant_id = _tenant_of(token)
     with tenant_context(tenant_id):
-        usable = await _peek(session, token)
-        if await _has_account(session, usable.invitation.email):
-            raise InvitationAccountExists()
+        await _peek(session, token)
         await session.commit()  # tidak menahan koneksi selama Argon2; dicek ulang di bawah kunci
     password_hash = await hash_new_password(password)
     with tenant_context(tenant_id):
@@ -501,7 +510,10 @@ async def register(
                     locale=lang,
                     email_verified=usable.channel == "email",
                 )
-        except IntegrityError:  # akun dibuat bersamaan, mis. undangan dari tenant lain
+        except IntegrityError:
+            # Sengaja baru ketahuan di sini: memeriksa akun lebih awal membuat setiap kegagalan
+            # sesudahnya (kata sandi, undangan dicabut, Trial habis) menjadi cara menebak email
+            # yang punya akun tanpa membuat akun (#384).
             raise InvitationAccountExists() from None
     await _activate(session, tenant_id, usable, user.id)
     await session.commit()

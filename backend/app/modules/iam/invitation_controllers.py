@@ -19,7 +19,7 @@ from app.modules.auth.services import AuthService
 from app.modules.iam import invitations
 from app.modules.iam.access import AccessContext, require_permission
 from app.modules.iam.emails import invitation_url
-from app.modules.iam.invitations import EmailDelivery, PendingInvitation
+from app.modules.iam.invitations import PendingInvitation
 from app.modules.iam.members import Viewer
 from app.modules.iam.schemas import (
     InvitationAccepted,
@@ -95,12 +95,13 @@ async def create_invitation(
     await auth.enforce_rate("invite-actor", str(access.user_id), invitations.MANAGE_PER_ACTOR)
     invitation = await invitations.invite(
         session,
+        auth=auth,
         actor_id=access.user_id,
         email=body.email,
         role_ids=body.role_ids,
         scope_all=body.scope_all,
         scopes=[ScopeSpec(**scope.model_dump()) for scope in body.scopes],
-        delivery=EmailDelivery(auth, _lang(request)) if body.send_email else None,
+        email_lang=_lang(request) if body.send_email else None,
     )
     out = await _read_one(session, access, invitation.id)
     await session.commit()
@@ -114,9 +115,10 @@ async def resend_invitation(
     await auth.enforce_rate("invite-actor", str(access.user_id), invitations.MANAGE_PER_ACTOR)
     invitation = await invitations.resend(
         session,
+        auth=auth,
         actor_id=access.user_id,
         invitation_id=invitation_id,
-        delivery=EmailDelivery(auth, _lang(request)),
+        email_lang=_lang(request),
     )
     out = await _read_one(session, access, invitation.id)
     await session.commit()

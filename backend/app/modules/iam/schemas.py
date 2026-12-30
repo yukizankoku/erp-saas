@@ -305,7 +305,8 @@ class InvitationRegister(InvitationToken):
 
 
 class InvitationOfferRead(BaseModel):
-    """`has_account`: true = masuk dulu lalu `accept`; false = `register`."""
+    """`has_account`: true = masuk dulu lalu `accept`; false = `register`. null pada tautan yang
+    disalin admin: tawarkan keduanya (#384)."""
 
     model_config = ConfigDict(from_attributes=True)
 
@@ -313,7 +314,7 @@ class InvitationOfferRead(BaseModel):
     invited_by_name: str
     email: str
     expires_at: datetime
-    has_account: bool
+    has_account: bool | None
 
 
 class InvitationAccepted(BaseModel):
@@ -338,10 +339,14 @@ class SignupToken(BaseModel):
 
 
 class SignupOffer(BaseModel):
+    """`existing_account`: email ini sudah punya akun yang belum terbukti miliknya; melanjutkan
+    mengganti kata sandinya dan mengeluarkan semua perangkat."""
+
     model_config = ConfigDict(from_attributes=True)
 
     email: str
     expires_at: datetime
+    existing_account: bool
 
 
 class SignupComplete(SignupToken):

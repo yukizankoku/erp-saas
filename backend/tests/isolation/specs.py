@@ -17,6 +17,7 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.adapters.storage import MemoryStorage, UrlSigner
+from app.core.config import get_settings
 from app.core.ids import uuid7
 from app.core.modules.manifest import MenuItem, ModuleManifest
 from app.core.modules.registry import ModuleRegistry
@@ -37,6 +38,8 @@ from app.modules.approval.permissions import (
 )
 from app.modules.approval.repositories import RequestRepository
 from app.modules.approval.service import ApprovalService
+from app.modules.auth.controllers import get_access_token_codec
+from app.modules.auth.services import AuthService
 from app.modules.currency.permissions import CURRENCY_CONFIGURE, CURRENCY_VIEW
 from app.modules.currency.service import CurrencyService
 from app.modules.iam import invitations as iam_invitations
@@ -1749,12 +1752,13 @@ async def _invitation(env: SeedEnv) -> UUID:
         with tenant_context(env.tenant_id, user_id=env.world.owner_id):
             row = await iam_invitations.invite(
                 session,
+                auth=AuthService(session, get_access_token_codec(), get_settings()),
                 actor_id=env.world.owner_id,
                 email=f"iso-{uuid7().hex}@example.com",
                 role_ids=[],
                 scope_all=True,
                 scopes=[],
-                delivery=None,
+                email_lang=None,
             )
             invitation_id = row.id
             await session.commit()

@@ -18,7 +18,7 @@ from app.core.config import get_settings
 from app.core.email_outbox import OutboxDispatcher, render_template
 from app.modules.auth.services import prune_expired_signups
 from app.modules.iam.signup import tenant_slug
-from tests.integration.iam_helpers import PASSWORD, new_user
+from tests.integration.iam_helpers import PASSWORD, add_member, build_world, new_user
 from tests.integration.test_auth import auth_tables  # noqa: F401
 from tests.integration.test_iam import (  # noqa: F401
     Factory,
@@ -101,6 +101,7 @@ async def test_signup_creates_account_tenant_roles_and_trial(
     assert await _rows(admin_engine, "SELECT id FROM users WHERE email = :e", e=email) == []
     offer = await opened.post(f"{API}/lookup", json={"token": token})
     assert offer.json()["email"] == email and offer.headers["cache-control"] == "no-store"
+    assert offer.json()["existing_account"] is False
     done = await _complete(opened, token)
     assert done.status_code == 201, done.text
     tenant_id = done.json()["tenant_id"]
@@ -164,19 +165,92 @@ async def test_only_the_latest_unexpired_link_works(
     assert (await _complete(opened, new)).json()["code"] == "iam.signup_invalid"
 
 
-async def test_account_made_meanwhile_is_never_taken_over(
-    opened: httpx.AsyncClient, admin_engine: AsyncEngine
+@pytest.mark.parametrize(
+    ("active", "proven"), [(True, True), (False, False)], ids=["proven", "disabled"]
+)
+async def test_proven_or_disabled_account_is_never_taken_over(
+    opened: httpx.AsyncClient, admin_engine: AsyncEngine, active: bool, proven: bool
 ) -> None:
+    """Juga bila akunnya baru ada setelah tautannya dikirim."""
     email, company = _email(), f"PT {uuid4().hex}"
     token = await _token(opened, admin_engine, email)
     async with admin_engine.begin() as conn:
-        sql = "INSERT INTO users (id, email, password_hash) VALUES (:i, :e, 'asli')"
-        await conn.execute(text(sql), {"i": uuid4(), "e": email})
+        sql = (
+            "INSERT INTO users (id, email, password_hash, is_active, email_verified_at) "
+            "VALUES (:i, :e, 'asli', :a, CASE WHEN :p THEN now() END)"
+        )
+        await conn.execute(text(sql), {"i": uuid4(), "e": email, "a": active, "p": proven})
+    await opened.post(API, json={"email": email})
+    assert (await _outbox(admin_engine, email))[-1]["template"] == "iam.signup_existing"
     refused = await _complete(opened, token, company_name=company)
     assert (refused.status_code, refused.json()["code"]) == (409, "iam.signup_account_exists")
     users = await _rows(admin_engine, "SELECT password_hash FROM users WHERE email = :e", e=email)
     assert users == [{"password_hash": "asli"}]
     assert await _tenants_named(admin_engine, company) == 0
+
+
+async def test_signing_up_claims_an_account_someone_else_made(
+    app: Any, opened: httpx.AsyncClient, admin_engine: AsyncEngine
+) -> None:
+    """#384: akun yang dibuat orang lain lewat tautan undangan tidak menghalangi pemilik emailnya,
+    dan pembuatnya kehilangan kata sandi, sesi, token reset, dan MFA-nya."""
+    world = await build_world(admin_engine)
+    user_id, email, member_id, _ = await add_member(admin_engine, world.tenant_id, permissions=[])
+    async with admin_engine.begin() as conn:
+        await conn.execute(
+            text("UPDATE users SET email_verified_at = NULL WHERE id = :u"), {"u": user_id}
+        )
+    credentials = {"email": email, "password": PASSWORD}
+    theirs = await opened.post("/api/v1/auth/login", json=credentials | {"client": "mobile"})
+    assert theirs.status_code == 200, theirs.text
+    async with admin_engine.begin() as conn:
+        sql = "INSERT INTO user_mfa (user_id, secret_enc, enabled_at) VALUES (:u, 'x', now())"
+        await conn.execute(text(sql), {"u": user_id})
+    await opened.post("/api/v1/auth/password-reset/request", json={"email": email})
+    reset = (await _outbox(admin_engine, email))[-1]["params"]["token"]
+
+    token = await _token(opened, admin_engine, email)
+    offer = await opened.post(f"{API}/lookup", json={"token": token})
+    assert offer.json()["existing_account"] is True
+    done = await _complete(opened, token, password="kata sandi pemilik asli")
+    assert done.status_code == 201, done.text
+    tenant_id = done.json()["tenant_id"]
+
+    notice = (await _outbox(admin_engine, email))[-1]
+    assert notice["template"] == "auth.password_changed" and notice["params"]["mfa_removed"] is True
+
+    old = await opened.post("/api/v1/auth/login", json=credentials)
+    assert old.status_code == 401
+    bearer = {"Authorization": f"Bearer {theirs.json()['access_token']}"}
+    assert (await opened.get("/api/v1/auth/me", headers=bearer)).status_code == 401
+    replay = {"token": reset, "new_password": "kata sandi orang lain 2"}
+    refused = await opened.post("/api/v1/auth/password-reset/confirm", json=replay)
+    assert refused.status_code == 400
+    mine = {"email": email, "password": "kata sandi pemilik asli", "tenant_id": tenant_id}
+    login = await opened.post("/api/v1/auth/login", json=mine)
+    assert login.status_code == 200 and "access_token" in login.json(), login.text  # tanpa MFA
+    (user,) = await _rows(
+        admin_engine,
+        "SELECT full_name, email_verified_at IS NOT NULL AS proven, "
+        "(SELECT enabled_at FROM user_mfa WHERE user_id = u.id) AS mfa, "
+        "(SELECT status FROM iam_memberships WHERE id = :m) AS elsewhere "
+        "FROM users u WHERE id = :u",
+        u=user_id,
+        m=member_id,
+    )
+    # keanggotaan lamanya tetap: bisa jadi itu memang tempat ia bekerja
+    assert user == {
+        "full_name": "Sari Pemilik", "proven": True, "mfa": None, "elsewhere": "active",
+    }  # fmt: skip
+    events = await _rows(
+        admin_engine, "SELECT event_type FROM security_events WHERE user_id = :u", u=user_id
+    )
+    assert {"signup.account_claimed", "signup.completed", "mfa.disabled"} <= {
+        e["event_type"] for e in events
+    }
+    # sekarang terbukti: pendaftaran berikutnya hanya diajak masuk
+    await opened.post(API, json={"email": email})
+    assert (await _outbox(admin_engine, email))[-1]["template"] == "iam.signup_existing"
 
 
 async def test_one_link_makes_one_tenant_even_in_parallel(
