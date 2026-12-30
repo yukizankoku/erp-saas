@@ -24,9 +24,11 @@ lalu pindah ke VPS tanpa menulis ulang.
 - Adapter fase awal terbatas (tanpa WebSocket/worker permanen) — fitur realtime/job berat menyesuaikan.
 
 **Addendum (#370), ukuran permintaan:** body HTTP dibatasi 1 MiB sebelum isinya dibaca (`framework/body_limit.py`); lebih
-dari itu 413 `request.body_too_large`. Rute boleh memakai batas lain lewat `max_body_size` bawaan FastAPI, misalnya `/views`
-64 KiB. Rute yang membaca body mentah sendiri (impor, foto) memakai `SELF_LIMITED` dan wajib punya batasnya sendiri; daftarnya
-dijaga `tests/test_body_limit.py`.
+dari itu 413 `request.body_too_large`, dan aksinya tidak dijalankan. Rute boleh memakai batas lain lewat `max_body_size` bawaan
+FastAPI: `/views` 64 KiB, dan 16 KiB untuk rute yang terbuka tanpa akun, karena body-nya dibaca sebelum pembatas laju. Rute yang
+membaca body mentah sendiri (impor, foto) memakai `SELF_LIMITED` (plafon 32 MiB) dan wajib punya batasnya sendiri. Aturan ini dijaga
+`tests/test_body_limit.py`. Belum ditangani: respons streaming yang sudah mulai saat batas terlampaui terputus dengan traceback;
+bereskan sebelum ekspor dijadikan streaming.
 
 ## Alternatif yang ditolak
 - Microservices (terlalu berat untuk tim & biaya awal) · Django (ORM sendiri, bertentangan dengan SQLAlchemy/Alembic) ·

@@ -22,7 +22,7 @@ from app.core.iam.markers import authenticated_only, public_endpoint
 from app.core.ports.providers import get_access_token_codec, get_field_cipher
 from app.core.security.field_crypto import FieldCipher
 from app.core.security.tokens import AccessTokenCodec
-from app.framework.body_limit import SELF_LIMITED
+from app.framework.body_limit import PUBLIC_BODY_BYTES, SELF_LIMITED
 from app.framework.errors import preferred_language
 from app.modules.auth import jobs as _jobs  # noqa: F401  (mendaftarkan job auth.*)
 from app.modules.auth.errors import (
@@ -75,7 +75,7 @@ _JPEG: dict[str, Any] = {"image/jpeg": {"schema": {"type": "string", "format": "
 PHOTO_BODY: dict[str, Any] = {"requestBody": {"required": True, "content": _JPEG}}
 PHOTO_CONTENT: dict[int | str, dict[str, Any]] = {200: {"content": _JPEG}}
 
-router = APIRouter(prefix="/auth", tags=["auth"])
+router = APIRouter(prefix="/auth", tags=["auth"], max_body_size=PUBLIC_BODY_BYTES)
 _bearer = HTTPBearer(auto_error=False)
 
 

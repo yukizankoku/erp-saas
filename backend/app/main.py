@@ -19,7 +19,7 @@ from app.core.ports.providers import warn_unsafe_backends
 from app.core.tenancy import session as _tenancy_session  # noqa: F401
 from app.framework.attachments import gc as _attachments_gc  # noqa: F401  (daftar job handler)
 from app.framework.audit.middleware import AuditContextMiddleware, internal_error_response
-from app.framework.body_limit import BodyLimitMiddleware
+from app.framework.body_limit import BodyLimitMiddleware, refuse_oversized
 from app.framework.documents import check_documents
 from app.framework.errors import register_record_error_handlers
 from app.framework.local_storage import local_storage_routes_enabled
@@ -77,6 +77,7 @@ def create_app() -> FastAPI:
         openapi_url=f"{settings.api_prefix}/openapi.json",
         docs_url=f"{settings.api_prefix}/docs",
         redoc_url=None,
+        dependencies=[Depends(refuse_oversized)],
     )
     register_record_error_handlers(app)
     app.add_exception_handler(Exception, internal_error_response)

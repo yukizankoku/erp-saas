@@ -4,19 +4,30 @@ Penghitungannya milik Starlette (`RequestBodyLimitMiddleware`); di sini hanya ba
 galatnya sebagai Problem Details. Rute atau router mengganti batasnya lewat `max_body_size`.
 """
 
-import sys
-
 from starlette.datastructures import Headers
-from starlette.middleware.body_limit import RequestBodyLimitMiddleware
+from starlette.middleware.body_limit import MAX_BODY_SIZE_SCOPE_KEY, RequestBodyLimitMiddleware
 from starlette.requests import Request
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from app.framework.errors import PROBLEM_JSON, RequestBodyTooLarge, problem_response
 
-MAX_BODY_BYTES = 1024 * 1024
-# `max_body_size` untuk rute yang membaca `request.stream()` sendiri, dengan batas dan galatnya
-# sendiri (impor, foto, storage lokal). Daftarnya dijaga `tests/test_body_limit.py`.
-SELF_LIMITED = sys.maxsize
+MIB = 1024 * 1024
+MAX_BODY_BYTES = MIB
+# Rute yang terbuka tanpa akun: JSON dibaca sebelum pembatas laju, dan 1 MiB kunci asing memakan
+# setengah detik CPU.
+PUBLIC_BODY_BYTES = 16 * 1024
+# Rute yang membaca `request.stream()` sendiri, dengan batas dan galatnya sendiri (impor, foto,
+# storage lokal). Plafonnya di atas ukuran lampiran, untuk rute yang lupa membatasi diri.
+# Daftar rutenya dijaga `tests/test_body_limit.py`.
+SELF_LIMITED = 32 * MIB
+
+
+async def refuse_oversized(request: Request) -> None:
+    """Dependency semua rute: tanpa ini, rute yang tidak membaca body (mis. hapus) dijalankan dulu,
+    lalu Starlette menggantikan jawabannya dengan 413 padahal aksinya sudah tersimpan."""
+    declared = request.headers.get("content-length", "")
+    if declared.isdecimal() and int(declared) > request.scope[MAX_BODY_SIZE_SCOPE_KEY]:
+        raise RequestBodyTooLarge(RequestBodyTooLarge.code)
 
 
 class BodyLimitMiddleware:
