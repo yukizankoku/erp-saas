@@ -456,7 +456,7 @@
   "notifications.preferences": "Preferensi notifikasi",
   "notifications.preferences.intro": "Pilih jenis kejadian dan kanal yang ingin Anda terima.",
   "notifications.preferences.empty": "Belum ada jenis notifikasi.",
-  "notifications.email_unverified": "Alamat email Anda belum diverifikasi, jadi notifikasi hanya tampil di aplikasi. Untuk memverifikasinya, keluar lalu pilih \"Lupa kata sandi?\" di halaman masuk. Setelah itu semua sesi Anda ditutup, dan verifikasi dua langkah, bila aktif, perlu dipasang lagi.",
+  "notifications.email_unverified": "Alamat email {email} belum diverifikasi, jadi notifikasi hanya tampil di aplikasi. Jika alamat itu bukan milik Anda, hubungi admin dan jangan lanjutkan. Untuk memverifikasinya, keluar lalu pilih \"Lupa kata sandi?\" di halaman masuk. Setelah itu semua sesi Anda ditutup, dan verifikasi dua langkah, bila aktif, perlu dipasang lagi.",
   "notifications.channels": "Jenis kejadian dan kanal",
   "notifications.channel.in_app": "Di aplikasi",
   "notifications.channel.email": "Email",

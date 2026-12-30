@@ -1,6 +1,7 @@
 import { Button, Select } from "@erp/ui";
 import { useEffect, useState } from "react";
 
+import { useAuth } from "../auth/AuthProvider";
 import { useErrorMessage } from "../auth/errors";
 import { FormError } from "../auth/Field";
 import { useI18n } from "../i18n-context";
@@ -14,6 +15,7 @@ const hhmm = (v: string | null): string => (v ? v.slice(0, 5) : "");
 export default function NotificationPreferences() {
   const { t } = useI18n();
   const errorMessage = useErrorMessage();
+  const { user } = useAuth();
   const api = useNotificationsApi();
   const [prefs, setPrefs] = useState<PreferenceItem[] | null>(null);
   const [emailVerified, setEmailVerified] = useState(true);
@@ -78,7 +80,7 @@ export default function NotificationPreferences() {
         <Link to="/notifications" className="text-primary underline">{t("notifications.title")}</Link>
       </div>
       <p className="mt-1 mb-4 text-muted">{t("notifications.preferences.intro")}</p>
-      {emailVerified ? null : <p role="note" className="mb-4 rounded-md bg-warning-bg p-3 text-warning">{t("notifications.email_unverified")}</p>}
+      {emailVerified ? null : <p role="note" className="mb-4 break-words rounded-md bg-warning-bg p-3 text-warning">{t("notifications.email_unverified", { email: user?.email ?? "" })}</p>}
       <FormError message={error} />
       <p role="status" className="mb-2 text-success">{notice}</p>
       {prefs === null ? (

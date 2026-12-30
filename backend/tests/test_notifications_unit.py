@@ -199,6 +199,11 @@ def test_customer_values_are_cleaned_for_email_unless_marked_ours() -> None:
     payload = {"actor_name": "a.example", "document_label": "", "document_type": "contacts.contact"}
     body = events.render("approval.rejected", "en", payload, clean=plain_name)[1]
     assert body == "a. example rejected - (Contact)."
+    unknown = payload | {"document_type": "contacts.contact2"}  # kode tanpa nama juga bisa jadi URL
+    assert (
+        "(contacts. contact2)"
+        in events.render("approval.rejected", "en", unknown, clean=plain_name)[1]
+    )
     assert "a.example" in events.render("approval.rejected", "en", payload)[1]  # di aplikasi: utuh
     ours = {"title": "Baru", "message": "Baca https://app.example/x\nTerima kasih. " * 4}
     assert events.render("system.announcement", "id", ours, clean=plain_name)[1] == ours["message"]

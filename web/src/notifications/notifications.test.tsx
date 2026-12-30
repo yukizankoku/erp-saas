@@ -139,7 +139,7 @@ describe("halaman notifikasi", () => {
     setup({ "GET /api/v1/notifications/preferences": () => jsonResponse(200, { items: [], email_verified: false }) });
     window.history.pushState(null, "", "/notifications/preferences");
     render(<App />);
-    expect(await screen.findByRole("note")).toHaveTextContent(/belum diverifikasi.*Lupa kata sandi\?/);
+    expect(await screen.findByRole("note")).toHaveTextContent(/a@example\.com belum diverifikasi.*bukan milik Anda.*Lupa kata sandi\?/);
     expect(await seriousViolations(document.body)).toEqual([]);
   });
 

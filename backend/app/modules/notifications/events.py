@@ -29,7 +29,8 @@ class EventType:
     # Pengecualian jam tenang (mis. keamanan): email tetap dikirim segera.
     bypass_quiet_hours: bool = False
     names: Mapping[str, Callable[[str, str], str]] = field(default_factory=dict)
-    # Kunci payload berisi teks kami sendiri, bukan isian pelanggan: utuh di email.
+    # Kunci payload berisi teks kami sendiri, bukan isian pelanggan: utuh di email. Pemanggilnya
+    # hanya boleh kode platform, tidak pernah admin tenant.
     ours: frozenset[str] = frozenset()
 
 
@@ -85,9 +86,9 @@ class EventRegistry:
         named = {
             k: name(str(payload[k]), language) for k, name in event.names.items() if k in payload
         }
+        payload = payload | named
         if clean is not None:
             payload = {k: v if k in event.ours else clean(str(v)) for k, v in payload.items()}
-        payload = payload | named
         return _format(event.title[language], payload), _format(event.body[language], payload)
 
 
