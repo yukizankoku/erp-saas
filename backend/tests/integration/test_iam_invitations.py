@@ -205,7 +205,8 @@ async def test_email_and_link_tokens_are_separate(
     assert mail["template"] == "iam.invitation"
     message = render_template(get_settings(), mail["template"], email, mail["params"])
     first = mail["params"]["token"]
-    assert f"/accept-invite#token={first}" in message.text and 'join "T" on' in message.text
+    assert f"/accept-invite#token={first}" in message.text and "\nTenant: T\n" in message.text
+    assert f"\nInvited by: {mail['params']['inviter']}\n" in message.text
     assert first != link
     for token in (first, link):
         assert (await client.post(f"{API}/lookup", json={"token": token})).status_code == 200

@@ -118,7 +118,7 @@ class InvitationOffer:
     """Yang dilihat pemegang token sebelum menerima."""
 
     tenant_name: str
-    invited_by_name: str | None
+    invited_by_name: str
     email: str
     expires_at: datetime
     has_account: bool
@@ -344,6 +344,11 @@ async def _issue(
     return token, expires_at
 
 
+async def _user_name(session: AsyncSession, user_id: UUID) -> str | None:
+    name: str | None = await session.scalar(sa.select(User.full_name).where(User.id == user_id))
+    return name
+
+
 async def _send(session: AsyncSession, invitation: Invitation, actor_id: UUID, lang: str) -> None:
     token, expires_at = await _issue(session, invitation, "email", actor_id)
     tenant = await session.scalar(
@@ -353,7 +358,13 @@ async def _send(session: AsyncSession, invitation: Invitation, actor_id: UUID, l
         session,
         template=INVITATION,
         recipient=invitation.email,
-        params={"token": token, "lang": lang, "tenant": tenant, "days": INVITATION_TTL.days},
+        params={
+            "token": token,
+            "lang": lang,
+            "tenant": tenant,
+            "inviter": await _user_name(session, actor_id),
+            "days": INVITATION_TTL.days,
+        },
         expires_at=expires_at,
     )
 
@@ -453,12 +464,10 @@ async def look_up(auth: AuthService, token: str, meta: RequestMeta) -> Invitatio
         usable = await _peek(auth.session, token)
         email = usable.invitation.email
         # Pembuat token ini, bukan pembuat undangan: tautan bisa disalin ulang oleh admin lain.
-        inviter = await auth.session.scalar(
-            sa.select(User.full_name).where(User.id == usable.issued_by)
-        )
+        inviter = await _user_name(auth.session, usable.issued_by)
         offer = InvitationOffer(
             tenant_name=plain_name(usable.tenant_name),
-            invited_by_name=plain_name(inviter) if inviter else None,
+            invited_by_name=plain_name(inviter or ""),
             email=email,
             expires_at=usable.expires_at,
             has_account=await _has_account(auth.session, email),

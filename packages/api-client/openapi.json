@@ -3573,15 +3573,8 @@
             "type": "boolean"
           },
           "invited_by_name": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Invited By Name"
+            "title": "Invited By Name",
+            "type": "string"
           },
           "tenant_name": {
             "title": "Tenant Name",

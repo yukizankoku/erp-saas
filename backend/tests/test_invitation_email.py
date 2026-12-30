@@ -5,10 +5,10 @@ import re
 import pytest
 
 from app.core.config import get_settings
-from app.modules.iam.emails import MAX_NAME, plain_name, render_invitation
+from app.modules.iam.emails import MAX_NAME, NO_NAME, plain_name, render_invitation
 
 # Yang dijadikan tautan oleh aplikasi email: skema, atau titik yang diapit huruf/angka.
-LINK = re.compile(r"[a-z]+:/|\w[.\u3002]\w", re.IGNORECASE)
+LINK = re.compile(r"[a-z]+:\S|//|\\|\w[.\u3002]\w", re.IGNORECASE)
 
 
 @pytest.mark.parametrize(
@@ -30,6 +30,14 @@ LINK = re.compile(r"[a-z]+:/|\w[.\u3002]\w", re.IGNORECASE)
         ("https:\u200b//evil.example", "https evil. example"),
         ("https:/\u200b/evil.example", "https evil. example"),
         ("T\u202e\nX", "T X"),
+        ("Budi, S.H., M.Kn.", "Budi, S. H., M. Kn."),
+        ("mailto:a@evil.example", "mailto: a@evil. example"),
+        ("\\\\evil.example\\share", "evil. example share"),
+        ("https:/evil", "https: /evil"),
+        ("//", NO_NAME),
+        ("\u3164", NO_NAME),
+        ("\u2800\u200b", NO_NAME),
+        ("", NO_NAME),
     ],
 )
 def test_names_cannot_become_links(name: str, expected: str) -> None:
@@ -45,9 +53,17 @@ def test_long_names_are_cut_after_cleaning() -> None:
 @pytest.mark.parametrize("lang", ["id", "en"])
 def test_the_only_link_in_the_email_is_ours(lang: str) -> None:
     settings = get_settings()
-    params = {"lang": lang, "token": "tok", "days": 3, "tenant": "Klik https://evil.example/x"}
+    tenant = 'PT Bank X". Klik https://evil.example/x "'
+    params = {"lang": lang, "token": "tok", "days": 3, "tenant": tenant, "inviter": "Rina"}
     body = render_invitation(settings, "a@example.com", params).text
     assert re.findall(r"\S+://\S+", body) == [
         f"{settings.web_base_url.rstrip('/')}/accept-invite#token=tok"
     ]
-    assert '"Klik https evil. example/x"' in body
+    # nama di baris sendiri: tidak bisa menutup kutipan lalu menyambung kalimat kami
+    assert '\nTenant: PT Bank X". Klik https evil. example/x "\n' in body
+    assert re.search(r"\n(Pengundang|Invited by): Rina\n", body)
+    del params["inviter"]  # antrean dari versi sebelumnya
+    assert re.search(
+        r"\n(Pengundang|Invited by): -\n",
+        render_invitation(settings, "a@example.com", params).text,
+    )

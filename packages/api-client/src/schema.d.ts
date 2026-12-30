@@ -3454,7 +3454,7 @@ export interface components {
             /** Has Account */
             has_account: boolean;
             /** Invited By Name */
-            invited_by_name: string | null;
+            invited_by_name: string;
             /** Tenant Name */
             tenant_name: string;
         };
