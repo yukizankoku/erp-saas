@@ -9,6 +9,7 @@ from typing import Any, NoReturn
 from uuid import UUID
 
 import sqlalchemy as sa
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.tenancy.session import ensure_tenant_bound
 from app.framework.repository import TenantRepository
@@ -102,6 +103,16 @@ class NotificationRepository(_NoCreate, TenantRepository[Notification]):
             .execution_options(synchronize_session="fetch")
         )
         return int(getattr(result, "rowcount", 0) or 0)
+
+
+async def lock_preferences(session: AsyncSession, user_id: UUID) -> None:
+    """Serialkan perubahan preferensi dan jam tenang satu user sampai transaksi selesai. Tanpa ini
+    dua penyimpanan pertama yang bersamaan sama-sama INSERT, dan yang kedua gagal."""
+    tenant_id = await ensure_tenant_bound(session)
+    await session.execute(
+        sa.text("SELECT pg_advisory_xact_lock(hashtextextended(:k, 0))"),
+        {"k": f"notification-preferences:{tenant_id}:{user_id}"},
+    )
 
 
 class PreferenceRepository(_OwnerOnly, TenantRepository[NotificationPreference]):

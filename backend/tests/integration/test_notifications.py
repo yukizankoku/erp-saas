@@ -5,6 +5,7 @@ tenant yang sama); (2) preferensi email mati -> tidak ada email/job; (3) event d
 ditunda sampai akhir jam tenang.
 """
 
+import asyncio
 from collections.abc import AsyncIterator
 from datetime import UTC, datetime, time
 from typing import Any
@@ -27,6 +28,7 @@ from app.core.security.tokens import AccessTokenCodec
 from app.core.tenancy.context import tenant_context
 from app.framework.errors import RecordNotFound
 from app.main import create_app
+from app.modules.notifications import controllers as ntf_controllers
 from app.modules.notifications import jobs as ntf_jobs
 from app.modules.notifications.errors import UnknownEventType
 from app.modules.notifications.service import (
@@ -518,6 +520,57 @@ async def test_api_preferences_and_quiet_hours_roundtrip(
         "/api/v1/notifications/quiet-hours", json={"start": "22:00"}, headers=h1
     )
     assert half.status_code == 422
+
+
+async def test_first_saves_at_the_same_time_do_not_collide(
+    env: Env, world: World, admin_engine: AsyncEngine
+) -> None:
+    """Dua tab menyimpan untuk pertama kalinya (#383): yang kedua menunggu, lalu mengubah."""
+    u1, _ = await _member(admin_engine, world.tenant_id)
+    first_wrote = asyncio.Event()
+
+    async def save(email: bool, *, first: bool) -> None:
+        async with app_session(env.factory, world.tenant_id) as session:
+            svc = env.service(session)
+            if not first:
+                await first_wrote.wait()
+            await svc.set_quiet_hours(u1, QuietHours(time(22), time(7), "Asia/Jakarta"))
+            await svc.set_preferences(u1, [PreferenceView(EVENT, in_app=True, email=email)])
+            if first:
+                first_wrote.set()
+                await asyncio.sleep(0.3)  # beri waktu simpanan kedua untuk sampai di kunci
+            await session.commit()
+
+    await asyncio.gather(save(True, first=True), save(False, first=False))
+    async with app_session(env.factory, world.tenant_id) as session:
+        saved = await env.service(session).get_preferences(u1)
+        assert next(p.email for p in saved if p.event_type == EVENT) is False
+
+
+async def test_api_changing_settings_is_rate_limited_per_user(
+    api: tuple[Any, httpx.AsyncClient],
+    world: World,
+    admin_engine: AsyncEngine,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(ntf_controllers, "CHANGES_PER_USER", (2, 3600))
+    _, client = api
+    u1, e1 = await _member(admin_engine, world.tenant_id)
+    u2, e2 = await _member(admin_engine, world.tenant_id)
+    h1, h2 = await _auth(api, u1, e1, world.tenant_id), await _auth(api, u2, e2, world.tenant_id)
+    prefs = {"items": [{"event_type": EVENT, "in_app": True, "email": False}]}
+    quiet = {"start": "22:00", "end": "07:00", "timezone": "Asia/Jakarta"}
+
+    async def save(headers: dict[str, str], path: str, body: dict[str, Any]) -> int:
+        url = f"/api/v1/notifications/{path}"
+        return (await client.put(url, json=body, headers=headers)).status_code
+
+    assert await save(h1, "preferences", prefs) == 200
+    assert await save(h1, "quiet-hours", quiet) == 200
+    assert await save(h1, "preferences", prefs) == 429
+    assert await save(h1, "quiet-hours", quiet) == 429
+    assert await save(h2, "preferences", prefs) == 200  # dihitung per pengguna
+    assert (await client.get("/api/v1/notifications/preferences", headers=h1)).status_code == 200
 
 
 async def test_every_member_manages_only_their_own_notifications_without_a_permission(
