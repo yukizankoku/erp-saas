@@ -3,6 +3,7 @@
 import csv
 import io
 import itertools
+import re
 import time
 import zipfile
 from datetime import date, datetime, timedelta
@@ -850,6 +851,38 @@ def test_a_value_survives_export_then_import(text):
     from app.framework.imx.escape import escape_formula
 
     assert cell_to_text(escape_formula(text)) == text
+
+
+@pytest.mark.parametrize("fmt", ["csv", "xlsx"])
+@pytest.mark.parametrize(
+    "text",
+    [
+        "Catatan\n- satu\n+ dua\n=3\n@empat",
+        "Windows\r\n- satu\r\n\r\n  - menjorok",
+        "Cabang;=cmd\t-1",
+        'kutip\n"=1\n\'"-2\n"\'+3',
+        "aslinya berkutip\n'=1\n''-2\n't Hart",
+        "'=1",
+        "''+62",
+        "=1\n'=2",
+    ],
+)
+def test_multiline_text_survives_export_then_import(text, fmt):
+    spec = SheetSpec("Data", (ColumnSpec("a", "-Catatan"), ColumnSpec("b", "B")), import_keys=())
+    write = write_rows_csv if fmt == "csv" else write_rows_xlsx
+    parsed = parse_upload(write(spec, [{"a": text, "b": text}], allowed=ALL_COLUMNS))
+    assert parsed.header == ["-Catatan", "B"]
+    ((_, cells),) = parsed.rows
+    expected = text if fmt == "csv" else text.replace("\r\n", "\n")  # begitulah XML menyimpannya
+    assert [cell_to_text(cell) for cell in cells] == [expected, expected]
+
+
+@pytest.mark.parametrize("value", ["a\n=1", "a;=1", 'a;"=1', "a;'=1", "a\t\uff1d1", "'=1;=1"])
+def test_every_csv_segment_that_starts_a_formula_is_quoted(value):
+    from app.framework.imx.escape import safe_csv_cell
+
+    for part in re.split(r"[;\t\r\n]", safe_csv_cell(value)):
+        assert not part.lstrip('"').startswith(("=", "\uff1d"))
 
 
 def test_escape_other_types_str():

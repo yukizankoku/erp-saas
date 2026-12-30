@@ -14,7 +14,7 @@ from decimal import Decimal
 from typing import Any
 
 from app.framework.errors import ImxError
-from app.framework.imx.escape import unescape_formula
+from app.framework.imx.escape import unescape_csv_segments, unescape_formula
 from app.framework.imx.xlsx import UNCALCULATED, read_sheet
 
 # Set-once; batas panjang sel ditegakkan sendiri setelah membaca (tidak diubah per panggilan).
@@ -115,13 +115,13 @@ def _read_csv(data: bytes, limits: ReaderLimits) -> ParsedFile:
             if any(len(v) > limits.max_field_chars for v in raw):
                 raise ImxError("imx.field_too_large")
             if row_no == 1:
-                header = [v.strip() for v in raw]
+                header = [cell_to_text(unescape_csv_segments(v)) or "" for v in raw]
                 continue
             if _is_blank(list(raw)):
                 continue
             if len(rows) >= limits.max_rows:
                 raise ImxError("imx.too_many_rows")
-            rows.append((row_no, list(raw)))
+            rows.append((row_no, [unescape_csv_segments(v) for v in raw]))
     except csv.Error as exc:
         raise ImxError("imx.field_too_large") from exc
     return ParsedFile(header=header, rows=rows)
