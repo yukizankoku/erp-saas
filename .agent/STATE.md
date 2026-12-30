@@ -114,7 +114,7 @@
 3. Adapter storage nyata (S3-kompatibel; biaya/layanan → PO; prasyarat #247); route local-storage dev selesai (#162). Frontend: UI `settings` company. Pemilih cabang
    butuh desain konteks cabang di backend (belum ada `X-Branch-Id`) — perlu architect dulu.
 ## Keputusan PO (31 Des 2026, chat)
-- #395: anggota **tidak boleh** keluar sendiri dari tenant; hanya admin yang menonaktifkan. Jangan diusulkan lagi.
+- #395: anggota **tidak boleh** keluar sendiri dari tenant; hanya admin yang menonaktifkan.
 ## Keputusan PO (26 Des 2026, chat)
 - Merge PR #82, #94, #98, #128 (perilaku Owner/last-owner/anti-eskalasi disetujui) & #151 (fingerprint `.gitleaksignore`).
 - #72 (4): scope target saat memberi role/scope ⊆ scope aktor (Opsi A). Perubahan member di luar scope aktor juga dibatasi → #194.
