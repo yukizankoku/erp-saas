@@ -131,7 +131,7 @@ async def test_new_person_joins_with_a_copied_link(
 
     offer = await client.post(f"{API}/lookup", json={"token": token})
     assert offer.status_code == 200, offer.text
-    assert offer.json()["email"] == email and offer.json()["has_account"] is False
+    assert offer.json()["email"] == email and offer.json()["has_account"] is None
     assert offer.json()["tenant_name"] == "T"
     async with admin_engine.begin() as conn:  # nama diisi pelanggan: tanpa bidi/kontrol
         sql = "UPDATE tenants SET name = :n WHERE id = :t"
@@ -268,8 +268,18 @@ async def test_existing_account_must_sign_in_and_keeps_its_password(
     user_id, email = await new_user(admin_engine)
     before = await _scalar(admin_engine, "SELECT password_hash FROM users WHERE id = :u", u=user_id)
     _, token = await _new_link(client, owner, email=email)
+    # tautan salinan tidak menyebut apakah emailnya punya akun; token dari email menyebutnya (#384)
     offer = await client.post(f"{API}/lookup", json={"token": token})
-    assert offer.json()["has_account"] is True
+    assert offer.json()["has_account"] is None
+    for known, expected in ((email, True), (_email(), False)):
+        if known != email:
+            assert (await _invite(client, owner, known, send_email=True)).status_code == 201
+        else:
+            invited = (await client.get(API, headers=owner)).json()["items"][0]["id"]
+            await client.post(f"{API}/{invited}/resend", headers=owner)
+        mailed = (await _outbox(admin_engine, known))[-1]["params"]["token"]
+        offer = await client.post(f"{API}/lookup", json={"token": mailed})
+        assert offer.json()["has_account"] is expected
     taken = await _register(client, token, password="kata sandi milik orang lain")
     assert (taken.status_code, taken.json()["code"]) == (409, "iam.invitation_account_exists")
     after = await _scalar(admin_engine, "SELECT password_hash FROM users WHERE id = :u", u=user_id)
@@ -561,6 +571,37 @@ async def test_email_limits_count_only_accepted_requests(
     monkeypatch.setattr(invitations, "EMAIL_PER_TENANT", (2, 86400))
     assert (await _invite(client, owner, send_email=True)).status_code == 429
     assert (await _invite(client, owner)).status_code == 201  # tautan tidak terpengaruh
+
+
+async def test_a_trial_tenant_has_a_small_daily_limit(
+    client: httpx.AsyncClient, world: World, owner: Headers, admin_engine: AsyncEngine
+) -> None:
+    """Siapa saja bisa membuat tenant Trial, jadi undangan lewat tautan pun ikut dihitung (#384)."""
+    from app.modules.iam import invitations
+
+    assert invitations.INVITES_PER_TRIAL == (20, 86400)
+    async with admin_engine.begin() as conn:
+        sql = (
+            "UPDATE tenant_plans SET plan_code = 'trial', status = 'trial', "
+            "trial_ends_at = now() + interval '30 days' WHERE tenant_id = :t"
+        )
+        await conn.execute(text(sql), {"t": world.tenant_id})
+    first = await _invite(client, owner, send_email=True)
+    assert first.status_code == 201, first.text
+    url = f"{API}/{first.json()['id']}"
+    for _ in range(4):
+        assert (await client.post(f"{url}/resend", headers=owner)).status_code == 200
+    for _ in range(15):  # cabut lalu undang orang lain: kursinya kembali, jatahnya tidak
+        created = await _invite(client, owner)
+        assert created.status_code == 201, created.text
+        gone = await client.delete(f"{API}/{created.json()['id']}", headers=owner)
+        assert gone.status_code == 204
+    for blocked in (await _invite(client, owner), await _invite(client, owner, send_email=True)):
+        assert (blocked.status_code, blocked.json()["code"]) == (429, "auth.too_many_attempts")
+    # tautan untuk undangan yang sudah ada tetap bisa dibuat, dan paket berbayar tidak dibatasi
+    await _link(client, owner, first.json()["id"])
+    await set_plan(admin_engine, world.tenant_id, "business")
+    assert (await _invite(client, owner)).status_code == 201
 
 
 async def test_audit_log_masks_the_invited_email(

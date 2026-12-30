@@ -15,7 +15,7 @@ const SWITCH = "POST /api/v1/auth/switch-tenant";
 const TENANTS = "GET /api/v1/auth/tenants";
 const PASSWORD = "kata sandi panjang 1";
 const noSession = { [REFRESH]: () => problem(401, "auth.unauthenticated") };
-const offer = (has_account: boolean) => ({
+const offer = (has_account: boolean | null) => ({
   [`POST ${API}/lookup`]: () => jsonResponse(200, { tenant_name: "PT Alfa", invited_by_name: "Rina Pemilik", email: "a@example.com", expires_at: "2027-01-01T03:00:00Z", has_account }),
 });
 const joined = {
@@ -80,6 +80,29 @@ describe("Terima undangan", () => {
     expect(takeInviteToken()).toBe("");
   });
 
+  it("tautan yang disalin admin: tawarkan membuat akun dan masuk, tanpa menebak", async () => {
+    let release = () => {};
+    const held = new Promise<void>((resolve) => (release = resolve));
+    const f = open({ ...offer(null), [`POST ${API}/register`]: () => jsonResponse(201, { tenant_id: TENANT }), [LOGIN]: () => jsonResponse(200, TOKEN), ...joined, [TENANTS]: () => held.then(joined[TENANTS]) });
+    expect(await screen.findByText(/Sudah punya akun dengan email ini/)).toBeInTheDocument();
+    expect(await seriousViolations(f.view.container)).toEqual([]);
+    expect(screen.getByRole("link", { name: "Masuk untuk menerima" })).toHaveAttribute("href", "/login?next=%2Faccept-invite");
+    await type("Nama lengkap", "Sari");
+    await type("Kata sandi", PASSWORD);
+    await type("Ulangi kata sandi", PASSWORD);
+    await press("Buat akun dan bergabung");
+    await waitFor(() => expect(f.of(TENANTS)).toHaveLength(1));
+    expect(screen.queryByRole("button", { name: "Terima undangan" })).not.toBeInTheDocument(); // login masih berjalan
+    release();
+    await waitFor(() => expect(window.location.pathname).toBe("/"));
+  });
+
+  it("tautan yang disalin, sudah masuk dengan email yang diundang: langsung terima", async () => {
+    open({ ...offer(null), ...joined, [REFRESH]: () => jsonResponse(200, { ...TOKEN, user: { ...TOKEN.user, email: "a@example.com" } }) });
+    expect(await screen.findByRole("button", { name: "Terima undangan" })).toBeInTheDocument();
+    expect(screen.queryByLabelText("Nama lengkap")).not.toBeInTheDocument();
+  });
+
   it("sudah bergabung tetapi gagal masuk otomatis: arahkan ke halaman masuk", async () => {
     open({ ...offer(false), [`POST ${API}/register`]: () => jsonResponse(201, { tenant_id: TENANT }), [LOGIN]: () => problem(429, "auth.too_many_attempts") });
     await type("Nama lengkap", "Sari");
@@ -137,19 +160,14 @@ describe("Terima undangan", () => {
   });
 
   it("akun ternyata sudah dibuat sejak halaman dibuka: beralih ke jalur masuk", async () => {
-    let exists = false;
-    open({
-      [`POST ${API}/lookup`]: () => offer(exists)[`POST ${API}/lookup`]!(),
-      [`POST ${API}/register`]: () => {
-        exists = true;
-        return problem(409, "iam.invitation_account_exists");
-      },
-    });
+    open({ ...offer(null), [`POST ${API}/register`]: () => problem(409, "iam.invitation_account_exists") });
     await type("Nama lengkap", "Sari");
     await type("Kata sandi", PASSWORD);
     await type("Ulangi kata sandi", PASSWORD);
     await press("Buat akun dan bergabung");
-    expect(await screen.findByRole("link", { name: "Masuk untuk menerima" })).toBeInTheDocument();
+    expect(await screen.findByText("Email ini sudah punya akun. Masuk dulu untuk menerima undangan.")).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Masuk untuk menerima" })).toBeInTheDocument();
+    expect(screen.queryByLabelText("Nama lengkap")).not.toBeInTheDocument();
   });
 
   it("paket tenant pengundang tidak aktif: pesan untuk penerima, tanpa banner di tenant sendiri", async () => {

@@ -269,6 +269,38 @@ async def remove_mfa(session: AsyncSession, user_id: UUID, now: datetime) -> boo
     return was_enabled
 
 
+async def restart_account(
+    session: AsyncSession, user: User, password_hash: str, now: datetime
+) -> bool:
+    """Kata sandi baru dari orang yang membuktikan memegang email akun ini (tautan reset atau
+    pendaftaran). Semua sesi dan token reset mati. Bila emailnya baru kali ini terbukti, MFA ikut
+    dilepas: mungkin dipasang orang lain yang membuat akunnya lewat tautan undangan (#289,
+    keputusan PO); `True` = MFA tadinya aktif. Pemanggil sudah mengunci baris user dan
+    meng-commit."""
+    await session.execute(
+        update(PasswordReset)
+        .where(PasswordReset.user_id == user.id, PasswordReset.used_at.is_(None))
+        .values(used_at=now)
+    )
+    user.password_hash = password_hash
+    user.password_changed_at = now
+    user.updated_at = now
+    mfa_removed = False
+    if user.email_verified_at is None:
+        user.email_verified_at = now
+        mfa_removed = await remove_mfa(session, user.id, now)
+    # Semua sesi lama dicabut: penyerang yang mungkin memegang sesi ikut keluar.
+    await session.execute(
+        update(AuthSession)
+        .where(AuthSession.user_id == user.id, AuthSession.revoked_at.is_(None))
+        .values(revoked_at=now, revoked_reason="password_reset")
+    )
+    await session.execute(
+        delete(Throttle).where(Throttle.bucket == _bucket("login-fail", user.email))
+    )
+    return mfa_removed
+
+
 class AuthService:
     def __init__(
         self,
@@ -850,30 +882,7 @@ class AuthService:
             await self.session.commit()
             raise InvalidResetToken()
 
-        # Token ini dan semua token reset lain milik user dimatikan.
-        await self.session.execute(
-            update(PasswordReset)
-            .where(PasswordReset.user_id == user.id, PasswordReset.used_at.is_(None))
-            .values(used_at=now)
-        )
-        user.password_hash = new_hash
-        user.password_changed_at = now
-        user.updated_at = now
-        # Token ini membuktikan kepemilikan email. Bila baru kali ini terbukti, MFA yang ada mungkin
-        # dipasang orang lain yang membuat akunnya lewat tautan undangan (#289, keputusan PO).
-        mfa_removed = False
-        if user.email_verified_at is None:
-            user.email_verified_at = now
-            mfa_removed = await remove_mfa(self.session, user.id, now)
-        # Semua sesi lama dicabut: penyerang yang mungkin memegang sesi ikut keluar.
-        await self.session.execute(
-            update(AuthSession)
-            .where(AuthSession.user_id == user.id, AuthSession.revoked_at.is_(None))
-            .values(revoked_at=now, revoked_reason="password_reset")
-        )
-        await self.session.execute(
-            delete(Throttle).where(Throttle.bucket == _bucket("login-fail", user.email))
-        )
+        mfa_removed = await restart_account(self.session, user, new_hash, now)
         enqueue_email(
             self.session,
             template=PASSWORD_CHANGED,

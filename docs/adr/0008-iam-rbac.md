@@ -397,14 +397,15 @@ Keputusan PO 29 Des 2026: undangan dikirim lewat **email dan/atau tautan yang di
   jadi tautan tidak pernah bisa mengganti kata sandi akun yang ada. Paket baca-saja atau tenant nonaktif menolak.
   Mencabut undangan tetap boleh saat paket baca-saja (hanya mengurangi akses, seperti #259).
 - **Batas laju:** 60/jam per admin, 60 percobaan token/15 menit per IP, 200 email/24 jam per tenant, dan 5 email/24 jam per
-  kotak surat penerima (lintas tenant; label `+` diabaikan). Batas email dihitung setelah guard lolos. Karena lintas
-  tenant, 429 bisa berarti tenant lain juga sedang mengundang alamat itu (diterima).
+  kotak surat penerima (lintas tenant; label `+` diabaikan). Tenant Trial: 20 undangan/24 jam, termasuk yang tautannya
+  disalin (#384). Batas dihitung setelah guard lolos. Karena lintas tenant, 429 bisa berarti tenant lain juga sedang
+  mengundang alamat itu (diterima).
 - **Data pribadi:** email undangan disamarkan di `audit_log` dan `security_events`. Baris undangan yang dicabut atau
   kedaluwarsa belum punya masa simpan; ikut kebijakan retensi umum nanti.
 - **Risiko yang diterima PO:** tautan yang disalin tidak membuktikan kepemilikan email; siapa pun yang memegangnya bisa
   bergabung memakai alamat yang diundang selama akunnya belum ada. Audit mencatat jalurnya (`via`: `email`/`link`).
 - **Email terbukti (#289):** akun dari tautan salinan bertanda belum terbukti (ADR 0006 §6). Pemilik asli alamat itu bisa
-  mengambil alih lewat reset password, yang juga melepas MFA. `provision_tenant` menolak Owner yang emailnya belum
+  mengambil alih lewat reset password atau pendaftaran mandiri (#384), yang juga melepas MFA. `provision_tenant` menolak Owner yang emailnya belum
   terbukti (`OwnerEmailUnverified`); signup mandiri (#26) wajib lewat jalur itu. Undangan ber-role Owner ke tenant yang
   sudah ada tidak dibatasi: hanya Owner tenant itu yang bisa membuatnya.
 - **Sisa risiko (#289):** bila pemilik asli alamat bergabung ke tenant lain dengan akun buatan orang lain, pembuat akun itu
@@ -416,8 +417,8 @@ Keputusan PO 29 Des 2026: undangan dikirim lewat **email dan/atau tautan yang di
   perusahaan lain; karena itu penerima diminta mengabaikan undangan dari orang yang tidak dikenal.
 - **Email notifikasi (#372, keputusan PO 30 Des):** hanya ke alamat yang sudah terbukti, dan isian pelanggan di dalamnya lewat
   `plain_name` (ADR 0017 §6).
-- Pengundang mengetahui apakah suatu email sudah menjadi member tenantnya; pemegang token mengetahui apakah emailnya punya
-  akun.
+- Pengundang mengetahui apakah suatu email sudah menjadi member tenantnya. Hanya token dari email yang menyebut apakah
+  emailnya punya akun; tautan salinan tidak (#384, ADR 0022, beserta sisa risikonya).
 
 ## 12. Addendum: foto profil (29 Des 2026, #65)
 

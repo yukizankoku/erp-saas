@@ -8,6 +8,7 @@ Trial) lewat jalur ini. Tertutup kecuali `SIGNUP_ENABLED`.
 import re
 import secrets
 import unicodedata
+from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from uuid import UUID
 
@@ -31,6 +32,7 @@ from app.modules.auth.services import (
     mailbox_of,
     mask_email,
     normalize_email,
+    restart_account,
 )
 from app.modules.iam.emails import SIGNUP_EXISTING, SIGNUP_LINK
 from app.modules.iam.provisioning import provision_tenant
@@ -43,6 +45,16 @@ REQUEST_PER_EMAIL_DAILY = (5, 86_400)
 TOKEN_PER_IP = (20, 900)
 CREATE_PER_IP = (5, 86_400)
 _MAX_TOKEN_CHARS = 128
+
+
+@dataclass(frozen=True, slots=True)
+class SignupOffer:
+    """Yang dilihat pemegang tautan. `existing_account`: melanjutkan mengganti kata sandi akun yang
+    sudah ada (lihat `_claimable`)."""
+
+    email: str
+    expires_at: datetime
+    existing_account: bool
 
 
 def _now() -> datetime:
@@ -88,7 +100,7 @@ async def request(auth: AuthService, email: str, meta: RequestMeta, lang: str) -
     expires_at = now + timedelta(hours=LINK_HOURS)
     params: dict[str, object] = {"lang": lang}
     template = SIGNUP_EXISTING
-    if not await _has_account(session, email):
+    if _claimable(await _account(session, email)):
         template = SIGNUP_LINK
         token = new_opaque_token()
         params |= {"token": token, "hours": LINK_HOURS}
@@ -106,11 +118,12 @@ async def request(auth: AuthService, email: str, meta: RequestMeta, lang: str) -
     await session.commit()
 
 
-async def look_up(auth: AuthService, token: str, meta: RequestMeta) -> Signup:
+async def look_up(auth: AuthService, token: str, meta: RequestMeta) -> SignupOffer:
     """Pendaftaran untuk halaman pengisian data. Tidak memakai tokennya."""
     ensure_open(auth)
     await auth.enforce_rate("signup-token-ip", ip_rate_key(meta.ip_address), TOKEN_PER_IP)
-    return await _usable(auth.session, token)
+    signup, account = await _usable(auth.session, token)
+    return SignupOffer(signup.email, signup.expires_at, existing_account=account is not None)
 
 
 async def complete(
@@ -125,7 +138,10 @@ async def complete(
     lang: str,
 ) -> UUID:
     """Buat akun, tenant dengan role bawaan, dan Trial; pendaftar menjadi Owner. Kembalikan id
-    tenant. Tanpa sesi: pendaftar lalu masuk seperti biasa."""
+    tenant. Tanpa sesi: pendaftar lalu masuk seperti biasa.
+
+    Akun yang emailnya belum terbukti diambil alih, sama seperti lewat reset kata sandi (#384,
+    keputusan PO). Keanggotaannya di tenant lain tetap: bisa jadi itu memang tempat ia bekerja."""
     session = auth.session
     await look_up(auth, token, meta)
     await session.commit()  # tidak menahan koneksi selama Argon2; dicek ulang di bawah kunci
@@ -133,19 +149,28 @@ async def complete(
     await auth.enforce_rate(
         "signup-create-ip", ip_rate_key(meta.ip_address), CREATE_PER_IP, commit=False
     )
-    signup = await _usable(session, token, lock=True)
-    try:
-        async with session.begin_nested():
-            user = await create_user(
-                session,
-                email=signup.email,
-                full_name=full_name,
-                password_hash=password_hash,
-                locale=lang,
-                email_verified=True,
-            )
-    except IntegrityError:  # akun dibuat bersamaan, mis. lewat undangan
-        raise SignupAccountExists() from None
+    signup, user = await _usable(session, token, lock=True)
+    if user is not None:
+        now = _now()
+        if await restart_account(session, user, password_hash, now):
+            _log(session, "mfa.disabled", meta, user_id=user.id, reason="email_first_verified")
+        user.full_name = full_name
+        user.locale = lang
+        _log(session, "signup.account_claimed", meta, user_id=user.id)
+        await session.flush()
+    else:
+        try:
+            async with session.begin_nested():
+                user = await create_user(
+                    session,
+                    email=signup.email,
+                    full_name=full_name,
+                    password_hash=password_hash,
+                    locale=lang,
+                    email_verified=True,
+                )
+        except IntegrityError:  # akun dibuat bersamaan, mis. lewat undangan
+            raise SignupAccountExists() from None
     tenant = await provision_tenant(
         session, name=company_name, slug=tenant_slug(company_name), owner_user_id=user.id
     )
@@ -158,8 +183,11 @@ async def complete(
     return tenant.id
 
 
-async def _usable(session: AsyncSession, token: str, *, lock: bool = False) -> Signup:
-    """Pendaftaran untuk `token`; salah, terpakai, diganti, dan kedaluwarsa = galat yang sama."""
+async def _usable(
+    session: AsyncSession, token: str, *, lock: bool = False
+) -> tuple[Signup, User | None]:
+    """Pendaftaran untuk `token`, dan akun yang akan diambil alih bila ada; salah, terpakai,
+    diganti, dan kedaluwarsa = galat yang sama. `lock` mengunci keduanya."""
     if len(token) > _MAX_TOKEN_CHARS or not token.isascii():
         raise SignupInvalid()
     stmt = (
@@ -174,13 +202,22 @@ async def _usable(session: AsyncSession, token: str, *, lock: bool = False) -> S
     signup = await session.scalar(stmt.with_for_update() if lock else stmt)
     if signup is None:
         raise SignupInvalid()
-    if await _has_account(session, signup.email):  # mis. menerima undangan sesudah meminta tautan
+    account = await _account(session, signup.email, lock=lock)
+    if not _claimable(account):  # mis. menerima undangan lewat email sesudah meminta tautan
         raise SignupAccountExists()
-    return signup
+    return signup, account
 
 
-async def _has_account(session: AsyncSession, email: str) -> bool:
-    return await session.scalar(sa.select(User.id).where(User.email == email)) is not None
+async def _account(session: AsyncSession, email: str, *, lock: bool = False) -> User | None:
+    stmt = sa.select(User).where(User.email == email).execution_options(populate_existing=True)
+    user: User | None = await session.scalar(stmt.with_for_update() if lock else stmt)
+    return user
+
+
+def _claimable(account: User | None) -> bool:
+    """Alamat ini bisa didaftarkan: belum punya akun, atau akunnya dibuat lewat tautan undangan yang
+    disalin sehingga belum ada yang membuktikan memegang emailnya (#289)."""
+    return account is None or (account.is_active and account.email_verified_at is None)
 
 
 def _log(

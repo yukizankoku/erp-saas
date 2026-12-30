@@ -13,8 +13,9 @@ tenant lain, dan tanpa memberi tahu siapa saja yang sudah menjadi pelanggan.
 2. **Alur** (`iam/signup.py`): email → selalu 202 yang sama → tautan sekali pakai 24 jam di email → nama, kata sandi, nama
    perusahaan, dan industri → akun, tenant, 10 role bawaan, dan Trial 30 hari dalam satu transaksi. Sebelum itu tidak ada
    akun atau tenant. Tidak ada sesi yang dibuat; pendaftar lalu masuk seperti biasa.
-3. **Satu email, satu tenant.** Email yang sudah punya akun menerima ajakan masuk, bukan tautan. Karena akun tidak pernah
-   dihapus, Trial tidak bisa diulang dengan email yang sama. Tenant tambahan dibuat tim platform.
+3. **Satu email, satu tenant.** Email yang sudah punya akun terbukti menerima ajakan masuk, bukan tautan (akun yang belum
+   terbukti: lihat Konsekuensi). Karena akun tidak pernah dihapus, Trial tidak bisa diulang dengan email yang sama. Tenant
+   tambahan dibuat tim platform.
 4. **Tenant lewat satu fungsi database.** `platform_create_tenant(name, slug)` (`SECURITY DEFINER`, `search_path` terkunci,
    EXECUTE hanya untuk `app_runtime`) memeriksa isinya, membuat UUIDv7 sendiri, dan hanya bisa menambah baris aktif. Hak
    `app_runtime` di `tenants` tetap SELECT. `iam.provisioning.provision_tenant` adalah satu-satunya pemanggilnya.
@@ -30,9 +31,18 @@ tenant lain, dan tanpa memberi tahu siapa saja yang sudah menjadi pelanggan.
 
 ## Konsekuensi
 - Email pendaftaran tidak memuat isian pengunjung, karena alamatnya belum terbukti miliknya.
-- **Sebelum dibuka** (menunggu keputusan PO, #384): undangan dirancang saat admin tenant masih pelanggan yang dikenal. Setelah
-  pendaftaran dibuka, siapa saja bisa menjadi admin dan (a) menduduki email orang lain lewat tautan undangan yang disalin,
-  (b) menebak email yang sudah punya akun, dan (c) mengirim banyak undangan. `CLIENT_IP_HEADER` juga wajib benar di produksi.
+- **Undangan setelah pendaftaran dibuka (#384, keputusan PO 30 Des 2026):** siapa saja bisa menjadi admin tenant, jadi:
+  1. **Akun yang emailnya belum terbukti bisa diambil alih** lewat tautan pendaftaran, sama seperti lewat reset kata sandi
+     (`restart_account`): kata sandi diganti; sesi, token reset, dan MFA lama mati. Halaman menyebutkannya lebih dulu.
+     Keanggotaannya di tenant lain tetap, karena bisa jadi itu memang tempat ia bekerja. Akun yang sudah terbukti atau
+     dinonaktifkan tidak pernah diambil alih.
+  2. **Tautan undangan yang disalin tidak menyebut apakah emailnya punya akun** (`has_account: null`); halaman menawarkan
+     membuat akun dan masuk. Token yang dikirim lewat email tetap menyebutnya.
+  3. **Tenant Trial: 20 undangan per hari**, dihitung untuk email, kirim ulang, dan undangan yang tautannya disalin.
+- **Sisa risiko undangan:** mendaftar lewat tautan salinan untuk email yang sudah punya akun tetap ditolak 409, jadi admin
+  masih bisa menebak dengan mencoba mendaftarkan. Biayanya satu undangan per email dan, bila emailnya bebas, sebuah akun
+  yang bisa diambil alih pemiliknya. Pemilik email yang mengambil alih akun masih melihat tenant asing di daftar tenantnya.
+- **Sebelum dibuka:** `CLIENT_IP_HEADER` wajib benar di produksi; tanpa itu semua pengunjung berbagi satu batas laju.
 - **Sisa risiko:** batas seluruh server bisa dihabiskan dengan banyak alamat dan IP, sehingga pendaftaran berhenti sampai
   hari berikutnya; email lain tetap jalan. Alamat berbeda milik orang yang sama (mis. `nama+1@gmail.com`) tetap bisa mendapat
   Trial baru. Tidak ada captcha; ditinjau lagi sebelum pendaftaran dibuka.

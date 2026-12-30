@@ -3499,7 +3499,8 @@ export interface components {
         };
         /**
          * InvitationOfferRead
-         * @description `has_account`: true = masuk dulu lalu `accept`; false = `register`.
+         * @description `has_account`: true = masuk dulu lalu `accept`; false = `register`. null pada tautan yang
+         *     disalin admin: tawarkan keduanya (#384).
          */
         InvitationOfferRead: {
             /** Email */
@@ -3510,7 +3511,7 @@ export interface components {
              */
             expires_at: string;
             /** Has Account */
-            has_account: boolean;
+            has_account: boolean | null;
             /** Invited By Name */
             invited_by_name: string;
             /** Tenant Name */
@@ -4729,10 +4730,16 @@ export interface components {
              */
             tenant_id: string;
         };
-        /** SignupOffer */
+        /**
+         * SignupOffer
+         * @description `existing_account`: email ini sudah punya akun yang belum terbukti miliknya; melanjutkan
+         *     mengganti kata sandinya dan mengeluarkan semua perangkat.
+         */
         SignupOffer: {
             /** Email */
             email: string;
+            /** Existing Account */
+            existing_account: boolean;
             /**
              * Expires At
              * Format: date-time

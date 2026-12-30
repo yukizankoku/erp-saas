@@ -35,8 +35,8 @@ function useLeave(): () => void {
   return () => void logout().then(() => navigate(INVITE_PATH, { replace: true }));
 }
 
-/** Email yang belum punya akun: buat akun, lalu langsung masuk dengan kata sandi yang baru diisi. */
-function RegisterForm({ offer, token, onInvalid, onAccountExists }: { offer: Offer; token: string; onInvalid: () => void; onAccountExists: () => void }) {
+/** Buat akun, lalu langsung masuk dengan kata sandi yang baru diisi. Tautan yang disalin admin tidak menyebut apakah emailnya sudah punya akun (#384), jadi jalan masuk ditawarkan juga. */
+function RegisterForm({ offer, token, onInvalid, onAccountExists, onRegistered }: { offer: Offer; token: string; onInvalid: () => void; onAccountExists: () => void; onRegistered: () => void }) {
   const { t } = useI18n();
   const { api, login } = useAuth();
   const { navigate } = useRouter();
@@ -61,6 +61,7 @@ function RegisterForm({ offer, token, onInvalid, onAccountExists }: { offer: Off
         throw err;
       }
       clearInviteToken();
+      onRegistered();
       try {
         await login(offer.email, password);
         navigate("/", { replace: true });
@@ -89,6 +90,12 @@ function RegisterForm({ offer, token, onInvalid, onAccountExists }: { offer: Off
       <Button type="submit" variant="primary" className="w-full" disabled={busy}>
         {busy ? t("auth.submitting") : t("auth.invite.register")}
       </Button>
+      {offer.has_account === null ? (
+        <>
+          <p className="mt-4 text-sm text-muted">{t("auth.invite.maybe_account")}</p>
+          <LoginLink label={t("auth.invite.login")} next={INVITE_PATH} />
+        </>
+      ) : null}
     </form>
   );
 }
@@ -151,6 +158,8 @@ function Invitation({ token }: { token: string }) {
   const [offer, setOffer] = useState<Offer | null>(null);
   const [error, setError] = useState<unknown>(null);
   const [invalid, setInvalid] = useState(token === "");
+  const [accountExists, setAccountExists] = useState(false);
+  const [registered, setRegistered] = useState(false); // login otomatis sesudahnya bukan alasan menampilkan "Terima undangan"
 
   const load = useCallback(async () => {
     if (!token) return;
@@ -204,10 +213,10 @@ function Invitation({ token }: { token: string }) {
               <p className="mb-3 text-warning">{t("auth.invite.other_account", { email: user.email })}</p>
               <Button onClick={leave}>{t("auth.logout")}</Button>
             </>
-          ) : offer.has_account ? (
+          ) : !registered && (offer.has_account || accountExists || status === "authenticated") ? (
             <JoinPanel token={token} onInvalid={onInvalid} />
           ) : (
-            <RegisterForm offer={offer} token={token} onInvalid={onInvalid} onAccountExists={() => void load()} />
+            <RegisterForm offer={offer} token={token} onInvalid={onInvalid} onAccountExists={() => setAccountExists(true)} onRegistered={() => setRegistered(true)} />
           )}
         </>
       )}

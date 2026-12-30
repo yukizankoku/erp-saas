@@ -78,17 +78,19 @@ function DetailsForm({ offer, token, onRefused }: { offer: Offer; token: string;
     if (password !== repeat) return setError(t("auth.reset.mismatch"));
     if (password.length < 12 || password.length > 128) return setError(t("errors.auth.password_policy"));
     void run(async () => {
+      let tenantId: string;
       try {
-        await api.POST("/api/v1/iam/signup/complete", {
+        const { data } = await api.POST("/api/v1/iam/signup/complete", {
           body: { token, full_name: name.trim(), company_name: company.trim(), password, industry: industry || null },
         });
+        tenantId = data!.tenant_id;
       } catch (err) {
         if (isRefusal(err)) return onRefused(err);
         throw err;
       }
       clearSignupToken();
       try {
-        await login(offer.email, password);
+        await login(offer.email, password, tenantId); // akun yang diambil alih bisa punya tenant lain
         navigate(FIRST_PAGE, { replace: true });
       } catch {
         setPassword("");
@@ -109,6 +111,14 @@ function DetailsForm({ offer, token, onRefused }: { offer: Offer; token: string;
     <form onSubmit={onSubmit} noValidate>
       {/* Tautan bisa diteruskan orang lain; pemilik email inilah yang nanti menguasai akunnya. */}
       <p className="mb-2">{t("auth.signup.owner_notice", { email: offer.email })}</p>
+      {offer.existing_account ? (
+        <div className="mb-3 text-warning">
+          <p>{t("auth.signup.existing_account")}</p>
+          <Link to="/login" className="underline">
+            {t("auth.signup.existing_account.login")}
+          </Link>
+        </div>
+      ) : null}
       <p className="mb-3 text-sm text-muted">{t("auth.invite.expires", { date: formatDateTime(offer.expires_at, timeZone, locale) })}</p>
       <FormError message={error} />
       <Field label={t("auth.email")} type="email" name="username" autoComplete="username" readOnly value={offer.email} />

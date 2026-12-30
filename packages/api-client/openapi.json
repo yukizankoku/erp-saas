@@ -3557,7 +3557,7 @@
         "type": "object"
       },
       "InvitationOfferRead": {
-        "description": "`has_account`: true = masuk dulu lalu `accept`; false = `register`.",
+        "description": "`has_account`: true = masuk dulu lalu `accept`; false = `register`. null pada tautan yang\ndisalin admin: tawarkan keduanya (#384).",
         "properties": {
           "email": {
             "title": "Email",
@@ -3569,8 +3569,15 @@
             "type": "string"
           },
           "has_account": {
-            "title": "Has Account",
-            "type": "boolean"
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Has Account"
           },
           "invited_by_name": {
             "title": "Invited By Name",
@@ -6807,10 +6814,15 @@
         "type": "object"
       },
       "SignupOffer": {
+        "description": "`existing_account`: email ini sudah punya akun yang belum terbukti miliknya; melanjutkan\nmengganti kata sandinya dan mengeluarkan semua perangkat.",
         "properties": {
           "email": {
             "title": "Email",
             "type": "string"
+          },
+          "existing_account": {
+            "title": "Existing Account",
+            "type": "boolean"
           },
           "expires_at": {
             "format": "date-time",
@@ -6820,7 +6832,8 @@
         },
         "required": [
           "email",
-          "expires_at"
+          "expires_at",
+          "existing_account"
         ],
         "title": "SignupOffer",
         "type": "object"
