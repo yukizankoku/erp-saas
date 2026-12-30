@@ -830,6 +830,7 @@
   "errors.approval.flow_exists": "This document type already has a flow. Open that flow and create a new version.",
   "errors.approval.position_taken": "This priority or order is already used in the same version. Use another number.",
   "errors.approval.condition_invalid": "The route condition is invalid.",
+  "errors.approval.condition_restricted": "The condition uses a custom field you may not see. Ask the Owner or someone with a role that may see it to create this condition.",
   "errors.approval.document_type_unknown": "This document type is not registered for approval.",
   "errors.approval.no_route": "The flow exists but no route matches.",
   "errors.approval.not_submittable": "The document cannot be submitted in its current status.",

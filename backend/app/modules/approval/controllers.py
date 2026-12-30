@@ -206,10 +206,14 @@ async def create_draft_version(flow_id: UUID, _: Configure, service: Service) ->
 
 @router.post("/versions/{version_id}/routes", response_model=RouteRead, status_code=201)
 async def add_route(
-    version_id: UUID, body: RouteCreate, _: Configure, service: Service
+    version_id: UUID, body: RouteCreate, access: Configure, service: Service
 ) -> RouteRead:
     route = await service.add_route(
-        version_id, name=body.name, priority=body.priority, condition=body.condition
+        version_id,
+        name=body.name,
+        priority=body.priority,
+        condition=body.condition,
+        audience=access,
     )
     out = _route_read(route, [])
     await service.session.commit()
@@ -221,13 +225,13 @@ async def update_route(
     route_id: UUID,
     body: RouteUpdate,
     version: IfMatch,
-    _: Configure,
+    access: Configure,
     service: Service,
     response: Response,
 ) -> RouteRead:
     """Hanya pada versi draf."""
     route = await service.update_route(
-        route_id, body.model_dump(exclude_unset=True), expected_version=version
+        route_id, body.model_dump(exclude_unset=True), expected_version=version, audience=access
     )
     out = _route_read(route, await service.levels.for_route(route_id))
     await service.session.commit()
@@ -285,8 +289,8 @@ async def delete_level(level_id: UUID, version: IfMatch, _: Configure, service: 
 
 
 @router.post("/versions/{version_id}/publish", response_model=VersionRead)
-async def publish_version(version_id: UUID, _: Configure, service: Service) -> VersionRead:
-    version = await service.publish(version_id)
+async def publish_version(version_id: UUID, access: Configure, service: Service) -> VersionRead:
+    version = await service.publish(version_id, audience=access)
     flow_id = version.flow_id
     await service.session.commit()
     tree = await service.flow_tree(flow_id)

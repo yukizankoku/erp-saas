@@ -115,6 +115,8 @@ difilter dengan indeks. Risiko: kebocoran lintas tenant, relasi sebagai oracle k
       dilepas. `default_value` tetap tercatat, karena sama untuk semua data dan bukan milik seseorang.
     - Sebelum menghapus, `GET /definitions/{id}/usage` menghitung data aktif yang terisi, dalam scope pemanggil.
       Ditolak bila key itu dibatasi untuk pemanggil di salah satu definisinya.
+    - Syarat alur persetujuan pada field yang dibatasi hanya boleh dibuat oleh yang boleh melihatnya, dan nilai field
+      kustom tidak disalin ke pengajuan (ADR 0018 §2-3, #330).
     - Diterima: nilai pembanding yang diketik pengatur alur di syarat persetujuan (mis. `custom.nik eq ...`) tercatat
       di audit alur, karena itu pengaturan alur, bukan salinan data.
     - Batas per level: 100 definisi aktif dan 200 termasuk yang nonaktif.

@@ -1,5 +1,6 @@
 """Visibilitas/keterubahan field per role (ADR 0014 §7)."""
 
+from dataclasses import dataclass
 from typing import Protocol
 from uuid import UUID
 
@@ -14,6 +15,16 @@ class FieldAudience(Protocol):
 
     @property
     def grants_all(self) -> bool: ...
+
+
+@dataclass(frozen=True, slots=True)
+class _NoRoles:
+    role_ids: frozenset[UUID] = frozenset()
+    grants_all: bool = False
+
+
+# Pemanggil tanpa role: hanya field yang tidak dibatasi (fail-closed).
+NO_ROLES: FieldAudience = _NoRoles()
 
 
 def is_visible(spec: FieldSpec, audience: FieldAudience) -> bool:

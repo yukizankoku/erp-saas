@@ -20,6 +20,7 @@ export const APPROVER_TYPES: ApproverType[] = ["user", "role", "position", "supe
 /** Field form yang bisa ditandai dari kode error `approval.*` (422, atau 409 untuk alur ganda). */
 export const CODE_FIELD: Record<string, string> = {
   "approval.condition_invalid": "condition",
+  "approval.condition_restricted": "condition",
   "approval.document_type_unknown": "document_type",
   "approval.flow_exists": "document_type",
   "approval.approver_type_unavailable": "approver_type",

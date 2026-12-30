@@ -31,6 +31,9 @@ PositionTaken = _make("PositionTaken", "approval.position_taken", 409, "Urutan s
 ConditionInvalid = _make(
     "ConditionInvalid", "approval.condition_invalid", 422, "Kondisi cabang tak valid."
 )
+ConditionRestricted = _make(
+    "ConditionRestricted", "approval.condition_restricted", 422, "Field kustom dibatasi role."
+)
 DocumentTypeUnknown = _make(
     "DocumentTypeUnknown", "approval.document_type_unknown", 422, "Jenis dokumen tak terdaftar."
 )
@@ -44,6 +47,7 @@ __all__ = [
     "ApproverTypeUnavailable",
     "CommentInvalid",
     "ConditionInvalid",
+    "ConditionRestricted",
     "DocumentTypeUnknown",
     "FlowExists",
     "FlowInvalid",

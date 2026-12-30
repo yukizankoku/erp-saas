@@ -1056,6 +1056,18 @@ _MESSAGES: dict[str, dict[str, tuple[str, str]]] = {
             "The branch condition uses a field, operator or value that is not allowed.",
         ),
     },
+    "approval.condition_restricted": {
+        "id": (
+            "Field dibatasi untuk peran lain",
+            "Syarat memakai field kustom yang tidak boleh Anda lihat. Hanya Owner atau pemegang "
+            "peran yang boleh melihat field itu yang bisa membuat syarat ini.",
+        ),
+        "en": (
+            "Field limited to other roles",
+            "The condition uses a custom field you may not see. Only the Owner or someone with a "
+            "role that may see it can create this condition.",
+        ),
+    },
     "approval.document_type_unknown": {
         "id": (
             "Jenis dokumen tidak dikenal",
