@@ -3,7 +3,7 @@ import { fireEvent, render, screen, waitFor, within } from "@testing-library/rea
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { App } from "../App";
-import { jsonResponse, mockApi, problem, TOKEN } from "../auth/test-utils";
+import { CHOICES, jsonResponse, mockApi, problem, TOKEN } from "../auth/test-utils";
 import { seriousViolations } from "../axe";
 import { changeRows } from "./api";
 
@@ -75,6 +75,26 @@ describe("Log audit", () => {
     expect(q.get("entity_type")).toBe("companies");
     expect(Date.parse(q.get("date_to")!) - Date.parse(q.get("date_from")!)).toBe(2 * 86_400_000);
     expect(q.get("cursor")).toBeNull();
+  });
+
+  it("tidak dibatasi perusahaan aktif: semua tampil dulu, lalu bisa disaring per perusahaan (#357)", async () => {
+    const [A, B] = ["0192a000-0000-7000-8000-0000000000a1", "0192a000-0000-7000-8000-0000000000b1"];
+    const headers: (string | null)[] = [];
+    const f = setup((r) => { headers.push(r.headers.get("X-Company-Id")); return page([E1, { ...E2, company_id: B }]); }, {
+      [CHOICES]: () => jsonResponse(200, { items: [{ id: A, code: "A", legal_name: "PT Alfa" }, { id: B, code: "B", legal_name: "PT Beta" }], total: 2, page: 1, page_size: 200, groups: null }),
+    });
+    render(<App />);
+    await screen.findByText("tabel_baru");
+    const main = within(screen.getByRole("main"));
+    const pick = await main.findByLabelText("Perusahaan");
+    expect(searches(f).at(-1)!.get("company_id")).toBeNull();
+    fireEvent.click(await main.findByRole("button", { name: /^Lihat rincian: Masuk, / }));
+    expect(main.getByText("PT Beta", { selector: "dd" })).toBeInTheDocument();
+    fireEvent.change(pick, { target: { value: B } });
+    await waitFor(() => expect(searches(f).at(-1)!.get("company_id")).toBe(B));
+    expect(headers.every((h) => h === null)).toBe(true);
+    fireEvent.click(main.getByRole("button", { name: "Hapus filter" }));
+    await waitFor(() => expect(searches(f).at(-1)!.get("company_id")).toBeNull());
   });
 
   it("rentang terbalik atau tahun belum lengkap tidak dikirim", async () => {

@@ -11,17 +11,20 @@ import { useI18n } from "../i18n-context";
 
 const PAGE_SIZE = 50;
 const SOURCES = ["ui", "api", "sync", "import", "system"];
-const NO_FILTER = { action: "", entity: "", from: "", to: "" };
+const NO_FILTER = { company: "", action: "", entity: "", from: "", to: "" };
 
 /** Batas tahun API (1970..9000); tanggal yang sedang diketik bisa bertahun 0002. */
 const validDate = (d: string): boolean => d === "" || (d.length === 10 && d >= "1970-01-02" && d <= "8999-12-31");
 const short = (id: string): string => id.slice(0, 8);
 
-/** Log audit (CORE-AUD-02/04): read-only, terbaru dulu, dibatasi company aktif dan retensi paket oleh backend. */
+/**
+ * Log audit (CORE-AUD-02/04): read-only, terbaru dulu, dibatasi scope user dan retensi paket oleh backend.
+ * Tidak mengikuti company aktif (#357): perubahan role, anggota, dan data perusahaan tidak punya company.
+ */
 export default function AuditLog() {
   const { t, locale, timeZone } = useI18n();
   const { api: client } = useAuth();
-  const { companyId, status: companyStatus } = useCompany();
+  const { companies } = useCompany();
   const api = useMemo(() => createAuditApi(client), [client]);
   const [filter, setFilter] = useState(NO_FILTER);
   const [items, setItems] = useState<AuditEvent[] | null>(null);
@@ -29,10 +32,9 @@ export default function AuditLog() {
   const [state, setState] = useState<"ok" | "forbidden" | "error">("ok");
   const [open, setOpen] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  const seq = useRef(0); // id request terbaru; respons basi (filter/company berganti) diabaikan
+  const seq = useRef(0); // id request terbaru; respons basi (filter berganti) diabaikan
   const badRange =
     !validDate(filter.from) || !validDate(filter.to) || (filter.from !== "" && filter.to !== "" && filter.from > filter.to);
-  const ready = companyStatus !== "loading";
 
   const load = useCallback(
     async (cursor?: string) => {
@@ -42,6 +44,7 @@ export default function AuditLog() {
         const res = await api.events({
           action: filter.action,
           entityType: filter.entity,
+          companyId: filter.company,
           from: filter.from ? startOfDay(filter.from, timeZone).toISOString() : undefined,
           to: filter.to ? startOfDay(filter.to, timeZone, 1).toISOString() : undefined,
           cursor,
@@ -62,16 +65,16 @@ export default function AuditLog() {
   );
 
   useEffect(() => {
-    seq.current++; // batalkan respons filter/company sebelumnya
+    seq.current++; // batalkan respons filter sebelumnya
     /* eslint-disable react-hooks/set-state-in-effect */
     setItems(null);
     setNext(null);
     setOpen(null);
     setState("ok");
     setBusy(false);
-    if (ready && !badRange) void load();
+    if (!badRange) void load();
     /* eslint-enable react-hooks/set-state-in-effect */
-  }, [load, ready, badRange, companyId]);
+  }, [load, badRange]);
 
   const set = (k: keyof typeof NO_FILTER) => (e: { target: { value: string } }) => setFilter((p) => ({ ...p, [k]: e.target.value }));
   const filtered = Object.values(filter).some(Boolean);
@@ -89,6 +92,7 @@ export default function AuditLog() {
         <dl className="flex flex-wrap gap-x-6 gap-y-1">
           {(
             [
+              ["audit.company", companies.find((c) => c.id === i.company_id)?.legal_name],
               ["audit.record_id", i.entity_id],
               ["audit.ip", i.ip],
               ["audit.user_agent", i.user_agent],
@@ -133,6 +137,19 @@ export default function AuditLog() {
       <h1 className="text-xl font-semibold">{t("audit.title")}</h1>
       <p className="text-muted">{t("audit.intro")}</p>
       <div className="my-3 flex flex-wrap items-end gap-3">
+        {companies.length > 1 ? (
+          <div className="flex flex-col gap-1">
+            <label htmlFor="audit-company">{t("audit.company")}</label>
+            <Select id="audit-company" value={filter.company} onChange={set("company")}>
+              <option value="">{t("audit.filter.all")}</option>
+              {companies.map((c) => (
+                <option key={c.id} value={c.id}>
+                  {c.legal_name}
+                </option>
+              ))}
+            </Select>
+          </div>
+        ) : null}
         <div className="flex flex-col gap-1">
           <label htmlFor="audit-action">{t("audit.filter.action")}</label>
           <Select id="audit-action" value={filter.action} onChange={set("action")}>

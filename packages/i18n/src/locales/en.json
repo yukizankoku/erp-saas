@@ -1084,6 +1084,7 @@
   "audit.redacted": "(hidden)",
   "audit.empty_value": "(empty)",
   "audit.no_changes": "No change details.",
+  "audit.company": "Company",
   "audit.record_id": "Record ID",
   "audit.ip": "IP address",
   "audit.user_agent": "Device",
