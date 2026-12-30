@@ -16958,7 +16958,7 @@
     },
     "/api/v1/org/companies/choices": {
       "get": {
-        "description": "Isi pemilih perusahaan: setiap anggota, hanya kode dan nama, hanya dalam cakupannya\n(keputusan PO, ADR 0008 §13). `X-Company-Id` diabaikan: pilihan basi tak boleh menggagalkannya.",
+        "description": "Isi pemilih perusahaan: setiap anggota, hanya kode dan nama, hanya dalam cakupannya\n(keputusan PO, ADR 0008 §13). `X-Company-Id` diabaikan: pilihan basi tak menggagalkannya.",
         "operationId": "company_choices_api_v1_org_companies_choices_get",
         "parameters": [
           {

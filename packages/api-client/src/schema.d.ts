@@ -1846,7 +1846,7 @@ export interface paths {
         /**
          * Company Choices
          * @description Isi pemilih perusahaan: setiap anggota, hanya kode dan nama, hanya dalam cakupannya
-         *     (keputusan PO, ADR 0008 §13). `X-Company-Id` diabaikan: pilihan basi tak boleh menggagalkannya.
+         *     (keputusan PO, ADR 0008 §13). `X-Company-Id` diabaikan: pilihan basi tak menggagalkannya.
          */
         get: operations["company_choices_api_v1_org_companies_choices_get"];
         put?: never;
