@@ -55,6 +55,9 @@ kanal, dengan jam tenang menurut zona waktu user. Infrastruktur `JobQueue`, `Mai
 - Enqueue job memakai transaksi sendiri (belum outbox transaksional): pemanggil `notify` sebaiknya
   memanggilnya setelah commit aksi domain; event Realtime hanya pemicu muat ulang sehingga aman bila
   transaksi di-rollback.
+- **Notifikasi lama tetap terbaca setelah akses penerimanya dicabut** (#383): isinya kode dokumen, nama pengaju, dan
+  tautan, dan sudah pernah sampai ke orang yang sama (juga lewat email). Dokumennya sendiri tetap ditolak saat dibuka.
+- Perubahan preferensi dan jam tenang diserialkan per pengguna dan dibatasi 120 per jam, karena masing-masing menulis audit.
 - Tidak ada penghapusan/retensi notifikasi lama (soft delete tersedia; pembersihan = tugas lanjutan).
 - Test harness isolasi diperluas: `SeedEnv.user_id` (data milik pemanggil kontrol) dan mode
   `cross_tenant="self"` untuk rute yang hanya bekerja atas data pemanggil sendiri (dibuktikan lewat `intact`).

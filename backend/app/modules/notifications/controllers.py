@@ -15,7 +15,8 @@ from app.core.iam.markers import allow_when_read_only
 from app.core.ports.jobs import JobQueue
 from app.core.ports.providers import get_job_queue, get_realtime
 from app.core.ports.realtime import Realtime
-from app.modules.auth.services import is_email_verified
+from app.modules.auth.controllers import get_auth_service
+from app.modules.auth.services import AuthService, is_email_verified
 from app.modules.iam.access import AccessContext, require_member
 from app.modules.notifications import jobs as _jobs  # noqa: F401  (daftar job handler & templat)
 from app.modules.notifications.events import DEFAULT_LANGUAGE, LANGUAGES, events
@@ -35,6 +36,10 @@ from app.modules.notifications.service import NotificationService, PreferenceVie
 router = APIRouter(prefix="/notifications", tags=["notifications"])
 
 Member = Annotated[AccessContext, Depends(require_member())]
+Auth = Annotated[AuthService, Depends(get_auth_service)]
+
+# Setiap perubahan menulis audit log tenant, dan semua anggota boleh melakukannya (#383).
+CHANGES_PER_USER = (120, 3600)
 
 
 def _language(accept_language: str | None) -> str:
@@ -140,8 +145,9 @@ async def get_preferences(ctx: Member, service: Service, lang: Lang) -> Preferen
 @router.put("/preferences", response_model=PreferencesOut)
 @allow_when_read_only  # status pribadi pengguna, bukan data bisnis (ADR 0020 §6)
 async def put_preferences(
-    body: PreferencesIn, ctx: Member, service: Service, lang: Lang
+    body: PreferencesIn, ctx: Member, service: Service, lang: Lang, auth: Auth
 ) -> PreferencesOut:
+    await auth.enforce_rate("notify-settings", str(ctx.user_id), CHANGES_PER_USER)
     await service.set_preferences(
         ctx.user_id, [PreferenceView(i.event_type, i.in_app, i.email) for i in body.items]
     )
@@ -158,7 +164,10 @@ async def get_quiet_hours(ctx: Member, service: Service) -> QuietHoursModel:
 
 @router.put("/quiet-hours", response_model=QuietHoursModel)
 @allow_when_read_only  # status pribadi pengguna, bukan data bisnis (ADR 0020 §6)
-async def put_quiet_hours(body: QuietHoursModel, ctx: Member, service: Service) -> QuietHoursModel:
+async def put_quiet_hours(
+    body: QuietHoursModel, ctx: Member, service: Service, auth: Auth
+) -> QuietHoursModel:
+    await auth.enforce_rate("notify-settings", str(ctx.user_id), CHANGES_PER_USER)
     saved = await service.set_quiet_hours(
         ctx.user_id, QuietHours(body.start, body.end, body.timezone)
     )

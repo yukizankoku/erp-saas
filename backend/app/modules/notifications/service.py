@@ -36,6 +36,7 @@ from app.modules.notifications.repositories import (
     NotificationRepository,
     PreferenceRepository,
     SettingsRepository,
+    lock_preferences,
 )
 
 EMAIL_JOB = "notifications.send_email"
@@ -305,6 +306,7 @@ class NotificationService:
             wanted[(item.event_type, "in_app")] = item.in_app
             wanted[(item.event_type, "email")] = item.email
         assert {c for _, c in wanted} <= set(CHANNELS)
+        await lock_preferences(self.session, user_id)
         existing = {
             (r.event_type, r.channel): r for r in await self.preferences.for_users([user_id])
         }
@@ -333,6 +335,7 @@ class NotificationService:
         validate_timezone_name(value.timezone)
         if (value.start is None) != (value.end is None):
             raise ValueError("quiet hours start and end must be set together")
+        await lock_preferences(self.session, user_id)
         row = (await self.settings.for_users([user_id])).get(user_id)
         if row is None:
             await self.settings.create(
