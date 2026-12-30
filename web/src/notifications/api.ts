@@ -88,7 +88,7 @@ export function createNotificationsApi(client: ApiClient["client"]) {
 }
 export type NotificationsApi = ReturnType<typeof createNotificationsApi>;
 
-/** 404 (backend belum terpasang) atau 403 (tanpa izin `core.notifications.view`): fitur dimatikan senyap. */
+/** 404 (backend belum terpasang) atau 403 (bukan anggota aktif): fitur dimatikan senyap. */
 export const isUnavailable = (e: unknown): boolean => e instanceof ApiError && (e.status === 404 || e.status === 403);
 
 /** Hanya path internal relatif; URL absolut, `//host`, `javascript:` dsb. → null (tidak dirender sebagai tautan). */

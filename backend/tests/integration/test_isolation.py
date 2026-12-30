@@ -7,6 +7,7 @@
 """
 
 from collections.abc import AsyncIterator
+from dataclasses import replace
 from typing import Annotated, Any, Literal
 from uuid import UUID
 
@@ -29,7 +30,7 @@ from app.core.security.tokens import AccessTokenCodec
 from app.core.tenancy.context import tenant_context
 from app.main import create_app
 from app.modules.enablement.controllers import get_module_registry
-from app.modules.iam.access import AccessContext, require_permission
+from app.modules.iam.access import AccessContext, require_member, require_permission
 from app.modules.org.repositories import WarehouseRepository
 from app.modules.org.schemas import WarehouseCreate
 from app.modules.org.services import WarehouseService
@@ -290,6 +291,13 @@ def _list_router() -> APIRouter:
             rows = (await conn.execute(text("SELECT id FROM warehouses"))).all()
         return PlainTextResponse("\n".join(str(r[0]) for r in rows))
 
+    @router.get("/any-member")
+    async def any_member(
+        _: Annotated[AccessContext, Depends(require_member())], session: Session
+    ) -> dict[str, Any]:
+        page = await WarehouseRepository(session).list(page_size=200)
+        return {"items": [str(w.id) for w in page.items], "total": len(page.items)}
+
     @router.get("/not-json")
     async def not_json(_: View) -> PlainTextResponse:
         return PlainTextResponse("bukan json")
@@ -319,6 +327,16 @@ async def test_harness_empty_mode_catches_leaky_list(
     env.app.state.iso_admin = env.admin
     failures = await run_isolation(env, _list_spec("/_iso5/leaky"), WH_VIEW, *worlds)
     assert any("memuat id data tenant A" in f for f in failures), failures
+
+
+async def test_harness_member_route_must_hide_data_from_other_members(
+    env: IsoEnv, worlds: tuple[World, World]
+) -> None:
+    """Rute tanpa izin atas data satu tenant: aman lintas tenant, tetapi bocor antar-anggota."""
+    env.app.include_router(_list_router())
+    spec = replace(_list_spec("/_iso5/any-member"), no_permission_status=200)
+    failures = await run_isolation(env, spec, None, *worlds)
+    assert failures == ["anggota lain di tenant A melihat data yang bukan miliknya"]
 
 
 async def test_harness_empty_mode_non_json_is_controlled_failure(

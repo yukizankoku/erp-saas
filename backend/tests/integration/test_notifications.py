@@ -48,7 +48,6 @@ from tests.integration.test_iam import iam_tables  # noqa: F401
 from tests.integration.test_org import org_tables  # noqa: F401
 
 Factory = async_sessionmaker[AsyncSession]
-PERMS = ["core.notifications.view", "core.notifications.edit"]
 EVENT = "system.announcement"  # default: in_app + email
 PAYLOAD = {"title": "Pengumuman", "message": "Isi pengumuman"}
 # 23:00 WIB (UTC+7) 9 Des 2026; jam tenang 22:00-07:00 berakhir 07:00 WIB = 00:00 UTC 10 Des.
@@ -68,7 +67,7 @@ async def world(admin_engine: AsyncEngine, factory: Factory) -> World:
 
 
 async def _member(admin: AsyncEngine, tenant_id: UUID) -> tuple[UUID, str]:
-    user_id, email, *_ = await add_member(admin, tenant_id, permissions=PERMS, scope_all=True)
+    user_id, email, *_ = await add_member(admin, tenant_id, permissions=[], scope_all=True)
     return user_id, email
 
 
@@ -521,14 +520,29 @@ async def test_api_preferences_and_quiet_hours_roundtrip(
     assert half.status_code == 422
 
 
-async def test_api_requires_permission(
-    api: tuple[Any, httpx.AsyncClient], world: World, admin_engine: AsyncEngine
+async def test_every_member_manages_only_their_own_notifications_without_a_permission(
+    api: tuple[Any, httpx.AsyncClient], env: Env, world: World, admin_engine: AsyncEngine
 ) -> None:
+    """Keputusan PO (#377): cukup keanggotaan aktif; notifikasi anggota lain tetap 404."""
     _, client = api
-    user_id, email, *_ = await add_member(
-        admin_engine, world.tenant_id, permissions=["core.notifications.view"], scope_all=True
-    )
-    headers = await _auth(api, user_id, email, world.tenant_id)
-    assert (await client.get("/api/v1/notifications", headers=headers)).status_code == 200
-    assert (await client.post("/api/v1/notifications/read-all", headers=headers)).status_code == 403
-    assert (await client.get("/api/v1/notifications")).status_code == 401
+    u1, e1 = await _member(admin_engine, world.tenant_id)
+    u2, e2 = await _member(admin_engine, world.tenant_id)
+    async with app_session(env.factory, world.tenant_id) as session:
+        await env.service(session).notify(EVENT, [u1], PAYLOAD)
+        await session.commit()
+    h1, h2 = await _auth(api, u1, e1, world.tenant_id), await _auth(api, u2, e2, world.tenant_id)
+    url = "/api/v1/notifications"
+    items = (await client.get(url, headers=h1)).json()["items"]
+    assert [i["title"] for i in items] == [PAYLOAD["title"]]
+    assert (await client.get(url, headers=h2)).json()["items"] == []
+    read = f"{url}/{items[0]['id']}/read"
+    assert (await client.post(read, headers=h2)).status_code == 404
+    assert (await client.post(f"{url}/read-all", headers=h2)).json() == {"updated": 0}
+    assert (await client.get(f"{url}/unread-count", headers=h1)).json() == {"count": 1}
+    assert (await client.post(read, headers=h1)).status_code == 200
+    assert (await client.get(url)).status_code == 401
+    async with admin_engine.begin() as conn:
+        await conn.execute(
+            text("UPDATE iam_memberships SET status = 'inactive' WHERE user_id = :u"), {"u": u1}
+        )
+    assert (await client.get(url, headers=h1)).status_code == 403

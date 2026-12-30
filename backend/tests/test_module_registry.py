@@ -95,6 +95,8 @@ def test_menu_permission_must_be_registered_view_permission() -> None:
     for bad in (
         MenuItem(key="a.y", label="l", route="/y", permission="a.y.view"),  # tak terdaftar
         MenuItem(key="a.y", label="l", route="/y"),  # daun tanpa permission
+        MenuItem(key="a.y", label="l", route="/y", permission="a.x.view", everyone=True),
+        MenuItem(key="a.y", label="l", everyone=True, children=(leaf,)),
         MenuItem(key="a.y", label="l", route="/y", permission="a.x.view", children=(leaf,)),
         leaf,  # menu key duplikat
     ):
@@ -159,6 +161,18 @@ def test_menu_filters_by_enabled_modules_and_permissions_sorted_and_prunes_group
     assert names(build_menu(reg, {"a", "b"}, {"a.one.create"})) == []  # bukan `view`
     assert build_menu(reg, {"a", "b"}, {"b.one.view"})[0].module == "b"
     assert build_menu(reg, set(), {"a.one.view"}) == []  # grup kosong dibuang
+
+
+def test_personal_page_is_in_every_members_menu_without_a_permission() -> None:
+    page = MenuItem(key="a.mine", label="l", route="/mine", everyone=True)
+    reg = build(mf("a", core=False, menu=(page,)))
+    assert names(build_menu(reg, {"a"}, set())) == [("a.mine", None)]
+    assert build_menu(reg, set(), set()) == []  # modul nonaktif tetap tersembunyi
+    # Preferensi notifikasi milik sendiri (#377, keputusan PO).
+    real = build_menu(module_registry, {"notifications"}, set())
+    assert [(n.key, n.route) for n in real] == [
+        ("notifications.preferences", "/notifications/preferences")
+    ]
 
 
 def _module_prefix(manifest: ModuleManifest) -> str:

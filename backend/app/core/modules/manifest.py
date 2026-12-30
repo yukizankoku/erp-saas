@@ -10,13 +10,16 @@ MENU_KEY_RE = re.compile(r"^[a-z][a-z0-9_]{0,31}(\.[a-z][a-z0-9_]{0,31}){0,3}$")
 
 @dataclass(frozen=True, slots=True)
 class MenuItem:
-    """Satu node menu. Daun: `route` + `permission` (aksi `view`). Grup: hanya `children`."""
+    """Satu node menu. Daun: `route` + `permission` (aksi `view`) atau `everyone`. Grup: hanya
+    `children`."""
 
     key: str  # unik global, mis. `org.company`
     label: str  # kunci i18n
     order: int = 0
     route: str | None = None
     permission: str | None = None
+    # Halaman milik pribadi yang terbuka bagi setiap anggota (rutenya `require_member`), mis. #377.
+    everyone: bool = False
     # Kunci model `__ui__`: web membuka halaman daftar + form generik untuk rute ini (ADR 0021 §6).
     model: str | None = None
     children: tuple["MenuItem", ...] = ()

@@ -92,8 +92,6 @@ def test_global_registry_has_part_a_permissions() -> None:
         "core.recycle.purge",
         "core.currency.view",
         "core.currency.configure",
-        "core.notifications.view",
-        "core.notifications.edit",
         "core.approval.view",
         "core.approval.approve",
         "core.approval.configure",

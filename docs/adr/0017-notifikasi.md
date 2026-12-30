@@ -20,9 +20,11 @@ kanal, dengan jam tenang menurut zona waktu user. Infrastruktur `JobQueue`, `Mai
    (`NotImplementedError`) dan meta-test melarang query model notifikasi di luar `repositories.py`.
    RLS per-user (GUC `app.user_id`) ditunda sebagai opsi untuk PO. Tenant tetap dijaga RLS + filter ORM. Semua rute API memakai `ctx.user_id`
    (tanpa parameter user).
-3. **Permission swalayan:** `core.notifications.view` (baca notifikasi/preferensi sendiri) dan
-   `core.notifications.edit` (tandai dibaca, ubah preferensi sendiri). Template role belum diubah
-   (Owner/Admin otomatis; role lain perlu diberi) — keputusan PO.
+3. **Tanpa permission (keputusan PO 30 Des 2026, #377):** setiap anggota aktif boleh membaca, menandai, dan mengatur
+   notifikasinya sendiri (`require_member`). Sebelumnya butuh `core.notifications.view|edit`, yang hanya dimiliki
+   Owner/Admin, sehingga role lain menerima email yang tidak bisa mereka matikan. Kedua kode itu dilepas dari registry;
+   sisanya di role lama diabaikan dan terbuang saat role disimpan. Menunya memakai `MenuItem.everyone`, khusus untuk
+   halaman atas data pemanggil sendiri. Isolasi antar-anggota tetap di repository (butir 2) dan diuji per rute.
 4. **Registry jenis event** (`events.py`, deny unknown -> 422 `notification.event_unknown`): kunci
    `modul.nama`, templat judul/isi `id`+`en`, default kanal, opsi `bypass_quiet_hours`. Modul domain
    mendaftarkan jenisnya sendiri. Bawaan: `system.announcement`.
