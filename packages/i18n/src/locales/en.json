@@ -563,6 +563,7 @@
   "approvals.retry": "Retry",
   "approvals.forbidden": "You do not have permission to view approvals.",
   "approvals.load_more": "Load more",
+  "approvals.truncated": "This list is incomplete: only the oldest requests were checked. Filter by company or document type to check the others.",
   "approvals.col.document": "Document",
   "approvals.col.company": "Company",
   "approvals.col.level": "Level",

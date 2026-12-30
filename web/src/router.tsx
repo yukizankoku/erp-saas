@@ -17,7 +17,8 @@ export function RouterProvider({ children }: { children: ReactNode }) {
     window.addEventListener("popstate", onPop);
     return () => window.removeEventListener("popstate", onPop);
   }, []);
-  const navigate = useCallback((to: string, opts?: { replace?: boolean }) => {
+  const navigate = useCallback((raw: string, opts?: { replace?: boolean }) => {
+    const to = raw.replace(/^\/{2,}/, "/"); // "//host/x" dibaca browser sebagai situs lain dan ditolak
     const target = new URL(to, window.location.origin);
     if (opts?.replace) window.history.replaceState(null, "", to);
     else if (to !== window.location.pathname + window.location.search) window.history.pushState(null, "", to);

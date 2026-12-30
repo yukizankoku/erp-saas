@@ -306,9 +306,10 @@ async def inbox(
 ) -> InboxPage:
     """Request menunggu aksi user ini pada jenjang berjalan (aturan sama dengan approve).
 
-    `document_type` (opsional) menyaring jenis dokumen di SQL sebelum paging.
+    `document_type` (opsional) menyaring jenis dokumen di SQL sebelum paging. `truncated` = hanya
+    pengajuan terlama yang diperiksa; saring per company atau jenis untuk memeriksa sisanya.
     """
-    rows, has_more = await service.inbox(
+    rows, has_more, truncated = await service.inbox(
         page=page, page_size=page_size, document_type=document_type
     )
     names = await member_display_names(service.session, [r.submitted_by for r, _, _ in rows])
@@ -325,6 +326,7 @@ async def inbox(
         page=page,
         page_size=page_size,
         has_more=has_more,
+        truncated=truncated,
         can_manage=APPROVAL_CONFIGURE in access.permissions,
     )
 

@@ -382,7 +382,7 @@ async def test_a_record_is_submitted_approved_and_reopened_by_a_change(
 
     (item,) = (await call("GET", f"{flows}/inbox", who=boss)).json()["items"]
     assert (item["document_label"], item["link"]) == (
-        "C1", f"/contacts/contacts?id={made.json()['id']}",
+        "C1", f"/contacts/contacts?id={made.json()['id']}&company={made.json()['company_id']}",
     )  # fmt: skip
     approve = f"{flows}/requests/{item['id']}/approve"
     keyed = boss | {"Idempotency-Key": str(uuid4())}

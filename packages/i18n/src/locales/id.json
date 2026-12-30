@@ -563,6 +563,7 @@
   "approvals.retry": "Coba lagi",
   "approvals.forbidden": "Anda tidak memiliki izin untuk melihat persetujuan.",
   "approvals.load_more": "Muat lebih banyak",
+  "approvals.truncated": "Daftar ini belum lengkap: hanya pengajuan terlama yang diperiksa. Saring per perusahaan atau jenis dokumen untuk memeriksa yang lain.",
   "approvals.col.document": "Dokumen",
   "approvals.col.company": "Perusahaan",
   "approvals.col.level": "Jenjang",

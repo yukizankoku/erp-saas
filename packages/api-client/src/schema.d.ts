@@ -118,7 +118,8 @@ export interface paths {
          * Inbox
          * @description Request menunggu aksi user ini pada jenjang berjalan (aturan sama dengan approve).
          *
-         *     `document_type` (opsional) menyaring jenis dokumen di SQL sebelum paging.
+         *     `document_type` (opsional) menyaring jenis dokumen di SQL sebelum paging. `truncated` = hanya
+         *     pengajuan terlama yang diperiksa; saring per company atau jenis untuk memeriksa sisanya.
          */
         get: operations["inbox_api_v1_approval_inbox_get"];
         put?: never;
@@ -3344,6 +3345,11 @@ export interface components {
             page: number;
             /** Page Size */
             page_size: number;
+            /**
+             * Truncated
+             * @default false
+             */
+            truncated: boolean;
         };
         /** InvitationAccepted */
         InvitationAccepted: {

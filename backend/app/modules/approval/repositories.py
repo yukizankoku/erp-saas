@@ -1,5 +1,6 @@
 """Repository approval (semua query ter-scope tenant lewat `TenantRepository`)."""
 
+from collections.abc import Mapping
 from datetime import datetime
 from typing import Any
 from uuid import UUID
@@ -138,6 +139,36 @@ class RequestRepository(TenantRepository[ApprovalRequest]):
 
     def select(self) -> sa.Select[ApprovalRequest]:
         return _company_visible(super().select(), ApprovalRequest)
+
+    async def pending_types(self, document_type: str | None = None) -> list[str]:
+        """Jenis dokumen yang punya request menunggu."""
+        await ensure_tenant_bound(self.session)
+        stmt = self.select().where(ApprovalRequest.status == "pending")
+        if document_type:
+            stmt = stmt.where(ApprovalRequest.document_type == document_type)
+        types = stmt.with_only_columns(ApprovalRequest.document_type).distinct()
+        return list((await self.session.scalars(types)).all())
+
+    def pending_of(
+        self, documents: Mapping[str, tuple[Any, sa.Select[Any]]]
+    ) -> sa.Select[ApprovalRequest]:
+        """Request menunggu, terlama dulu, yang dokumennya ada di `documents`: jenis -> (model,
+        query dokumen yang terlihat aktor). Disaring di SQL, jadi `LIMIT` hanya menghitung baris
+        yang memang boleh dilihat (#361)."""
+        visible = [
+            sa.and_(
+                ApprovalRequest.document_type == document_type,
+                query.where(model.id == ApprovalRequest.document_id)
+                .correlate(ApprovalRequest)
+                .exists(),
+            )
+            for document_type, (model, query) in documents.items()
+        ]
+        return (
+            self.select()
+            .where(ApprovalRequest.status == "pending", sa.or_(sa.false(), *visible))
+            .order_by(ApprovalRequest.submitted_at, ApprovalRequest.id)
+        )
 
     async def pending_for(self, document_type: str, document_id: UUID) -> ApprovalRequest | None:
         await ensure_tenant_bound(self.session)

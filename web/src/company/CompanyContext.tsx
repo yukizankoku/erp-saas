@@ -5,8 +5,9 @@ import { ApiError } from "@erp/api-client";
 
 import { useOptionalAuth } from "../auth/AuthProvider";
 import { clearMetaCache } from "../records/metaCache";
+import { useRouter } from "../router";
 import { useMenu } from "../shell/MenuContext";
-import { readActiveCompany, setCurrentCompanyId, writeActiveCompany } from "./companyStore";
+import { linkedCompany, readActiveCompany, setCurrentCompanyId, withoutLinkedCompany, writeActiveCompany } from "./companyStore";
 
 /** Hanya kode dan nama: terlihat semua anggota tanpa izin Perusahaan (ADR 0008 §13). */
 export type Company = components["schemas"]["CompanyChoice"];
@@ -32,11 +33,14 @@ const MAX_PAGES = 50;
 /**
  * Company aktif untuk tenant aktif. Daftar dari `GET /org/companies/choices`; pilihan tersimpan per tenant,
  * pilihan basi (tak ada di daftar) → company pertama. Ganti company → konteks berubah dan menu disegarkan.
+ * Tautan dokumen (`?company=`) memindahkan company aktif bila company itu ada di daftar pengguna.
  * Header `X-Company-Id` dikirim klien API dari `companyStore`.
  */
 export function CompanyProvider({ children }: { children: ReactNode }) {
   const auth = useOptionalAuth();
   const { refresh } = useMenu();
+  const { path, search, navigate } = useRouter();
+  const linked = linkedCompany(search);
   const client = auth?.status === "authenticated" ? auth.api : null;
   const tenantId = auth?.activeTenantId ?? null;
   const [result, setResult] = useState<{ key: unknown; status: CompanyStatus; companies: Company[] } | null>(null);
@@ -75,9 +79,19 @@ export function CompanyProvider({ children }: { children: ReactNode }) {
   const loaded = result?.key === key ? result : null;
   const status: CompanyStatus = !client ? "idle" : (loaded?.status ?? "loading");
   const companies = useMemo(() => loaded?.companies ?? [], [loaded]);
+  const listed = (id: string | null) => companies.find((c) => c.id === id)?.id;
+  const target = listed(linked);
   // Selama memuat, pilihan tersimpan dipakai apa adanya; setelah daftar ada, pilihan basi → company pertama.
   const companyId =
-    status === "ready" ? (companies.find((c) => c.id === chosen)?.id ?? companies[0]?.id) : status === "loading" ? (chosen ?? undefined) : undefined;
+    status === "ready" ? (target ?? listed(chosen) ?? companies[0]?.id) : status === "loading" ? (linked ?? chosen ?? undefined) : undefined;
+
+  // Tautan sudah dibaca: simpan pilihannya, lalu buang dari alamat supaya pemilih company tetap berlaku.
+  useEffect(() => {
+    if (status !== "ready" || linked === null) return;
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    if (target) setChosen(target);
+    navigate(path + withoutLinkedCompany(search), { replace: true });
+  }, [status, linked, target, path, search, navigate]);
 
   // ... dan saat ganti company.
   useEffect(() => clearMetaCache, [companyId]);
@@ -98,8 +112,8 @@ export function CompanyProvider({ children }: { children: ReactNode }) {
     prev.current = companyId;
   }, [companyId]);
 
-  const setCompany = useCallback((id: string) => setChosen(id), []);
-  const reload = useCallback(() => setReloadTick((n) => n + 1), []);
+  const setCompany = useCallback((id: string) => setChosen(id), [setChosen]);
+  const reload = useCallback(() => setReloadTick((n) => n + 1), [setReloadTick]);
   const value = useMemo(() => ({ companyId, companies, status, setCompany, reload }), [companyId, companies, status, setCompany, reload]);
   return <CompanyContext.Provider value={value}>{children}</CompanyContext.Provider>;
 }

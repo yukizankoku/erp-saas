@@ -231,6 +231,8 @@ class InboxPage(BaseModel):
     page: int
     page_size: int
     has_more: bool
+    # Batas pemeriksaan tercapai: mungkin masih ada yang menunggu aksi user tetapi belum tampil.
+    truncated: bool = False
     # Pemanggil boleh membuka `GET /requests` (semua yang menunggu) dan membatalkannya.
     can_manage: bool = False
 

@@ -5,13 +5,15 @@ aksi mengembalikan `ApprovalOutcome`; pemanggil memanggil `await service.dispatc
 sesudah commit (ADR 0017). Urutan kunci baris tetap: dokumen -> request.
 """
 
-from collections.abc import Collection, Mapping
+import json
+from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from decimal import Decimal
 from typing import Any, Literal
 from uuid import UUID
 
+import sqlalchemy as sa
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm.exc import StaleDataError
@@ -86,7 +88,12 @@ from app.modules.iam.services import (
 from app.modules.notifications.service import NotificationService
 
 MIN_REASON = 3
-INBOX_SCAN_LIMIT = 1000
+INBOX_SCAN_LIMIT = 1000  # request yang diperiksa per permintaan inbox
+INBOX_BATCH = 200
+
+type _Pending = tuple[ApprovalRequest, Any, ApprovalSpec, list[ApprovalAction]]
+type _InboxRow = tuple[ApprovalRequest, str | None, str | None]  # request, label, tautan
+type _KnownApprovers = dict[tuple[str, resolvers.DocScope], set[UUID]]
 
 
 @dataclass(frozen=True, slots=True)
@@ -729,11 +736,18 @@ class ApprovalService:
         spec: ApprovalSpec,
         actor: UUID,
         prior_actions: list[ApprovalAction] | None = None,
+        known: _KnownApprovers | None = None,
     ) -> None:
+        """`known`: penyetuju yang sudah dihitung dalam satu pembacaan daftar; bukan untuk aksi."""
         level = self._current_level(request)
-        approvers = await resolvers.resolve_approvers(
-            self.session, level, self._doc_scope(spec, doc)
-        )
+        scope = self._doc_scope(spec, doc)
+        key = (json.dumps(level, sort_keys=True, default=str), scope)
+        if known is None or key not in known:
+            approvers = await resolvers.resolve_approvers(self.session, level, scope)
+            if known is not None:
+                known[key] = approvers
+        else:
+            approvers = known[key]
         if actor not in approvers:
             raise NotApprover()
         if actor == request.submitted_by or actor in content_editors(doc):
@@ -931,7 +945,7 @@ class ApprovalService:
             request,
             actions,
             _doc_label(doc, spec),
-            _doc_link(doc, spec),
+            _doc_link(doc, spec, request.company_id),
             await self._files_deleted(request, model),
         )
 
@@ -984,36 +998,31 @@ class ApprovalService:
             cancel_as="submitter" if own else "manager" if manage else None,
         )
 
-    async def _scan_pending(
-        self, document_type: str | None
-    ) -> list[tuple[ApprovalRequest, Any, ApprovalSpec, list[ApprovalAction]]]:
-        """Request `pending` terlama yang dokumennya terlihat aktor (maks. `INBOX_SCAN_LIMIT`)."""
-        # Saring di SQL (company aktif/scope via `RequestRepository.select`, status) sebelum batas.
-        stmt = (
-            self.requests.select()
-            .where(ApprovalRequest.status == "pending")
-            .order_by(ApprovalRequest.submitted_at, ApprovalRequest.id)
-            .limit(INBOX_SCAN_LIMIT)
-        )
-        if document_type:
-            stmt = stmt.where(ApprovalRequest.document_type == document_type)
-        await ensure_tenant_bound(self.session)
-        candidates = list((await self.session.scalars(stmt)).all())
-        # Muat sekali: dokumen per jenis & log aksi semua request (tanpa N+1).
+    async def _pending_query(self, document_type: str | None) -> sa.Select[ApprovalRequest]:
+        """Request `pending` terlama dulu; dokumennya terlihat aktor (company aktif & scope)."""
+        documents: dict[str, tuple[Any, sa.Select[Any]]] = {}
+        for found in await self.requests.pending_types(document_type):
+            model = model_for(found)
+            if model is not None:
+                documents[found] = (model, _DocumentRepository(self.session, model).select())
+        return self.requests.pending_of(documents)
+
+    async def _with_documents(self, requests: Sequence[ApprovalRequest]) -> list[_Pending]:
+        """Muat sekali: dokumen per jenis & log aksi semua request (tanpa N+1)."""
         docs: dict[tuple[str, UUID], Any] = {}
-        for doc_type in {r.document_type for r in candidates}:
+        for doc_type in {r.document_type for r in requests}:
             model = model_for(doc_type)
             if model is None:
                 continue
-            ids = [r.document_id for r in candidates if r.document_type == doc_type]
+            ids = [r.document_id for r in requests if r.document_type == doc_type]
             repo = _DocumentRepository(self.session, model)
             for doc in (await self.session.scalars(repo.select().where(model.id.in_(ids)))).all():
                 docs[(doc_type, doc.id)] = doc
         by_request: dict[UUID, list[ApprovalAction]] = {}
-        for action in await self.actions.for_requests([r.id for r in candidates]):
+        for action in await self.actions.for_requests([r.id for r in requests]):
             by_request.setdefault(action.request_id, []).append(action)
-        found = []
-        for request in candidates:
+        found: list[_Pending] = []
+        for request in requests:
             doc = docs.get((request.document_type, request.document_id))
             spec = spec_of(model_for(request.document_type))
             if doc is not None and spec is not None:
@@ -1028,18 +1037,20 @@ class ApprovalService:
         `has_approver=False` = tak ada lagi yang sah memutuskan jenjang berjalan (mis. approver
         nonaktif), jadi request hanya bisa dibatalkan.
         """
-        rows = await self._scan_pending(document_type)
-        start = (page - 1) * page_size
+        stmt = await self._pending_query(document_type)
+        page_rows = stmt.offset((page - 1) * page_size).limit(page_size + 1)
+        requests = (await self.session.scalars(page_rows)).all()
+        rows = await self._with_documents(requests[:page_size])
         items = [
             PendingRequest(
                 request,
                 _doc_label(doc, spec),
-                _doc_link(doc, spec),
+                _doc_link(doc, spec, request.company_id),
                 bool(await self._eligible(request, doc, spec, prior)),
             )
-            for request, doc, spec, prior in rows[start : start + page_size]
+            for request, doc, spec, prior in rows
         ]
-        return items, len(rows) > start + page_size
+        return items, len(requests) > page_size
 
     async def _eligible(
         self,
@@ -1061,27 +1072,43 @@ class ApprovalService:
 
     async def inbox(
         self, *, page: int, page_size: int, document_type: str | None = None
-    ) -> tuple[list[tuple[ApprovalRequest, str | None, str | None]], bool]:
-        """Request `pending` yang SAAT INI boleh diputuskan aktor: (request, label, link), has_more.
+    ) -> tuple[list[_InboxRow], bool, bool]:
+        """Request `pending` yang SAAT INI boleh diputuskan aktor: (baris, has_more, truncated).
 
         Memakai aturan yang sama dengan aksi (`_authorize_actor`: resolver level berjalan,
-        bukan pengaju/pembuat, empat mata). Dokumen di luar scope aktor dilewati. Pemindaian
-        dibatasi `INBOX_SCAN_LIMIT` baris pending terlama agar biaya terbatas (fail-closed:
-        sisanya tidak ditampilkan).
+        bukan pengaju/pembuat, empat mata). Dokumen di luar scope aktor dan pengajuan aktor sendiri
+        disaring di SQL. Penyetuju dihitung per request, jadi pemeriksaan berhenti setelah
+        `INBOX_SCAN_LIMIT` request terlama; `truncated` = masih ada yang belum diperiksa.
         """
         actor = _actor()
         wanted = page * page_size + 1
-        found: list[tuple[ApprovalRequest, str | None, str | None]] = []
-        for request, doc, spec, prior in await self._scan_pending(document_type):
-            try:
-                await self._authorize_actor(request, doc, spec, actor, prior)
-            except (NotApprover, SelfApproval, FlowInvalid):
-                continue
-            found.append((request, _doc_label(doc, spec), _doc_link(doc, spec)))
-            if len(found) >= wanted:
-                break
+        found: list[_InboxRow] = []
+        known: _KnownApprovers = {}
+        pending = await self._pending_query(document_type)
+        stmt = pending.where(ApprovalRequest.submitted_by != actor)
+        order = sa.tuple_(ApprovalRequest.submitted_at, ApprovalRequest.id)
+        checked, more = 0, True
+        while more and checked < INBOX_SCAN_LIMIT and len(found) < wanted:
+            size = min(INBOX_BATCH, INBOX_SCAN_LIMIT - checked)
+            batch = (await self.session.scalars(stmt.limit(size + 1))).all()
+            more, batch = len(batch) > size, batch[:size]
+            for request, doc, spec, prior in await self._with_documents(batch):
+                try:
+                    await self._authorize_actor(request, doc, spec, actor, prior, known)
+                except (NotApprover, SelfApproval, FlowInvalid):
+                    continue
+                link = _doc_link(doc, spec, request.company_id)
+                found.append((request, _doc_label(doc, spec), link))
+            if more:
+                checked += size
+                last = batch[-1]
+                stmt = pending.where(
+                    ApprovalRequest.submitted_by != actor,
+                    order > sa.tuple_(sa.literal(last.submitted_at), sa.literal(last.id)),
+                )
         start = (page - 1) * page_size
-        return found[start : start + page_size], len(found) > start + page_size
+        has_more = len(found) >= wanted
+        return found[start : start + page_size], has_more, more and not has_more
 
     async def history(
         self, document_type: str, document_id: UUID, permissions: Collection[str]
@@ -1167,7 +1194,7 @@ class ApprovalService:
             "actor_name": names.get(actor, ""),
             "request_id": str(request.id),
         }
-        return payload, _doc_link(doc, spec)
+        return payload, _doc_link(doc, spec, request.company_id)
 
     async def _push(
         self,
@@ -1240,8 +1267,13 @@ def _doc_label(doc: Any, spec: ApprovalSpec) -> str | None:
     return str(label) if label else None
 
 
-def _doc_link(doc: Any, spec: ApprovalSpec) -> str | None:
-    return spec.link.format(id=doc.id) if spec.link else None
+def _doc_link(doc: Any, spec: ApprovalSpec, company_id: UUID | None) -> str | None:
+    """Tautan ke dokumen. `company` membuat web berpindah ke perusahaan dokumennya, juga dari
+    notifikasi atau tab baru (#361)."""
+    if not spec.link:
+        return None
+    link = spec.link.format(id=doc.id)
+    return f"{link}{'&' if '?' in link else '?'}company={company_id}" if company_id else link
 
 
 def request_document_status(request: ApprovalRequest) -> str:

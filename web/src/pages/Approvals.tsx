@@ -13,7 +13,7 @@ import { isForbidden, useErrorMessage } from "../auth/errors";
 import { useCompany } from "../company/CompanyContext";
 import { useI18n } from "../i18n-context";
 import { safeLink } from "../notifications/api";
-import { useRouter } from "../router";
+import { Link, useRouter } from "../router";
 
 const PAGE_SIZE = 25;
 type Kind = "approve" | "reject" | "return" | "comment";
@@ -33,7 +33,7 @@ export default function Approvals() {
   const { api: client } = useAuth();
   const api = useMemo(() => createApprovalApi(client), [client]);
   const { search, navigate } = useRouter();
-  const { companies, setCompany } = useCompany();
+  const { companies } = useCompany();
   const params = new URLSearchParams(search);
   const selectedId = params.get("id");
   const all = params.get("view") === "all";
@@ -47,6 +47,7 @@ export default function Approvals() {
   const [typeOptions, setTypeOptions] = useState<string[]>([]);
   const [page, setPage] = useState(1);
   const [hasMore, setHasMore] = useState(false);
+  const [truncated, setTruncated] = useState(false);
   const [listState, setListState] = useState<"ok" | "forbidden" | "error">("ok");
   const [detail, setDetail] = useState<RequestDetail | null>(null);
   const [detailState, setDetailState] = useState<"loading" | "ok" | "forbidden" | "gone" | "error">("loading");
@@ -68,6 +69,7 @@ export default function Approvals() {
         setItems((prev) => (nextPage > 1 && prev ? [...prev, ...res.items] : res.items));
         setPage(nextPage);
         setHasMore(res.has_more);
+        setTruncated("truncated" in res && res.truncated);
         // Alur milik perusahaan lain tidak ada di daftar alur; jenisnya diambil dari pengajuannya.
         setTypeOptions((prev) => [...new Set([...prev, ...res.items.map((r) => r.document_type)])]);
         setListState("ok");
@@ -283,7 +285,7 @@ export default function Approvals() {
           {t("page.loading")}
         </p>
       ) : items.length === 0 ? (
-        listState === "error" ? null : docType || company ? (
+        listState === "error" || truncated ? null : docType || company ? (
           <div className="flex flex-wrap items-center gap-2">
             <p className="text-muted">{t("approvals.filter.empty")}</p>
             <Button
@@ -341,6 +343,11 @@ export default function Approvals() {
           </tbody>
         </Table>
       )}
+      {truncated && listState === "ok" ? (
+        <p role="status" className="mt-3 text-muted">
+          {t("approvals.truncated")}
+        </p>
+      ) : null}
       {hasMore && listState !== "forbidden" ? (
         <Button className="mt-3" variant="secondary" onClick={() => void loadList(page + 1)}>
           {t("approvals.load_more")}
@@ -378,14 +385,12 @@ export default function Approvals() {
                   {docName(detail)}
                   {(() => {
                     const link = safeLink(detail.link);
-                    const owner = companies.find((c) => c.id === detail.company_id);
                     return link ? (
                       <>
                         {" "}
-                        {/* Halaman dokumen mengikuti perusahaan aktif: pindah dulu ke perusahaan pemiliknya. */}
-                        <a className="underline" href={link} onClick={() => owner && setCompany(owner.id)}>
+                        <Link className="underline" to={link}>
                           {t("approvals.open_document")}
-                        </a>
+                        </Link>
                       </>
                     ) : null;
                   })()}

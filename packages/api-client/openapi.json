@@ -3461,6 +3461,11 @@
           "page_size": {
             "title": "Page Size",
             "type": "integer"
+          },
+          "truncated": {
+            "default": false,
+            "title": "Truncated",
+            "type": "boolean"
           }
         },
         "required": [
@@ -7795,7 +7800,7 @@
     },
     "/api/v1/approval/inbox": {
       "get": {
-        "description": "Request menunggu aksi user ini pada jenjang berjalan (aturan sama dengan approve).\n\n`document_type` (opsional) menyaring jenis dokumen di SQL sebelum paging.",
+        "description": "Request menunggu aksi user ini pada jenjang berjalan (aturan sama dengan approve).\n\n`document_type` (opsional) menyaring jenis dokumen di SQL sebelum paging. `truncated` = hanya\npengajuan terlama yang diperiksa; saring per company atau jenis untuk memeriksa sisanya.",
         "operationId": "inbox_api_v1_approval_inbox_get",
         "parameters": [
           {

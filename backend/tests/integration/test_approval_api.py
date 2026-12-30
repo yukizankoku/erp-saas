@@ -10,11 +10,15 @@ from uuid import UUID, uuid4
 
 import httpx
 import pytest
+import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import AsyncEngine
 
+from app.modules.approval import service as approval_service
+from app.modules.approval.models import ApprovalRequest
 from app.modules.approval.service import ApprovalService
 from app.modules.iam import services as iam
 from app.modules.iam.services import ScopeSpec
+from app.modules.notifications.models import Notification
 from tests.integration.iam_helpers import World, add_member, new_user, tenant_headers
 from tests.integration.models import (
     DOC_VIEW,
@@ -65,10 +69,14 @@ class Cast:
         h = await tenant_headers(self.app, self.client, user_id, email, self.tenant_id)
         return (user_id, h, member_id, role_id) if full else (user_id, h)
 
-    async def role_member(self, role_id: UUID) -> tuple[UUID, dict[str, str]]:
+    async def role_member(self, role_id: UUID, *scopes: ScopeSpec) -> tuple[UUID, dict[str, str]]:
         user_id, email = await new_user(self.admin)
         async with adm(self.admin, self.tenant_id) as s:
-            await iam.create_membership(s, user_id=user_id, scope_all=True, role_ids=[role_id])
+            member = await iam.create_membership(
+                s, user_id=user_id, scope_all=not scopes, role_ids=[role_id]
+            )
+            if scopes:
+                await iam.set_scopes(s, actor_id=None, membership_id=member.id, scopes=scopes)
             await s.commit()
         return user_id, await tenant_headers(self.app, self.client, user_id, email, self.tenant_id)
 
@@ -475,6 +483,116 @@ async def test_a_branch_member_without_an_active_company_stays_in_the_branch(cas
         for action, body in (("cancel", {"reason": "macet"}), ("approve", {"expected_level": 1})):
             assert (await cast.post(h, f"/requests/{req}/{action}", body)).status_code == 404
     assert await _status(cast, doc) == "pending"
+
+
+async def test_only_requests_the_actor_may_decide_count_towards_the_scan_limit(
+    cast: Cast, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Pengajuan di luar cakupan atau milik sendiri tidak menghabiskan batas periksa (#361)."""
+    monkeypatch.setattr(approval_service, "INBOX_SCAN_LIMIT", 2)
+    monkeypatch.setattr(approval_service, "INBOX_BATCH", 1)
+    await cast.configure()
+    w, c = cast.world, cast.client
+    for _ in range(3):
+        await cast.submit(Decimal("10"), creator=cast.mgr2)
+    other = [(await cast.submit(Decimal("10"), branch=w.branch_b))[0] for _ in range(3)]
+    mine, _ = await cast.submit(Decimal("10"), branch=w.branch_a)
+    _, h = await cast.role_member(cast.role_id, ScopeSpec(w.company_x, branch_id=w.branch_a))
+    box = (await c.get(f"{API}/inbox", headers=h)).json()
+    assert [i["id"] for i in box["items"]] == [str(mine)]
+    assert (box["has_more"], box["truncated"]) == (False, False)
+    box = (await c.get(f"{API}/inbox", headers=cast.mgr2_h)).json()
+    assert [i["id"] for i in box["items"]] == [str(i) for i in other[:2]]
+    assert (box["has_more"], box["truncated"]) == (False, True)
+
+
+async def test_a_truncated_inbox_says_so(cast: Cast, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(approval_service, "INBOX_SCAN_LIMIT", 3)
+    monkeypatch.setattr(approval_service, "INBOX_BATCH", 2)
+    await cast.configure()
+    c = cast.client
+    reqs = [str((await cast.submit(Decimal("10")))[0]) for _ in range(5)]
+
+    async def box(h: dict[str, str], **params: int) -> tuple[list[str], bool, bool]:
+        r = (await c.get(f"{API}/inbox", params=params, headers=h)).json()
+        return [i["id"] for i in r["items"]], r["has_more"], r["truncated"]
+
+    # Bukan penyetuju: tidak ada baris, tetapi pemeriksaannya belum tuntas.
+    assert await box(cast.stranger_h) == ([], False, True)
+    # Halaman penuh sebelum batas: `has_more` saja. Halaman terakhir yang terjangkau: terpotong.
+    assert await box(cast.mgr1_h, page_size=2) == (reqs[:2], True, False)
+    assert await box(cast.mgr1_h, page_size=2, page=2) == ([reqs[2]], False, True)
+    monkeypatch.setattr(approval_service, "INBOX_SCAN_LIMIT", 5)
+    assert await box(cast.mgr1_h) == (reqs, False, False)
+    assert await box(cast.stranger_h) == ([], False, False)
+    # Daftar pengelola tidak memakai batas itu.
+    monkeypatch.setattr(approval_service, "INBOX_SCAN_LIMIT", 1)
+    listed: list[str] = []
+    for page, more in ((1, True), (2, True), (3, False)):
+        query = {"page": page, "page_size": 2}
+        got = (await c.get(f"{API}/requests", params=query, headers=cast.admin_h)).json()
+        listed += [i["id"] for i in got["items"]]
+        assert got["has_more"] is more
+    assert listed == reqs
+
+
+async def test_the_scan_limit_reveals_nothing_out_of_reach(
+    cast: Cast, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`has_more`/`truncated` hanya menghitung pengajuan yang dokumennya terlihat aktor."""
+    monkeypatch.setattr(approval_service, "INBOX_SCAN_LIMIT", 1)
+    monkeypatch.setattr(approval_service, "INBOX_BATCH", 1)
+    await cast.configure()
+    w, c = cast.world, cast.client
+    made = [await cast.submit(Decimal("10"), branch=w.branch_a) for _ in range(4)]
+    for _ in range(2):
+        await cast.submit(Decimal("10"), branch=w.branch_b)
+        await cast.submit(Decimal("10"))
+    async with cast.admin.begin() as conn:
+        gone = [doc for _, doc in made[:2]]
+        deleted = sa.update(ApprovalDoc).where(ApprovalDoc.id.in_(gone))
+        await conn.execute(deleted.values(deleted_at=sa.func.now()))
+        unknown = sa.update(ApprovalRequest).where(ApprovalRequest.id.in_([r for r, _ in made[2:]]))
+        await conn.execute(unknown.values(document_type="gone.document"))
+    branch = ScopeSpec(w.company_x, branch_id=w.branch_a)
+    viewer = await _scoped(cast, w.company_x, [VIEW, CONF, APPROVE], branch, whole=False)
+    _, approver = await cast.role_member(cast.role_id, branch)
+    for h, path in ((viewer, "inbox"), (viewer, "requests"), (approver, "inbox")):
+        for extra in ({}, {"X-Company-Id": str(w.company_x)}):
+            page = (await c.get(f"{API}/{path}", params={"page_size": 1}, headers=h | extra)).json()
+            assert (page["items"], page["has_more"]) == ([], False)
+            assert not page.get("truncated")
+
+
+async def test_requests_submitted_at_the_same_moment_are_listed_once(
+    cast: Cast, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    await cast.configure()
+    made = {str((await cast.submit(Decimal("10")))[0]) for _ in range(5)}
+    async with cast.admin.begin() as conn:
+        await conn.execute(sa.update(ApprovalRequest).values(submitted_at=sa.func.now()))
+    for size in (1, 2, 3):
+        monkeypatch.setattr(approval_service, "INBOX_BATCH", size)
+        box = (await cast.client.get(f"{API}/inbox", headers=cast.mgr1_h)).json()
+        assert [i["id"] for i in box["items"]] == sorted(made)
+
+
+async def test_document_links_name_the_company_of_the_document(cast: Cast) -> None:
+    await cast.configure()
+    w, c = cast.world, cast.client
+    req, doc = await cast.submit(Decimal("10"), company=w.company_y)
+    link = f"/test/approval-docs/{doc}?company={w.company_y}"
+    for path in ("/inbox", "/requests"):
+        h = cast.mgr1_h if path == "/inbox" else cast.admin_h
+        assert [i["link"] for i in (await c.get(f"{API}{path}", headers=h)).json()["items"]] == [
+            link
+        ]
+    assert (await c.get(f"{API}/requests/{req}", headers=cast.mgr1_h)).json()["link"] == link
+    body = {"expected_level": 1, "reason": "kurang jelas"}
+    assert (await cast.post(cast.mgr1_h, f"/requests/{req}/reject", body)).status_code == 200
+    async with adm(cast.admin, cast.tenant_id) as s:
+        links = await s.scalars(sa.select(Notification.link).where(Notification.link.is_not(None)))
+        assert set(links.all()) == {link}
 
 
 async def test_inbox_requester_name_excludes_non_members(cast: Cast) -> None:

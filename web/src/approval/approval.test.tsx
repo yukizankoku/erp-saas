@@ -95,7 +95,7 @@ describe("Inbox approval", () => {
 
   describe("beberapa perusahaan (#358)", () => {
     const [A, B] = ["0192a000-0000-7000-8000-0000000000a1", "0192a000-0000-7000-8000-0000000000b1"];
-    const beta = { company_id: B, document_label: "SO-B" };
+    const beta = { company_id: B, document_label: "SO-B", link: `/sales/orders/1?company=${B}` };
     const start = (more: Parameters<typeof setup>[0] = {}) => {
       const sent: [string, string | null][] = [];
       const track = (key: string, h: (r: Request) => Response) => (r: Request) => { sent.push([key, r.headers.get("X-Company-Id")]); return h(r); };
@@ -143,8 +143,17 @@ describe("Inbox approval", () => {
       const link = await screen.findByRole("link", { name: "Buka dokumen" });
       const active = await screen.findByLabelText("Perusahaan", { selector: "#company-switch" });
       await waitFor(() => expect(active).toHaveValue(A));
+      fireEvent.click(link, { ctrlKey: true }); // tab baru membawa perusahaannya di alamat; tab ini tetap
+      expect(link).toHaveAttribute("href", `/sales/orders/1?company=${B}`);
+      expect(active).toHaveValue(A);
       fireEvent.click(link);
       await waitFor(() => expect(active).toHaveValue(B));
+    });
+
+    it("memberi tahu bila hanya sebagian pengajuan yang diperiksa (#361)", async () => {
+      start({ [INBOX]: () => jsonResponse(200, { items: [], page: 1, page_size: 25, has_more: false, truncated: true }) });
+      expect(await screen.findByText(/^Daftar ini belum lengkap/)).toBeInTheDocument();
+      expect(screen.queryByText("Tidak ada dokumen yang menunggu persetujuan Anda.")).not.toBeInTheDocument();
     });
   });
 
