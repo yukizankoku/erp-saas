@@ -14,6 +14,9 @@ menghormati keamanan level field.
 2. **Escape formula:** string yang (setelah spasi awal) diawali `=`, `+`, `-`, `@`, TAB, atau CR diberi awalan `'`.
    CSV: awalan teks; XLSX: sel eksplisit bertipe string (`data_type='s'`) dengan awalan yang sama. Angka
    (termasuk negatif) tetap numerik dan tidak di-escape. Berlaku juga untuk label header dan berkas galat.
+   Di CSV, setiap bagian setelah `;`, TAB, atau baris baru juga diberi awalan. Awalannya bisa dibalik persis: teks yang aslinya
+   sudah `'` + rumus ikut diberi `'`, dan impor membuang tepat satu dari setiap bagian (#324). Berlaku untuk teks tanpa spasi di
+   tepinya; impor memangkas spasi itu.
 3. **Batas bawaan pembaca** (`ReaderLimits`, dapat diubah pemanggil): berkas 10 MB (dicek pertama), 200 entri zip,
    100 MB total terurai, rasio kompresi per entri ≤ 100x, 5.000 baris per paket (ditolak dengan `imx.too_many_rows`,
    tidak dipotong diam-diam), 200 kolom, 32.767 karakter per sel. Zip diperiksa dengan `zipfile` SEBELUM

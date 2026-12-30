@@ -1,4 +1,8 @@
-"""Pencegahan formula injection (CSV/XLSX injection)."""
+"""Pencegahan formula injection (CSV/XLSX injection).
+
+Escape bisa dibalik persis: teks yang aslinya sudah berupa `'` + rumus juga diberi `'`, jadi impor
+selalu membuang tepat satu kutip dari setiap bagian yang diberi kutip saat ekspor.
+"""
 
 import re
 import unicodedata
@@ -12,27 +16,38 @@ _STRIP = "\ufeff\u200b\u200c\u200d\u2060"
 _UNPRINTABLE = re.compile("[\x00-\x08\x0b\x0c\x0e-\x1f\ud800-\udfff\ufffe\uffff]")
 # Pemisah yang bisa memulai sel baru di Excel ber-locale `;` (mis. Indonesia) walau nilai dikutip.
 _CSV_BREAK = re.compile(r"([;\t\r\n])")
+_QUOTED_SEGMENT = re.compile(r"(?<=[;\t\r\n])'[^;\t\r\n]*")
+
+
+def _starts_formula(value: str) -> bool:
+    """`= + - @ | \\t \\r` setelah membuang whitespace unicode (spasi, NBSP, \\n, BOM, zero-width)
+    di depan; karakter pertama di-NFKC (versi full-width)."""
+    for ch in value:
+        if ch in "\t\r":
+            return True
+        if ch.isspace() or ch in _STRIP:
+            continue
+        return ch in _DANGEROUS or unicodedata.normalize("NFKC", ch)[:1] in _DANGEROUS
+    return False
+
+
+def _escape(value: str, quotes: str) -> str:
+    return "'" + value if _starts_formula(value.lstrip(quotes)) else value
+
+
+def _unescape(value: str, quotes: str) -> str:
+    return value[1:] if value.startswith("'") and _starts_formula(value.lstrip(quotes)) else value
 
 
 def escape_formula(value: str) -> str:
-    """Awali `'` bila sel dimulai `= + - @ | \\t \\r` setelah membuang whitespace unicode
-    (spasi, NBSP, \\n, BOM, zero-width) di depan; karakter pertama di-NFKC (versi full-width)."""
-    for ch in value:
-        if ch in "\t\r":
-            return "'" + value
-        if ch.isspace() or ch in _STRIP:
-            continue
-        if ch in _DANGEROUS or unicodedata.normalize("NFKC", ch)[:1] in _DANGEROUS:
-            return "'" + value
-        break
-    return value
+    """Awali `'` bila sel akan dibaca sebagai rumus, atau sudah berupa `'` + rumus."""
+    return _escape(value, "'")
 
 
 def unescape_formula(value: str) -> str:
     """Kebalikan `escape_formula`: `'+62811` hasil ekspor kembali menjadi `+62811` saat diimpor.
     Kutip lain (mis. `'t Hart`) adalah isi dan tidak disentuh."""
-    bare = value[1:]
-    return bare if value.startswith("'") and escape_formula(bare) != bare else value
+    return _unescape(value, "'")
 
 
 def safe_cell(value: Any) -> Any:
@@ -52,10 +67,10 @@ def safe_csv_cell(value: Any) -> Any:
     if not isinstance(cell, str) or _CSV_BREAK.search(cell) is None:
         return cell
     first, *rest = _CSV_BREAK.split(cell)
-    return first + "".join(p if i % 2 == 0 else _escape_segment(p) for i, p in enumerate(rest))
+    # `"` di depan tidak melindungi: `"=1` ditulis `""=1`, dibaca sel kosong lalu rumus.
+    return first + "".join(p if i % 2 == 0 else _escape(p, "'\"") for i, p in enumerate(rest))
 
 
-def _escape_segment(value: str) -> str:
-    """Kutip di depan tidak melindungi: `"=1` ditulis `""=1`, dibaca sel kosong lalu rumus."""
-    bare = value.lstrip('"')
-    return "'" + value if escape_formula(bare) != bare else value
+def unescape_csv_segments(value: str) -> str:
+    """Kebalikan escape di tengah nilai CSV (#324). Awal sel tetap dibalik `unescape_formula`."""
+    return _QUOTED_SEGMENT.sub(lambda match: _unescape(match[0], "'\""), value)
