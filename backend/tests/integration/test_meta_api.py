@@ -460,6 +460,41 @@ async def test_real_source_rejects_company_outside_scope(
         assert set(_custom(r.json())) == {"cf.area"}
 
 
+async def test_real_source_marks_personal_fields(
+    app: Any, client: httpx.AsyncClient, admin_engine: AsyncEngine, world: World, real_source: None
+) -> None:
+    """#350: aturannya sama dengan log audit, jadi tanda di satu company berlaku di semua."""
+    tenant, branch_url = world.tenant_id, "/api/v1/meta/models/org.branch"
+    h = await _hdr(app, client, admin_engine, world, ["org.branch.view"])
+    h = {**h, "X-Company-Id": str(world.company_x)}
+
+    def marked(r: httpx.Response) -> set[str]:
+        return {k for k, f in _custom(r.json()).items() if f.get("personal")}
+
+    for key in ("size", "nik", "bank_pin"):
+        await _define(admin_engine, tenant, key, model_key="org.branch")
+    before = await client.get(branch_url, headers=h)
+    assert marked(before) == {"cf.bank_pin"}  # bernama sensitif
+
+    override = await _define(
+        admin_engine,
+        tenant,
+        "nik",
+        model_key="org.branch",
+        company_id=world.company_y,
+        personal=True,
+    )
+    after = await client.get(branch_url, headers={**h, "If-None-Match": before.headers["etag"]})
+    assert after.status_code == 200  # penandanya ikut berubah, bukan 304
+    assert marked(after) == {"cf.bank_pin", "cf.nik"}
+    async with admin_engine.begin() as conn:  # definisi yang dihapus tetap menandai
+        await conn.execute(
+            text("UPDATE custom_field_definitions SET deleted_at = now() WHERE id = :id"),
+            {"id": override},
+        )
+    assert marked(await client.get(branch_url, headers=h)) == {"cf.bank_pin", "cf.nik"}
+
+
 async def test_hidden_field_changes_do_not_move_the_etag(
     app: Any, client: httpx.AsyncClient, admin_engine: AsyncEngine, world: World, real_source: None
 ) -> None:

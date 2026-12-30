@@ -175,6 +175,22 @@ describe("Draf isian form", () => {
     expect(JSON.stringify(sessionStorage)).not.toContain("345");
   });
 
+  it("data pribadi tidak ditulis, dan pengguna diberi tahu untuk mengisinya lagi", async () => {
+    const fields = (meta.fields as unknown as FieldMeta[]).map((x) => (x.key === "code" ? { ...x, personal: true } : x));
+    const f = setup(`${PAGE}?id=${R1}`, { [META]: () => jsonResponse(200, { ...meta, fields }) });
+    type(await screen.findByDisplayValue("WH1"), "rahasia@contoh.id");
+    expect(readDraft(key(R1))).toBeNull(); // hanya data pribadi yang diubah: tidak ada draf
+    type(screen.getByDisplayValue("Gudang Utama"), "Gudang Timur");
+    expect(readDraft(key(R1))).toEqual({ version: 3, values: { name: "Gudang Timur" }, omitted: ["code"] });
+    expect(JSON.stringify(sessionStorage)).not.toContain("rahasia");
+
+    f.unmount();
+    setup(`${PAGE}?id=${R1}`, { [META]: () => jsonResponse(200, { ...meta, fields }) });
+    expect(await screen.findByDisplayValue("Gudang Timur")).toBeInTheDocument();
+    expect(screen.getByText(/dikembalikan: Nama\. Data pribadi tidak disimpan di browser, jadi isi lagi: Kode\./)).toBeInTheDocument();
+    expect(screen.getByDisplayValue("WH1")).toBeInTheDocument();
+  });
+
   it("nilai yang tidak lagi cocok dengan field-nya dibuang", () => {
     const f = (o: Partial<FieldMeta>): FieldMeta => ({ key: "x", labelKey: "x", type: "text", ...o });
     const options = [{ value: "a", labelKey: "a" }, { value: "1", labelKey: "b" }];

@@ -262,6 +262,7 @@
   "records.choose": "Pilih...",
   "records.draft.restored": "Isian Anda yang belum disimpan sudah dikembalikan: {fields}.",
   "records.draft.restored_stale": "Isian Anda yang belum disimpan sudah dikembalikan: {fields}. Data ini berubah sejak itu, jadi periksa dulu sebelum menyimpan.",
+  "records.draft.omitted": "Data pribadi tidak disimpan di browser, jadi isi lagi: {fields}.",
   "records.draft.discard": "Buang isian",
   "records.form.conflict": "Data telah diubah pengguna lain. Versi terbaru sudah dimuat; periksa isian Anda lalu simpan lagi.",
   "records.form.invalid_field": "Nilai tidak valid.",

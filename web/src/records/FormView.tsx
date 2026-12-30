@@ -241,7 +241,8 @@ function Form({
     const labels = api ? [] : kept.flatMap((f) => (f.ref ? [f.ref.labelField] : []));
     const values: Row = { ...base };
     for (const k of [...kept.map((f) => f.key), ...labels]) values[k] = saved!.values[k];
-    return { base, values, kept, version: saved?.version, stale: existing && kept.length > 0 && saved!.version !== base.version };
+    const omitted = Array.isArray(saved?.omitted) ? model.fields.filter((f) => !draftable(f) && canWrite(f, can) && saved.omitted!.includes(f.key)) : [];
+    return { base, values, kept, omitted, version: saved?.version, stale: existing && kept.length > 0 && saved!.version !== base.version };
   });
   const [values, setValues] = useState<Row>(init.values);
   const [restored, setRestored] = useState(init.kept.length > 0);
@@ -276,15 +277,20 @@ function Form({
   useEffect(() => {
     if (!dirty.current || !draft || busy) return;
     const changed: Row = {};
+    const omitted: string[] = [];
     for (const f of fields) {
       const v = values[f.key];
-      if (!canWrite(f, can) || !draftable(f) || v === INCOMPLETE || same(v, start[f.key])) continue;
+      if (!canWrite(f, can) || v === INCOMPLETE || same(v, start[f.key])) continue;
+      if (!draftable(f)) {
+        omitted.push(f.key);
+        continue;
+      }
       changed[f.key] = v ?? null;
       if (!api && f.ref) changed[f.ref.labelField] = values[f.ref.labelField];
     }
     if (Object.keys(changed).length === 0) since.current = null;
     else since.current ??= { version: start.version };
-    writeDraft(draft, since.current && { version: since.current.version, values: changed });
+    writeDraft(draft, since.current && { version: since.current.version, values: changed, ...(omitted.length > 0 ? { omitted } : {}) });
   }, [values, fields, can, draft, busy, start, api]);
 
   const errors: Record<string, FieldIssue | null> = {};
@@ -432,6 +438,7 @@ function Form({
         {restored && (
           <p role="status" className="flex flex-wrap items-center gap-2 rounded-md bg-info-bg px-3 py-2 text-info">
             {t(init.stale ? "records.draft.restored_stale" : "records.draft.restored", { fields: init.kept.map((f) => labelText(f, t, locale)).join(", ") })}
+            {init.omitted.length > 0 && ` ${t("records.draft.omitted", { fields: init.omitted.map((f) => labelText(f, t, locale)).join(", ") })}`}
             <Button variant="ghost" onClick={discard}>{t("records.draft.discard")}</Button>
           </p>
         )}

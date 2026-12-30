@@ -10,13 +10,15 @@ export interface Draft {
   /** Versi record saat isian mulai diubah; berbeda = datanya sudah berubah sejak itu. */
   version?: unknown;
   values: Row;
+  /** Field yang ikut diubah tetapi isinya sengaja tidak disimpan. */
+  omitted?: string[];
 }
 
 export const draftKey = (o: { userId: string; tenantId: string; companyId: string; model: string; id?: string }) =>
   PREFIX + [o.userId, o.tenantId, o.companyId, o.model, o.id ?? "new"].join(":");
 
-/** Kolom yang disembunyikan dari ekspor (mis. NPWP) juga tidak ditulis ke penyimpanan browser. */
-export const draftable = (f: FieldMeta) => f.exportable !== false;
+/** Data pribadi dan kolom yang disembunyikan dari ekspor (mis. NPWP) tidak ditulis ke penyimpanan browser. */
+export const draftable = (f: FieldMeta) => f.exportable !== false && !f.personal;
 
 /** Nilai draf masih cocok dengan field-nya: pilihan dan jenis field kustom bisa berubah sejak disimpan. */
 export function fits(f: FieldMeta, v: unknown): boolean {

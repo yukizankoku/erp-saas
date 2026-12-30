@@ -101,8 +101,19 @@ _FIELD_KEYS = {
     "key", "labelKey", "type", "required", "readOnly", "listDefault", "searchable", "sortable",
     "filterable", "groupable", "exportable", "immutable", "filterOps", "maxLength", "options",
     "ref", "widget", "tab", "readPerm", "writePerm", "defaultValue", "nullable",
-    "autoNumber",
+    "autoNumber", "personal",
 }  # fmt: skip
+
+
+def test_personal_columns_are_marked_for_every_model() -> None:
+    """#350: web memakai tanda ini supaya data pribadi tidak masuk draf form di browser."""
+    marked = {}
+    for key, (_, model) in ui_models().items():
+        fields = build_meta(key, FULL)["fields"]
+        marked[key] = {f["key"] for f in fields if f.get("personal")}
+        personal = getattr(model, "__audit_personal__", frozenset())
+        assert marked[key] == personal & {f["key"] for f in fields}
+    assert marked["contacts.contact"] == {"email", "phone", "address", "notes"}
 
 
 @pytest.mark.parametrize("key", sorted(ui_models()))
