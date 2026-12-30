@@ -171,6 +171,11 @@ lama tanpa pemilik dihapus saat masuk. Preferensi baru di `localStorage` yang me
 Berbeda dari draf, tampilan tersimpan tidak dibuang saat keluar dan bisa memuat nilai filter field `personal`. Sebelum modul
 HR/payroll, nilai itu harus dikecualikan (#350) atau penyimpanannya pindah ke server (#21).
 
+**Addendum (#367):** saved view pribadi kini tersimpan di server (`saved_views`, `/api/v1/views`; maks. 50 per pengguna dan
+model, hapus permanen) dan mensyaratkan izin `view` model-nya (404 seperti metadata). Model ini sengaja tidak diaudit
+(`__audit_disabled__`): definisi dan nama bisa memuat nilai filter field `personal`. Isolasi antar-pengguna di repository;
+RLS hanya antar-tenant. Tampilan bersama tetap di luar lingkup (butuh keputusan PO).
+
 ### 4. Panel samping
 Metadata `panels[]` hanya berisi panel yang (a) didukung model dan (b) permission panelnya dimiliki user; setiap
 panel memanggil endpoint miliknya sendiri yang **tetap memeriksa akses sendiri** (metadata hanya petunjuk UI):

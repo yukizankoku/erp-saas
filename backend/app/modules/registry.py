@@ -27,6 +27,7 @@ from app.modules.numbering.manifest import manifest as _numbering
 from app.modules.org.manifest import manifest as _org
 from app.modules.plans.manifest import manifest as _plans
 from app.modules.recycle.manifest import manifest as _recycle
+from app.modules.views.manifest import manifest as _views
 
 MANIFESTS: tuple[ModuleManifest, ...] = (
     _auth,
@@ -43,6 +44,7 @@ MANIFESTS: tuple[ModuleManifest, ...] = (
     _approval,
     _meta,
     _plans,
+    _views,
     *generated.GENERATED_MANIFESTS,
 )
 

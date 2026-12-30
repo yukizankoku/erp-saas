@@ -49,6 +49,7 @@ from app.modules.recycle.controllers import router as recycle_router
 from app.modules.registry import (
     module_registry,
 )  # memuat+validasi manifest (fail fast); sebelum route
+from app.modules.views.controllers import router as views_router
 
 logger = logging.getLogger(__name__)
 
@@ -104,6 +105,7 @@ def create_app() -> FastAPI:
     app.include_router(plans_router, prefix=settings.api_prefix)
     app.include_router(notifications_router, prefix=settings.api_prefix)
     app.include_router(recycle_router, prefix=settings.api_prefix)
+    app.include_router(views_router, prefix=settings.api_prefix)
     for generated_router in generated.generated_routers():
         app.include_router(generated_router, prefix=settings.api_prefix)
     resources.check()

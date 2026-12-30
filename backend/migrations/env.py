@@ -34,6 +34,7 @@ from app.modules.iam import models as _iam_models  # noqa: F401
 from app.modules.notifications import models as _notifications_models  # noqa: F401
 from app.modules.numbering import models as _numbering_models  # noqa: F401
 from app.modules.org import models as _org_models  # noqa: F401
+from app.modules.views import models as _views_models  # noqa: F401
 
 generated.load_models()
 

@@ -104,6 +104,27 @@ def _custom_meta(d: CustomFieldDef) -> dict[str, Any]:
     return out
 
 
+async def authorize_model(
+    session: AsyncSession, registry: ModuleRegistry, access: AccessContext, key: str
+) -> None:
+    """Key tak dikenal / tanpa `view` / modul nonaktif → `MetaModelUnknown` yang sama.
+
+    Dipakai juga modul lain yang bekerja per model (mis. saved view).
+    """
+    pair = ui_models().get(key)
+    if pair is None or permission_code(pair[0], "view") not in access.permissions:
+        raise MetaModelUnknown()
+    module = key.partition(".")[0]
+    manifest = registry.get(module)
+    if manifest is None or manifest.core:
+        return
+    enabled = await ModuleService(session, registry).enabled_modules(
+        access.company_id, strict_unscoped=True
+    )
+    if module not in enabled:
+        raise MetaModelUnknown()
+
+
 class MetaService:
     def __init__(
         self, session: AsyncSession, registry: ModuleRegistry, custom: CustomFieldSource
@@ -112,25 +133,10 @@ class MetaService:
         self.registry = registry
         self.custom = custom
 
-    async def _authorize(self, access: AccessContext, key: str) -> None:
-        """Key tak dikenal / tanpa `view` / modul nonaktif → `MetaModelUnknown` yang sama."""
-        pair = ui_models().get(key)
-        if pair is None or permission_code(pair[0], "view") not in access.permissions:
-            raise MetaModelUnknown()
-        module = key.partition(".")[0]
-        manifest = self.registry.get(module)
-        if manifest is None or manifest.core:
-            return
-        enabled = await ModuleService(self.session, self.registry).enabled_modules(
-            access.company_id, strict_unscoped=True
-        )
-        if module not in enabled:
-            raise MetaModelUnknown()
-
     async def get(
         self, access: AccessContext, key: str, if_none_match: str | None = None
     ) -> MetaResult:
-        await self._authorize(access, key)
+        await authorize_model(self.session, self.registry, access, key)
         cf: CustomFieldSet = await self.custom.definitions(
             key, company_id=access.company_id, audience=access
         )
