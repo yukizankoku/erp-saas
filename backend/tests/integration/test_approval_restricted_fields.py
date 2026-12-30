@@ -160,6 +160,100 @@ async def test_deleted_definitions_still_hide_their_values(
     assert _code(r) == (422, "approval.condition_invalid")
 
 
+async def test_readers_do_not_see_conditions_on_fields_hidden_from_them(
+    app: Any, client: httpx.AsyncClient, admin_engine: AsyncEngine, world: World,
+    factory: Factory, flow: Flow,
+) -> None:  # fmt: skip
+    """#410: dari syarat dan jenjang yang terpilih, pembaca alur bisa menebak rentang nilainya."""
+
+    async def member(*extra: str) -> tuple[dict[str, str], UUID]:
+        user, email, _, role = await add_member(
+            admin_engine, world.tenant_id, scope_all=True,
+            permissions=["core.approval.view", "contacts.contact.view", *extra],
+        )  # fmt: skip
+        assert role is not None
+        return await tenant_headers(app, client, user, email, world.tenant_id), role
+
+    owner = await _owner(app, client, admin_engine, world)
+    reader, _ = await member()
+    insider, role = await member()
+    manager, _ = await member("core.approval.configure")
+    model = {"model_key": "contacts.contact"}
+    await define(factory, world.tenant_id, "salary", visible_role_ids=[role], **model)
+    await define(factory, world.tenant_id, "region", **model)
+    dropped = await define(factory, world.tenant_id, "dropped", **model)
+    flow.id = (
+        await flow.post(owner, "/flows", document_type="contacts.contact", name="Kontak")
+    ).json()["id"]
+    draft = (await flow.draft(owner))["id"]
+    for priority, key in ((1, "salary"), (2, "region"), (3, "dropped"), (9, None)):
+        assert (await flow.route(owner, draft, priority, key, "77")).status_code == 201
+    assert (await flow.post(owner, f"/versions/{draft}/publish")).status_code == 200
+    async with admin_engine.begin() as conn:  # ikut terhapus bersama company-nya (#323)
+        await conn.execute(
+            text("DELETE FROM custom_field_definitions WHERE id = :i"), {"i": dropped}
+        )
+
+    async def seen(who: dict[str, str]) -> dict[int, tuple[bool, bool]]:
+        r = await client.get(f"{API}/flows/{flow.id}", headers=who)
+        assert r.status_code == 200, r.text
+        [version] = r.json()["versions"]
+        return {
+            x["priority"]: (x["condition"] is not None, x["condition_hidden"])
+            for x in version["routes"]
+        }
+
+    shown, hidden, default = (True, False), (False, True), (False, False)
+    assert await seen(reader) == {1: hidden, 2: shown, 3: hidden, 9: default}
+    assert await seen(insider) == {1: shown, 2: shown, 3: hidden, 9: default}
+    for who in (manager, owner):  # pengatur alur harus bisa mengelola syaratnya
+        assert await seen(who) == {1: shown, 2: shown, 3: shown, 9: default}
+
+
+async def test_usage_names_the_published_flows_that_depend_on_a_field(
+    app: Any, client: httpx.AsyncClient, admin_engine: AsyncEngine, world: World,
+    factory: Factory, flow: Flow,
+) -> None:  # fmt: skip
+    """#410: Owner yang membatasi field perlu tahu alur mana yang masih membocorkan nilainya."""
+    owner = await _owner(app, client, admin_engine, world)
+    model = {"model_key": "contacts.contact"}
+    ids = {
+        "salary": await define(factory, world.tenant_id, "salary", **model),
+        "region": await define(factory, world.tenant_id, "region", **model),
+        "only_y": await define(
+            factory, world.tenant_id, "salary", company_id=world.company_y, **model
+        ),
+        # Key sama di jenis data lain tidak dipakai alur Kontak.
+        "other": await define(factory, world.tenant_id, "salary", model_key="org.company"),
+    }
+
+    async def flows(key: str) -> list[str]:
+        r = await client.get(f"/api/v1/fields/definitions/{ids[key]}/usage", headers=owner)
+        assert r.status_code == 200, r.text
+        return list(r.json()["flows"])
+
+    async def make(name: str, key: str, company: UUID | None) -> str:
+        flow.id = (
+            await flow.post(
+                owner, "/flows", document_type="contacts.contact", name=name,
+                company_id=str(company) if company else None,
+            )
+        ).json()["id"]  # fmt: skip
+        draft = str((await flow.draft(owner))["id"])
+        for priority, field in ((1, key), (9, None)):
+            assert (await flow.route(owner, draft, priority, field)).status_code == 201
+        return draft
+
+    draft = await make("Semua", "salary", None)
+    assert await flows("salary") == []  # draf belum memilih jalur untuk siapa pun
+    assert (await flow.post(owner, f"/versions/{draft}/publish")).status_code == 200
+    draft = await make("Khusus X", "salary", world.company_x)
+    assert (await flow.post(owner, f"/versions/{draft}/publish")).status_code == 200
+    assert await flows("salary") == ["Khusus X", "Semua"]
+    assert await flows("only_y") == ["Semua"]
+    assert await flows("region") == await flows("other") == []
+
+
 async def test_request_does_not_copy_custom_field_values(
     app: Any, client: httpx.AsyncClient, admin_engine: AsyncEngine, world: World,
     factory: Factory, flow: Flow,

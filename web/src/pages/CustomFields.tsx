@@ -48,6 +48,7 @@ function Fields() {
   const [editing, setEditing] = useState<Definition | "new" | null>(null);
   const [deleting, setDeleting] = useState<Definition | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  const [warning, setWarning] = useState<string | null>(null);
   const seq = useRef(0);
   const heading = useRef<HTMLHeadingElement>(null);
 
@@ -109,6 +110,20 @@ function Fields() {
     heading.current?.focus();
     await loadList(modelKey, 1);
   };
+  /** Field yang dibatasi tetapi dipakai alur persetujuan: nilainya masih bisa ditebak dari jalur yang terpilih. */
+  const warnFlows = async (row: Definition) => {
+    if (!row.visible_role_ids) return;
+    try {
+      const { flows } = await api.usage(row.id);
+      if (flows.length > 0) setWarning(t("custom_fields.flows.exposed", { name: nameOf(row), flows: flows.join(", ") }));
+    } catch {
+      setWarning(t("custom_fields.flows.unknown", { name: nameOf(row) }));
+    }
+  };
+  const clearMessages = () => {
+    setNotice(null);
+    setWarning(null);
+  };
 
   const title = (
     <h1 ref={heading} tabIndex={-1} className="text-xl font-semibold">
@@ -138,7 +153,10 @@ function Fields() {
           placeName={placeName}
           editing={editing === "new" ? null : editing}
           onCancel={() => setEditing(null)}
-          onSaved={(row) => void done(t(editing === "new" ? "custom_fields.done.create" : "custom_fields.done.update", { name: nameOf(row) }))}
+          onSaved={(row) => {
+            void done(t(editing === "new" ? "custom_fields.done.create" : "custom_fields.done.update", { name: nameOf(row) }));
+            void warnFlows(row);
+          }}
         />
       </div>
     );
@@ -160,6 +178,11 @@ function Fields() {
           {notice}
         </p>
       ) : null}
+      {warning ? (
+        <p role="alert" className="my-2 break-words text-warning">
+          {warning}
+        </p>
+      ) : null}
       {models && models.items.length === 0 ? <p className="mt-3 text-muted">{t("custom_fields.no_models")}</p> : null}
       {models && models.items.length > 0 ? (
         <div className="my-3 flex flex-wrap items-end gap-3">
@@ -170,7 +193,7 @@ function Fields() {
               value={modelKey}
               onChange={(e) => {
                 setItems(null);
-                setNotice(null);
+                clearMessages();
                 setModelKey(e.target.value);
               }}
             >
@@ -185,7 +208,7 @@ function Fields() {
             <Button
               variant="primary"
               onClick={() => {
-                setNotice(null);
+                clearMessages();
                 setEditing("new");
               }}
             >
@@ -243,7 +266,7 @@ function Fields() {
                         variant="secondary"
                         aria-label={`${t("org.edit")} ${nameOf(d)}, ${placeName(d.company_id)}`}
                         onClick={() => {
-                          setNotice(null);
+                          clearMessages();
                           setEditing(d);
                         }}
                       >

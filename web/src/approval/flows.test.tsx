@@ -166,6 +166,14 @@ describe("Alur approval", () => {
     expect(screen.getByText(JSON.stringify(nested)).tagName).toBe("CODE");
   });
 
+  it("syarat pada field yang tertutup bagi pembaca tidak tampil sebagai route default", async () => {
+    const v = { ...draft, routes: [{ ...route, condition_hidden: true }, { ...route, id: "r2", name: "Umum" }] };
+    setup({ [DETK]: () => jsonResponse(200, { ...FLOW, versions: [v] }) }, URL_DETAIL);
+    render(<App />);
+    expect(await screen.findByText(/ada, tetapi memakai field yang tidak boleh Anda lihat/)).toBeInTheDocument();
+    expect(screen.getAllByText(/default \(tanpa kondisi\)/)).toHaveLength(1);
+  });
+
   it("editor: tambah/hapus syarat memindah fokus, lolos axe, dan mengirim kondisi terstruktur", async () => {
     const f = await open();
     click("Tambah syarat");

@@ -51,7 +51,8 @@ export interface paths {
         };
         /**
          * Get Flow
-         * @description Flow dalam scope user; id approver hanya terlihat bila punya `configure`.
+         * @description Flow dalam scope user. Id approver, dan syarat pada field kustom yang tertutup bagi pembaca,
+         *     hanya terlihat bila punya `configure`.
          */
         get: operations["get_flow_api_v1_approval_flows__flow_id__get"];
         put?: never;
@@ -1104,7 +1105,7 @@ export interface paths {
         };
         /**
          * Get Usage
-         * @description Berapa data yang terisi field ini, untuk peringatan sebelum menghapusnya.
+         * @description Pemakaian field ini: untuk peringatan sebelum menghapusnya dan sesudah membatasinya.
          */
         get: operations["get_usage_api_v1_fields_definitions__definition_id__usage_get"];
         put?: never;
@@ -3151,12 +3152,15 @@ export interface components {
         /**
          * DefinitionUsage
          * @description Data aktif yang terisi field ini, dalam scope pemanggil. `capped` = sebenarnya lebih.
+         *     `flows` = nama alur persetujuan terbit yang memakainya di syarat.
          */
         DefinitionUsage: {
             /** Capped */
             capped: boolean;
             /** Count */
             count: number;
+            /** Flows */
+            flows: string[];
         };
         /** DeletedItem */
         DeletedItem: {
@@ -4557,6 +4561,11 @@ export interface components {
             condition: {
                 [key: string]: unknown;
             } | null;
+            /**
+             * Condition Hidden
+             * @default false
+             */
+            condition_hidden: boolean;
             /**
              * Id
              * Format: uuid

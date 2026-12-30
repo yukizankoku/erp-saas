@@ -19,6 +19,7 @@ from app.framework.custom_fields.service import (
 )
 from app.framework.errors import RecordNotFound
 from app.framework.repository import Page
+from app.modules.approval.field_usage import flows_using_field
 from app.modules.enablement.service import ModuleService
 from app.modules.fields.schemas import DefinitionRead, DefinitionUsage
 from app.modules.iam.access import AccessContext, match_active_company
@@ -128,7 +129,9 @@ class FieldDefinitionService:
         )
 
     async def usage(self, definition_id: UUID) -> DefinitionUsage:
+        row = await self.get(definition_id)
         count = await self.fields.usage(
-            await self.get(definition_id), permissions=self.access.permissions, audience=self.access
+            row, permissions=self.access.permissions, audience=self.access
         )
-        return DefinitionUsage(count=count, capped=count >= MAX_USAGE_COUNT)
+        flows = await flows_using_field(self.session, row.model_key, row.field_key, row.company_id)
+        return DefinitionUsage(count=count, capped=count >= MAX_USAGE_COUNT, flows=flows)

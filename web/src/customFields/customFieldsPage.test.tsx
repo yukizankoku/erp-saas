@@ -52,7 +52,7 @@ function setup(handlers: Parameters<typeof mockApi>[0] = {}) {
     "GET /api/v1/iam/roles": () => page([role(R1, "Payroll"), role(R2, "Owner", true)]),
     "GET /api/v1/fields/models": () => jsonResponse(200, MODELS),
     [`GET ${API}`]: () => page([FIELD]),
-    [`GET ${API}/${F1}/usage`]: () => jsonResponse(200, { count: 12, capped: false }),
+    [`GET ${API}/${F1}/usage`]: () => jsonResponse(200, { count: 12, capped: false, flows: [] }),
     ...handlers,
   });
   vi.stubGlobal("fetch", f);
@@ -168,6 +168,33 @@ describe("Field kustom: form", () => {
       ['"3"', { sort_order: 5 }],
       ['"4"', { sort_order: 5 }],
     ]);
+  });
+
+  it("field yang dibatasi tetapi dipakai alur persetujuan diberi peringatan; field terbuka tidak diperiksa", async () => {
+    let limited: string[] | null = [R1];
+    let usage = () => jsonResponse(200, { count: 0, capped: false, flows: ["Kontak", "Khusus Jakarta"] });
+    const { view, sent } = setup({
+      [`PATCH ${API}/${F1}`]: () => jsonResponse(200, { ...FIELD, visible_role_ids: limited }),
+      [`GET ${API}/${F1}/usage`]: () => usage(),
+    });
+    const save = async () => {
+      fireEvent.click(await screen.findByRole("button", { name: EDIT }));
+      type("Urutan tampil", "5");
+      click("Simpan");
+      expect(await screen.findByText("Field Kelas disimpan.")).toBeInTheDocument();
+    };
+    await save();
+    expect(await screen.findByRole("alert")).toHaveTextContent("Field Kelas dibatasi, tetapi dipakai di syarat alur persetujuan: Kontak, Khusus Jakarta.");
+    expect(await seriousViolations(view.container)).toEqual([]);
+
+    usage = () => problem(500, "x");
+    await save();
+    expect(await screen.findByRole("alert")).toHaveTextContent("pemakaiannya di alur persetujuan tidak bisa diperiksa");
+
+    limited = null;
+    await save();
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    expect(sent(`GET ${API}/${F1}/usage`)).toHaveLength(2);
   });
 
   it("kode bentrok tampil di isiannya; tanpa daftar peran batasnya terkunci; tanda data pribadi satu arah", async () => {

@@ -8,7 +8,7 @@ oleh modul dokumen pemilik lewat `approval.submission`. Setiap aksi: service -> 
 membatalkan keputusan yang sudah commit (dicatat di log).
 """
 
-from collections.abc import Sequence
+from collections.abc import Collection, Sequence
 from typing import Annotated
 from uuid import UUID
 
@@ -112,19 +112,26 @@ def _level_read(level: ApprovalFlowLevel, show_approvers: bool) -> LevelRead:
 
 
 def _route_read(
-    route: ApprovalFlowRoute, levels: Sequence[ApprovalFlowLevel], *, show_approvers: bool = True
+    route: ApprovalFlowRoute,
+    levels: Sequence[ApprovalFlowLevel],
+    *,
+    show_approvers: bool = True,
+    hide_condition: bool = False,
 ) -> RouteRead:
     return RouteRead(
         id=route.id,
         version=route.version,
         name=route.name,
         priority=route.priority,
-        condition=route.condition,
+        condition=None if hide_condition else route.condition,
+        condition_hidden=hide_condition,
         levels=[_level_read(lv, show_approvers) for lv in levels],
     )
 
 
-def _flow_detail(tree: FlowTree, *, show_approvers: bool) -> FlowDetail:
+def _flow_detail(
+    tree: FlowTree, *, show_approvers: bool, hidden: Collection[UUID] = ()
+) -> FlowDetail:
     base = FlowRead.model_validate(tree.flow)
     versions = [
         VersionRead(
@@ -134,7 +141,13 @@ def _flow_detail(tree: FlowTree, *, show_approvers: bool) -> FlowDetail:
             status=v.version.status,
             published_at=v.version.published_at,
             routes=[
-                _route_read(r.route, r.levels, show_approvers=show_approvers) for r in v.routes
+                _route_read(
+                    r.route,
+                    r.levels,
+                    show_approvers=show_approvers,
+                    hide_condition=r.route.id in hidden,
+                )
+                for r in v.routes
             ],
         )
         for v in tree.versions
@@ -188,10 +201,12 @@ async def create_flow(body: FlowCreate, access: Configure, service: Service) -> 
 
 @router.get("/flows/{flow_id}", response_model=FlowDetail)
 async def get_flow(flow_id: UUID, access: View, service: Service) -> FlowDetail:
-    """Flow dalam scope user; id approver hanya terlihat bila punya `configure`."""
-    return _flow_detail(
-        await service.flow_tree(flow_id), show_approvers=APPROVAL_CONFIGURE in access.permissions
-    )
+    """Flow dalam scope user. Id approver, dan syarat pada field kustom yang tertutup bagi pembaca,
+    hanya terlihat bila punya `configure`."""
+    tree = await service.flow_tree(flow_id)
+    manager = APPROVAL_CONFIGURE in access.permissions
+    hidden = frozenset[UUID]() if manager else await service.hidden_conditions(tree, access)
+    return _flow_detail(tree, show_approvers=manager, hidden=hidden)
 
 
 @router.post("/flows/{flow_id}/versions", response_model=VersionRead, status_code=201)

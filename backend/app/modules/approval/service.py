@@ -153,6 +153,12 @@ class RequestAbilities:
     cancel_as: Literal["submitter", "manager"] | None = None
 
 
+def _custom_keys(condition: Mapping[str, Any] | None) -> frozenset[str]:
+    """Key field kustom yang dipakai syarat ini."""
+    names = condition_fields(condition) if condition is not None else ()
+    return frozenset(n.removeprefix(CUSTOM_PREFIX) for n in names if n.startswith(CUSTOM_PREFIX))
+
+
 @dataclass(frozen=True, slots=True)
 class RouteTree:
     route: ApprovalFlowRoute
@@ -372,13 +378,7 @@ class ApprovalService:
         """Jalur yang terpilih membocorkan nilai field di syaratnya. Jadi syarat pada field kustom
         yang dibatasi role hanya boleh dibuat oleh yang boleh melihat field itu (#330). Field yang
         belum ada ditolak: syaratnya bisa ditanam sebelum field itu dibuat dan dibatasi."""
-        keys = {
-            name.removeprefix(CUSTOM_PREFIX)
-            for condition in conditions
-            if condition is not None
-            for name in condition_fields(condition)
-            if name.startswith(CUSTOM_PREFIX)
-        }
+        keys = {key for condition in conditions for key in _custom_keys(condition)}
         if not keys:
             return
         version = await self.versions.get(version_id)
@@ -977,6 +977,26 @@ class ApprovalService:
                 routes.append(RouteTree(route, await self.levels.for_route(route.id)))
             versions.append(VersionTree(version, routes))
         return FlowTree(flow, versions)
+
+    async def hidden_conditions(
+        self, tree: "FlowTree", audience: FieldAudience | None
+    ) -> frozenset[UUID]:
+        """Route yang syaratnya memakai field yang tidak boleh dilihat pembaca (#410). Field yang
+        definisinya sudah hilang ikut dianggap tersembunyi: pembatasannya tidak diketahui lagi."""
+        keys = {
+            r.route.id: _custom_keys(r.route.condition) for v in tree.versions for r in v.routes
+        }
+        wanted = frozenset().union(*keys.values())
+        if not wanted:
+            return frozenset()
+        model_key = getattr(model_for(tree.flow.document_type), "__custom_fields_model__", None)
+        closed = wanted
+        if model_key is not None:
+            unknown, hidden = await CustomFieldService(self.session).screen_keys(
+                model_key, wanted, audience
+            )
+            closed = unknown | hidden
+        return frozenset(route_id for route_id, used in keys.items() if used & closed)
 
     async def get_request(self, request_id: UUID, permissions: Collection[str]) -> RequestView:
         """Request + log aksi. Dokumen induk wajib dalam scope aktor, dan aktor berizin melihat

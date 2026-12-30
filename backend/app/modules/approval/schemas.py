@@ -109,6 +109,7 @@ class RouteRead(BaseModel):
     name: str
     priority: int
     condition: dict[str, Any] | None
+    condition_hidden: bool = False  # syaratnya ada, tetapi memakai field yang tertutup bagi pembaca
     levels: list[LevelRead]
 
 
