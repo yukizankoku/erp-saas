@@ -110,9 +110,11 @@
    Lalu 8B job `audit.prune_partitions` (jalur owner; tak mendesak s.d. 2027). Penulis IAM baru WAJIB `_serialize_authz_changes` pertama (ADR 0008);
    penambahan record ber-kuota hanya lewat repository/`ensure_capacity` (guard flush menolak selain itu, ADR 0020 §5 + catatan #217).
 2. #16 sisa: tautan email, HR. Detail undangan: ADR 0008 addendum. **Sebelum pendaftaran dibuka** (keputusan PO):
-   #402 (reset dari banyak akun terbukti), `CLIENT_IP_HEADER` di Vercel, email produksi (HOLD). **Menunggu PO:** #395 (anggota keluar sendiri dari tenant).
+   #402 (reset dari banyak akun terbukti), `CLIENT_IP_HEADER` di Vercel, email produksi (HOLD).
 3. Adapter storage nyata (S3-kompatibel; biaya/layanan → PO; prasyarat #247); route local-storage dev selesai (#162). Frontend: UI `settings` company. Pemilih cabang
    butuh desain konteks cabang di backend (belum ada `X-Branch-Id`) — perlu architect dulu.
+## Keputusan PO (31 Des 2026, chat)
+- #395: anggota **tidak boleh** keluar sendiri dari tenant; hanya admin yang menonaktifkan. Jangan diusulkan lagi.
 ## Keputusan PO (26 Des 2026, chat)
 - Merge PR #82, #94, #98, #128 (perilaku Owner/last-owner/anti-eskalasi disetujui) & #151 (fingerprint `.gitleaksignore`).
 - #72 (4): scope target saat memberi role/scope ⊆ scope aktor (Opsi A). Perubahan member di luar scope aktor juga dibatasi → #194.
