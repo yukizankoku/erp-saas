@@ -68,6 +68,10 @@ NON_TENANT_WRITES: dict[tuple[str, str], str] = {
     ("POST", "/api/v1/iam/invitations/accept"): "mode paket dicek di service (#65)",
     ("POST", "/api/v1/iam/invitations/register"): "mode paket dicek di service (#65)",
     ("POST", "/api/v1/iam/invitations/lookup"): "hanya membaca undangan milik token",
+    # Belum ada tenant: hasilnya tenant baru dengan Trial (ADR 0022).
+    ("POST", "/api/v1/iam/signup"): "pendaftaran mandiri: hanya meminta email",
+    ("POST", "/api/v1/iam/signup/lookup"): "pendaftaran mandiri: hanya membaca milik token",
+    ("POST", "/api/v1/iam/signup/complete"): "pendaftaran mandiri: membuat tenant baru",
 }
 UNSAFE = {"POST", "PUT", "PATCH", "DELETE"}
 

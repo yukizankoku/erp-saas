@@ -288,6 +288,11 @@ def test_every_authenticated_route_requires_full_principal_except_allowlist() ->
         # Dibatasi token undangan sekali pakai (#65).
         ("POST", "/api/v1/iam/invitations/lookup"),
         ("POST", "/api/v1/iam/invitations/register"),
+        # Pendaftaran mandiri (#26): tertutup secara bawaan, dibatasi laju dan token sekali pakai.
+        ("GET", "/api/v1/iam/signup"),
+        ("POST", "/api/v1/iam/signup"),
+        ("POST", "/api/v1/iam/signup/lookup"),
+        ("POST", "/api/v1/iam/signup/complete"),
         ("GET", "/api/v1/health"),
         ("GET", "/api/v1/health/db"),
         ("POST", "/api/internal/email-outbox/dispatch"),

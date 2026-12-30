@@ -452,6 +452,24 @@ _MESSAGES: dict[str, dict[str, tuple[str, str]]] = {
             "Ask an administrator for a new one.",
         ),
     },
+    "iam.signup_closed": {
+        "id": ("Pendaftaran ditutup", "Pendaftaran mandiri sedang ditutup."),
+        "en": ("Sign-up closed", "Self-service sign-up is currently closed."),
+    },
+    "iam.signup_invalid": {
+        "id": (
+            "Tautan tidak berlaku",
+            "Tautan pendaftaran salah, sudah dipakai, atau kedaluwarsa. Minta tautan baru.",
+        ),
+        "en": (
+            "Link not valid",
+            "The sign-up link is wrong, already used, or expired. Request a new one.",
+        ),
+    },
+    "iam.signup_account_exists": {
+        "id": ("Sudah punya akun", "Email ini sudah punya akun. Masuk dengan akun itu."),
+        "en": ("Account already exists", "This email already has an account. Sign in with it."),
+    },
     "iam.invitation_account_exists": {
         "id": (
             "Sudah punya akun",
@@ -1327,6 +1345,23 @@ class LastOwnerRequired(ProblemError):
     """Perubahan akan membuat tenant tanpa Owner aktif (ADR 0008 §9)."""
 
     code = "iam.last_owner"
+    status_code = 409
+
+
+class SignupClosed(ProblemError):
+    code = "iam.signup_closed"
+    status_code = 403
+
+
+class SignupInvalid(ProblemError):
+    """Tautan pendaftaran salah, terpakai, diganti, atau kedaluwarsa (identik)."""
+
+    code = "iam.signup_invalid"
+    status_code = 400
+
+
+class SignupAccountExists(ProblemError):
+    code = "iam.signup_account_exists"
     status_code = 409
 
 

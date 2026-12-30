@@ -64,6 +64,7 @@ from app.modules.auth.models import (
     PasswordReset,
     RefreshToken,
     SecurityEvent,
+    Signup,
     Throttle,
     User,
     UserMfa,
@@ -1165,6 +1166,23 @@ async def prune_auth_throttles(
     )
     result = await session.execute(
         delete(Throttle).where(Throttle.bucket.in_(victims)).returning(Throttle.bucket)
+    )
+    return len(result.fetchall())
+
+
+async def prune_expired_signups(
+    session: AsyncSession, batch_size: int = DEFAULT_PRUNE_BATCH
+) -> int:
+    """Hapus email pendaftar yang tidak pernah menyelesaikan pendaftarannya, sehari setelah
+    tautannya kedaluwarsa (ADR 0022). Yang selesai disimpan. Pemanggil yang melakukan commit."""
+    victims = (
+        select(Signup.id)
+        .where(Signup.used_at.is_(None), Signup.expires_at < _now() - timedelta(days=1))
+        .limit(batch_size)
+        .with_for_update(skip_locked=True)
+    )
+    result = await session.execute(
+        delete(Signup).where(Signup.id.in_(victims)).returning(Signup.id)
     )
     return len(result.fetchall())
 

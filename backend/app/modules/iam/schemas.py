@@ -2,7 +2,7 @@
 
 import unicodedata
 from datetime import datetime
-from typing import Annotated, Self
+from typing import Annotated, Literal, Self
 from uuid import UUID
 
 from pydantic import (
@@ -284,10 +284,14 @@ class InvitationToken(BaseModel):
     token: SecretStr
 
 
+# Nama orang atau perusahaan: satu baris, tanpa karakter kontrol/format.
+OneLineName = Annotated[
+    str, BeforeValidator(clean_full_name), StringConstraints(min_length=1, max_length=200)
+]
+
+
 class InvitationRegister(InvitationToken):
-    full_name: Annotated[
-        str, BeforeValidator(clean_full_name), StringConstraints(min_length=1, max_length=200)
-    ]
+    full_name: OneLineName
     password: SecretStr
 
 
@@ -304,4 +308,39 @@ class InvitationOfferRead(BaseModel):
 
 
 class InvitationAccepted(BaseModel):
+    tenant_id: UUID
+
+
+# ----------------------------------------------------------------- pendaftaran mandiri (#26)
+class SignupStatus(BaseModel):
+    open: bool
+
+
+class SignupRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    email: InviteEmail
+
+
+class SignupToken(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    token: SecretStr
+
+
+class SignupOffer(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    email: str
+    expires_at: datetime
+
+
+class SignupComplete(SignupToken):
+    full_name: OneLineName
+    password: SecretStr
+    company_name: OneLineName
+    industry: Literal["trading", "retail_fnb", "services", "manufacturing"] | None = None
+
+
+class SignupCompleted(BaseModel):
     tenant_id: UUID

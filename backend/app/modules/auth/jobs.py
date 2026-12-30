@@ -1,4 +1,5 @@
-"""Job global modul auth (tanpa tenant): pemangkasan `auth_throttles` kedaluwarsa (#88).
+"""Job global modul auth (tanpa tenant): pemangkasan `auth_throttles` kedaluwarsa (#88) dan
+pendaftaran yang tidak diselesaikan (#26).
 
 Dipicu endpoint internal terjadwal yang sama dengan dispatch outbox (Bearer secret), lewat
 `job_handlers` -- bukan route baru. Berjalan sebagai role aplikasi (`app_runtime`, punya DELETE).
@@ -16,7 +17,11 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.core.db import get_engine
 from app.core.ports.jobs import job_handlers
-from app.modules.auth.services import DEFAULT_PRUNE_BATCH, prune_auth_throttles
+from app.modules.auth.services import (
+    DEFAULT_PRUNE_BATCH,
+    prune_auth_throttles,
+    prune_expired_signups,
+)
 
 PRUNE_JOB = "auth.prune_throttles"
 MAX_BATCHES = 20
@@ -51,6 +56,7 @@ async def prune_throttles_job(payload: dict[str, Any]) -> None:
             if not locked:  # pemangkas lain sedang berjalan
                 return
             deleted = await prune_auth_throttles(session, batch_size=batch_size)
+            await prune_expired_signups(session, batch_size=batch_size)
         total += deleted
         if deleted < batch_size:
             break
