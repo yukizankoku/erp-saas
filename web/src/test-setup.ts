@@ -6,4 +6,7 @@ Object.defineProperty(window.navigator, "language", { value: "id-ID", configurab
 import { cleanup } from "@testing-library/react";
 import { afterEach } from "vitest";
 
-afterEach(() => cleanup());
+afterEach(() => {
+  cleanup();
+  sessionStorage.clear(); // draf isian form (records/drafts.ts) tidak terbawa ke uji berikutnya
+});

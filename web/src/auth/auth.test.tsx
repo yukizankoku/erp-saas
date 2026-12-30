@@ -2,6 +2,7 @@ import { act, fireEvent, render, screen, waitFor } from "@testing-library/react"
 import { beforeEach, describe, expect, it } from "vitest";
 
 import { App } from "../App";
+import { draftKey, writeDraft } from "../records/drafts";
 import { captureResetToken, clearResetToken, takeResetToken } from "./resetToken";
 import { safeNext } from "./safeNext";
 import { jsonResponse, mockApi, problem, TOKEN } from "./test-utils";
@@ -329,6 +330,10 @@ describe("pemberitahuan sesi berakhir", () => {
     id, current, user_agent: ua, ip_address: "10.0.0.1",
     created_at: "2026-01-01T00:00:00Z", last_used_at: "2026-01-02T00:00:00Z", expires_at: "2026-02-01T00:00:00Z",
   });
+  /** Isian form yang belum disimpan (ADR 0019 §5). */
+  const DRAFT = draftKey({ userId: TOKEN.user.id, tenantId: "t", companyId: "c", model: "demo.item" });
+  const leaveDraft = () => writeDraft(DRAFT, { values: { name: "Baru" } });
+
   it("kunjungan baru ke /login tidak menampilkan pemberitahuan", async () => {
     go("/login");
     render(<App fetchFn={mockApi(noSession)} />);
@@ -336,7 +341,8 @@ describe("pemberitahuan sesi berakhir", () => {
     expect(screen.queryByText("Sesi Anda telah berakhir, silakan masuk kembali.")).not.toBeInTheDocument();
   });
 
-  it("refresh gagal saat sesi aktif -> /login menampilkan pemberitahuan, next tetap aman", async () => {
+  it("refresh gagal saat sesi aktif -> /login menampilkan pemberitahuan, next tetap aman, isian form tetap ada", async () => {
+    leaveDraft();
     go("/account/sessions");
     let refreshes = 0;
     const fetchFn = mockApi({
@@ -348,9 +354,11 @@ describe("pemberitahuan sesi berakhir", () => {
     expect(window.location.pathname).toBe("/login");
     expect(new URLSearchParams(window.location.search).get("next")).toBe("/account/sessions");
     expect(window.location.search).not.toContain("expired");
+    expect(sessionStorage.getItem(DRAFT)).not.toBeNull();
   });
 
-  it("logout eksplisit tidak menampilkan pemberitahuan", async () => {
+  it("logout eksplisit tidak menampilkan pemberitahuan dan membuang isian form", async () => {
+    leaveDraft();
     go("/account/sessions");
     const fetchFn = mockApi({
       [REFRESH]: () => jsonResponse(200, TOKEN),
@@ -361,6 +369,7 @@ describe("pemberitahuan sesi berakhir", () => {
     fireEvent.click(await screen.findByRole("button", { name: "Keluar dari perangkat ini" }));
     fireEvent.click(await screen.findByRole("button", { name: "Ya, lanjutkan" }));
     await screen.findByLabelText("Email");
+    expect(sessionStorage.getItem(DRAFT)).toBeNull();
     expect(screen.queryByText("Sesi Anda telah berakhir, silakan masuk kembali.")).not.toBeInTheDocument();
   });
 });
