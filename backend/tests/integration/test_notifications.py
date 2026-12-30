@@ -256,6 +256,69 @@ async def test_email_preference_turned_off_before_job_runs_sends_nothing(
     assert mailer.sent == []
 
 
+async def _set_proven(admin: AsyncEngine, user_id: UUID, proven: bool) -> None:
+    async with admin.begin() as conn:
+        await conn.execute(
+            text("UPDATE users SET email_verified_at = :at WHERE id = :u"),
+            {"at": NOON if proven else None, "u": user_id},
+        )
+
+
+async def test_unproven_address_gets_in_app_notifications_but_no_email(
+    env: Env, world: World, admin_engine: AsyncEngine
+) -> None:
+    """Akun dari tautan undangan salinan: alamatnya mungkin milik orang lain (#372)."""
+    u1, email = await _member(admin_engine, world.tenant_id)
+    await _set_proven(admin_engine, u1, False)
+    async with admin_engine.begin() as conn:
+        await conn.execute(
+            text(
+                "UPDATE email_outbox SET status='dead', params='{}'::jsonb "
+                "WHERE status IN ('pending', 'sending')"
+            )
+        )
+    async with app_session(env.factory, world.tenant_id) as session:
+        svc = env.service(session)
+        assert (await svc.notify(EVENT, [u1], PAYLOAD)).in_app == (u1,)
+        assert len((await svc.list_for_user(u1))[0]) == 1
+        await session.commit()
+    mailer = MemoryMailer()
+    assert await _run_email_job(env, world.tenant_id, mailer) == 0
+    async with admin_engine.connect() as conn:  # alamatnya juga tidak masuk antrean kirim
+        queued = text("SELECT count(*) FROM email_outbox WHERE recipient = :e")
+        assert await conn.scalar(queued, {"e": email}) == 0
+
+    await _set_proven(admin_engine, u1, True)  # terbukti sebelum job (mis. jam tenang) berjalan
+    assert await _run_email_job(env, world.tenant_id, mailer) == 1
+    assert mailer.sent[0].to == (email,)
+
+
+async def test_customer_text_in_an_email_cannot_become_a_link(
+    env: Env, world: World, admin_engine: AsyncEngine
+) -> None:
+    u1, _ = await _member(admin_engine, world.tenant_id)
+    async with admin_engine.begin() as conn:
+        await conn.execute(
+            text(
+                "UPDATE email_outbox SET status='dead', params='{}'::jsonb "
+                "WHERE status IN ('pending', 'sending')"
+            )
+        )
+    payload = {
+        "actor_name": "Tim www.evil.example",
+        "document_label": "https://evil.example/x",
+        "document_type": "contacts.contact",
+    }
+    async with app_session(env.factory, world.tenant_id) as session:
+        await env.service(session).notify("approval.requested", [u1], payload)
+        await session.commit()
+    mailer = MemoryMailer()
+    assert await _run_email_job(env, world.tenant_id, mailer) == 1
+    assert mailer.sent[0].text == (
+        "Tim www. evil. example mengajukan https evil. example/x (Kontak) untuk Anda setujui."
+    )
+
+
 # ------------------------------------------------------------------ AC 3: jam tenang
 async def test_event_in_quiet_hours_is_delayed_to_end_of_quiet_hours(
     env: Env, world: World, admin_engine: AsyncEngine
@@ -417,7 +480,9 @@ async def test_api_preferences_and_quiet_hours_roundtrip(
     u1, e1 = await _member(admin_engine, world.tenant_id)
     u2, e2 = await _member(admin_engine, world.tenant_id)
     h1, h2 = await _auth(api, u1, e1, world.tenant_id), await _auth(api, u2, e2, world.tenant_id)
-    prefs = (await client.get("/api/v1/notifications/preferences", headers=h1)).json()["items"]
+    before = (await client.get("/api/v1/notifications/preferences", headers=h1)).json()
+    assert before["email_verified"] is True
+    prefs = before["items"]
     pick = next(p for p in prefs if p["event_type"] == EVENT)
     assert pick["email"] is True
     body = {"items": [{"event_type": EVENT, "in_app": True, "email": False}]}

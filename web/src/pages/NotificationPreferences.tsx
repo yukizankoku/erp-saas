@@ -16,6 +16,7 @@ export default function NotificationPreferences() {
   const errorMessage = useErrorMessage();
   const api = useNotificationsApi();
   const [prefs, setPrefs] = useState<PreferenceItem[] | null>(null);
+  const [emailVerified, setEmailVerified] = useState(true);
   const [quiet, setQuiet] = useState<{ start: string; end: string; timezone: string }>({ start: "", end: "", timezone: "Asia/Jakarta" });
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
@@ -27,7 +28,8 @@ export default function NotificationPreferences() {
     void Promise.all([api.getPreferences(), api.getQuietHours()])
       .then(([p, q]) => {
         if (!alive) return;
-        setPrefs(p);
+        setPrefs(p.items);
+        setEmailVerified(p.email_verified);
         setQuiet({ start: hhmm(q.start), end: hhmm(q.end), timezone: q.timezone });
       })
       .catch((e) => {
@@ -76,6 +78,7 @@ export default function NotificationPreferences() {
         <Link to="/notifications" className="text-primary underline">{t("notifications.title")}</Link>
       </div>
       <p className="mt-1 mb-4 text-muted">{t("notifications.preferences.intro")}</p>
+      {emailVerified ? null : <p role="note" className="mb-4 rounded-md bg-warning-bg p-3 text-warning">{t("notifications.email_unverified")}</p>}
       <FormError message={error} />
       <p role="status" className="mb-2 text-success">{notice}</p>
       {prefs === null ? (

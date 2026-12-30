@@ -26,6 +26,11 @@ export interface PreferenceItem {
   in_app: boolean;
   email: boolean;
 }
+export interface Preferences {
+  items: PreferenceItem[];
+  /** `false` = alamat belum terbukti: server tidak mengirim email notifikasi. */
+  email_verified: boolean;
+}
 /** `start`/`end` "HH:MM[:SS]" waktu lokal `timezone`; keduanya null = tanpa jam tenang. */
 export interface QuietHours {
   start: string | null;
@@ -63,9 +68,9 @@ export function createNotificationsApi(client: ApiClient["client"]) {
       const { data } = await c.POST(`${BASE}/read-all`);
       return (data as { updated: number } | undefined)?.updated ?? 0;
     },
-    async getPreferences(): Promise<PreferenceItem[]> {
+    async getPreferences(): Promise<Preferences> {
       const { data } = await c.GET(`${BASE}/preferences`);
-      return (data as { items: PreferenceItem[] } | undefined)?.items ?? [];
+      return (data as Preferences | undefined) ?? { items: [], email_verified: true };
     },
     async putPreferences(items: Pick<PreferenceItem, "event_type" | "in_app" | "email">[]): Promise<PreferenceItem[]> {
       const { data } = await c.PUT(`${BASE}/preferences`, { body: { items } });

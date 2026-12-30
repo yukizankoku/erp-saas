@@ -59,6 +59,9 @@ class PreferencesIn(BaseModel):
 
 class PreferencesOut(BaseModel):
     items: list[PreferenceOut]
+    email_verified: bool = Field(
+        description="`false` = alamat belum terbukti; email notifikasi tidak dikirim"
+    )
 
 
 class QuietHoursModel(BaseModel):

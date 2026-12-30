@@ -4,8 +4,9 @@
 - in_app aktif  -> baris `notifications` (transaksi pemanggil) + event Realtime per user;
 - email aktif   -> job `notifications.send_email` lewat port `JobQueue`; di jam tenang user,
   `run_at` = akhir jam tenang (kecuali jenis event `bypass_quiet_hours`).
-Job-lah yang mengantre email ke outbox (lihat `jobs.py`). Enqueue job memakai transaksi sendiri
-(belum outbox transaksional): pemanggil sebaiknya memanggil `notify` SETELAH commit aksi domain.
+Job-lah yang mengantre email ke outbox, hanya untuk alamat yang terbukti (lihat `jobs.py`). Enqueue
+job memakai transaksi sendiri (belum outbox transaksional): pemanggil sebaiknya memanggil `notify`
+SETELAH commit aksi domain.
 """
 
 import json
@@ -23,7 +24,7 @@ from app.core.ports.jobs import JobQueue
 from app.core.ports.realtime import Realtime, tenant_channel
 from app.core.tenancy.session import ensure_tenant_bound
 from app.framework.errors import RecordNotFound
-from app.modules.iam.services import active_member_contacts
+from app.modules.iam.services import active_member_ids
 from app.modules.notifications.events import EventType, events
 from app.modules.notifications.models import (
     CHANNELS,
@@ -156,7 +157,7 @@ class NotificationService:
         if not recipients:
             return NotifyResult()
         tenant_id = await ensure_tenant_bound(self.session)
-        members = await active_member_contacts(self.session, recipients)
+        members = await active_member_ids(self.session, recipients)
         targets = [u for u in recipients if u in members]
         skipped = tuple(u for u in recipients if u not in members)
         if not targets:

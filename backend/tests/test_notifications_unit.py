@@ -9,6 +9,7 @@ from pydantic import ValidationError
 
 import app.main  # noqa: F401  # memuat semua modul
 from app.core.config import Settings
+from app.core.plain_name import plain_name
 from app.framework.approval import document_name, spec_of
 from app.framework.recycle import record_models
 from app.modules.notifications.errors import UnknownEventType
@@ -192,6 +193,16 @@ def test_approval_texts_name_the_kind_of_document() -> None:
         assert "C1 (Contact)" in events.render(key, "en", payload)[1]
         unknown = payload | {"document_type": "sales.lama"}  # modulnya sudah tidak ada
         assert "C1 (sales.lama)" in events.render(key, "id", unknown)[1]
+
+
+def test_customer_values_are_cleaned_for_email_unless_marked_ours() -> None:
+    payload = {"actor_name": "a.example", "document_label": "", "document_type": "contacts.contact"}
+    body = events.render("approval.rejected", "en", payload, clean=plain_name)[1]
+    assert body == "a. example rejected - (Contact)."
+    assert "a.example" in events.render("approval.rejected", "en", payload)[1]  # di aplikasi: utuh
+    ours = {"title": "Baru", "message": "Baca https://app.example/x\nTerima kasih. " * 4}
+    assert events.render("system.announcement", "id", ours, clean=plain_name)[1] == ours["message"]
+    assert [key for key in events.all_keys() if events.get(key).ours] == ["system.announcement"]
 
 
 def test_document_names_match_the_web_catalog() -> None:

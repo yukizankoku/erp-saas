@@ -15,6 +15,7 @@ from app.core.iam.markers import allow_when_read_only
 from app.core.ports.jobs import JobQueue
 from app.core.ports.providers import get_job_queue, get_realtime
 from app.core.ports.realtime import Realtime
+from app.modules.auth.services import is_email_verified
 from app.modules.iam.access import AccessContext, require_permission
 from app.modules.notifications import jobs as _jobs  # noqa: F401  (daftar job handler & templat)
 from app.modules.notifications.events import DEFAULT_LANGUAGE, LANGUAGES, events
@@ -116,8 +117,11 @@ async def mark_read(
     return out
 
 
-def _preferences_out(views: list[PreferenceView], lang: str) -> PreferencesOut:
+async def _preferences_out(
+    service: NotificationService, user_id: UUID, lang: str
+) -> PreferencesOut:
     return PreferencesOut(
+        email_verified=await is_email_verified(service.session, user_id),
         items=[
             PreferenceOut(
                 event_type=v.event_type,
@@ -125,14 +129,14 @@ def _preferences_out(views: list[PreferenceView], lang: str) -> PreferencesOut:
                 in_app=v.in_app,
                 email=v.email,
             )
-            for v in views
-        ]
+            for v in await service.get_preferences(user_id)
+        ],
     )
 
 
 @router.get("/preferences", response_model=PreferencesOut)
 async def get_preferences(ctx: ViewCtx, service: Service, lang: Lang) -> PreferencesOut:
-    return _preferences_out(await service.get_preferences(ctx.user_id), lang)
+    return await _preferences_out(service, ctx.user_id, lang)
 
 
 @router.put("/preferences", response_model=PreferencesOut)
@@ -143,7 +147,7 @@ async def put_preferences(
     await service.set_preferences(
         ctx.user_id, [PreferenceView(i.event_type, i.in_app, i.email) for i in body.items]
     )
-    result = _preferences_out(await service.get_preferences(ctx.user_id), lang)
+    result = await _preferences_out(service, ctx.user_id, lang)
     await service.session.commit()
     return result
 

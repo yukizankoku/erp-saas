@@ -27,13 +27,18 @@ kanal, dengan jam tenang menurut zona waktu user. Infrastruktur `JobQueue`, `Mai
    `modul.nama`, templat judul/isi `id`+`en`, default kanal, opsi `bypass_quiet_hours`. Modul domain
    mendaftarkan jenisnya sendiri. Bawaan: `system.announcement`.
 5. **`NotificationService.notify(event_type, recipient_user_ids, payload, link=, lang=)`** (tidak commit):
-   penerima disaring ke member aktif tenant (lewat `iam.services.active_member_contacts`); in_app aktif ->
+   penerima disaring ke member aktif tenant (lewat `iam.services.active_member_ids`); in_app aktif ->
    baris `notifications` + event Realtime di `t/<tenant>/user/<user>/notifications` (polling cukup);
    email aktif -> job `notifications.send_email` lewat `JobQueue`. Tanpa baris preferensi = default
    registry. `link` hanya path relatif (anti open-redirect), payload <= 4 KB.
 6. **Email via outbox yang ada:** handler job memeriksa ulang member aktif + preferensi email SAAT KIRIM
    (preferensi dimatikan selama penundaan = tanpa email), merender judul/isi sesuai `lang`, lalu
    `enqueue_email` templat `notifications.event`; dispatcher outbox mengirim lewat `Mailer`.
+   **Hanya alamat terbukti (#372):** alamat diambil lewat `iam.services.proven_member_email`. Akun dari tautan undangan
+   salinan belum membuktikan alamatnya, jadi hanya menerima notifikasi di aplikasi sampai pemiliknya mereset kata sandi;
+   halaman preferensi menjelaskannya (`email_verified`). Tidak ada tautan "verifikasi email" terpisah: pembuat akun bisa
+   memancing pemilik alamat mengkliknya, dan akunnya terbukti tanpa kata sandi dan MFA-nya lepas.
+   Nilai payload di email lewat `core.plain_name`, kecuali kunci `EventType.ours` (teks kami sendiri).
 7. **Jam tenang:** fungsi murni `quiet_hours_end(now, start, end, tz)`; jendela `[start, end)` boleh melewati
    tengah malam; `run_at` job = akhir jendela (UTC). In-app tetap langsung. **Zona waktu:** belum ada kolom
    timezone di `users`, jadi zona disimpan di `notification_settings.timezone`; bila kosong dipakai default

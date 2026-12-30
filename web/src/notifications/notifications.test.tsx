@@ -23,7 +23,7 @@ function setup(extra: Record<string, (r: Request) => Response> = {}) {
       unread = 0;
       return jsonResponse(200, { updated: 2 });
     },
-    "GET /api/v1/notifications/preferences": () => jsonResponse(200, { items: [{ event_type: "approval.requested", title: "Persetujuan", in_app: true, email: true }] }),
+    "GET /api/v1/notifications/preferences": () => jsonResponse(200, { items: [{ event_type: "approval.requested", title: "Persetujuan", in_app: true, email: true }], email_verified: true }),
     "GET /api/v1/notifications/quiet-hours": () => jsonResponse(200, { start: null, end: null, timezone: "Asia/Jakarta" }),
     "PUT /api/v1/notifications/preferences": () => jsonResponse(200, { items: [{ event_type: "approval.requested", title: "Persetujuan", in_app: true, email: false }] }),
     "PUT /api/v1/notifications/quiet-hours": () => jsonResponse(200, { start: "22:00:00", end: "06:00:00", timezone: "Asia/Jakarta" }),
@@ -131,6 +131,15 @@ describe("halaman notifikasi", () => {
     const put = f.calls.find((c) => c.key === "PUT /api/v1/notifications/preferences");
     expect(put?.body).toEqual({ items: [{ event_type: "approval.requested", in_app: true, email: false }] });
     expect(f.calls.find((c) => c.key === "PUT /api/v1/notifications/quiet-hours")?.body).toEqual({ start: "22:00", end: "06:00", timezone: "Asia/Jakarta" });
+    expect(screen.queryByRole("note")).toBeNull();
+    expect(await seriousViolations(document.body)).toEqual([]);
+  });
+
+  it("alamat yang belum terbukti: preferensi menjelaskan kenapa email tidak datang dan cara memperbaikinya", async () => {
+    setup({ "GET /api/v1/notifications/preferences": () => jsonResponse(200, { items: [], email_verified: false }) });
+    window.history.pushState(null, "", "/notifications/preferences");
+    render(<App />);
+    expect(await screen.findByRole("note")).toHaveTextContent(/belum diverifikasi.*Lupa kata sandi\?/);
     expect(await seriousViolations(document.body)).toEqual([]);
   });
 

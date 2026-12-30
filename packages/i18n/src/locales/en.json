@@ -456,6 +456,7 @@
   "notifications.preferences": "Notification preferences",
   "notifications.preferences.intro": "Choose which events you want to receive and on which channels.",
   "notifications.preferences.empty": "No notification types yet.",
+  "notifications.email_unverified": "Your email address has not been verified, so notifications only appear in the app. To verify it, sign out and choose \"Forgot your password?\" on the sign-in page. This ends all your sessions, and two-step verification, if it was on, must be set up again.",
   "notifications.channels": "Event types and channels",
   "notifications.channel.in_app": "In-app",
   "notifications.channel.email": "Email",

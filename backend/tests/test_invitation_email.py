@@ -5,7 +5,8 @@ import re
 import pytest
 
 from app.core.config import get_settings
-from app.modules.iam.emails import MAX_NAME, NO_NAME, plain_name, render_invitation
+from app.core.plain_name import MAX_NAME, NO_NAME, plain_name
+from app.modules.iam.emails import render_invitation
 
 # Yang dijadikan tautan oleh aplikasi email: skema, atau titik yang diapit huruf/angka.
 LINK = re.compile(r"[a-z]+:\S|//|\\|\w[.\u3002]\w", re.IGNORECASE)

@@ -5534,6 +5534,11 @@
       },
       "PreferencesOut": {
         "properties": {
+          "email_verified": {
+            "description": "`false` = alamat belum terbukti; email notifikasi tidak dikirim",
+            "title": "Email Verified",
+            "type": "boolean"
+          },
           "items": {
             "items": {
               "$ref": "#/components/schemas/PreferenceOut"
@@ -5543,7 +5548,8 @@
           }
         },
         "required": [
-          "items"
+          "items",
+          "email_verified"
         ],
         "title": "PreferencesOut",
         "type": "object"
