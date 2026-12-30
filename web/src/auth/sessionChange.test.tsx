@@ -5,6 +5,9 @@ import { App } from "../App";
 import { warehouseMeta } from "../org/metaFixtures";
 import { jsonResponse, mockApi, problem, TOKEN } from "./test-utils";
 
+/** Halaman dirakit ulang saat sesi berganti, jadi elemen dicari lagi sampai tampilannya tenang. */
+const shows = (find: () => HTMLElement) => waitFor(() => expect(find()).toBeInTheDocument());
+
 /** ADR 0006: cookie sesi dipakai bersama semua tab, jadi pengguna di tab ini bisa berganti sewaktu-waktu (#349). */
 const T1 = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
 const T2 = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
@@ -66,9 +69,10 @@ describe("sesi berganti pemilik", () => {
     await s.upload();
     await s.change();
     fireEvent.change(screen.getByLabelText("Zona waktu"), { target: { value: "Asia/Makassar" } }); // antre di belakang bahasa
-    expect(await screen.findByText(/is now Beni Baru/)).toBeInTheDocument();
+    await shows(() => screen.getByText(/is now Beni Baru/));
     await s.finish();
     expect(s.sent(CONFIRM)).toBe(0);
+    await shows(() => screen.getByText(/is now Beni Baru/));
     expect(s.auths).toEqual([`Bearer ${ANI.access_token}`]);
   });
 
@@ -99,9 +103,9 @@ describe("sesi berganti pemilik", () => {
     const s = setup({ ...BENI, access_token: jwt({ sub: "beni" }) }, { ani: TENANT, next: TENANTS });
     await screen.findByDisplayValue("Gudang Utama");
     await s.change();
-    expect(await screen.findByRole("button", { name: "Continue" })).toBeInTheDocument();
-    expect(screen.getByText(/is now Beni Baru/)).toBeInTheDocument();
+    await shows(() => screen.getByRole("button", { name: "Continue" }));
+    await shows(() => screen.getByText(/is now Beni Baru/));
     fireEvent.click(screen.getByRole("button", { name: "Continue" }));
-    expect(await screen.findByRole("button", { name: "Dismiss" })).toBeInTheDocument();
+    await shows(() => screen.getByRole("button", { name: "Dismiss" }));
   });
 });
