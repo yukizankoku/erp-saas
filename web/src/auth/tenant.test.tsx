@@ -200,6 +200,29 @@ describe("tenant berubah diam-diam & sinkron antar-tab", () => {
     expect(screen.queryByText(/Tenant aktif berubah/)).not.toBeInTheDocument();
   });
 
+  it("pengguna berganti lewat tab lain: tidak ada yang dikirim atas namanya, tenant & halaman ikut pengguna baru", async () => {
+    go("/account/sessions");
+    const other = { ...TOKEN, access_token: jwt({ sub: "b", tid: T2 }), user: { ...TOKEN.user, id: "22222222-2222-4222-8222-222222222222", full_name: "Beni Baru" } };
+    let other_in = false;
+    const fetchFn = mockApi({
+      [REFRESH]: () => jsonResponse(200, other_in ? other : { ...TOKEN, access_token: jwt({ sub: "a", tid: T1 }) }),
+      [TENANTS]: () => jsonResponse(200, other_in ? [LIST[1]] : LIST),
+      "GET /api/v1/auth/sessions": () => jsonResponse(200, []),
+      "PATCH /api/v1/auth/me": () => (other_in ? problem(401, "auth.unauthenticated") : jsonResponse(200, TOKEN.user)),
+    });
+    render(<App fetchFn={fetchFn} />);
+    await screen.findByLabelText("Ganti tenant");
+    other_in = true;
+    fireEvent.click(screen.getByRole("button", { name: "Menu profil" }));
+    fireEvent.change(await screen.findByLabelText("Bahasa"), { target: { value: "en" } });
+    expect(await screen.findByText(/is now Beni Baru/)).toBeInTheDocument();
+    expect(window.location.pathname).toBe("/");
+    expect(fetchFn.calls.filter((c) => c.key === "PATCH /api/v1/auth/me")).toHaveLength(1);
+    expect(screen.queryByText("PT Satu")).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Dismiss" }));
+    expect(screen.queryByText(/is now Beni Baru/)).not.toBeInTheDocument();
+  });
+
   it("switch berhasil menyiarkan sinyal tanpa token via BroadcastChannel", async () => {
     const posted: unknown[] = [];
     class FakeChannel {

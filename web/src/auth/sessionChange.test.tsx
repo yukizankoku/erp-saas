@@ -1,0 +1,107 @@
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+import { App } from "../App";
+import { warehouseMeta } from "../org/metaFixtures";
+import { jsonResponse, mockApi, problem, TOKEN } from "./test-utils";
+
+/** ADR 0006: cookie sesi dipakai bersama semua tab, jadi pengguna di tab ini bisa berganti sewaktu-waktu (#349). */
+const T1 = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
+const T2 = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
+const R1 = "0192a000-0000-7000-8000-0000000000a1";
+const ME = "PATCH /api/v1/auth/me";
+const CONFIRM = "POST /api/v1/attachments/f1/confirm";
+const jwt = (claims: object) => `h.${btoa(JSON.stringify(claims))}.s`;
+const ANI = { ...TOKEN, access_token: jwt({ sub: "ani", tid: T1 }) };
+const BENI = { ...TOKEN, access_token: jwt({ sub: "beni", tid: T1 }), user: { ...TOKEN.user, id: "22222222-2222-4222-8222-222222222222", full_name: "Beni Baru" } };
+const TENANT = [{ tenant_id: T1, name: "PT Satu" }];
+const TENANTS = [...TENANT, { tenant_id: T2, name: "PT Dua" }];
+const MENU = [{ key: "demo.item", label: "menu.org.warehouse", module: "demo", icon: "box", order: 1, route: "/demo/items", model: "demo.item", children: [] }];
+const page = (items: unknown[]) => jsonResponse(200, { items, page: 1, page_size: 50, has_more: false, total: items.length });
+
+function setup(next: typeof TOKEN = BENI, tenants: { ani: unknown[]; next: unknown[] } = { ani: TENANT, next: TENANT }) {
+  const state = { changed: false, finishUpload: () => {} };
+  const auths: string[] = [];
+  const f = mockApi({
+    "POST /api/v1/auth/refresh": () => jsonResponse(200, state.changed ? next : ANI),
+    "GET /api/v1/auth/tenants": () => jsonResponse(200, state.changed ? tenants.next : tenants.ani),
+    "POST /api/v1/auth/switch-tenant": () => jsonResponse(200, { access_token: jwt({ sub: "ani", tid: T2 }), token_type: "bearer", expires_in: 900 }),
+    "POST /api/v1/auth/logout": () => jsonResponse(204),
+    "GET /api/v1/auth/sessions": () => jsonResponse(200, []),
+    "GET /api/v1/modules/menu": () => jsonResponse(200, MENU),
+    "GET /api/v1/org/companies": () => page([{ id: "c1", version: 1, code: "C1", legal_name: "PT Alfa", functional_currency: "IDR", timezone: "Asia/Jakarta" }]),
+    "GET /api/v1/meta/models/demo.item": () => jsonResponse(200, { ...warehouseMeta(true), key: "demo.item", endpoints: { base: "/demo/items" }, panels: [{ key: "attachments", upload: true }] }),
+    "GET /api/v1/demo/items": () => page([]),
+    [`GET /api/v1/demo/items/${R1}`]: () => jsonResponse(200, { id: R1, version: 1, company_id: "c1", code: "WH1", name: "Gudang Utama", branch_id: null }),
+    "GET /api/v1/attachments": () => jsonResponse(200, []),
+    "POST /api/v1/attachments/uploads": () => jsonResponse(201, { attachment: { id: "f1" }, upload: { url: "/store/1", method: "PUT", headers: {}, expires_at: "" } }),
+    "PUT /store/1": () => new Promise<Response>((done) => { state.finishUpload = () => done(new Response(null, { status: 200 })); }),
+    [CONFIRM]: () => jsonResponse(200, {}),
+    [ME]: (r) => { auths.push(r.headers.get("authorization") ?? ""); return state.changed ? problem(401, "auth.unauthenticated") : jsonResponse(200, TOKEN.user); },
+  });
+  vi.stubGlobal("fetch", f);
+  window.history.pushState(null, "", `/demo/items?id=${R1}`);
+  render(<App />);
+  const sent = (key: string) => f.calls.filter((c) => c.key === key).length;
+  const upload = async () => {
+    fireEvent.change(await screen.findByLabelText("Tambah lampiran"), { target: { files: [new File(["isi"], "a.pdf")] } });
+    await waitFor(() => expect(sent("PUT /store/1")).toBe(1));
+  };
+  const finish = () => act(async () => { state.finishUpload(); await new Promise((r) => setTimeout(r, 10)); });
+  /** Permintaan pertama Ani sesudah Beni masuk di tab lain. */
+  const change = async () => {
+    state.changed = true;
+    fireEvent.click(screen.getByRole("button", { name: "Menu profil" }));
+    fireEvent.change(await screen.findByLabelText("Bahasa"), { target: { value: "en" } });
+  };
+  return { state, sent, upload, finish, change, auths };
+}
+
+beforeEach(() => localStorage.clear());
+afterEach(() => vi.unstubAllGlobals());
+
+describe("sesi berganti pemilik", () => {
+  it("langkah lanjutan yang masih berjalan tidak dikirim sebagai pengguna baru", async () => {
+    const s = setup();
+    await s.upload();
+    await s.change();
+    fireEvent.change(screen.getByLabelText("Zona waktu"), { target: { value: "Asia/Makassar" } }); // antre di belakang bahasa
+    expect(await screen.findByText(/is now Beni Baru/)).toBeInTheDocument();
+    await s.finish();
+    expect(s.sent(CONFIRM)).toBe(0);
+    expect(s.auths).toEqual([`Bearer ${ANI.access_token}`]);
+  });
+
+  it("keluar selagi mengunggah: tidak dilanjutkan memakai sesi dari tab lain, dan tetap di halaman masuk", async () => {
+    const s = setup();
+    await s.upload();
+    fireEvent.click(screen.getByRole("button", { name: "Menu profil" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Keluar" }));
+    await screen.findByLabelText("Email");
+    s.state.changed = true;
+    const refreshes = s.sent("POST /api/v1/auth/refresh");
+    await s.finish();
+    expect(s.sent(CONFIRM)).toBe(0);
+    expect(s.sent("POST /api/v1/auth/refresh")).toBe(refreshes);
+    expect(screen.getByLabelText("Email")).toBeInTheDocument();
+  });
+
+  it("pindah tenant selagi mengunggah: langkah berikutnya tidak masuk ke tenant baru", async () => {
+    const s = setup(BENI, { ani: TENANTS, next: TENANT });
+    await s.upload();
+    fireEvent.change(screen.getByLabelText("Ganti tenant"), { target: { value: T2 } });
+    await waitFor(() => expect((screen.getByLabelText("Ganti tenant") as HTMLSelectElement).value).toBe(T2));
+    await s.finish();
+    expect(s.sent(CONFIRM)).toBe(0);
+  });
+
+  it("pengguna baru yang harus memilih tenant tetap diberi tahu", async () => {
+    const s = setup({ ...BENI, access_token: jwt({ sub: "beni" }) }, { ani: TENANT, next: TENANTS });
+    await screen.findByDisplayValue("Gudang Utama");
+    await s.change();
+    expect(await screen.findByRole("button", { name: "Continue" })).toBeInTheDocument();
+    expect(screen.getByText(/is now Beni Baru/)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Continue" }));
+    expect(await screen.findByRole("button", { name: "Dismiss" })).toBeInTheDocument();
+  });
+});

@@ -1,6 +1,6 @@
 import createOpenApiClient from "openapi-fetch";
 import type { paths } from "./schema";
-import { parseProblem } from "./problem";
+import { ApiError, parseProblem } from "./problem";
 
 export interface ApiClientOptions {
   /** Mis. "/api/v1" atau "https://api.example.com". */
@@ -29,6 +29,8 @@ export function createApiClient(options: ApiClientOptions) {
   const noRefresh = options.noRefreshPaths ?? DEFAULT_NO_REFRESH;
   let accessToken: string | null = null;
   let inflight: Promise<string | null> | null = null;
+  let closed = false;
+  const ended = () => new ApiError({ status: 401, code: "auth.session_changed" });
 
   const refreshOnce = (): Promise<string | null> => {
     inflight ??= (async () => {
@@ -39,7 +41,7 @@ export function createApiClient(options: ApiClientOptions) {
         return token;
       } catch {
         accessToken = null;
-        options.onAuthFailure?.();
+        if (!closed) options.onAuthFailure?.();
         return null;
       } finally {
         inflight = null;
@@ -54,13 +56,16 @@ export function createApiClient(options: ApiClientOptions) {
   };
 
   const authFetch = async (input: Request): Promise<Response> => {
+    if (closed) throw ended();
     const retryCopy = input.clone();
     const first = await baseFetch(withAuth(input, accessToken));
     const path = new URL(input.url, "http://x").pathname;
     const skip = !options.refresh || noRefresh.some((p) => path.endsWith(p));
     if (first.status === 401 && !skip) {
+      if (closed) throw ended();
       const token = await refreshOnce();
       if (token) {
+        if (closed) throw ended(); // cookie sesi ternyata milik pengguna/tenant lain (tab lain)
         // Satu kali ulang saja; 401 kedua diteruskan sebagai error (tanpa loop).
         const second = await baseFetch(withAuth(retryCopy, token));
         if (!second.ok) throw await parseProblem(second);
@@ -79,6 +84,15 @@ export function createApiClient(options: ApiClientOptions) {
       accessToken = token;
     },
     getAccessToken: () => accessToken,
+    /**
+     * Akhiri client ini: satu client = satu pengguna di satu tenant. Sesudahnya semua permintaan ditolak
+     * `auth.session_changed`, termasuk langkah lanjutan yang masih berjalan, sehingga tidak ada yang terkirim
+     * memakai sesi berikutnya.
+     */
+    close() {
+      closed = true;
+      accessToken = null;
+    },
   };
 }
 

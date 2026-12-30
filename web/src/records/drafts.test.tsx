@@ -143,7 +143,7 @@ describe("Draf isian form", () => {
   });
 
   it("pengguna berganti selagi form terbuka: isian hilang dari layar dan tidak tersimpan atas nama pengguna baru", async () => {
-    const other = { ...token, user: { ...TOKEN.user, id: "0192a000-0000-7000-8000-0000000000e2" } };
+    const other = { ...token, user: { ...TOKEN.user, id: "0192a000-0000-7000-8000-0000000000e2", full_name: "Beni Baru" } };
     let current: typeof token = token;
     let expired = false;
     const f = setup(`${PAGE}?id=${R1}`, {
@@ -159,9 +159,9 @@ describe("Draf isian form", () => {
     fireEvent.focus(branch);
     type(branch, "Sur");
     await waitFor(() => expect(f.calls.filter((c) => c.key === "POST /api/v1/auth/refresh")).toHaveLength(2), { timeout: 3000 });
-    expect(await screen.findByDisplayValue("Gudang Utama")).toBeInTheDocument();
+    expect(await screen.findByText(/berganti menjadi Beni Baru/)).toBeInTheDocument();
+    expect(window.location.pathname).toBe("/");
     expect(screen.queryByDisplayValue("Rahasia A")).toBeNull();
-    expect(screen.queryByText(RESTORED)).toBeNull();
     expect(sessionStorage).toHaveLength(0);
   });
 

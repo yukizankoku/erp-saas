@@ -64,6 +64,51 @@ describe("refresh otomatis", () => {
     expect(fetchMock).toHaveBeenCalledTimes(2);
   });
 
+  describe("close(): sesi berganti", () => {
+    const session = (fetch: (req: Request) => Response | Promise<Response>, refresh = async (): Promise<string | null> => "baru") => {
+      const sent: string[] = [];
+      const onAuthFailure = vi.fn();
+      const api = createApiClient({
+        baseUrl: "http://t/api/v1", refresh, onAuthFailure,
+        fetch: async (req) => { sent.push(`${req.method} ${req.headers.get("authorization")}`); return fetch(req); },
+      });
+      api.setAccessToken("lama");
+      return { api, sent, onAuthFailure };
+    };
+    const expired = () => json(401, { code: "auth.unauthenticated" }, "application/problem+json");
+    const change = (api: ReturnType<typeof createApiClient>) => api.client.PATCH("/api/v1/auth/me", { body: {} as never });
+    const code = "auth.session_changed";
+
+    it("sesudahnya semua permintaan ditolak tanpa dikirim, walau token dipasang lagi", async () => {
+      const { api, sent } = session(() => json(200, {}));
+      api.close();
+      api.setAccessToken("milik orang lain");
+      await expect(change(api)).rejects.toMatchObject({ code });
+      await expect(api.client.GET("/api/v1/health")).rejects.toMatchObject({ code });
+      expect(sent).toEqual([]);
+    });
+
+    it("ditutup selagi refresh: permintaan tidak diulang dengan token baru", async () => {
+      const { api, sent } = session(expired, async () => { api.close(); return "milik orang lain"; });
+      await expect(change(api)).rejects.toMatchObject({ code });
+      expect(sent).toEqual(["PATCH Bearer lama"]);
+    });
+
+    it("ditutup selagi permintaan berjalan: 401 tidak memicu refresh atau mengakhiri sesi yang baru", async () => {
+      const refresh = vi.fn(async () => null);
+      const { api, onAuthFailure } = session(() => { api.close(); return expired(); }, refresh);
+      await expect(change(api)).rejects.toMatchObject({ code });
+      expect(refresh).not.toHaveBeenCalled();
+      expect(onAuthFailure).not.toHaveBeenCalled();
+    });
+
+    it("refresh yang gagal setelah ditutup tidak mengakhiri sesi yang baru", async () => {
+      const { api, onAuthFailure } = session(expired, async () => { api.close(); return null; });
+      await expect(change(api)).rejects.toMatchObject({ status: 401 });
+      expect(onAuthFailure).not.toHaveBeenCalled();
+    });
+  });
+
   it("401 pada endpoint login tidak memicu refresh", async () => {
     const refresh = vi.fn(async () => "new");
     const fetchMock = vi.fn(async () => json(401, { code: "auth.invalid_credentials" }, "application/problem+json"));

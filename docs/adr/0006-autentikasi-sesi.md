@@ -50,6 +50,12 @@ berlebih setiap kali dijalankan dan memverifikasinya. Setiap query sesi selalu m
   `refresh_token; HttpOnly; Secure; SameSite=Strict; Path=/api/v1/auth`. Refresh lewat cookie mewajibkan header
   `X-CSRF-Protection` (header kustom → lintas origin butuh preflight CORS). **Mobile:** `client=mobile` → refresh token
   di body untuk secure storage; tanpa cookie.
+- **Sesi berganti di tab lain (#349):** cookie refresh dipakai bersama semua tab, jadi refresh di satu tab bisa menghasilkan
+  sesi pengguna atau tenant lain. Klien API web karena itu dibuat per pengguna per tenant. Saat salah satunya berganti,
+  juga saat keluar, klien lama ditutup: semua permintaannya ditolak `auth.session_changed`, termasuk pengulangan setelah 401
+  dan langkah lanjutan yang masih berjalan (mis. konfirmasi unggahan). Kode yang menunggu jaringan tidak boleh mengambil klien
+  baru untuk melanjutkan pekerjaan lama. Bila penggunanya berganti, semua state dibuang, halaman kembali ke beranda, dan
+  pengguna diberi tahu.
 
 ### 4. Lockout & rate limit (tabel `auth_throttles`, kunci = SHA-256 namespace + nilai)
 - Lockout per email (terdaftar atau tidak → bukan oracle keberadaan akun): percobaan ke-5 beruntun mengunci 30 dtk,
