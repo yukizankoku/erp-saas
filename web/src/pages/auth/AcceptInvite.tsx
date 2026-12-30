@@ -65,6 +65,8 @@ function RegisterForm({ offer, token, onInvalid, onAccountExists }: { offer: Off
         await login(offer.email, password);
         navigate("/", { replace: true });
       } catch {
+        setPassword("");
+        setRepeat("");
         setJoined(true); // sudah bergabung; tinggal masuk sendiri
       }
     });

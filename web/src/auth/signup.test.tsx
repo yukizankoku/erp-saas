@@ -78,8 +78,12 @@ describe("Daftar: isi data dari tautan", () => {
   });
 
   it("membuat akun, masuk, lalu membuka halaman Perusahaan", async () => {
-    const f = open("/signup#token=tok-1", { ...offer, ...signedIn, [`POST ${API}/complete`]: () => jsonResponse(201, { tenant_id: TENANT }) });
+    let release = () => {};
+    const held = new Promise<void>((resolve) => (release = resolve));
+    const slow = { "GET /api/v1/auth/tenants": () => held.then(signedIn["GET /api/v1/auth/tenants"]) };
+    const f = open("/signup#token=tok-1", { ...offer, ...signedIn, ...slow, [`POST ${API}/complete`]: () => jsonResponse(201, { tenant_id: TENANT }) });
     await type("Nama lengkap", "Sari");
+    expect(screen.getByText(/Akun ini dibuat untuk a@example.com/)).toBeInTheDocument();
     expect(await seriousViolations(f.view.container)).toEqual([]);
     await press("Buat akun");
     expect(await screen.findByText("Isi nama perusahaan Anda.")).toBeInTheDocument();
@@ -91,6 +95,9 @@ describe("Daftar: isi data dari tautan", () => {
     await type("Ulangi kata sandi", PASSWORD);
     await type("Bidang usaha", "services");
     await press("Buat akun");
+    await waitFor(() => expect(f.of("GET /api/v1/auth/tenants")).toHaveLength(1));
+    expect(screen.queryByRole("button", { name: "Keluar" })).not.toBeInTheDocument(); // login masih berjalan
+    release();
     await waitFor(() => expect(window.location.pathname).toBe("/org/companies"));
     expect(f.of(`POST ${API}/complete`).at(-1)?.body).toEqual({ token: "tok-1", full_name: "Sari", company_name: "PT Alfa", password: PASSWORD, industry: "services" });
     expect(f.of(LOGIN).at(-1)?.body).toMatchObject({ email: "a@example.com", password: PASSWORD });
@@ -118,6 +125,7 @@ describe("Daftar: isi data dari tautan", () => {
     await press("Buat akun");
     expect(await screen.findByText("Email ini sudah punya akun. Masuk dengan akun itu.")).toBeInTheDocument();
     expect(screen.queryByRole("button")).not.toBeInTheDocument();
+    expect(takeSignupToken()).toBe(""); // kembali ke /signup = minta tautan untuk email lain
     expect(screen.getByRole("link", { name: "Kembali ke halaman masuk" })).toBeInTheDocument();
   });
 

@@ -380,6 +380,7 @@
   "auth.signup.industry.retail_fnb": "Retail atau F&B",
   "auth.signup.industry.services": "Jasa",
   "auth.signup.industry.manufacturing": "Manufaktur",
+  "auth.signup.owner_notice": "Akun ini dibuat untuk {email}. Lanjutkan hanya bila email itu milik Anda.",
   "auth.signup.submit": "Buat akun",
   "auth.signup.created": "Akun Anda sudah dibuat. Silakan masuk dengan email dan kata sandi Anda.",
   "auth.signup.signed_in": "Anda sedang masuk sebagai {email}. Keluar dulu untuk mendaftarkan akun baru.",

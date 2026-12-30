@@ -91,6 +91,8 @@ function DetailsForm({ offer, token, onRefused }: { offer: Offer; token: string;
         await login(offer.email, password);
         navigate(FIRST_PAGE, { replace: true });
       } catch {
+        setPassword("");
+        setRepeat("");
         setCreated(true); // akun sudah ada; tinggal masuk sendiri
       }
     });
@@ -105,6 +107,8 @@ function DetailsForm({ offer, token, onRefused }: { offer: Offer; token: string;
   }
   return (
     <form onSubmit={onSubmit} noValidate>
+      {/* Tautan bisa diteruskan orang lain; pemilik email inilah yang nanti menguasai akunnya. */}
+      <p className="mb-2">{t("auth.signup.owner_notice", { email: offer.email })}</p>
       <p className="mb-3 text-sm text-muted">{t("auth.invite.expires", { date: formatDateTime(offer.expires_at, timeZone, locale) })}</p>
       <FormError message={error} />
       <Field label={t("auth.email")} type="email" name="username" autoComplete="username" readOnly value={offer.email} />
@@ -145,6 +149,11 @@ function SignupContent({ token, onRestart }: { token: string; onRestart: () => v
   const [error, setError] = useState<unknown>(null);
   const [loaded, setLoaded] = useState(false);
 
+  const refuse = useCallback((e: unknown) => {
+    // Token ini tidak berguna lagi; kunjungan berikutnya mulai dari minta tautan.
+    if (hasCode(e, "iam.signup_invalid") || hasCode(e, "iam.signup_account_exists")) clearSignupToken();
+    setError(e);
+  }, []);
   const load = useCallback(async () => {
     setError(null);
     try {
@@ -152,9 +161,9 @@ function SignupContent({ token, onRestart }: { token: string; onRestart: () => v
       else setOpen((await api.GET("/api/v1/iam/signup")).data!.open);
       setLoaded(true);
     } catch (e) {
-      setError(e);
+      refuse(e);
     }
-  }, [api, token]);
+  }, [api, token, refuse]);
   useEffect(() => {
     // eslint-disable-next-line react-hooks/set-state-in-effect
     void load();
@@ -174,7 +183,8 @@ function SignupContent({ token, onRestart }: { token: string; onRestart: () => v
     );
   }
   if (!loaded || status === "loading") return <p role="status" className="text-muted">{t("page.loading")}</p>;
-  if (status === "authenticated" && user) {
+  // Email yang sama = login otomatis setelah akun dibuat sedang berjalan.
+  if (status === "authenticated" && user && user.email !== offer?.email) {
     return (
       <>
         <p className="mb-3">{t("auth.signup.signed_in", { email: user.email })}</p>
@@ -183,7 +193,7 @@ function SignupContent({ token, onRestart }: { token: string; onRestart: () => v
       </>
     );
   }
-  if (offer) return <DetailsForm offer={offer} token={token} onRefused={setError} />;
+  if (offer) return <DetailsForm offer={offer} token={token} onRefused={refuse} />;
   return (
     <>
       {open ? <RequestForm /> : <p>{t("errors.iam.signup_closed")}</p>}

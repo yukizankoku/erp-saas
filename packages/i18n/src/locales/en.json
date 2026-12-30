@@ -380,6 +380,7 @@
   "auth.signup.industry.retail_fnb": "Retail or F&B",
   "auth.signup.industry.services": "Services",
   "auth.signup.industry.manufacturing": "Manufacturing",
+  "auth.signup.owner_notice": "This account is for {email}. Continue only if that email is yours.",
   "auth.signup.submit": "Create account",
   "auth.signup.created": "Your account has been created. Sign in with your email and password.",
   "auth.signup.signed_in": "You are signed in as {email}. Sign out first to register a new account.",
