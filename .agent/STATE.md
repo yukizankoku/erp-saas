@@ -1,7 +1,7 @@
 # STATE — status terkini proyek
 > Diperbarui setiap checkpoint oleh PM Agent. Maks. 150 baris; ganti isi lama, jangan menumpuk riwayat.
 
-**Diperbarui:** 2026-12-30 WIB (run 2026-12-30T1941 manual; perusahaan aktif per pengguna #365, nama di undangan #26 bagian 1)
+**Diperbarui:** 2026-12-30 WIB (run 2026-12-30T2213 manual; email notifikasi #372, tenant terakhir #373, batas ukuran body #370)
 **Fase aktif:** 1 — Platform Inti · **Mode:** active
 **Batas pemakaian:** berhenti bila mingguan ≥ 65% Sen–Jum; Sab–Min WIB s.d. 100% (keputusan PO 25 Nov). Terakhir: mingguan 6% (30 Nov 20:42 WIB).
 
@@ -13,7 +13,7 @@
 - #71 lampiran via `require_permission` (PR #116); #87 GC lampiran; #88 prune throttles; #21 B1 saved view (PR #106);
   #17 B web notifikasi (PR #108); #18 B2 bahasa web (PR #103). Sisa #69: `stat`/HEAD storage. Status "Vercel" `pending` — abaikan.
 - **Merged PO 14 Des:** PR #74 (tenant di token, migrasi `0008`), #80 (Recycle Bin, migrasi `0012`), #97 (API org + `X-Company-Id`), #100 (API
-  menu/konfigurasi modul), #96 (pemilih tenant web). Head migrasi develop = `0030`; Neon produksi = `0029` (30 Des, run 52686376869).
+  menu/konfigurasi modul), #96 (pemilih tenant web). Head migrasi develop = `0030`; Neon produksi = `0030` (30 Des, run 52778335879).
 - #18 kurs & mata uang (PR #101/#118/#119, ADR 0016, migrasi `0014`), #17 A notifikasi (PR #104, ADR 0017, migrasi `0015`), #8 B menu web (PR #121), #65 profil (PR #122, migrasi `0016`).
 - #16 approval bagian A (PR #123, ADR 0018, migrasi `0017`: 6 tabel RLS FORCE, `approval_actions` append-only): hook `__approval__` + `approval_status` milik
   engine (409 `record.approval_pending`). Default fail-closed: tak ada route cocok → 422 `approval.no_route` (auto-approve hanya bila
@@ -34,12 +34,8 @@
   #205 (#192) meta memuat field kustom (`meta/custom_fields.py`). Detail: git log/ADR.
 - **Run 2026-12-27T0033 (manual):** ADR 0020 tugas 3, 5, 6: #215 kuota lampiran, #218 kuota user/company/cabang/gudang (`framework/plan_quota.py`), #219 mode baca-saja
   (`allow_when_read_only`/`allow_when_archived` + meta-test). Tanpa migrasi.
-- **Run 2026-12-27T0511 (terjadwal):** ADR 0020 tugas 4, 8A, 10B selesai. #208 (`efa517d`, #207 ditutup) retensi audit per paket di API audit
-  (`visible_since` wajib di `AuditService`). #211 (`bffd9e8`, #210 ditutup) allowlist modul paket di `resolve_enabled`/`set_enabled`; cache
-  entitlement kini dibedakan per registry modul. #223 (`90eb78b`, #222 ditutup) banner trial ≤ 7 hari/baca-saja/arsip di shell
-  (`web/src/plan/`), `useErrorMessage` merinci `plan.limit_exceeded`, `isForbidden` web (`auth/errors.ts`) tidak mencakup `plan.read_only` —
-  pakai itu, jangan `status === 403`. QA FAIL → PWN, Sec PWN. Nit: uji filter `userId`/`wanted` & pembuangan sinyal di jalur refresh;
-  banner pengguna tanpa `core.plan.view` bertahan sampai muat ulang/ganti tenant/logout walau paket sudah pulih. #209 merged. Tanpa migrasi.
+- **Run 2026-12-27T0511:** ADR 0020 tugas 4, 8A, 10B: #208 retensi audit per paket (`visible_since` wajib di `AuditService`), #211 allowlist modul paket, #223 banner
+  trial/baca-saja/arsip (`web/src/plan/`). Web: pakai `isForbidden` (`auth/errors.ts`), jangan `status === 403`, karena `plan.read_only` bukan larangan izin. Detail: git log.
 - **Run 2026-12-27T1011 (terjadwal):** #226 (`3aa95d1`, #213 ditutup) batas unggahan `pending` per user (2 × ukuran maks & 100 baris; 409
   `attachment.pending_limit`; Sec PWN, sisa → #229). #228 (`5a63913`, #227 ditutup) halaman `/audit` + `actor_name` di API audit, `startOfDay`
   di `@erp/i18n` (QA PWN, diperbaiki). #230 (`75753b8`, #225 ditutup) UI-META-4A: `ListView` dari API meta untuk Cabang & Gudang
@@ -103,16 +99,20 @@
 - **Run 2026-12-30T1811:** **#367 ditutup** (#369 `3fbe88a`, ADR 0019 §3): saved view di server (`saved_views`, migrasi `0030`, `/api/v1/views`, maks. 50, tak diaudit,
   izin `view` via `meta.service.authorize_model`). Gitleaks positif palsu → tulis ulang baris, bukan `.gitleaksignore`. Sisa #21: view bersama (PO), aksi massal filter, keyset.
 - **Run 2026-12-30T1941:** **#365 ditutup** (#371 `9528cff`, ADR 0019): perusahaan aktif di browser per pengguna dan tenant; satu `shellKey` di `App.tsx`.
-  **#26 bagian 1** (#374 `ef8dd4d`, ADR 0008 §11): nama yang diisi pelanggan dan dibaca orang luar WAJIB lewat `iam.emails.plain_name`, di baris sendiri; undangan menyebut pengundang.
+  **#26 bagian 1** (#374 `ef8dd4d`, ADR 0008 §11): nama yang diisi pelanggan dan dibaca orang luar WAJIB lewat `core.plain_name`, di baris sendiri; undangan menyebut pengundang.
+- **Run 2026-12-30T2213:** **#372 ditutup** (#376 `d6413a6`, PO, ADR 0017 §6): email notifikasi hanya ke alamat terbukti (`iam.services.proven_member_email`); nilai isian pelanggan
+  dibersihkan saat render, kecuali kunci `EventType.ours` (hanya untuk teks dari kode platform). **#373 ditutup** (#378 `0577c26`) tenant terakhir per pengguna.
+  **#370 ditutup** (#379 `87f168b`, ADR 0001): body HTTP maks. 1 MiB, `/views` 64 KiB, rute tanpa akun 16 KiB; rute yang membaca body mentah wajib `max_body_size=SELF_LIMITED` dan batasnya sendiri.
 - **#165 ADR 0020 Diterima** (PO 25 Des): Trial 30 hr (PO 26 Des, migrasi `0021`; awalnya 14)/5 user/1 co/2 cab/2 gdg/200 MB; tenant lama `business`; audit lihat 90 hr,
   simpan fisik min 1 thn; baca-saja +profil/password/MFA/paket; arsip 30 hr→purge manual; user suspend tak dihitung. Tugas 1–7, 8A, 9, 10A, 10B selesai (`lifecycle` belum terjadwal: butuh secret owner → PO). 8B, 11 belum ada issue. Job partisi audit (8) tak mendesak (partisi s.d. 2028-12; butuh jalur owner). Nit #171 masih terbuka.
 ## Berikutnya (urutan)
 0. Pekerja job (`get_job_runner`) belum ada di deployment: pengingat, purge, dan GC hanya mengantre (#248 butir 3, #247).
-1. #26 signup (trial **30 hari**, bukan 14 seperti isi issue; #372 wajib sebelum dibuka), #25 backup. #21 sisa: view bersama (PO), aksi massal dari filter. #350 sebelum HR/payroll.
-   Syarat modul dokumen keuangan sudah lengkap. Kecil: #323, #330, #339, #370 (batas body HTTP), #373 (tenant terakhir per pengguna). #23 terbuka hanya untuk menutup milestone Fase 1.
+1. #26 signup (trial **30 hari**, bukan 14 seperti isi issue; rancangan backend ada di komentar issue, menunggu PO), #25 backup. #21 sisa: view bersama (PO), aksi massal dari filter. #350 sebelum HR/payroll.
+   Syarat modul dokumen keuangan sudah lengkap. Kecil: #380 (batas tunggu test web 1 detik, CI kadang merah), #323, #330, #339. #23 terbuka hanya untuk menutup milestone Fase 1.
    Lalu 8B job `audit.prune_partitions` (jalur owner; tak mendesak s.d. 2027). Penulis IAM baru WAJIB `_serialize_authz_changes` pertama (ADR 0008);
    penambahan record ber-kuota hanya lewat repository/`ensure_capacity` (guard flush menolak selain itu, ADR 0020 §5 + catatan #217).
-2. #16 sisa: tautan email, HR. Detail undangan: ADR 0008 addendum. **Menunggu PO:** #372 (email notifikasi hanya ke alamat yang terbukti), migrasi produksi `0030`.
+2. #16 sisa: tautan email, HR. Detail undangan: ADR 0008 addendum. **Menunggu PO:** #26 (fungsi database untuk membuat tenant saat daftar), #377 (setiap anggota membuka notifikasinya sendiri),
+   hapus cadangan Neon tertua (slot penuh sampai 4 Jan; PR bermigrasi akan gagal di `smoke`).
 3. Adapter storage nyata (S3-kompatibel; biaya/layanan → PO; prasyarat #247); route local-storage dev selesai (#162). Frontend: UI `settings` company. Pemilih cabang
    butuh desain konteks cabang di backend (belum ada `X-Branch-Id`) — perlu architect dulu.
 ## Keputusan PO (26 Des 2026, chat)
