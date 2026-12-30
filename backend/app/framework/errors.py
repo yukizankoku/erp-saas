@@ -96,6 +96,10 @@ _MESSAGES: dict[str, dict[str, tuple[str, str]]] = {
         "id": ("Tautan berkas tidak berlaku", "Minta tautan baru lalu coba lagi."),
         "en": ("Invalid file link", "Request a new link and try again."),
     },
+    "request.body_too_large": {
+        "id": ("Data terlalu besar", "Ukuran data yang dikirim melebihi batas."),
+        "en": ("Request too large", "The submitted data exceeds the size limit."),
+    },
     "storage.body_too_large": {
         "id": ("Berkas terlalu besar", "Ukuran berkas melebihi batas unggahan."),
         "en": ("File too large", "The file exceeds the upload limit."),
@@ -1497,6 +1501,13 @@ class StorageUrlInvalid(ProblemError):
 
     code = "storage.url_invalid"
     status_code = 403
+
+
+class RequestBodyTooLarge(ProblemError):
+    """Body melewati batas rute (`framework.body_limit`), ditolak sebelum di-parse."""
+
+    code = "request.body_too_large"
+    status_code = 413
 
 
 class StorageBodyTooLarge(ProblemError):

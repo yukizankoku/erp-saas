@@ -21,6 +21,7 @@ from app.core.iam.markers import allow_when_archived
 from app.core.ports.providers import get_storage_provider
 from app.core.ports.storage import ObjectStorage
 from app.framework.attachments.schemas import UploadTarget
+from app.framework.body_limit import SELF_LIMITED
 from app.framework.http_version import IfMatch, set_etag
 from app.framework.list_export import EXPORT_RESPONSES, ExportParams, export_params
 from app.framework.list_import import (
@@ -147,6 +148,7 @@ async def company_import_template(
     response_model=ImportReport,
     responses=IMPORT_RESPONSES,
     openapi_extra=IMPORT_BODY,
+    max_body_size=SELF_LIMITED,
 )
 async def import_companies(
     access: Annotated[AccessContext, _perm("org.company.import")],
@@ -316,6 +318,7 @@ async def branch_import_template(
     response_model=ImportReport,
     responses=IMPORT_RESPONSES,
     openapi_extra=IMPORT_BODY,
+    max_body_size=SELF_LIMITED,
 )
 async def import_branches(
     access: Annotated[AccessContext, _perm("org.branch.import")],
@@ -442,6 +445,7 @@ async def warehouse_import_template(
     response_model=ImportReport,
     responses=IMPORT_RESPONSES,
     openapi_extra=IMPORT_BODY,
+    max_body_size=SELF_LIMITED,
 )
 async def import_warehouses(
     access: Annotated[AccessContext, _perm("org.warehouse.import")],

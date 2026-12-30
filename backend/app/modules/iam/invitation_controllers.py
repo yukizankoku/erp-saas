@@ -12,6 +12,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.config import Settings, get_settings
 from app.core.db import get_session
 from app.core.iam.markers import allow_when_read_only, authenticated_only, public_endpoint
+from app.framework.body_limit import PUBLIC_BODY_BYTES
 from app.framework.errors import RecordNotFound, preferred_language
 from app.modules.auth.controllers import CurrentPrincipal, Meta, get_auth_service
 from app.modules.auth.services import AuthService
@@ -151,7 +152,12 @@ async def revoke_invitation(invitation_id: UUID, access: Inviter, session: Sessi
 
 
 # --------------------------------------------------------------------------------- penerima
-@router.post("/lookup", response_model=InvitationOfferRead, dependencies=[Depends(public_endpoint)])
+@router.post(
+    "/lookup",
+    response_model=InvitationOfferRead,
+    dependencies=[Depends(public_endpoint)],
+    max_body_size=PUBLIC_BODY_BYTES,
+)
 async def look_up_invitation(
     body: InvitationToken, auth: Auth, meta: Meta, response: Response
 ) -> InvitationOfferRead:
@@ -165,6 +171,7 @@ async def look_up_invitation(
     response_model=InvitationAccepted,
     status_code=status.HTTP_201_CREATED,
     dependencies=[Depends(public_endpoint)],
+    max_body_size=PUBLIC_BODY_BYTES,
 )
 async def register_from_invitation(
     body: InvitationRegister, request: Request, auth: Auth, meta: Meta
@@ -182,7 +189,10 @@ async def register_from_invitation(
 
 
 @router.post(
-    "/accept", response_model=InvitationAccepted, dependencies=[Depends(authenticated_only)]
+    "/accept",
+    response_model=InvitationAccepted,
+    dependencies=[Depends(authenticated_only)],
+    max_body_size=PUBLIC_BODY_BYTES,
 )
 async def accept_invitation(
     body: InvitationToken, principal: CurrentPrincipal, auth: Auth, meta: Meta

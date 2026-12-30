@@ -7,6 +7,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.db import get_session
 from app.core.iam.markers import allow_when_archived
+from app.framework.body_limit import SELF_LIMITED
 from app.framework.http_version import IfMatch, set_etag
 from app.framework.list_export import EXPORT_RESPONSES, ExportParams, export_params
 from app.framework.list_import import (
@@ -97,6 +98,7 @@ async def category_import_template(
     response_model=ImportReport,
     responses=IMPORT_RESPONSES,
     openapi_extra=IMPORT_BODY,
+    max_body_size=SELF_LIMITED,
 )
 async def import_categories(
     access: Annotated[AccessContext, _perm("contacts.category.import")],
@@ -226,6 +228,7 @@ async def contact_import_template(
     response_model=ImportReport,
     responses=IMPORT_RESPONSES,
     openapi_extra=IMPORT_BODY,
+    max_body_size=SELF_LIMITED,
 )
 async def import_contacts(
     access: Annotated[AccessContext, _perm("contacts.contact.import")],
