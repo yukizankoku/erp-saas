@@ -136,13 +136,23 @@ async def find_tenants(session: AsyncSession, ref: str) -> list[tuple[UUID, str,
 async def create_tenant(
     session: AsyncSession, *, name: str, slug: str, id: UUID | None = None
 ) -> Tenant:
-    """Hanya kode platform (signup #26, seed, test); role runtime tidak boleh menulis `tenants`."""
+    """Hanya seed dan test (role owner); kode aplikasi memakai `register_tenant`."""
     tenant = Tenant(name=name, slug=slug)
     if id is not None:
         tenant.id = id
     session.add(tenant)
     await session.flush()
     return tenant
+
+
+CREATE_TENANT_SQL = sa.text("SELECT platform_create_tenant(:name, :slug)")
+
+
+async def register_tenant(session: AsyncSession, *, name: str, slug: str) -> Tenant:
+    """Tenant baru lewat fungsi terbatas `platform_create_tenant` (ADR 0022): satu-satunya cara role
+    runtime membuat tenant. Hanya untuk `iam.provisioning.provision_tenant`."""
+    tenant_id = await session.scalar(CREATE_TENANT_SQL, {"name": name, "slug": slug})
+    return await session.get_one(Tenant, tenant_id)
 
 
 StorageProvider = Callable[[], ObjectStorage]

@@ -147,6 +147,43 @@ class PasswordReset(Base):
     used_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
 
+class Signup(Base):
+    """Pendaftaran mandiri (ADR 0022): token sekali pakai (hash saja), lalu jejak hasilnya."""
+
+    __tablename__ = "auth_signups"
+    __table_args__ = (
+        CheckConstraint(
+            "industry IS NULL OR industry IN "
+            "('trading', 'retail_fnb', 'services', 'manufacturing')",
+            name="industry",
+        ),
+        Index(
+            "uq_auth_signups_pending_email",
+            "email",
+            unique=True,
+            postgresql_where=text("used_at IS NULL"),
+        ),
+        Index(
+            "ix_auth_signups_created_tenant_id",
+            "created_tenant_id",
+            postgresql_where=text("created_tenant_id IS NOT NULL"),
+        ),
+    )
+
+    id: Mapped[UUID] = mapped_column(Uuid, primary_key=True, default=uuid7)
+    email: Mapped[str] = mapped_column(String(254))
+    token_hash: Mapped[bytes] = mapped_column(LargeBinary(32), unique=True)
+    created_at: Mapped[datetime] = _now_column()
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    used_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    # Pilihan template industri (PRD §12); dipakai setelah templatnya ada.
+    industry: Mapped[str | None] = mapped_column(String(20))
+    # Bukan `tenant_id`: tabel ini global, seperti `auth_sessions.active_tenant_id`.
+    created_tenant_id: Mapped[UUID | None] = mapped_column(
+        ForeignKey("tenants.id", ondelete="SET NULL")
+    )
+
+
 class Throttle(Base):
     """Penghitung rate limit (jendela tetap) & lockout progresif. `bucket` = SHA-256 kunci."""
 

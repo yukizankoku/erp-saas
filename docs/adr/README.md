@@ -24,3 +24,4 @@ ADR tidak diedit setelah diterima — keputusan baru yang menggantikan ditulis s
 | 0019 | Metadata model untuk halaman list & form generik | Diusulkan |
 | 0020 | Paket & entitlement tenant | Diterima |
 | 0021 | Generator modul & lapisan sumber daya bersama | Diusulkan |
+| 0022 | Pendaftaran mandiri (bagian A: backend) | Diterima |

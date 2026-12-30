@@ -2,10 +2,10 @@
 
 `provision_tenant` membuat tenant, memasang 10 role template, (bila ada) membership Owner dengan
 `scope_all`, dan paket default **trial** (ADR 0020, keputusan PO 26 Des 2026) — satu transaksi,
-tanpa commit (milik pemanggil). Hanya kode platform (signup, seed, test): role runtime tidak boleh
-menulis `tenants`. Owner harus punya email yang terbukti miliknya (#289): akun dari tautan
-undangan salinan bisa dibuat orang lain. Tenant pilot buatan platform dipindah ke paket lain lewat
-`scripts/plan.py`.
+tanpa commit (milik pemanggil). Hanya untuk pendaftaran mandiri (`signup.py`), seed, dan test. Role
+runtime membuat tenant lewat fungsi `platform_create_tenant` (ADR 0022). Owner harus punya email
+yang terbukti miliknya (#289): akun dari tautan undangan salinan bisa dibuat orang lain. Tenant
+pilot buatan platform dipindah ke paket lain lewat `scripts/plan.py`.
 """
 
 from uuid import UUID
@@ -21,7 +21,7 @@ from app.modules.iam import services
 from app.modules.iam.models import Role
 from app.modules.iam.templates import TEMPLATES
 from app.modules.org.models import Tenant
-from app.modules.org.services import create_tenant
+from app.modules.org.services import register_tenant
 
 
 class OwnerEmailUnverified(ValueError):
@@ -53,7 +53,7 @@ async def provision_tenant(
 ) -> Tenant:
     if owner_user_id is not None and not await is_email_verified(session, owner_user_id):
         raise OwnerEmailUnverified(str(owner_user_id))
-    tenant = await create_tenant(session, name=name, slug=slug)
+    tenant = await register_tenant(session, name=name, slug=slug)
     with tenant_context(tenant.id, user_id=owner_user_id):
         roles = await install_role_templates(session)
         # Paket dulu: kursi Owner dicek terhadap batas trial (tanpa paket = fail-closed, ADR 0020).

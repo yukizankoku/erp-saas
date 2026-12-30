@@ -38,9 +38,11 @@ from app.modules.iam.schemas import (
     RoleUpdate,
 )
 from app.modules.iam.services import ScopeSpec
+from app.modules.iam.signup_controllers import router as signup_router
 
 router = APIRouter(prefix="/iam", tags=["iam"])
 router.include_router(invitation_router)
+router.include_router(signup_router)
 
 Session = Annotated[AsyncSession, Depends(get_session)]
 MemberViewer = Annotated[AccessContext, Depends(require_permission("iam.member.view"))]

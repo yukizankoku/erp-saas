@@ -75,6 +75,11 @@ _SIGNED_URL = (
     "isolasi: test_local_storage_routes.test_signature_is_bound_to_tenant_key"
 )
 
+_SIGNUP_TOKEN = (
+    "publik; dibatasi token pendaftaran sekali pakai, hanya bisa membuat tenant baru (ADR 0022); "
+    "isolasi: test_signup.test_runtime_role_can_only_add_tenants"
+)
+
 _INVITE_TOKEN = (
     "tanpa keanggotaan tenant; tenant diambil dari token undangan 256 bit yang hash-nya harus ada "
     "di tenant itu (RLS); isolasi: test_iam_invitations.test_token_only_opens_its_own_tenant"
@@ -129,6 +134,10 @@ EXEMPT: dict[RouteKey, str] = {
     ("POST", "/api/v1/iam/invitations/lookup"): _INVITE_TOKEN,
     ("POST", "/api/v1/iam/invitations/register"): _INVITE_TOKEN,
     ("POST", "/api/v1/iam/invitations/accept"): _INVITE_TOKEN,
+    ("GET", "/api/v1/iam/signup"): f"{_PUBLIC}; hanya status buka/tutup",
+    ("POST", "/api/v1/iam/signup"): f"{_PUBLIC}; respons identik (anti-enumerasi)",
+    ("POST", "/api/v1/iam/signup/lookup"): _SIGNUP_TOKEN,
+    ("POST", "/api/v1/iam/signup/complete"): _SIGNUP_TOKEN,
     ("PUT", "/_local-storage/{key:path}"): _SIGNED_URL,
     ("GET", "/_local-storage/{key:path}"): _SIGNED_URL,
     ("GET", "/api/v1/health"): f"{_PUBLIC}; tanpa akses data",

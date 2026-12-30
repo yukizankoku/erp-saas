@@ -83,14 +83,19 @@ class EmailOutbox(Base):
 
 TemplateRenderer = Callable[[Settings, str, dict[str, Any]], EmailMessage]
 _templates: dict[str, TemplateRenderer] = {}
+_yielding: set[str] = set()
 
 
 class TemplateError(RuntimeError):
     """Template tak dikenal / parameter tidak lengkap: permanen (tidak di-retry)."""
 
 
-def register_template(name: str, renderer: TemplateRenderer) -> None:
+def register_template(name: str, renderer: TemplateRenderer, *, yields: bool = False) -> None:
+    """`yields`: email yang bisa dipicu siapa saja tanpa akun, dikirim setelah semua email lain
+    supaya banjir permintaannya tidak menahan email reset kata sandi."""
     _templates[name] = renderer
+    if yields:
+        _yielding.add(name)
 
 
 def render_template(
@@ -250,7 +255,7 @@ class OutboxDispatcher:
                     ),
                     EmailOutbox.expires_at > now,
                 )
-                .order_by(EmailOutbox.next_attempt_at)
+                .order_by(EmailOutbox.template.in_(sorted(_yielding)), EmailOutbox.next_attempt_at)
                 .limit(limit)
                 .with_for_update(skip_locked=True)
             )

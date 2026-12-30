@@ -67,6 +67,10 @@ BEGIN
   IF to_regprocedure('public.platform_start_trial(uuid)') IS NOT NULL THEN
     GRANT EXECUTE ON FUNCTION public.platform_start_trial(uuid) TO app_runtime;
   END IF;
+  -- Pendaftaran mandiri (migrasi 0031, ADR 0022): satu-satunya cara role ini membuat tenant.
+  IF to_regprocedure('public.platform_create_tenant(text, text)') IS NOT NULL THEN
+    GRANT EXECUTE ON FUNCTION public.platform_create_tenant(text, text) TO app_runtime;
+  END IF;
   -- Antrean job (migrasi 0002): SELECT/INSERT/UPDATE saja; riwayat dipangkas role owner.
   IF to_regclass('public.jobs') IS NOT NULL THEN
     REVOKE DELETE, TRUNCATE ON public.jobs FROM app_runtime;

@@ -158,7 +158,7 @@ lewat `FAIL_CLOSED_PLACEHOLDERS` sampai diganti `require_permission`; test memas
   (Driver). Template modul yang belum ada mengekspansi ke `org.*.view` saja untuk saat ini; nama tersimpan = nama PRD,
   UI dapat melokalkan berdasarkan `template_key`.
 - `iam/provisioning.py::provision_tenant(session, *, name, slug, owner_user_id=None) -> Tenant` = satu-satunya jalur
-  pembuatan tenant untuk kode aplikasi (signup #26, seed): `org.services.create_tenant` → `with tenant_context(tenant.id)`
+  pembuatan tenant untuk kode aplikasi (signup #26, seed): `org.services.register_tenant` (fungsi database terbatas, ADR 0022) → `with tenant_context(tenant.id)`
   → insert 10 role + (bila ada) membership owner `scope_all=true` dengan role Owner → `security_events`
   `iam.tenant_provisioned`. Satu transaksi; idempoten per `template_key` (unique parsial). Sinkronisasi template ke
   permission modul baru = bagian B.
