@@ -1,10 +1,11 @@
 /**
  * Preferensi tampilan di localStorage, dengan pemiliknya di dalam kunci: di komputer bersama, pengguna
- * berikutnya tidak melihat favorit atau tampilan tersimpan milik pengguna sebelumnya (#353).
+ * berikutnya tidak melihat favorit atau tampilan tersimpan milik pengguna sebelumnya (#353), dan tidak mulai
+ * di perusahaan pilihannya (#365).
  */
 const PREFIX = "erp.user.";
 /** Kunci lama tanpa pemilik: dihapus, bukan dipindahkan, karena pemiliknya tidak diketahui. */
-const UNOWNED = /^erp\.(favorites$|views\.|cols\.)/;
+const UNOWNED = /^erp\.(favorites$|views\.|cols\.|activeCompany\.)/;
 
 interface Owner {
   user: { id: string } | null;

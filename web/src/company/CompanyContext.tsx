@@ -7,7 +7,7 @@ import { useOptionalAuth } from "../auth/AuthProvider";
 import { clearMetaCache } from "../records/metaCache";
 import { useRouter } from "../router";
 import { useMenu } from "../shell/MenuContext";
-import { linkedCompany, readActiveCompany, setCurrentCompanyId, withoutLinkedCompany, writeActiveCompany } from "./companyStore";
+import { activeCompanyKey, linkedCompany, readActiveCompany, setCurrentCompanyId, withoutLinkedCompany, writeActiveCompany } from "./companyStore";
 
 /** Hanya kode dan nama: terlihat semua anggota tanpa izin Perusahaan (ADR 0008 §13). */
 export type Company = components["schemas"]["CompanyChoice"];
@@ -43,15 +43,17 @@ export function CompanyProvider({ children }: { children: ReactNode }) {
   const linked = linkedCompany(search);
   const client = auth?.status === "authenticated" ? auth.api : null;
   const tenantId = auth?.activeTenantId ?? null;
+  const storeKey = activeCompanyKey(auth);
   const [result, setResult] = useState<{ key: unknown; status: CompanyStatus; companies: Company[] } | null>(null);
-  const [chosen, setChosen] = useState<string | null>(() => readActiveCompany(tenantId));
+  const [chosen, setChosen] = useState<string | null>(() => readActiveCompany(storeKey));
   const [reloadTick, setReloadTick] = useState(0);
   const refreshRef = useRef(refresh);
   useEffect(() => {
     refreshRef.current = refresh;
   });
 
-  const key = client ? `${tenantId}` : null;
+  // Daftar milik satu pengguna di satu tenant: pilihannya tidak boleh tertulis ke kunci pengguna lain.
+  const key = client ? `${auth?.user?.id}|${tenantId}` : null;
   // Metadata model hanya berlaku untuk satu sesi/tenant: buang saat ganti tenant atau logout.
   useEffect(() => clearMetaCache, [client, tenantId]);
   useEffect(() => {
@@ -102,8 +104,8 @@ export function CompanyProvider({ children }: { children: ReactNode }) {
   }, [companyId]);
 
   useEffect(() => {
-    if (status === "ready") writeActiveCompany(tenantId, companyId ?? null);
-  }, [status, tenantId, companyId]);
+    if (status === "ready") writeActiveCompany(storeKey, companyId ?? null);
+  }, [status, storeKey, companyId]);
 
   // Menu disegarkan hanya saat company benar-benar berganti (bukan saat muat awal).
   const prev = useRef<string | undefined>(undefined);

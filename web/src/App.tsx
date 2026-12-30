@@ -25,7 +25,7 @@ function Routes() {
 /** Penjaga rute: halaman auth tanpa shell; halaman aplikasi butuh sesi, jika tidak → login (+ `next`). */
 function Gate() {
   const { path, search, navigate } = useRouter();
-  const { status, tenantResolved, tenantSelectionRequired, tenantLoadFailed, retryTenants, logout, tenantEpoch } = useAuth();
+  const { status, tenantResolved, tenantSelectionRequired, tenantLoadFailed, retryTenants, logout, tenantEpoch, user } = useAuth();
   const { t } = useI18n();
   const authPage = isAuthPath(path);
   const open = isOpenDevRoute(path);
@@ -48,8 +48,9 @@ function Gate() {
   if (authPage) return <Routes />;
   if (pickerPage) return status === "authenticated" && mustPick ? <Routes /> : <p role="status" className="p-4 text-muted">{t("page.loading")}</p>;
   if (open) {
+    // Halaman contoh tetap terbuka saat sesi berakhir: dirakit ulang supaya isian pemilik sesi tidak tertinggal (#365).
     return (
-      <AppShell key={tenantEpoch}>
+      <AppShell key={`${tenantEpoch}|${user?.id ?? ""}`}>
         <Routes />
       </AppShell>
     );

@@ -165,7 +165,8 @@ bagian dari record yang sudah boleh dibaca user.
 
 **Saved view:** disimpan di server (addendum #367); web memakai `SavedViewStore` ber-API, `localStorage` hanya untuk halaman
 contoh tanpa API. Saved view yang menyebut field yang kini tak terlihat diabaikan diam-diam saat dimuat.
-Pilihan kolom disimpan per pengguna, tenant, dan model; favorit menu per pengguna (`auth/userStorage.ts`, #353). Kunci
+Pilihan kolom disimpan per pengguna, tenant, dan model; perusahaan aktif per pengguna dan tenant (#365); favorit menu per
+pengguna (`auth/userStorage.ts`, #353). Kunci
 lama tanpa pemilik dihapus saat masuk. Preferensi baru di `localStorage` yang memuat isian atau kebiasaan pengguna wajib memakainya.
 
 **Addendum (#367):** saved view pribadi kini tersimpan di server (`saved_views`, `/api/v1/views`; maks. 50 per pengguna dan

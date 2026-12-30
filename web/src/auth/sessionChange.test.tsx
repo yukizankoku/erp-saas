@@ -284,3 +284,51 @@ describe("tampilan dan favorit di browser yang sama (#353)", () => {
     expect(screen.queryByDisplayValue("PT Rahasia")).toBeNull();
   });
 });
+
+describe("perusahaan aktif dan halaman contoh di browser yang sama (#365)", () => {
+  const C1 = "0192a000-0000-7000-8000-0000000000c1";
+  const C2 = "0192a000-0000-7000-8000-0000000000c2";
+  const COMPANIES = [[C1, "PT Alfa"], [C2, "PT Beta"]].map(([id, legal_name]) => ({ id, version: 1, code: legal_name, legal_name, functional_currency: "IDR", timezone: "Asia/Jakarta" }));
+  const company = () => screen.getByLabelText("Perusahaan", { selector: "#company-switch" });
+  const changeTimeZone = async () => {
+    fireEvent.click(screen.getByRole("button", { name: "Menu profil" }));
+    fireEvent.change(await screen.findByLabelText("Zona waktu"), { target: { value: "Asia/Makassar" } });
+  };
+
+  it("pengguna berikutnya tidak mulai di perusahaan pilihan pengguna sebelumnya", async () => {
+    const LEGACY = `erp.activeCompany.${T1}`;
+    localStorage.setItem(LEGACY, C2);
+    const over: Handlers = { "GET /api/v1/org/companies": () => page(COMPANIES) };
+    const s = setup(BENI, undefined, over, "/");
+    // Pilihan versi lama tidak jelas pemiliknya: dibuang.
+    await waitFor(() => expect(company()).toHaveValue(C1));
+    expect(localStorage.getItem(LEGACY)).toBeNull();
+    fireEvent.change(company(), { target: { value: C2 } });
+    await waitFor(() => expect(company()).toHaveValue(C2));
+
+    s.state.changed = true;
+    await changeTimeZone();
+    await shows(() => screen.getByText(/Beni Baru/));
+    await waitFor(() => expect(company()).toHaveValue(C1));
+
+    cleanup();
+    setup(BENI, undefined, over, "/");
+    await waitFor(() => expect(company()).toHaveValue(C2));
+  });
+
+  it("isian di halaman contoh tidak tertinggal setelah sesi berakhir", async () => {
+    let ended = false;
+    const s = setup(BENI, undefined, {
+      "POST /api/v1/auth/refresh": () => (ended ? problem(401, "auth.unauthenticated") : jsonResponse(200, ANI)),
+      "GET /api/v1/org/companies": () => problem(403, "permission.denied"),
+    }, "/_records");
+    await screen.findByRole("button", { name: "Menu profil" });
+    const search = () => screen.findByRole("searchbox", { name: "Cari" }, { timeout: 3000 }); // halaman dimuat malas
+    fireEvent.change(await search(), { target: { value: "PT Rahasia" } });
+    expect(await search()).toHaveValue("PT Rahasia");
+    ended = s.state.changed = true;
+    await changeTimeZone();
+    await waitFor(() => expect(screen.getByRole("searchbox", { name: "Cari" })).toHaveValue(""));
+    expect(screen.queryByRole("button", { name: "Keluar" })).toBeNull();
+  });
+});
