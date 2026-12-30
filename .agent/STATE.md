@@ -1,7 +1,7 @@
 # STATE — status terkini proyek
 > Diperbarui setiap checkpoint oleh PM Agent. Maks. 150 baris; ganti isi lama, jangan menumpuk riwayat.
 
-**Diperbarui:** 2026-12-31 WIB (run 2026-12-31T0114 manual; batas email notifikasi #397, pratinjau gambar raksasa #339, email reset ke alamat belum terbukti #400)
+**Diperbarui:** 2026-12-31 WIB (run 2026-12-31T0219 manual; purge perusahaan beserta pengaturannya #323, field kustom di syarat alur #330)
 **Fase aktif:** 1 — Platform Inti · **Mode:** active
 **Batas pemakaian:** berhenti bila mingguan ≥ 65% Sen–Jum; Sab–Min WIB s.d. 100% (keputusan PO 25 Nov). Terakhir: mingguan 6% (30 Nov 20:42 WIB).
 
@@ -13,17 +13,13 @@
 - #71 lampiran via `require_permission` (PR #116); #87 GC lampiran; #88 prune throttles; #21 B1 saved view (PR #106);
   #17 B web notifikasi (PR #108); #18 B2 bahasa web (PR #103). Sisa #69: `stat`/HEAD storage. Status "Vercel" `pending` — abaikan.
 - **Merged PO 14 Des:** PR #74 (tenant di token, migrasi `0008`), #80 (Recycle Bin, migrasi `0012`), #97 (API org + `X-Company-Id`), #100 (API
-  menu/konfigurasi modul), #96 (pemilih tenant web). Head migrasi develop = `0031`; Neon produksi = `0031` (31 Des, run 52797153461).
+  menu/konfigurasi modul), #96 (pemilih tenant web). Head migrasi develop = `0032`; Neon produksi = `0031` (31 Des, run 52797153461; `0032` menunggu izin PO).
 - #18 kurs & mata uang (PR #101/#118/#119, ADR 0016, migrasi `0014`), #17 A notifikasi (PR #104, ADR 0017, migrasi `0015`), #8 B menu web (PR #121), #65 profil (PR #122, migrasi `0016`).
 - #16 approval bagian A (PR #123, ADR 0018, migrasi `0017`: 6 tabel RLS FORCE, `approval_actions` append-only): hook `__approval__` + `approval_status` milik
   engine (409 `record.approval_pending`). Default fail-closed: tak ada route cocok → 422 `approval.no_route` (auto-approve hanya bila
   tak ada flow), self-approval dilarang + empat mata, jabatan/atasan → 422. Sisa #16: email, HR.
-- **19–21 Des:** #124/#129 Recycle Bin + purge lampiran, #127–#137 approval API/inbox/alur (#16; level draf belum bisa diedit/hapus), #130/#131/#134
-  (**#18 ditutup**), #136 `/settings/modules`, #138 pemilih company (`X-Company-Id` hanya origin sendiri), #140–#144 halaman org + ADR 0019,
-  #146 UI-META-1, #149 UI-META-3. Detail: git log/ADR.
-- **22–25 Des:** #153 audit `login` per tenant (ADR 0010 addendum C), #155, #158, #159, #162 route dev `/_local-storage/{key}` (ADR 0009), #163. Sisa: Sentry (PO), GC unggahan logo yatim.
-- **26 Des (run 0511/1011/1511):** #174 halaman paket, #175 cache entitlement savepoint, #177 `scripts/plan.py`, #181 aksesibilitas TopBar,
-  #182/#184 API & halaman penomoran, #187 cabut sesi lain, #188 editor kondisi approval, #191 seri unik (migrasi `0019`). #171 sisa 1 butir: guard GUC 42501 (kode galat).
+- **19–26 Des:** Recycle Bin, approval API/inbox/alur, **#18 ditutup**, `/settings/modules`, pemilih company (`X-Company-Id` hanya origin sendiri), halaman org (ADR 0019),
+  UI-META-1/3, audit `login` per tenant, halaman paket, penomoran, seri unik (migrasi `0019`). Sisa: Sentry (PO), GC unggahan logo yatim, guard GUC 42501 (#171). Detail: git log/ADR.
 - **Sesi PO 26 Des (run 2026-12-26T1559, manual):** #151, #82 (migrasi `0013`), #94, #98, #128, #193 (ADR 0020 Keputusan PO 8–10, migrasi `0020`; offline `--sql`
   melewati sinkronisasi role), #195 (#72 butir 4: batas scope aktor saat memberi akses), #196 (trial 30 hari, migrasi `0021`). Detail: git log/ADR.
 - **Run 2026-12-26T1852:** #203 (#201) semua penulis IAM ambil advisory lock `iam_authz:<tenant>` PERTAMA (ADR 0008); #204 (#190) pemilih company/cabang by nama;
@@ -101,12 +97,15 @@
   **#393 ditutup** (#398 `7810f3e`, ADR 0006): email reset maks. 5/hari per kotak surat; perubahan akun sendiri lewat `_own_user_locked` (kunci + cek sesi).
 - **Run 2026-12-31T0114:** **#397 ditutup** (#403 `f23ffa5`, ADR 0017 §6): email notifikasi 50/hari per kotak surat, 5 per tenant Trial, 10 semua Trial; `EventType.from_platform` bebas; `within_rate` untuk job.
   Kuota 100/hari: pendaftaran 40, undangan Trial 20, notifikasi Trial 10, reset belum terbukti 10. **#400 ditutup** (#404 `801e272`, ADR 0022). **#339 ditutup** (#401 `d82e2c6`, ADR 0009): `records/imageSize.ts`.
+- **Run 2026-12-31T0219:** **#323 ditutup** (#409 `e1081a5`, ADR 0013 §5, migrasi `0032`): tabel pengaturan ber-FK CASCADE ke company/cabang/gudang, didaftarkan di `SETTINGS`
+  (`test_recycle_settings.py`); dokumen tetap RESTRICT. Baris yang memuat aturan se-tenant (tanda `personal`) dipindah dulu sebelum purge. Induk aktif tak bisa di-DELETE (trigger).
+  **#330 ditutup** (#411 `80ebcb7`, ADR 0018 §2-3): nilai `custom.*` tak disalin ke pengajuan; syarat pada field terbatas atau tak dikenal ditolak. Sisa: #410, #408 (hak DELETE `iam_*`).
 - **#165 ADR 0020 Diterima** (PO 25 Des): Trial 30 hr (PO 26 Des, migrasi `0021`; awalnya 14)/5 user/1 co/2 cab/2 gdg/200 MB; tenant lama `business`; audit lihat 90 hr,
   simpan fisik min 1 thn; baca-saja +profil/password/MFA/paket; arsip 30 hr→purge manual; user suspend tak dihitung. Tugas 1–7, 8A, 9, 10A, 10B selesai (`lifecycle` belum terjadwal: butuh secret owner → PO). 8B, 11 belum ada issue. Job partisi audit (8) tak mendesak (partisi s.d. 2028-12; butuh jalur owner). Nit #171 masih terbuka.
 ## Berikutnya (urutan)
 0. Pekerja job (`get_job_runner`) belum ada di deployment: pengingat, purge, dan GC hanya mengantre (#248 butir 3, #247).
 1. #26 sisa: template industri dan data contoh (menunggu modul Akuntansi), panduan perusahaan pertama. #25 backup. #21 sisa: view bersama (PO), aksi massal dari filter.
-   Syarat modul dokumen keuangan sudah lengkap. Kecil: #323, #330. #23 terbuka hanya untuk menutup milestone Fase 1.
+   Syarat modul dokumen keuangan sudah lengkap. Kecil: #410, #408. #23 terbuka hanya untuk menutup milestone Fase 1.
    Lalu 8B job `audit.prune_partitions` (jalur owner; tak mendesak s.d. 2027). Penulis IAM baru WAJIB `_serialize_authz_changes` pertama (ADR 0008);
    penambahan record ber-kuota hanya lewat repository/`ensure_capacity` (guard flush menolak selain itu, ADR 0020 §5 + catatan #217).
 2. #16 sisa: tautan email, HR. Detail undangan: ADR 0008 addendum. **Sebelum pendaftaran dibuka** (keputusan PO):
