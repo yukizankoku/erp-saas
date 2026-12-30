@@ -267,6 +267,9 @@ Prefix `/api/v1/approval` (`controllers.py`, `schemas.py`; semua perintah lewat 
   dokumen dan log aksi dimuat sekali (tanpa N+1); dokumen di luar scope dilewati; paginasi `page/page_size`;
   pemindaian dibatasi 1000 request pending terlama (sisanya tak tampil; fail-closed). Perlu indeks/kolom hasil
   resolusi bila volume membesar.
+  **Lintas perusahaan (#358, 30 Des 2026):** web tidak mengirim `X-Company-Id` ke `/inbox` dan `/requests/*`, jadi pengajuan dari semua
+  perusahaan dalam scope user tampil dan bisa diputuskan; filter perusahaan di halaman itu mengirimnya. Karena pemanggil boleh tanpa
+  company aktif, detail menilai modul aktif di perusahaan dokumennya, bukan di semua perusahaan.
 - **Riwayat & detail request:** `core.approval.view`, dokumen induk ter-resolve lewat repository ber-scope (tenant,
   `X-Company-Id`, DataScope; selain itu 404 seragam), dan izin lihat jenis datanya dengan modul yang aktif (Keputusan PO
   30 Des 2026, #310). Izin itu diambil dari `__ui__` atau `ApprovalSpec.view_permission`; tanpa keduanya ditolak. Riwayat

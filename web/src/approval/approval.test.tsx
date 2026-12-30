@@ -3,7 +3,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { seriousViolations } from "../axe";
 import { App } from "../App";
-import { jsonResponse, mockApi, problem, TOKEN } from "../auth/test-utils";
+import { CHOICES, jsonResponse, mockApi, problem, TOKEN } from "../auth/test-utils";
 
 const RID = "0192a000-0000-7000-8000-0000000000aa";
 const USER = "0192a000-0000-7000-8000-0000000000bb";
@@ -81,11 +81,71 @@ describe("Inbox approval", () => {
     expect(screen.getAllByText("0192a000").length).toBeGreaterThanOrEqual(2);
   });
 
-  it("tanpa alur yang bisa dibaca, filter jenis dokumen tidak ditampilkan", async () => {
+  it("tanpa alur yang bisa dibaca, pilihan jenis dokumen diambil dari pengajuannya; tanpa pengajuan tidak ada filter", async () => {
     setup();
+    const { unmount } = render(<App />);
+    await screen.findByText("Oke level 1");
+    expect(within(screen.getByLabelText("Jenis dokumen")).getAllByRole("option").map((o) => o.textContent)).toEqual(["Semua jenis", "sales.order"]);
+    unmount();
+    setup({ [INBOX]: () => jsonResponse(200, { items: [], page: 1, page_size: 25, has_more: false }) });
     render(<App />);
     await screen.findByText("Oke level 1");
     expect(screen.queryByLabelText("Jenis dokumen")).not.toBeInTheDocument();
+  });
+
+  describe("beberapa perusahaan (#358)", () => {
+    const [A, B] = ["0192a000-0000-7000-8000-0000000000a1", "0192a000-0000-7000-8000-0000000000b1"];
+    const beta = { company_id: B, document_label: "SO-B" };
+    const start = (more: Parameters<typeof setup>[0] = {}) => {
+      const sent: [string, string | null][] = [];
+      const track = (key: string, h: (r: Request) => Response) => (r: Request) => { sent.push([key, r.headers.get("X-Company-Id")]); return h(r); };
+      const all = {
+        [CHOICES]: () => jsonResponse(200, { items: [{ id: A, code: "A", legal_name: "PT Alfa" }, { id: B, code: "B", legal_name: "PT Beta" }], total: 2, page: 1, page_size: 200, groups: null }),
+        [INBOX]: (r: Request) => jsonResponse(200, { items: r.headers.get("X-Company-Id") === A ? [] : [{ ...ITEM, ...beta }], page: 1, page_size: 25, has_more: false }),
+        [DET]: () => jsonResponse(200, { ...DETAIL, ...beta }),
+        [act("approve")]: () => jsonResponse(200, RESULT),
+        ...more,
+      };
+      setup(Object.fromEntries(Object.entries(all).map(([k, h]) => [k, track(k, h)])));
+      render(<App />);
+      return sent;
+    };
+
+    it("pengajuan perusahaan lain tampil dengan nama perusahaannya dan bisa diputuskan tanpa berpindah", async () => {
+      const sent = start();
+      await screen.findByText("Oke level 1");
+      const main = within(screen.getByRole("main"));
+      expect(await screen.findByLabelText("Perusahaan", { selector: "#company-switch" })).toHaveValue(A);
+      expect(await main.findByRole("columnheader", { name: "Perusahaan" })).toBeInTheDocument();
+      expect(main.getByRole("cell", { name: "PT Beta" })).toBeInTheDocument();
+      expect(main.getByText("PT Beta", { selector: "dd" })).toBeInTheDocument();
+      fireEvent.click(main.getByRole("button", { name: "Setujui" }));
+      expect(await main.findByText("Permintaan disetujui.")).toBeInTheDocument();
+      expect(sent.filter(([k]) => k !== CHOICES).map(([, h]) => h).every((h) => h === null)).toBe(true);
+      expect(sent.map(([k]) => k)).toContain(act("approve"));
+      expect(await seriousViolations(document.body)).toEqual([]);
+    });
+
+    it("bisa disaring per perusahaan, dan filter bisa dihapus", async () => {
+      const sent = start();
+      await screen.findByText("Oke level 1");
+      const main = within(screen.getByRole("main"));
+      const pick = await main.findByLabelText("Perusahaan");
+      fireEvent.change(pick, { target: { value: A } });
+      expect(await main.findByText("Tidak ada pengajuan yang cocok dengan filter.")).toBeInTheDocument();
+      expect(sent.filter(([k]) => k === INBOX).at(-1)![1]).toBe(A);
+      fireEvent.click(main.getByRole("button", { name: "Hapus filter" }));
+      expect(await main.findByRole("cell", { name: "PT Beta" })).toBeInTheDocument();
+    });
+
+    it("membuka dokumennya berpindah ke perusahaan pemiliknya", async () => {
+      start();
+      const link = await screen.findByRole("link", { name: "Buka dokumen" });
+      const active = await screen.findByLabelText("Perusahaan", { selector: "#company-switch" });
+      await waitFor(() => expect(active).toHaveValue(A));
+      fireEvent.click(link);
+      await waitFor(() => expect(active).toHaveValue(B));
+    });
   });
 
   it("detail lewat tautan memakai nama dan tautan dokumen, bukan kode", async () => {
@@ -131,10 +191,10 @@ describe("Inbox approval", () => {
     const select = await screen.findByRole("combobox", { name: "Jenis dokumen" });
     expect(within(select).getAllByRole("option").map((o) => o.textContent)).toEqual(["Semua jenis", "Cabang", "Gudang", "sales.order"]);
     fireEvent.change(select, { target: { value: "org.branch" } });
-    expect(await screen.findByText("Tidak ada permintaan untuk jenis dokumen ini.")).toBeInTheDocument();
+    expect(await screen.findByText("Tidak ada pengajuan yang cocok dengan filter.")).toBeInTheDocument();
     expect(screen.queryByText("Tidak ada dokumen yang menunggu persetujuan Anda.")).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Hapus filter" }));
-    await waitFor(() => expect(screen.queryByText("Tidak ada permintaan untuk jenis dokumen ini.")).not.toBeInTheDocument());
+    await waitFor(() => expect(screen.queryByText("Tidak ada pengajuan yang cocok dengan filter.")).not.toBeInTheDocument());
     expect((select as HTMLSelectElement).value).toBe("");
     expect(f.calls.filter((c) => c.key === INBOX).at(-1)?.search).not.toContain("document_type");
   });

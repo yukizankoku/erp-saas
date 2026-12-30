@@ -406,6 +406,56 @@ async def test_a_record_is_submitted_approved_and_reopened_by_a_change(
     assert (replay.json()["replayed"], replay.json()["document_status"]) == (True, "draft")
 
 
+async def test_a_request_follows_the_module_switch_of_its_own_company(
+    app: Any, client: httpx.AsyncClient, admin_engine: AsyncEngine, world: World, ready: None
+) -> None:
+    """Tanpa company aktif (#358), modul dinilai di company dokumennya, bukan di semua company."""
+    owner = await _owner(app, client, admin_engine, world)
+    boss_id, email, _, role = await add_member(
+        admin_engine, world.tenant_id, scope_all=True,
+        permissions=["core.approval.view", "core.approval.approve"],
+    )  # fmt: skip
+    boss = await tenant_headers(app, client, boss_id, email, world.tenant_id)
+    perms = ["core.approval.view", "contacts.contact.view"]
+    viewer = await _member(app, client, admin_engine, world, perms)
+    flows = "/api/v1/approval"
+
+    async def post(url: str, who: dict[str, str] = owner, **json: Any) -> httpx.Response:
+        r = await client.post(url, headers=who, json=json)
+        assert r.status_code < 300, r.text
+        return r
+
+    flow = await post(f"{flows}/flows", document_type="contacts.contact", name="Kredit")
+    version = (await post(f"{flows}/flows/{flow.json()['id']}/versions")).json()["id"]
+    route = (await post(f"{flows}/versions/{version}/routes", name="U", priority=1)).json()["id"]
+    level = {"level_no": 1, "name": "Atasan", "approver_type": "role", "role_id": str(role)}
+    await post(f"{flows}/routes/{route}/levels", **level)
+    await post(f"{flows}/versions/{version}/publish")
+    urls = []
+    for company in (world.company_x, world.company_y):
+        body = {"company_id": str(company), "code": "C1", "name": "PT Satu", "kind": "customer"}
+        made = await post(f"{API}/contacts", **body)
+        sent = f"{API}/contacts/{made.json()['id']}/submit"
+        await post(sent, owner | {"If-Match": made.headers["etag"]})
+        (item,) = (await client.get(f"{flows}/inbox", headers=boss)).json()["items"]
+        urls.append(f"{flows}/requests/{item['id']}")
+        await post(f"{urls[-1]}/approve", boss, expected_level=1)
+
+    async def seen() -> list[int]:
+        return [(await client.get(u, headers=viewer)).status_code for u in urls]
+
+    assert await seen() == [200, 200]
+    async with admin_engine.begin() as conn:
+        await conn.execute(
+            text(
+                "INSERT INTO tenant_modules (id, tenant_id, company_id, module_key, enabled)"
+                " VALUES (gen_random_uuid(), :t, :c, 'contacts', false)"
+            ),
+            {"t": world.tenant_id, "c": world.company_y},
+        )
+    assert await seen() == [200, 404]
+
+
 async def test_submit_guards_races_module_rules_and_notifications(
     app: Any, client: httpx.AsyncClient, admin_engine: AsyncEngine, world: World, ready: None,
     monkeypatch: pytest.MonkeyPatch,

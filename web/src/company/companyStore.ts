@@ -29,9 +29,11 @@ export const setCurrentCompanyId = (id: string | null): void => {
   current = id;
 };
 
+const NO_COMPANY = ["/api/v1/auth/", "/api/v1/audit/", "/api/v1/approval/inbox", "/api/v1/approval/requests"];
+
 /**
  * Endpoint yang tidak boleh membawa header: origin lain, auth, daftar company itu sendiri (pilihan
- * basi tak boleh menggagalkannya), dan log audit.
+ * basi tak boleh menggagalkannya), log audit, dan kotak masuk persetujuan.
  */
 export function shouldSendCompanyHeader(url: string, origin: string = window.location.origin): boolean {
   let u: URL;
@@ -44,5 +46,6 @@ export function shouldSendCompanyHeader(url: string, origin: string = window.loc
   const p = u.pathname;
   // Audit: entri tanpa company (mis. role, anggota, data perusahaan) atau milik company lain yang
   // boleh diakses akan tersaring bila header dikirim; server tetap membatasi menurut scope user.
-  return !p.startsWith("/api/v1/auth/") && !p.startsWith("/api/v1/audit/") && p !== "/api/v1/org/companies" && p !== "/api/v1/org/companies/choices";
+  // Persetujuan (#358): pengajuan di perusahaan lain dalam scope user ikut tampil dan bisa diputuskan.
+  return !NO_COMPANY.some((prefix) => p.startsWith(prefix)) && p !== "/api/v1/org/companies" && p !== "/api/v1/org/companies/choices";
 }

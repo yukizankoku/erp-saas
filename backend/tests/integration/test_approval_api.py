@@ -103,13 +103,15 @@ class Cast:
         assert published.status_code == 200, published.text
         return UUID(flow["id"])
 
-    async def submit(self, amount: Decimal, creator: UUID | None = None) -> tuple[UUID, UUID]:
+    async def submit(
+        self, amount: Decimal, creator: UUID | None = None, company: UUID | None = None
+    ) -> tuple[UUID, UUID]:
         who = creator or self.submitter
         async with act(self.factory, self.tenant_id, who) as s:
             doc = await ApprovalDocRepository(s).create(
                 {
                     "number": f"PO-{uuid4().hex[:6]}",
-                    "company_id": self.world.company_x,
+                    "company_id": company or self.world.company_x,
                     "total_amount": amount,
                 }
             )
@@ -415,6 +417,38 @@ async def test_cross_company_scope_on_requests(cast: Cast) -> None:
     ):
         assert (await cast.post(y, f"/requests/{req}/{action}", body)).status_code == 404, action
     assert await _status(cast, doc) == "pending"
+
+
+async def test_requests_of_every_company_in_scope_are_listed_and_decided(cast: Cast) -> None:
+    """Tanpa `X-Company-Id` (web, #358): semua company dalam scope; header hanya mempersempit."""
+    await cast.configure()
+    x, y = cast.world.company_x, cast.world.company_y
+    req_x, _ = await cast.submit(Decimal("10"))
+    req_y, doc_y = await cast.submit(Decimal("10"), company=y)
+    c = cast.client
+
+    async def seen(path: str, h: dict[str, str], company: UUID | None = None) -> set[str]:
+        extra = {"X-Company-Id": str(company)} if company else {}
+        r = await c.get(f"{API}{path}", headers=h | extra)
+        assert r.status_code == 200, r.text
+        return {i["id"] for i in r.json()["items"]}
+
+    for path, h in (("/inbox", cast.mgr1_h), ("/requests", cast.admin_h)):
+        assert await seen(path, h) == {str(req_x), str(req_y)}, path
+        assert await seen(path, h, x) == {str(req_x)}, path
+        assert await seen(path, h, y) == {str(req_y)}, path
+    only_y = await _scoped(cast, y, [VIEW, CONF])
+    assert await seen("/requests", only_y) == {str(req_y)}
+    assert (await c.get(f"{API}/requests/{req_x}", headers=only_y)).status_code == 404
+
+    # Header company lain menyembunyikan pengajuannya; tanpa header bisa diputuskan.
+    body = {"expected_level": 1}
+    hidden = await cast.post(
+        cast.mgr1_h | {"X-Company-Id": str(x)}, f"/requests/{req_y}/approve", body
+    )
+    assert (hidden.status_code, await _status(cast, doc_y)) == (404, "pending")
+    done = await cast.post(cast.mgr1_h, f"/requests/{req_y}/approve", body)
+    assert (done.status_code, await _status(cast, doc_y)) == (200, "approved")
 
 
 async def test_inbox_requester_name_excludes_non_members(cast: Cast) -> None:
