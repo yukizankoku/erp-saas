@@ -46,7 +46,7 @@ export function useListPages(
 
   useEffect(() => {
     latest.current = generation;
-    const order = wantedKey.split(",").map(Number);
+    const order = wantedKey ? wantedKey.split(",").map(Number) : [];
     center.current = order[0] ?? 1;
     const run = () => {
       const busy = inflight.current.filter((r) => r.generation === generation);
