@@ -334,7 +334,8 @@ def _model(spec: ModuleSpec, r: ResourceSpec, targets: dict[str, Target]) -> str
         context = ({"amount": r.approval.amount} if r.approval.amount else {}) | branch
         marks += (
             f'\n    __approval__ = ApprovalSpec(document_type="{key}", context={context!r}, '
-            f'link="{spec.route(r)}?id={{id}}", label_column="code")'
+            f'link="{spec.route(r)}?id={{id}}", label_column="code", '
+            f"names={(r.label.id, r.label.en)!r})"
         )
     if personal := ", ".join(repr(f.name) for f in r.fields if f.personal):
         marks += f"\n    __audit_personal__: ClassVar[frozenset[str]] = frozenset({{{personal}}})"

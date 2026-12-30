@@ -1,8 +1,10 @@
 """Jenis notifikasi approval (ADR 0018 §6), didaftarkan ke registry notifikasi saat impor.
 
-Payload hanya nomor/jenis dokumen & nama aktor — tanpa nominal atau isi dokumen.
+Payload hanya nomor/jenis dokumen & nama aktor — tanpa nominal atau isi dokumen. Jenis dokumen
+disimpan sebagai kode dan ditampilkan sebagai nama dalam bahasa penerima (#337).
 """
 
+from app.framework.approval import document_name
 from app.modules.notifications.events import EventType, events
 
 REQUESTED = "approval.requested"
@@ -21,6 +23,7 @@ def _register(key: str, title: tuple[str, str], body: tuple[str, str], *, email:
             body={"id": body[0], "en": body[1]},
             default_in_app=True,
             default_email=email,
+            names={"document_type": document_name},
         )
     )
 

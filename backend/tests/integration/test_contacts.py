@@ -459,6 +459,9 @@ async def test_submit_guards_races_module_rules_and_notifications(
     assert (sent.status_code, sent.json()["approval_status"]) == (200, "pending")
     (note,) = (await client.get("/api/v1/notifications", headers=boss)).json()["items"]
     assert note["event_type"] == "approval.requested"
+    assert "C1 (Kontak)" in note["body"]
+    english = await client.get("/api/v1/notifications", headers=boss | {"Accept-Language": "en"})
+    assert "C1 (Contact)" in english.json()["items"][0]["body"]
 
     # Aturan modul menolak sebelum status berubah; notifikasi yang gagal tidak membatalkan.
     second = await contact("C2")

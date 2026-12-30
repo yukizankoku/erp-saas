@@ -75,6 +75,8 @@ Divalidasi Pydantic (`extra="forbid"`) saat simpan & publish; dievaluasi oleh fu
   sudah disiapkan). Modul HR kelak mendaftarkan resolvernya tanpa migrasi. Tidak ada fallback diam-diam
   (fallback otomatis ke role lain bisa memberi wewenang yang tak dimaksud).
 - Penerima notifikasi `approval.requested` = hasil resolver level berjalan (maks `MAX_RECIPIENTS`).
+- Payload notifikasi menyimpan kode jenis dokumen; teksnya memakai `ApprovalSpec.names` dalam bahasa penerima saat ditampilkan
+  (#337). Jenis tanpa nama memakai kodenya.
 
 **Review keamanan putaran 1 (diterapkan):** (a) `approval_status` milik engine — `TenantRepository.create/update`
 menolak menulisnya (create hanya `draft`/NULL) dan listener `before_flush` menolak SEMUA perubahan/penyisipan status di

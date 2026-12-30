@@ -1,11 +1,13 @@
 """Registry jenis event notifikasi (deny unknown). Modul domain mendaftarkan jenisnya saat impor.
 
 `title`/`body` = templat per bahasa (`str.format`-style, placeholder dari `payload`; placeholder
-yang tak ada → string kosong). Templat adalah kode terpercaya; nilai payload hanya data.
+yang tak ada → string kosong). Templat adalah kode terpercaya; nilai payload hanya data. Nilai
+berupa kode diterjemahkan saat ditampilkan lewat `names`: kunci payload → (kode, bahasa) → nama.
 """
 
 import re
-from dataclasses import dataclass
+from collections.abc import Callable, Mapping
+from dataclasses import dataclass, field
 from string import Formatter
 from typing import Any
 
@@ -25,6 +27,7 @@ class EventType:
     default_email: bool = False
     # Pengecualian jam tenang (mis. keamanan): email tetap dikirim segera.
     bypass_quiet_hours: bool = False
+    names: Mapping[str, Callable[[str, str], str]] = field(default_factory=dict)
 
 
 class _SafeMap(dict[str, Any]):
@@ -69,6 +72,10 @@ class EventRegistry:
         if event is None:
             return key, ""
         language = lang if lang in LANGUAGES else DEFAULT_LANGUAGE
+        named = {
+            k: name(str(payload[k]), language) for k, name in event.names.items() if k in payload
+        }
+        payload = payload | named
         return _format(event.title[language], payload), _format(event.body[language], payload)
 
 

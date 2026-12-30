@@ -1,11 +1,16 @@
 """Unit notifikasi: jam tenang, registry event, render templat, schema (tanpa DB)."""
 
+import json
 from datetime import UTC, datetime, time
+from pathlib import Path
 
 import pytest
 from pydantic import ValidationError
 
+import app.main  # noqa: F401  # memuat semua modul
 from app.core.config import Settings
+from app.framework.approval import document_name, spec_of
+from app.framework.recycle import record_models
 from app.modules.notifications.errors import UnknownEventType
 from app.modules.notifications.events import EventRegistry, EventType, events
 from app.modules.notifications.jobs import render_notification_email
@@ -13,6 +18,7 @@ from app.modules.notifications.quiet_hours import DEFAULT_TIMEZONE, quiet_hours_
 from app.modules.notifications.schemas import QuietHoursModel
 from app.modules.notifications.service import InvalidNotification, validate_link
 
+ROOT = Path(__file__).parents[2]
 JKT = "Asia/Jakarta"  # UTC+7 tanpa DST
 
 
@@ -175,3 +181,27 @@ def test_email_subject_strips_all_control_characters() -> None:
 
 def test_invalid_stored_timezone_falls_back_to_default() -> None:
     assert quiet_hours_end(utc(9, 16), time(22), time(7), "Bukan/Zona") == utc(10, 0)
+
+
+def test_approval_texts_name_the_kind_of_document() -> None:
+    payload = {"actor_name": "Rina", "document_label": "C1", "document_type": "contacts.contact"}
+    keys = [key for key in events.all_keys() if key.startswith("approval.")]
+    assert len(keys) == 6
+    for key in keys:
+        assert "C1 (Kontak)" in events.render(key, "id", payload)[1]
+        assert "C1 (Contact)" in events.render(key, "en", payload)[1]
+        unknown = payload | {"document_type": "sales.lama"}  # modulnya sudah tidak ada
+        assert "C1 (sales.lama)" in events.render(key, "id", unknown)[1]
+
+
+def test_document_names_match_the_web_catalog() -> None:
+    specs = [spec for model in record_models().values() if (spec := spec_of(model))]
+    assert [spec for spec in specs if spec.document_type == "contacts.contact"]
+    for lang in ("id", "en"):
+        raw = (ROOT / f"packages/i18n/src/locales/{lang}.json").read_text("utf-8")
+        catalog = json.loads(raw)
+        for spec in specs:
+            if spec.document_type.startswith("test."):
+                continue
+            expected = catalog[f"model.{spec.document_type}"]
+            assert document_name(spec.document_type, lang) == expected
