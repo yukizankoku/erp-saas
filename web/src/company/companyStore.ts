@@ -1,23 +1,26 @@
-/** Company aktif per tenant: hanya ID (bukan rahasia), per-browser; aman bila storage tak tersedia. */
-const PREFIX = "erp.activeCompany.";
+import { tenantUserKey } from "../auth/userStorage";
+
+/** Company aktif per pengguna per tenant: hanya ID (bukan rahasia), per-browser; aman bila storage tak tersedia. */
+export const activeCompanyKey = (owner: Parameters<typeof tenantUserKey>[0]): string | null =>
+  owner?.user && owner.activeTenantId ? tenantUserKey(owner, "company") : null;
 const LINK_PARAM = "company";
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
-export function readActiveCompany(tenantId: string | null): string | null {
-  if (!tenantId) return null;
+export function readActiveCompany(key: string | null): string | null {
+  if (!key) return null;
   try {
-    const v = localStorage.getItem(PREFIX + tenantId);
+    const v = localStorage.getItem(key);
     return v && UUID.test(v) ? v : null;
   } catch {
     return null;
   }
 }
 
-export function writeActiveCompany(tenantId: string | null, companyId: string | null): void {
-  if (!tenantId) return;
+export function writeActiveCompany(key: string | null, companyId: string | null): void {
+  if (!key) return;
   try {
-    if (companyId) localStorage.setItem(PREFIX + tenantId, companyId);
-    else localStorage.removeItem(PREFIX + tenantId);
+    if (companyId) localStorage.setItem(key, companyId);
+    else localStorage.removeItem(key);
   } catch {
     /* storage diblokir: abaikan */
   }

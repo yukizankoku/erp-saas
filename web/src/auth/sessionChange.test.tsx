@@ -3,6 +3,7 @@ import { useEffect } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { App } from "../App";
+import { activeCompanyKey, readActiveCompany, writeActiveCompany } from "../company/companyStore";
 import { I18nProvider } from "../i18n-context";
 import { warehouseMeta } from "../org/metaFixtures";
 import { RouterProvider } from "../router";
@@ -282,5 +283,77 @@ describe("tampilan dan favorit di browser yang sama (#353)", () => {
     await goToList();
     expect(viewButton()).toBeNull();
     expect(screen.queryByDisplayValue("PT Rahasia")).toBeNull();
+  });
+});
+
+describe("perusahaan aktif dan halaman contoh di browser yang sama (#365)", () => {
+  const C1 = "0192a000-0000-7000-8000-0000000000c1";
+  const C2 = "0192a000-0000-7000-8000-0000000000c2";
+  const COMPANIES = [[C1, "PT Alfa"], [C2, "PT Beta"]].map(([id, legal_name]) => ({ id, version: 1, code: legal_name, legal_name, functional_currency: "IDR", timezone: "Asia/Jakarta" }));
+  const company = () => screen.getByLabelText("Perusahaan", { selector: "#company-switch" });
+  const changeTimeZone = async () => {
+    fireEvent.click(screen.getByRole("button", { name: "Menu profil" }));
+    fireEvent.change(await screen.findByLabelText("Zona waktu"), { target: { value: "Asia/Makassar" } });
+  };
+
+  it("pengguna berikutnya tidak mulai di perusahaan pilihan pengguna sebelumnya", async () => {
+    const LEGACY = `erp.activeCompany.${T1}`;
+    localStorage.setItem(LEGACY, C2);
+    const over: Handlers = { "GET /api/v1/org/companies": () => page(COMPANIES) };
+    const s = setup(BENI, undefined, over, "/");
+    // Pilihan versi lama tidak jelas pemiliknya: dibuang.
+    await waitFor(() => expect(company()).toHaveValue(C1));
+    expect(localStorage.getItem(LEGACY)).toBeNull();
+    fireEvent.change(company(), { target: { value: C2 } });
+    await waitFor(() => expect(company()).toHaveValue(C2));
+
+    s.state.changed = true;
+    await changeTimeZone();
+    await shows(() => screen.getByText(/Beni Baru/));
+    await waitFor(() => expect(company()).toHaveValue(C1));
+
+    cleanup();
+    setup(BENI, undefined, over, "/");
+    await waitFor(() => expect(company()).toHaveValue(C2));
+  });
+
+  it("pindah antara halaman contoh dan halaman biasa tidak memuat ulang shell", async () => {
+    const s = setup(BENI, undefined, { "GET /api/v1/org/companies": () => page(COMPANIES) }, "/");
+    await waitFor(() => expect(company()).toHaveValue(C1));
+    const menus = s.sent("GET /api/v1/modules/menu");
+    act(() => { window.history.pushState(null, "", "/_records"); window.dispatchEvent(new PopStateEvent("popstate")); });
+    await screen.findByRole("searchbox", { name: "Cari" }, { timeout: 3000 });
+    expect(company()).toHaveValue(C1);
+    expect(s.sent("GET /api/v1/modules/menu")).toBe(menus);
+  });
+
+  it("pilihan sendiri tetap dipakai bila tenant baru terpilih setelah halaman contoh tampil", async () => {
+    const key = activeCompanyKey({ user: TOKEN.user, activeTenantId: T1 });
+    writeActiveCompany(key, C2);
+    const slow = (body: unknown) => new Promise<Response>((done) => setTimeout(() => done(jsonResponse(200, body)), 25));
+    setup(BENI, undefined, {
+      "POST /api/v1/auth/refresh": () => slow({ ...ANI, access_token: jwt({ sub: "ani" }) }),
+      "GET /api/v1/auth/tenants": () => slow(TENANT),
+      "POST /api/v1/auth/switch-tenant": () => slow({ access_token: ANI.access_token, token_type: "bearer", expires_in: 900 }),
+      "GET /api/v1/org/companies": () => page(COMPANIES),
+    }, "/_records");
+    await waitFor(() => expect(company()).toHaveValue(C2));
+    expect(readActiveCompany(key)).toBe(C2);
+  });
+
+  it("isian di halaman contoh tidak tertinggal setelah sesi berakhir", async () => {
+    let ended = false;
+    const s = setup(BENI, undefined, {
+      "POST /api/v1/auth/refresh": () => (ended ? problem(401, "auth.unauthenticated") : jsonResponse(200, ANI)),
+      "GET /api/v1/org/companies": () => problem(403, "permission.denied"),
+    }, "/_records");
+    await screen.findByRole("button", { name: "Menu profil" });
+    const search = () => screen.findByRole("searchbox", { name: "Cari" }, { timeout: 3000 }); // halaman dimuat malas
+    fireEvent.change(await search(), { target: { value: "PT Rahasia" } });
+    expect(await search()).toHaveValue("PT Rahasia");
+    ended = s.state.changed = true;
+    await changeTimeZone();
+    await waitFor(() => expect(screen.getByRole("searchbox", { name: "Cari" })).toHaveValue(""));
+    expect(screen.queryByRole("button", { name: "Keluar" })).toBeNull();
   });
 });

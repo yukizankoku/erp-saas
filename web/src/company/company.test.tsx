@@ -5,10 +5,11 @@ import { App } from "../App";
 import { seriousViolations } from "../axe";
 import { CHOICES, jsonResponse, mockApi, problem, TOKEN } from "../auth/test-utils";
 import { warehouseMeta } from "../org/metaFixtures";
-import { readActiveCompany, shouldSendCompanyHeader, writeActiveCompany } from "./companyStore";
+import { activeCompanyKey, readActiveCompany, shouldSendCompanyHeader, writeActiveCompany } from "./companyStore";
 
 const T1 = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
 const T2 = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
+const own = (tenant: string, user = TOKEN.user) => activeCompanyKey({ user, activeTenantId: tenant })!;
 const C1 = "0192a000-0000-7000-8000-000000000001";
 const C2 = "0192a000-0000-7000-8000-000000000002";
 const jwt = (tid: string) => `h.${btoa(JSON.stringify({ tid }))}.s`;
@@ -44,12 +45,12 @@ afterEach(() => vi.unstubAllGlobals());
 
 describe("companyStore", () => {
   it("menyimpan per tenant dan menolak nilai bukan UUID", () => {
-    writeActiveCompany(T1, C1);
-    writeActiveCompany(T2, C2);
-    expect(readActiveCompany(T1)).toBe(C1);
-    expect(readActiveCompany(T2)).toBe(C2);
-    localStorage.setItem(`erp.activeCompany.${T1}`, "bukan-uuid");
-    expect(readActiveCompany(T1)).toBeNull();
+    writeActiveCompany(own(T1), C1);
+    writeActiveCompany(own(T2), C2);
+    expect(readActiveCompany(own(T1))).toBe(C1);
+    expect(readActiveCompany(own(T2))).toBe(C2);
+    localStorage.setItem(own(T1), "bukan-uuid");
+    expect(readActiveCompany(own(T1))).toBeNull();
     expect(readActiveCompany(null)).toBeNull();
   });
 
@@ -78,14 +79,14 @@ describe("pemilih company", () => {
     const select = await screen.findByLabelText("Perusahaan");
     expect(select).toHaveValue(C1);
     expect(screen.getByRole("option", { name: "PT Beta" })).toBeInTheDocument();
-    await waitFor(() => expect(readActiveCompany(T1)).toBe(C1));
+    await waitFor(() => expect(readActiveCompany(own(T1))).toBe(C1));
     expect(await seriousViolations(container)).toEqual([]);
     expect(f.seen.find((s) => s.key === CHOICES)?.company).toBeNull();
     expect(f.seen.filter((s) => s.key.includes("/auth/")).every((s) => s.company === null)).toBe(true);
   });
 
   it("pilihan tersimpan dipakai; ganti company menyimpan, menyegarkan menu, dan header berganti", async () => {
-    writeActiveCompany(T1, C2);
+    writeActiveCompany(own(T1), C2);
     let menuCalls = 0;
     const f = spy(
       handlers(T1, () => page([co(C1, "PT Alfa"), co(C2, "PT Beta")]), {
@@ -102,16 +103,16 @@ describe("pemilih company", () => {
     const before = menuCalls;
     fireEvent.change(select, { target: { value: C1 } });
     await waitFor(() => expect(menuCalls).toBe(before + 1));
-    expect(readActiveCompany(T1)).toBe(C1);
-    expect(readActiveCompany(T2)).toBeNull();
+    expect(readActiveCompany(own(T1))).toBe(C1);
+    expect(readActiveCompany(own(T2))).toBeNull();
     expect(f.seen.filter((s) => s.key === "GET /api/v1/modules/menu").at(-1)?.company).toBe(C1);
   });
 
   it("pilihan basi (tidak ada di daftar) direset ke company pertama", async () => {
-    writeActiveCompany(T1, "0192a000-0000-7000-8000-0000000000ff");
+    writeActiveCompany(own(T1), "0192a000-0000-7000-8000-0000000000ff");
     render(<App fetchFn={mockApi(handlers(T1, () => page([co(C1, "PT Alfa")])))} />);
     expect(await screen.findByLabelText("Perusahaan")).toHaveValue(C1);
-    await waitFor(() => expect(readActiveCompany(T1)).toBe(C1));
+    await waitFor(() => expect(readActiveCompany(own(T1))).toBe(C1));
   });
 
   describe("tautan ?company= (#361)", () => {
@@ -119,25 +120,25 @@ describe("pemilih company", () => {
 
     it("membuka tautan memindahkan company, lalu hilang dari alamat tanpa membuang parameter lain", async () => {
       window.history.replaceState(null, "", `/approvals?id=r1&company=${C2}`);
-      writeActiveCompany(T1, C1);
+      writeActiveCompany(own(T1), C1);
       const f = spy(handlers(T1, two, { "GET /api/v1/modules/menu": () => jsonResponse(200, []) }));
       render(<App fetchFn={f} />);
       const select = await screen.findByLabelText("Perusahaan", { selector: "#company-switch" });
       expect(select).toHaveValue(C2);
       await waitFor(() => expect(window.location.search).toBe("?id=r1"));
-      expect(readActiveCompany(T1)).toBe(C2);
+      expect(readActiveCompany(own(T1))).toBe(C2);
       expect(f.seen.some((s) => s.company === C1)).toBe(false);
       fireEvent.change(select, { target: { value: C1 } });
-      await waitFor(() => expect(readActiveCompany(T1)).toBe(C1));
+      await waitFor(() => expect(readActiveCompany(own(T1))).toBe(C1));
       expect(select).toHaveValue(C1);
     });
 
     it.each(["0192a000-0000-7000-8000-0000000000ff", "bukan-uuid"])("company di luar daftar pengguna diabaikan: %s", async (id) => {
       window.history.replaceState(null, "", `/?company=${id}`);
-      writeActiveCompany(T1, C2);
+      writeActiveCompany(own(T1), C2);
       render(<App fetchFn={mockApi(handlers(T1, two))} />);
       expect(await screen.findByLabelText("Perusahaan")).toHaveValue(C2);
-      await waitFor(() => expect(readActiveCompany(T1)).toBe(C2));
+      await waitFor(() => expect(readActiveCompany(own(T1))).toBe(C2));
     });
   });
 

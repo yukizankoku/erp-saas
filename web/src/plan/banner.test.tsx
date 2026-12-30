@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { App } from "../App";
 import { jsonResponse, mockApi, problem, TOKEN } from "../auth/test-utils";
 import { seriousViolations } from "../axe";
+import { activeCompanyKey, readActiveCompany } from "../company/companyStore";
 import type { TenantPlan } from "./api";
 import { daysLeft } from "./PlanBanner";
 import { clearPlanSignal, notePlanDenial, usePlanSignal } from "./planSignal";
@@ -218,7 +219,7 @@ describe("Galat paket di form", () => {
     setup({ [COMPANY_META_PATH]: () => jsonResponse(200, companyMeta()), "GET /api/v1/org/companies": () => jsonResponse(200, page), "POST /api/v1/org/companies": res, [PLAN]: () => jsonResponse(200, plan({ plan_code: "business", status: "active" })) }, "/org/companies");
     // Tunggu company aktif terpilih (isi halaman di-mount ulang) sebelum mengisi form.
     await screen.findByRole("button", { name: "Ubah PT A" });
-    await waitFor(() => expect(localStorage.getItem(`erp.activeCompany.${T1}`)).toBe(company.id));
+    await waitFor(() => expect(readActiveCompany(activeCompanyKey({ user: TOKEN.user, activeTenantId: T1 }))).toBe(company.id));
     await screen.findByRole("button", { name: "Ubah PT A" });
     const form = within(await screen.findByRole("region", { name: "Tambah perusahaan" }));
     fireEvent.change(form.getByLabelText(/^Kode/), { target: { value: "B" } });
