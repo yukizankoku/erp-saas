@@ -323,6 +323,7 @@ export function AuthProvider({ children, fetchFn }: { children: ReactNode; fetch
   }, [status, refreshSession]);
 
   const logout = useCallback(async () => {
+    clearDrafts(); // tidak menunggu jaringan; diulang di bawah untuk isian yang diketik selagi menunggu
     try {
       await api.client.POST("/api/v1/auth/logout");
     } catch {

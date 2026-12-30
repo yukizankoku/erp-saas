@@ -14,7 +14,7 @@ import { asMoney, customChange, isHiddenRef } from "./custom";
 import { AttachmentsPanel } from "./AttachmentsPanel";
 import { HistoryPanel } from "./HistoryPanel";
 import { DateInput, INCOMPLETE, MoneyInput, MultiChoice } from "./CustomInputs";
-import { draftKey, readDraft, writeDraft } from "./drafts";
+import { draftable, draftKey, fits, readDraft, writeDraft } from "./drafts";
 import { Lookup } from "./Lookup";
 import { allowedActions, canWrite, labelText, readableFields, rebase } from "./meta";
 import type { ActionMeta, Can, FieldMeta, LookupSource, ModelMeta, Row } from "./meta";
@@ -237,18 +237,20 @@ function Form({
     const saved = draft ? readDraft(draft) : null;
     // Hanya isian yang (masih) boleh ditulis dan memang berbeda dari data terbaru.
     const kept = model.fields.filter((f) => saved && Object.hasOwn(saved.values, f.key) && canWrite(f, can)
-      && !(existing && f.immutable) && f.key !== wf?.field && !same(saved.values[f.key], base[f.key]));
+      && !(existing && f.immutable) && f.key !== wf?.field && draftable(f) && fits(f, saved.values[f.key]) && !same(saved.values[f.key], base[f.key]));
     const labels = api ? [] : kept.flatMap((f) => (f.ref ? [f.ref.labelField] : []));
     const values: Row = { ...base };
     for (const k of [...kept.map((f) => f.key), ...labels]) values[k] = saved!.values[k];
-    return { base, values, restored: kept.length === 0 ? null : existing && saved!.version !== base.version ? "stale" as const : "same" as const };
+    return { base, values, kept, version: saved?.version, stale: existing && kept.length > 0 && saved!.version !== base.version };
   });
   const [values, setValues] = useState<Row>(init.values);
-  const [restored, setRestored] = useState(init.restored);
+  const [restored, setRestored] = useState(init.kept.length > 0);
   const formRef = useRef<HTMLFormElement>(null);
   const [touched, setTouched] = useState<Set<string>>(new Set());
   const [pending, setPending] = useState<ActionMeta | null>(null);
   const dirty = useRef(false);
+  /** Versi saat isian mulai diubah: bertahan sampai disimpan atau dibuang, supaya perubahan orang lain tetap diperingatkan. */
+  const since = useRef<{ version: unknown } | null>(init.kept.length > 0 ? { version: init.version } : null);
   // Errors server hilang begitu field-nya diubah.
   const [edited, setEdited] = useState<{ of: unknown; keys: Set<string> }>({ of: serverErrors, keys: new Set() });
   if (edited.of !== serverErrors) setEdited({ of: serverErrors, keys: new Set() });
@@ -276,11 +278,13 @@ function Form({
     const changed: Row = {};
     for (const f of fields) {
       const v = values[f.key];
-      if (!canWrite(f, can) || v === INCOMPLETE || same(v, start[f.key])) continue;
+      if (!canWrite(f, can) || !draftable(f) || v === INCOMPLETE || same(v, start[f.key])) continue;
       changed[f.key] = v ?? null;
       if (!api && f.ref) changed[f.ref.labelField] = values[f.ref.labelField];
     }
-    writeDraft(draft, Object.keys(changed).length ? { version: start.version, values: changed } : null);
+    if (Object.keys(changed).length === 0) since.current = null;
+    else since.current ??= { version: start.version };
+    writeDraft(draft, since.current && { version: since.current.version, values: changed });
   }, [values, fields, can, draft, busy, start, api]);
 
   const errors: Record<string, FieldIssue | null> = {};
@@ -300,7 +304,8 @@ function Form({
   const forget = () => {
     if (draft) writeDraft(draft, null);
     dirty.current = false;
-    setRestored(null);
+    since.current = null;
+    setRestored(false);
   };
   const discard = () => {
     forget();
@@ -426,7 +431,7 @@ function Form({
         )}
         {restored && (
           <p role="status" className="flex flex-wrap items-center gap-2 rounded-md bg-info-bg px-3 py-2 text-info">
-            {t(restored === "stale" ? "records.draft.restored_stale" : "records.draft.restored")}
+            {t(init.stale ? "records.draft.restored_stale" : "records.draft.restored", { fields: init.kept.map((f) => labelText(f, t, locale)).join(", ") })}
             <Button variant="ghost" onClick={discard}>{t("records.draft.discard")}</Button>
           </p>
         )}

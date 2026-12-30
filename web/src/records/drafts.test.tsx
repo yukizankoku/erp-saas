@@ -5,7 +5,8 @@ import { App } from "../App";
 import { seriousViolations } from "../axe";
 import { jsonResponse, mockApi, problem, TOKEN } from "../auth/test-utils";
 import { warehouseMeta } from "../org/metaFixtures";
-import { clearDrafts, draftKey, readDraft, writeDraft } from "./drafts";
+import { clearDrafts, draftKey, fits, readDraft, writeDraft } from "./drafts";
+import type { FieldMeta } from "./meta";
 
 const C1 = "0192a000-0000-7000-8000-000000000001";
 const R1 = "0192a000-0000-7000-8000-0000000000a1";
@@ -76,7 +77,10 @@ describe("Draf isian form", () => {
     setup(`${PAGE}?id=${R1}`, { [`GET ${API}/${R1}`]: () => jsonResponse(200, { ...ROW, code: "WH2" }) });
     expect(await screen.findByDisplayValue("Gudang Timur")).toBeInTheDocument();
     expect(screen.getByLabelText(/^Kode/, { selector: "form input" })).toHaveValue("WH2");
-    expect(screen.getByText(/berubah sejak itu/)).toBeInTheDocument();
+    expect(screen.getByText(/dikembalikan: Nama\. Data ini berubah sejak itu/)).toBeInTheDocument();
+    // Peringatannya bertahan walau isian disunting lagi: versi asal tidak diganti versi terbaru.
+    type(screen.getByDisplayValue("Gudang Timur"), "Gudang Timur 2");
+    expect(readDraft(key(R1))).toEqual({ version: 2, values: { name: "Gudang Timur 2" } });
     click("Buang isian");
     expect(screen.getByDisplayValue("Gudang Utama")).toBeInTheDocument();
     expect(screen.queryByText(RESTORED)).toBeNull();
@@ -138,10 +142,62 @@ describe("Draf isian form", () => {
     expect(Object.keys(sessionStorage)).toEqual(["lain"]);
   });
 
-  it("draf rusak diabaikan", () => {
+  it("pengguna berganti selagi form terbuka: isian hilang dari layar dan tidak tersimpan atas nama pengguna baru", async () => {
+    const other = { ...token, user: { ...TOKEN.user, id: "0192a000-0000-7000-8000-0000000000e2" } };
+    let current: typeof token = token;
+    let expired = false;
+    const f = setup(`${PAGE}?id=${R1}`, {
+      "POST /api/v1/auth/refresh": () => { expired = false; return jsonResponse(200, current); },
+      "GET /api/v1/meta/models/org.branch": () => jsonResponse(200, { ...warehouseMeta(true), key: "org.branch", titleField: "name", endpoints: { base: "/org/branches" } }),
+      "GET /api/v1/org/branches": () => (expired ? problem(401, "auth.token_expired") : page([])),
+    });
+    type(await screen.findByDisplayValue("Gudang Utama"), "Rahasia A");
+    expect(sessionStorage).toHaveLength(1);
+    current = other; // tab lain: keluar, lalu orang lain masuk
+    expired = true;
+    const branch = screen.getByLabelText(/^Cabang/, { selector: "form input" });
+    fireEvent.focus(branch);
+    type(branch, "Sur");
+    await waitFor(() => expect(f.calls.filter((c) => c.key === "POST /api/v1/auth/refresh")).toHaveLength(2), { timeout: 3000 });
+    expect(await screen.findByDisplayValue("Gudang Utama")).toBeInTheDocument();
+    expect(screen.queryByDisplayValue("Rahasia A")).toBeNull();
+    expect(screen.queryByText(RESTORED)).toBeNull();
+    expect(sessionStorage).toHaveLength(0);
+  });
+
+  it("kolom redaksi (NPWP) tidak ditulis dan tidak dipulihkan", async () => {
+    const fields = (meta.fields as unknown as FieldMeta[]).map((x) => (x.key === "name" ? { ...x, exportable: false } : x));
+    writeDraft(key(R1), { version: 3, values: { name: "01.234" } });
+    setup(`${PAGE}?id=${R1}`, { [META]: () => jsonResponse(200, { ...meta, fields }) });
+    const name = await screen.findByDisplayValue("Gudang Utama");
+    expect(screen.queryByText(RESTORED)).toBeNull();
+    type(name, "02.345");
+    expect(JSON.stringify(sessionStorage)).not.toContain("345");
+  });
+
+  it("nilai yang tidak lagi cocok dengan field-nya dibuang", () => {
+    const f = (o: Partial<FieldMeta>): FieldMeta => ({ key: "x", labelKey: "x", type: "text", ...o });
+    const options = [{ value: "a", labelKey: "a" }, { value: "1", labelKey: "b" }];
+    const cases: [FieldMeta, unknown, boolean][] = [
+      [f({}), "bebas", true], [f({}), null, true], [f({}), { toString: 1 }, false], [f({}), ["a"], false],
+      [f({ type: "select", options }), "a", true], [f({ type: "select", options }), "", true], [f({ type: "select", options }), "lama", false],
+      [f({ type: "number", options }), 1, true],
+      [f({ type: "select", multiple: true, options }), ["a", "1"], true], [f({ type: "select", multiple: true, options }), ["a", "lama"], false],
+      [f({ type: "select", multiple: true, options }), "a", false],
+      [f({ type: "boolean" }), true, true], [f({ type: "boolean" }), "true", false],
+      [f({ type: "money", custom: true }), { amount: "1", currency: "IDR" }, true], [f({ type: "money", custom: true }), { amount: { a: 1 } }, false],
+      [f({ type: "money", custom: true }), "1", false],
+    ];
+    expect(cases.map(([field, v]) => fits(field, v))).toEqual(cases.map(([, , ok]) => ok));
+  });
+
+  it("draf rusak diabaikan", async () => {
     for (const raw of ["{", "null", "[]", '{"values":null}', '{"values":"x"}']) {
       sessionStorage.setItem(key(), raw);
-      expect(readDraft(key())).toBeNull();
+      expect(readDraft(key())?.values ?? null).toBeNull();
     }
+    sessionStorage.setItem(key(R1), '{"version":3,"values":{"name":{"toString":1}}}');
+    setup(`${PAGE}?id=${R1}`);
+    expect(await screen.findByDisplayValue("Gudang Utama")).toBeInTheDocument();
   });
 });

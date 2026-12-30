@@ -2,18 +2,31 @@
  * Draf isian form yang belum disimpan (CORE-UX-03, ADR 0019 §5): hanya di tab ini (`sessionStorage`) dan hanya
  * isian yang diubah pengguna, bukan salinan record. Dibuang saat tersimpan, dibatalkan, atau logout.
  */
-import type { Row } from "./meta";
+import type { FieldMeta, Row } from "./meta";
 
 const PREFIX = "erp.draft.";
 
 export interface Draft {
-  /** Versi record saat isian terakhir diubah; berbeda = datanya sudah berubah sejak itu. */
+  /** Versi record saat isian mulai diubah; berbeda = datanya sudah berubah sejak itu. */
   version?: unknown;
   values: Row;
 }
 
 export const draftKey = (o: { userId: string; tenantId: string; companyId: string; model: string; id?: string }) =>
   PREFIX + [o.userId, o.tenantId, o.companyId, o.model, o.id ?? "new"].join(":");
+
+/** Kolom yang disembunyikan dari ekspor (mis. NPWP) juga tidak ditulis ke penyimpanan browser. */
+export const draftable = (f: FieldMeta) => f.exportable !== false;
+
+/** Nilai draf masih cocok dengan field-nya: pilihan dan jenis field kustom bisa berubah sejak disimpan. */
+export function fits(f: FieldMeta, v: unknown): boolean {
+  const known = (x: unknown) => !f.options || x === "" || f.options.some((o) => o.value === String(x));
+  if (v === null) return true;
+  if (f.multiple) return Array.isArray(v) && v.every((x) => typeof x === "string" && known(x));
+  if (f.type === "boolean") return typeof v === "boolean";
+  if (f.type === "money" && f.custom) return typeof v === "object" && Object.values(v).every((x) => typeof x === "string");
+  return (typeof v === "string" || typeof v === "number") && known(v);
+}
 
 export function readDraft(key: string): Draft | null {
   try {

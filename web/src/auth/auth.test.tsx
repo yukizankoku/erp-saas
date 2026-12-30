@@ -368,6 +368,8 @@ describe("pemberitahuan sesi berakhir", () => {
     render(<App fetchFn={fetchFn} />);
     fireEvent.click(await screen.findByRole("button", { name: "Keluar dari perangkat ini" }));
     fireEvent.click(await screen.findByRole("button", { name: "Ya, lanjutkan" }));
+    expect(sessionStorage.getItem(DRAFT)).toBeNull(); // tanpa menunggu jawaban server
+    leaveDraft(); // diketik selagi menunggu
     await screen.findByLabelText("Email");
     expect(sessionStorage.getItem(DRAFT)).toBeNull();
     expect(screen.queryByText("Sesi Anda telah berakhir, silakan masuk kembali.")).not.toBeInTheDocument();

@@ -179,13 +179,15 @@ Form memuat record lewat `GET endpoints.base/{id}` (ETag `version`), menyimpan l
 ADR 0014). Status bar dari `workflow.states`; tombol = `workflow.actions` yang lolos filter permission **dan** `from`
 cocok dengan status record. Aksi memanggil `POST endpoints.base/{id}/<endpoint>`; server tetap memvalidasi transisi.
 Autosave draft (CORE-UX-03, `records/drafts.ts`) untuk setiap form yang boleh disimpan, ke `sessionStorage` dengan kunci
-`user:tenant:company:model:id`. Tidak ada data form tersimpan permanen di browser:
+`user:tenant:company:model:id`. Tidak ada yang masuk `localStorage` atau cache offline:
 - Yang disimpan hanya isian yang diubah pengguna dan versi record-nya, bukan salinan record. Saat form dibuka lagi, sisanya
-  mengikuti data terbaru, dan pengguna diberi tahu bila versinya sudah berubah.
+  mengikuti data terbaru; pengguna diberi tahu isian mana yang dikembalikan dan bila versinya sudah berubah.
+- Kolom redaksi (`exportable: false`, mis. NPWP) tidak pernah ditulis. Data pribadi yang tidak ditandai di metadata
+  (kontak `__audit_personal__`, field kustom `personal`) masih ikut: tandanya wajib ada sebelum modul HR/payroll.
 - Dibuang setelah server menerima simpanan, saat Batal atau "Buang isian", saat logout, dan saat pengguna lain masuk di tab
   yang sama. Sesi yang berakhir sendiri tidak membuangnya, supaya isian kembali setelah masuk lagi.
 - Batas: logout hanya membersihkan tab itu. Tab lain yang masih terbuka menyimpan drafnya sampai ditutup atau pengguna lain
-  masuk di sana.
+  masuk di sana. Browser dapat menulis `sessionStorage` ke disk dan memulihkannya saat tab yang tertutup dibuka lagi.
 
 ### 6. Keamanan
 - **Metadata bukan otorisasi.** Setiap endpoint data/aksi/panel tetap ber-`require_permission` (+ `require_module`)
