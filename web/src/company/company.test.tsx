@@ -62,6 +62,9 @@ describe("companyStore", () => {
     expect(shouldSendCompanyHeader("/api/v1/modules", o)).toBe(true);
     expect(shouldSendCompanyHeader("/api/v1/audit/records/branches/x", o)).toBe(false);
     expect(shouldSendCompanyHeader("/api/v1/audit/events?limit=50", o)).toBe(false);
+    expect(shouldSendCompanyHeader("/api/v1/approval/inbox?page=1", o)).toBe(false);
+    expect(shouldSendCompanyHeader("/api/v1/approval/requests/x/approve", o)).toBe(false);
+    expect(shouldSendCompanyHeader("/api/v1/approval/flows", o)).toBe(true);
     expect(shouldSendCompanyHeader("/api/v1/org/companies/", o)).toBe(true);
     expect(shouldSendCompanyHeader("https://evil.example/api/v1/modules", o)).toBe(false);
     expect(shouldSendCompanyHeader("//evil.example/api/v1/modules", o)).toBe(false);

@@ -919,7 +919,8 @@ class ApprovalService:
         if doc is None:
             raise RecordNotFound()
         actions = await self.actions.for_request(request.id)
-        allowed = await self._may_view(request.document_type, permissions)
+        # Modul dinilai di perusahaan dokumennya: pemanggil boleh tanpa company aktif (#358).
+        allowed = await self._may_view(request.document_type, permissions, request.company_id)
         if not allowed and request.status == "pending":
             allowed = APPROVAL_CONFIGURE in permissions or await self._may_comment(
                 request, doc, spec, _actor(), actions
@@ -944,7 +945,9 @@ class ApprovalService:
             self.session, files, request.document_id, after=since, until=request.submitted_at
         )
 
-    async def _may_view(self, document_type: str, permissions: Collection[str]) -> bool:
+    async def _may_view(
+        self, document_type: str, permissions: Collection[str], company_id: UUID | None = None
+    ) -> bool:
         """Izin lihat jenis data itu, dan modulnya aktif. Jenis data yang tidak menyatakan izin
         lihatnya (`view_permission` atau `__ui__`) ditolak."""
         model = model_for(document_type)
@@ -955,7 +958,7 @@ class ApprovalService:
             needed = permission_code(ui, "view")
         if needed is None or needed not in permissions:
             return False
-        return await module_enabled(self.session, needed.split(".")[0])
+        return await module_enabled(self.session, needed.split(".")[0], company_id=company_id)
 
     async def abilities(
         self, request: ApprovalRequest, prior: list[ApprovalAction], *, manage: bool

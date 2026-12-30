@@ -245,8 +245,11 @@ class ModuleService:
         return build_menu(self.registry, enabled, permissions)
 
 
-async def module_enabled(session: AsyncSession, key: str | None) -> bool:
-    """Modul pemilik data aktif di konteks ini; modul core dan data tanpa modul selalu aktif."""
+async def module_enabled(
+    session: AsyncSession, key: str | None, *, company_id: UUID | None = None
+) -> bool:
+    """Modul pemilik data aktif di `company_id` (perusahaan pemilik datanya) atau, bila kosong, di
+    konteks ini; modul core dan data tanpa modul selalu aktif."""
     from app.modules.registry import module_registry  # lokal: impor melingkar
 
     manifest = module_registry.get(key) if key else None
@@ -254,7 +257,7 @@ async def module_enabled(session: AsyncSession, key: str | None) -> bool:
         return True
     ctx = get_context()
     return key in await ModuleService(session, module_registry).enabled_modules(
-        ctx.company_id if ctx else None, strict_unscoped=True
+        company_id or (ctx.company_id if ctx else None), strict_unscoped=True
     )
 
 

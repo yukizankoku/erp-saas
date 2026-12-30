@@ -1,6 +1,6 @@
 import { ApiError } from "@erp/api-client";
 import { formatDateTime } from "@erp/i18n";
-import { Badge, Button, Table, Td, Th } from "@erp/ui";
+import { Badge, Button, Select, Table, Td, Th } from "@erp/ui";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { CancelRequestDialog } from "../approval/CancelRequestDialog";
@@ -10,6 +10,7 @@ import type { InboxItem, PendingItem, RequestDetail } from "../approval/api";
 import { createFlowsApi } from "../approval/flowsApi";
 import { useAuth } from "../auth/AuthProvider";
 import { isForbidden, useErrorMessage } from "../auth/errors";
+import { useCompany } from "../company/CompanyContext";
 import { useI18n } from "../i18n-context";
 import { safeLink } from "../notifications/api";
 import { useRouter } from "../router";
@@ -22,7 +23,8 @@ const shortId = (id: string) => id.slice(0, 8);
 
 /**
  * Inbox approval (PRD §7.9): daftar menunggu aksi + detail + setujui/tolak/kembalikan/komentar/batalkan.
- * Pengelola alur juga bisa membuka semua yang menunggu (`?view=all`, #16). Backend otoritatif.
+ * Pengelola alur juga bisa membuka semua yang menunggu (`?view=all`, #16). Tidak mengikuti perusahaan
+ * aktif: semua perusahaan dalam cakupan pengguna tampil (#358). Backend otoritatif.
  */
 export default function Approvals() {
   const { t, locale, timeZone } = useI18n();
@@ -31,6 +33,7 @@ export default function Approvals() {
   const { api: client } = useAuth();
   const api = useMemo(() => createApprovalApi(client), [client]);
   const { search, navigate } = useRouter();
+  const { companies, setCompany } = useCompany();
   const params = new URLSearchParams(search);
   const selectedId = params.get("id");
   const all = params.get("view") === "all";
@@ -39,6 +42,7 @@ export default function Approvals() {
   const [canManage, setCanManage] = useState(false);
   const [cancelling, setCancelling] = useState(false);
   const [docType, setDocType] = useState("");
+  const [company, setCompanyFilter] = useState("");
   // Jenis dokumen dari alur approval yang boleh dilihat user; kosong = belum ada/gagal -> tanpa filter.
   const [typeOptions, setTypeOptions] = useState<string[]>([]);
   const [page, setPage] = useState(1);
@@ -58,12 +62,14 @@ export default function Approvals() {
     async (nextPage: number) => {
       const mine = ++seq.current;
       try {
-        const res = all ? await api.pending(nextPage, PAGE_SIZE, docType) : await api.inbox(nextPage, PAGE_SIZE, docType);
+        const res = await (all ? api.pending : api.inbox)(nextPage, PAGE_SIZE, docType, company);
         if (mine !== seq.current) return;
         setCanManage("can_manage" in res ? res.can_manage : true);
         setItems((prev) => (nextPage > 1 && prev ? [...prev, ...res.items] : res.items));
         setPage(nextPage);
         setHasMore(res.has_more);
+        // Alur milik perusahaan lain tidak ada di daftar alur; jenisnya diambil dari pengajuannya.
+        setTypeOptions((prev) => [...new Set([...prev, ...res.items.map((r) => r.document_type)])]);
         setListState("ok");
       } catch (e) {
         if (mine !== seq.current) return;
@@ -71,7 +77,7 @@ export default function Approvals() {
         setItems((prev) => prev ?? []);
       }
     },
-    [api, docType, all],
+    [api, docType, company, all],
   );
 
   const inFlight = useRef(false);
@@ -87,7 +93,7 @@ export default function Approvals() {
           for (const f of res.items) types.add(f.document_type);
           if (!res.has_more) break;
         }
-        if (alive) setTypeOptions([...types]);
+        if (alive) setTypeOptions((prev) => [...new Set([...prev, ...types])]);
       } catch {
         // Tanpa izin/gagal: daftar tetap bisa dipakai tanpa filter.
       }
@@ -202,6 +208,8 @@ export default function Approvals() {
 
   const typeName = (code: string) => documentTypeName(t, code);
   const docName = (r: InboxItem | PendingItem | RequestDetail) => r.document_label ?? `${typeName(r.document_type)} ${shortId(r.document_id)}`;
+  const many = companies.length > 1;
+  const companyName = (id: string | null) => (id ? (companies.find((c) => c.id === id)?.legal_name ?? shortId(id)) : "—");
   const types = (docType && !typeOptions.includes(docType) ? [docType, ...typeOptions] : typeOptions)
     .map((code) => ({ code, name: typeName(code) }))
     .sort((a, b) => a.name.localeCompare(b.name, locale));
@@ -228,22 +236,34 @@ export default function Approvals() {
         </div>
       ) : null}
 
-      {listState !== "forbidden" && types.length > 0 ? (
-        <div className="my-2 flex flex-wrap items-center gap-2">
-          <label htmlFor="appr-type">{t("approvals.filter.type")}</label>
-          <select
-            id="appr-type"
-            className="rounded-md border border-border bg-surface p-2 text-fg"
-            value={docType}
-            onChange={(e) => setDocType(e.target.value)}
-          >
-            <option value="">{t("approvals.filter.all")}</option>
-            {types.map(({ code, name }) => (
-              <option key={code} value={code}>
-                {name}
-              </option>
-            ))}
-          </select>
+      {listState !== "forbidden" && (types.length > 0 || many) ? (
+        <div className="my-3 flex flex-wrap items-end gap-3">
+          {many ? (
+            <div className="flex flex-col gap-1">
+              <label htmlFor="appr-company">{t("approvals.col.company")}</label>
+              <Select id="appr-company" value={company} onChange={(e) => setCompanyFilter(e.target.value)}>
+                <option value="">{t("approvals.filter.all_companies")}</option>
+                {companies.map((c) => (
+                  <option key={c.id} value={c.id}>
+                    {c.legal_name}
+                  </option>
+                ))}
+              </Select>
+            </div>
+          ) : null}
+          {types.length > 0 ? (
+            <div className="flex flex-col gap-1">
+              <label htmlFor="appr-type">{t("approvals.filter.type")}</label>
+              <Select id="appr-type" value={docType} onChange={(e) => setDocType(e.target.value)}>
+                <option value="">{t("approvals.filter.all")}</option>
+                {types.map(({ code, name }) => (
+                  <option key={code} value={code}>
+                    {name}
+                  </option>
+                ))}
+              </Select>
+            </div>
+          ) : null}
         </div>
       ) : null}
       {listState === "error" ? (
@@ -263,10 +283,16 @@ export default function Approvals() {
           {t("page.loading")}
         </p>
       ) : items.length === 0 ? (
-        listState === "error" ? null : docType ? (
+        listState === "error" ? null : docType || company ? (
           <div className="flex flex-wrap items-center gap-2">
             <p className="text-muted">{t("approvals.filter.empty")}</p>
-            <Button variant="secondary" onClick={() => setDocType("")}>
+            <Button
+              variant="secondary"
+              onClick={() => {
+                setDocType("");
+                setCompanyFilter("");
+              }}
+            >
               {t("approvals.filter.clear")}
             </Button>
           </div>
@@ -279,6 +305,7 @@ export default function Approvals() {
           <thead>
             <tr>
               <Th>{t("approvals.col.document")}</Th>
+              {many ? <Th>{t("approvals.col.company")}</Th> : null}
               <Th>{t("approvals.col.level")}</Th>
               <Th>{t("approvals.col.submitter")}</Th>
               <Th>{t("approvals.col.date")}</Th>
@@ -291,6 +318,7 @@ export default function Approvals() {
             {items.map((r) => (
               <tr key={r.id} aria-current={r.id === selectedId ? "true" : undefined}>
                 <Td>{docName(r)}</Td>
+                {many ? <Td>{companyName(r.company_id)}</Td> : null}
                 <Td>
                   {t("approvals.level_of", { level: r.current_level, total: r.level_count })}
                   {"has_approver" in r && !r.has_approver ? (
@@ -350,16 +378,24 @@ export default function Approvals() {
                   {docName(detail)}
                   {(() => {
                     const link = safeLink(detail.link);
+                    const owner = companies.find((c) => c.id === detail.company_id);
                     return link ? (
                       <>
                         {" "}
-                        <a className="underline" href={link}>
+                        {/* Halaman dokumen mengikuti perusahaan aktif: pindah dulu ke perusahaan pemiliknya. */}
+                        <a className="underline" href={link} onClick={() => owner && setCompany(owner.id)}>
                           {t("approvals.open_document")}
                         </a>
                       </>
                     ) : null;
                   })()}
                 </dd>
+                {many ? (
+                  <>
+                    <dt className="text-muted">{t("approvals.col.company")}</dt>
+                    <dd>{companyName(detail.company_id)}</dd>
+                  </>
+                ) : null}
                 <dt className="text-muted">{t("approvals.detail.status")}</dt>
                 <dd>
                   <Badge tone={detail.status === "approved" ? "success" : detail.status === "pending" ? "info" : detail.status === "rejected" ? "danger" : "warning"}>{statusName(detail.status)}</Badge>
