@@ -148,7 +148,8 @@ document_id)` (APV-05 riwayat).
   saat berkas dikonfirmasi, pemilik tiket dan yang mengonfirmasi dicatat tanpa menaikkan `version`, jadi form yang
   terbuka tidak bentrok; karena itu catatan selalu ditambahkan ke isi baris saat ini (ekspresi SQL), tidak pernah ditulis
   ulang dari daftar yang termuat. Berkas yang menyusul setelah disetujui tidak menggugurkan persetujuan, tetapi pengunggahnya
-  tetap tercatat untuk putaran berikutnya (tandanya di panel: #319). Bila tidak ada approver sah tersisa, request tetap `pending` sampai dibatalkan
+  tetap tercatat untuk putaran berikutnya (tandanya di panel: #319). Mengubah baris dokumen sama dengan mengubah dokumennya
+  (#341, ADR 0021 §10). Bila tidak ada approver sah tersisa, request tetap `pending` sampai dibatalkan
   submitter/admin (delegasi & eskalasi = APV-09, P2).
 - **Audit:** setiap aksi → `record_event(session, action, entity_type=<document_type>, entity_id=document_id,
   company_id, details={request_id, level_no, approval_action, comment_len})` dengan `approve`/`reject` memakai aksi

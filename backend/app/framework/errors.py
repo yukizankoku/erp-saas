@@ -574,11 +574,13 @@ _MESSAGES: dict[str, dict[str, tuple[str, str]]] = {
     "recycle.purge_blocked": {
         "id": (
             "Penghapusan permanen terblokir",
-            "Data masih dirujuk data lain yang aktif atau belum melewati masa retensi.",
+            "Data masih dirujuk data lain yang aktif, belum melewati masa retensi, atau terhapus "
+            "bersama data induknya.",
         ),
         "en": (
             "Permanent deletion blocked",
-            "The record is still referenced by active records or by records still in retention.",
+            "The record is still referenced by active records or by records still in retention, or "
+            "it was deleted together with its parent.",
         ),
     },
     "record.in_use": {

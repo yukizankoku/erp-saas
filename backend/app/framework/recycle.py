@@ -3,7 +3,8 @@
 Deklarasi model (semua opsional, atribut kelas):
 
 - `__recycle_children__ = ("tabel_anak", ...)`: anak yang ikut terhapus/pulih bersama induk
-  (nama tabel; kolom FK dicari dari `tenant_fk` anak ke tabel induk). Anak yang terhapus oleh
+  (nama tabel; kolom FK dicari dari `tenant_fk` anak ke tabel induk). Anak sebuah dokumen adalah
+  barisnya: ikut terkunci bersama dokumennya (`framework.documents`). Anak yang terhapus oleh
   satu `soft_delete` memakai `delete_batch_id` yang sama; restore induk memulihkan anak dari batch
   itu saja (anak yang dihapus lebih dulu/terpisah tetap di Recycle Bin).
 - `__posted_statuses__ = frozenset({"posted"})` (+ `__posted_column__`, default `status`) atau
@@ -23,7 +24,9 @@ DELETE fisik lewat ORM (`session.delete`) → baris audit `purge` (listener `aft
 """
 
 import logging
-from collections.abc import AsyncIterator, Collection, Iterable, Mapping, Sequence
+from collections.abc import AsyncIterator, Collection, Iterable, Iterator, Mapping, Sequence
+from contextlib import contextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from time import monotonic
@@ -41,6 +44,7 @@ from app.core.ports.jobs import JobQueue, job_handlers
 from app.core.ports.storage import InvalidStorageKey, assert_tenant_owned, tenant_key
 from app.core.tenancy.context import current_user_id, get_context, require_tenant_id
 from app.core.tenancy.session import ensure_tenant_bound
+from app.framework.approval import reopen_on_change
 from app.framework.audit.recorder import PURGE_INFO_KEY
 from app.framework.errors import (
     TRANSIENT_LOCK_SQLSTATES,
@@ -160,7 +164,7 @@ def recycle_children(model: type[BaseRecord]) -> list[tuple[type[BaseRecord], st
     return out
 
 
-def _parents(model: type[BaseRecord]) -> list[tuple[type[BaseRecord], str]]:
+def parents_of(model: type[BaseRecord]) -> list[tuple[type[BaseRecord], str]]:
     """(model induk, atribut FK pada `model`) untuk FK `model` → model bisnis lain."""
     models = record_models()
     mapper = sa.inspect(model)
@@ -177,12 +181,38 @@ def _parents(model: type[BaseRecord]) -> list[tuple[type[BaseRecord], str]]:
     return out
 
 
+def owners_of(model: type[BaseRecord]) -> list[tuple[type[BaseRecord], str]]:
+    """`parents_of` yang mencantumkan `model` di `__recycle_children__`: `model` bagian darinya."""
+    table: str = model.__tablename__  # type: ignore[attr-defined]
+    return [
+        (parent, fk_attr)
+        for parent, fk_attr in parents_of(model)
+        if table in getattr(parent, "__recycle_children__", ())
+    ]
+
+
+_moving: ContextVar[tuple[BaseRecord, ...]] = ContextVar("recycle_moving", default=())
+
+
+@contextmanager
+def together_with(parent: BaseRecord) -> Iterator[None]:
+    """Anak yang terhapus/pulih di dalam blok ini mengikuti `parent`: isi dokumennya utuh, jadi
+    `framework.documents` tidak menganggapnya perubahan baris."""
+    token = _moving.set((*_moving.get(), parent))
+    try:
+        yield
+    finally:
+        _moving.reset(token)
+
+
+def moves_together(model: type[BaseRecord], id: UUID) -> bool:
+    return any(type(record) is model and record.id == id for record in _moving.get())
+
+
 def _awaits_parent_purge(model: type[BaseRecord]) -> list[sa.ColumnElement[bool]]:
     """Baris yang terhapus sebatch dengan induk yang masih di bin: hanya ikut purge induknya."""
     out: list[sa.ColumnElement[bool]] = []
-    for parent_model, fk_attr in _parents(model):
-        if model.__tablename__ not in getattr(parent_model, "__recycle_children__", ()):  # type: ignore[attr-defined]
-            continue
+    for parent_model, fk_attr in owners_of(model):
         parent = aliased(parent_model)
         out.append(
             sa.exists().where(
@@ -601,10 +631,12 @@ class RecycleBinService:
         await self._authorize(model, "restore", "delete")
         restored: list[tuple[str, UUID]] = []
         try:
-            async with self.session.begin_nested():  # savepoint: gagal = semua batal
-                record = await self._load_deleted(model, id)
-                self._check_write_scope(record)
-                await self._restore_tree(record, restored, record.delete_batch_id)
+            # Memulihkan satu baris dokumen mengubah isinya: persetujuannya gugur (#341).
+            with reopen_on_change():
+                async with self.session.begin_nested():  # savepoint: gagal = semua batal
+                    record = await self._load_deleted(model, id)
+                    self._check_write_scope(record)
+                    await self._restore_tree(record, restored, record.delete_batch_id)
         except IntegrityError as exc:
             self._raise_restore_error(exc)
         except StaleDataError as exc:
@@ -637,7 +669,7 @@ class RecycleBinService:
 
     async def _ensure_parents_active(self, record: BaseRecord) -> None:
         await prepare_quota_lock(self.session, "parent lock")
-        for parent_model, fk_attr in _parents(type(record)):
+        for parent_model, fk_attr in parents_of(type(record)):
             parent_id = getattr(record, fk_attr)
             if parent_id is None:
                 continue
@@ -679,7 +711,8 @@ class RecycleBinService:
                 .execution_options(populate_existing=True)
             )
             for child in (await self.session.scalars(stmt)).all():
-                await self._restore_tree(child, restored, batch_id)
+                with together_with(record):
+                    await self._restore_tree(child, restored, batch_id)
 
     async def _restore_attachments(self, record: BaseRecord, batch_id: UUID) -> None:
         """Lampiran yang terhapus bersama `record` ikut pulih (#238); kuota byte dicek."""
@@ -738,6 +771,10 @@ class RecycleBinService:
                 # Kunci induk dulu, baru lampirannya: urutan sama dengan restore (tanpa deadlock).
                 record = await self._load_deleted(model, id, lock=True)
                 self._check_write_scope(record)
+                if (waiting := _awaits_parent_purge(model)) and await self.session.scalar(
+                    sa.select(model.id).where(model.id == id, sa.or_(*waiting))
+                ):
+                    raise PurgeBlocked()  # induknya masih bisa pulih, dan harus pulih utuh
                 await self._purge_tree(record, cutoff, summary)
         except IntegrityError as exc:
             if getattr(exc.orig, "sqlstate", None) == FOREIGN_KEY_VIOLATION:
@@ -952,6 +989,10 @@ __all__ = [
     "ensure_deletable",
     "is_posted",
     "mark_deleted",
+    "moves_together",
+    "owners_of",
+    "parents_of",
     "record_models",
     "recyclable_models",
+    "together_with",
 ]

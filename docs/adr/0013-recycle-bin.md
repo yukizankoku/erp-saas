@@ -13,7 +13,7 @@ bentrok, dan hapus permanen hanya lewat jalur terkontrol (retensi, permission te
 2. **Terposting tak bisa dihapus (REC-06):** `__posted_statuses__` (+ `__posted_column__`, default `status`) atau
    metode `is_posted()`; hapus induk/anak terposting → `RecordPostedLocked` (422, `record.posted_locked`) sebelum
    apa pun diubah. **Dikecualikan dari purge:** `__purge_exempt__ = True` → `PurgeExempt` (422, `recycle.purge_exempt`);
-   anak yang dikecualikan juga menahan purge induknya.
+   anak yang dikecualikan juga menahan purge induknya. Anak sebuah dokumen terkunci bersama dokumennya (ADR 0021 §10).
 3. **Layanan** `RecycleBinService` (`app/framework/recycle.py`, tidak commit): `list_deleted` (per model atau global;
    filter modul, teks `__recycle_search__`, penghapus, rentang waktu, batch; terbaru dulu; model tanpa hak SELECT
    dilewati di mode global), `restore`/`restore_many`, `purge`/`purge_many`, `purge_expired`.

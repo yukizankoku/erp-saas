@@ -16,6 +16,7 @@ from app.framework.approval import (
 )
 from app.framework.record import BaseRecord, tenant_fk, tenant_fk_column
 from app.framework.repository import TenantRepository
+from app.framework.resource import ResourceRepository
 
 
 class IntegrationBase(DeclarativeBase):
@@ -215,3 +216,57 @@ class ApprovalDocB(BaseRecord, IntegrationBase):
 
 class ApprovalDocBRepository(TenantRepository[ApprovalDocB]):
     model = ApprovalDocB
+
+
+class Bill(BaseRecord, IntegrationBase):
+    """Dokumen berbaris (#341): bisa diajukan dan diposting; `BillLine` dan `BillTax` isinya."""
+
+    __tablename__ = "rls_test_bills"
+    __recyclable__ = True
+    __table_args__ = (Index("ix_rls_test_bills_tenant_id_code", "tenant_id", "code"),)
+    __recycle_children__ = ("rls_test_bill_lines",)
+    __posted_statuses__ = frozenset({"posted", "reversed"})
+    __approval__ = ApprovalSpec(document_type="test.bill", view_permission=DOC_VIEW)
+
+    code: Mapped[str] = mapped_column(String(50))
+    status: Mapped[str] = mapped_column(String(20), server_default=text("'draft'"))
+    reversed_by_id: Mapped[UUID | None] = mapped_column(Uuid)
+    company_id: Mapped[UUID | None] = mapped_column(Uuid)
+    approval_status: Mapped[str] = approval_status_column()
+    approval_editors: Mapped[list[UUID]] = approval_editors_column()
+
+
+class BillLine(BaseRecord, IntegrationBase):
+    __tablename__ = "rls_test_bill_lines"
+    __recyclable__ = True
+    __custom_fields_model__ = "test.bill_line"
+    __table_args__ = (
+        tenant_fk("rls_test_bills", "bill_id"),
+        Index("ix_rls_test_bill_lines_tenant_id_bill_id", "tenant_id", "bill_id"),
+    )
+    __recycle_children__ = ("rls_test_bill_taxes",)
+
+    bill_id: Mapped[UUID] = tenant_fk_column()
+    label: Mapped[str] = mapped_column(String(100))
+
+
+class BillTax(BaseRecord, IntegrationBase):
+    """Baris dari baris: dokumennya dicari lewat `BillLine`."""
+
+    __tablename__ = "rls_test_bill_taxes"
+    __recyclable__ = True
+    __table_args__ = (
+        tenant_fk("rls_test_bill_lines", "line_id"),
+        Index("ix_rls_test_bill_taxes_tenant_id_line_id", "tenant_id", "line_id"),
+    )
+
+    line_id: Mapped[UUID] = tenant_fk_column()
+    label: Mapped[str] = mapped_column(String(100))
+
+
+class BillRepository(TenantRepository[Bill]):
+    model = Bill
+
+
+class BillLineRepository(ResourceRepository[BillLine]):
+    model = BillLine

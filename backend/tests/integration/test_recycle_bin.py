@@ -40,12 +40,18 @@ from tests.integration.models import (
 Factory = async_sessionmaker[AsyncSession]
 
 
-async def _doc(factory: Factory, tenant: UUID, code: str, lines: int = 2, **values: Any) -> UUID:
+async def _doc(
+    factory: Factory, tenant: UUID, code: str, lines: int = 2, status: str = "draft", **values: Any
+) -> UUID:
     async with factory() as session:
         with tenant_context(tenant, user_id=uuid7()):
-            doc = await RecycleDocRepository(session).create({"code": code, **values})
+            first = "draft" if lines else status  # diposting setelah barisnya lengkap (#341)
+            doc = await RecycleDocRepository(session).create(
+                {"code": code, "status": first, **values}
+            )
             for n in range(lines):
                 await RecycleLineRepository(session).create({"doc_id": doc.id, "label": f"l{n}"})
+            doc.status = status
             await session.commit()
             return doc.id
 
@@ -185,8 +191,8 @@ async def test_posted_record_cannot_be_edited(
     session_factory: Factory, admin_engine: AsyncEngine
 ) -> None:
     tenant = uuid7()
-    draft = await _doc(session_factory, tenant, "DRAFT")
-    posted = await _doc(session_factory, tenant, "POSTED", status="posted")
+    draft = await _doc(session_factory, tenant, "DRAFT", lines=0)
+    posted = await _doc(session_factory, tenant, "POSTED", lines=0, status="posted")
     async with session_factory() as session:
         with tenant_context(tenant):
             repo = RecycleDocRepository(session)
@@ -643,10 +649,10 @@ async def test_purge_expired_requires_system_service(session_factory: Factory) -
 
 
 def test_parent_mapping_uses_only_id_columns() -> None:
-    from app.framework.recycle import _parents
+    from app.framework.recycle import parents_of
     from app.modules.org.models import Warehouse
 
-    pairs = {(p.__tablename__, attr) for p, attr in _parents(Warehouse)}
+    pairs = {(p.__tablename__, attr) for p, attr in parents_of(Warehouse)}
     assert ("branches", "branch_id") in pairs and ("companies", "company_id") in pairs
     assert ("branches", "company_id") not in pairs
 
