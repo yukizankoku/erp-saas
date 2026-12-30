@@ -40,12 +40,14 @@ bentrok, dan hapus permanen hanya lewat jalur terkontrol (retensi, permission te
    Karena itu induk ber-`__recycle_children__` wajib recyclable dan bisa di-DELETE (atau `__purge_exempt__`); dijaga test.
    **Pengaturan mengikuti induknya (#323, migrasi `0032`):** seri nomor (+ counter), alur persetujuan (+ versi, jalur,
    jenjang), kurs, modul per company, definisi field kustom, dan cakupan akses anggota memakai FK `ON DELETE CASCADE` ke
-   company/cabang/gudang. DB menghapusnya bersama induk yang di-purge; `app_runtime` tetap tanpa DELETE pada tabelnya, jadi
-   tak ada jalan lain untuk menghapusnya. Tiap tabel dicatat sebagai satu baris ringkasan `purge` (`details`: induk,
+   company/cabang/gudang. DB menghapusnya bersama induk yang di-purge, dan trigger menolak DELETE induk yang belum masuk
+   Recycle Bin. `app_runtime` tetap tanpa DELETE pada tabel pengaturan (kecuali `iam_*`, celah lama: #408). Tiap tabel dicatat sebagai satu baris ringkasan `purge` (`details`: induk,
    jumlah). Dokumen, pengajuan persetujuan, dan data modul tetap `RESTRICT`: purge ditolak dan `errors[].loc` menyebut
    jenis data yang menahan (`["used_by", "contacts"]`). Tabel baru yang merujuk company/cabang/gudang otomatis menahan;
-   daftar tabel CASCADE dikunci test. Anggota yang semua cakupannya hilang tidak punya akses (`scope_all` tetap false).
-   Key data pribadi untuk penyamaran audit dibaca **sebelum** DELETE, karena definisinya bisa ikut terhapus.
+   daftar tabel CASCADE dikunci test. Anggota yang semua cakupannya hilang tidak punya akses data (`scope_all` tetap false)
+   dan, seperti anggota tanpa cakupan lainnya, terlihat oleh semua admin anggota (ADR 0008).
+   **Data pribadi:** key untuk penyamaran audit dibaca **sebelum** DELETE, karena definisinya bisa ikut terhapus. Tanda
+   `personal` milik company yang di-purge dipindah ke definisi lain dengan key yang sama, karena berlaku se-tenant.
 6. **Retensi & job:** `Settings.recycle_retention_days` (default 30, env `RECYCLE_RETENTION_DAYS`), dapat ditimpa per job
    (`payload.retention_days`). Handler `recycle.purge_expired` (`job_handlers`) memanggil `purge_expired` untuk tenant
    konteks job; `enqueue_purge_job(queue)` lewat port `JobQueue` (kunci idempotensi per hari UTC). Penjadwal harian

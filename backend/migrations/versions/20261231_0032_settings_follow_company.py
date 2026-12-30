@@ -3,6 +3,8 @@
 - FK tabel pengaturan ke `companies`/`branches`/`warehouses` (dan turunannya) menjadi
   `ON DELETE CASCADE`. Role runtime tetap tanpa DELETE pada tabel itu: barisnya hanya bisa hilang
   bersama induk yang di-purge dari Recycle Bin.
+- Trigger menolak DELETE company/cabang/gudang yang belum masuk Recycle Bin, karena sekarang DELETE
+  itu ikut menghapus pengaturannya.
 - Dokumen dan pengajuan persetujuan tetap `RESTRICT`, jadi masih menahan. Tidak ada data yang
   berubah.
 
@@ -66,6 +68,20 @@ FOREIGN_KEYS: tuple[tuple[str, str, tuple[str, tuple[str, ...]]], ...] = (
 )
 
 
+PARENTS = ("companies", "branches", "warehouses")
+GUARD_FN = """
+CREATE FUNCTION refuse_delete_of_active_record() RETURNS trigger
+LANGUAGE plpgsql
+SET search_path = pg_catalog, pg_temp
+AS $fn$
+BEGIN
+  RAISE EXCEPTION '% row is not in the recycle bin', TG_TABLE_NAME
+    USING ERRCODE = 'restrict_violation';
+END
+$fn$
+"""
+
+
 def _set_ondelete(action: str) -> None:
     for table, name, (parent, columns) in FOREIGN_KEYS:
         referred = (*columns[:-1], "id")  # kolom terakhir merujuk `id` induk
@@ -82,7 +98,17 @@ def _set_ondelete(action: str) -> None:
 
 def upgrade() -> None:
     _set_ondelete("CASCADE")
+    op.execute(GUARD_FN)
+    for table in PARENTS:
+        op.execute(
+            f"CREATE TRIGGER {table}_only_from_recycle_bin BEFORE DELETE ON {table} "
+            "FOR EACH ROW WHEN (OLD.deleted_at IS NULL) "
+            "EXECUTE FUNCTION refuse_delete_of_active_record()"
+        )
 
 
 def downgrade() -> None:
+    for table in PARENTS:
+        op.execute(f"DROP TRIGGER {table}_only_from_recycle_bin ON {table}")
+    op.execute("DROP FUNCTION refuse_delete_of_active_record()")
     _set_ondelete("RESTRICT")

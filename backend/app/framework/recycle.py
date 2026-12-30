@@ -831,12 +831,16 @@ class RecycleBinService:
         if foreign or (keys and parent_model is None):
             raise PurgeAttachmentsUnmapped()
 
-    async def _audit_settings(self, record: BaseRecord) -> None:
+    async def _release_settings(self, record: BaseRecord) -> None:
         """Pengaturan yang ikut terhapus oleh DB tak lewat ORM: satu baris ringkasan per tabel."""
+        from app.framework.custom_fields.service import CustomFieldService  # lokal: melingkar
+
         model = type(record)
         settings = settings_of(model)
         if not settings:
             return
+        if any(fk.table.name == "custom_field_definitions" for fk in settings):
+            await CustomFieldService(self.session).keep_personal_marks(record.id)
         counts = [
             sa.select(sa.func.count())
             .where(*(e.parent == getattr(record, e.column.key) for e in fk.elements))
@@ -889,7 +893,7 @@ class RecycleBinService:
                     raise PurgeBlocked([child_model.__tablename__])  # type: ignore[attr-defined]
                 await self._purge_tree(child, cutoff, summary)
         await self._purge_attachments(record)
-        await self._audit_settings(record)
+        await self._release_settings(record)
         self.session.info.setdefault(PURGE_INFO_KEY, set()).add(record)
         await self.session.delete(record)
         await self.session.flush()  # anak lebih dulu dari induk; FK/hak DB dicek di sini

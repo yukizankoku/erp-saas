@@ -9,6 +9,7 @@ from uuid import UUID
 import httpx
 import pytest
 from sqlalchemy import text
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
 
 from app.core.db import Base
@@ -173,6 +174,55 @@ async def test_company_with_only_settings_is_purged_with_them(
     # Definisi field "hobby" ikut terhapus, tetapi nilainya tetap disamarkan di audit.
     [record] = [r for r in rows if r.entity_id == company]
     assert "hobby" in record.changes and "RAHASIA" not in record.changes
+
+
+async def test_personal_mark_outlives_the_company_that_set_it(
+    app: Any, client: httpx.AsyncClient, admin_engine: AsyncEngine, world: World, factory: Factory
+) -> None:
+    """Tanda data pribadi berlaku se-tenant: purge company Y tidak boleh membuka nilai company X."""
+    company = world.company_y
+    field = {"model_key": "org.company", "field_type": "text", "label": {"id": "A", "en": "A"}}
+    async with AsyncSession(admin_engine) as session:
+        with tenant_context(world.tenant_id, user_id=world.owner_id):
+            session.add_all(
+                [
+                    CustomFieldDefinition(field_key="hobby", **field),
+                    CustomFieldDefinition(field_key="color", **field),
+                    CustomFieldDefinition(
+                        field_key="hobby", company_id=company, personal=True, **field
+                    ),
+                    CustomFieldDefinition(field_key="gone", deleted_at=datetime.now(UTC), **field),
+                    CustomFieldDefinition(
+                        field_key="gone", company_id=company, personal=True, **field
+                    ),
+                ]
+            )
+            await session.commit()
+    await _delete_company(factory, world, company)
+    h = await _hdr(app, client, admin_engine, world, [VIEW, PURGE, *COMPANY])
+    r = await client.delete(f"{API}/companies/{company}", headers=h)
+    assert r.status_code == 204, r.text
+    async with admin_engine.connect() as conn:
+        marks = await conn.execute(
+            text("SELECT field_key, personal FROM custom_field_definitions WHERE tenant_id = :t"),
+            {"t": world.tenant_id},
+        )
+        assert {(m.field_key, m.personal) for m in marks} == {
+            ("hobby", True), ("gone", True), ("color", False),
+        }  # fmt: skip
+
+
+@pytest.mark.parametrize("table", ["companies", "branches", "warehouses"])
+async def test_database_refuses_to_delete_records_outside_the_recycle_bin(
+    admin_engine: AsyncEngine, world: World, table: str
+) -> None:
+    """Tanpa penjaga ini satu DELETE yang keliru ikut menghapus semua pengaturannya."""
+    async with admin_engine.connect() as conn:
+        with pytest.raises(IntegrityError, match="not in the recycle bin"):
+            await conn.execute(
+                text(f"DELETE FROM {table} WHERE tenant_id = :t"),  # noqa: S608
+                {"t": world.tenant_id},
+            )
 
 
 async def test_branch_is_purged_with_its_series_and_scopes(
