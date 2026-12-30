@@ -6,5 +6,6 @@ export default defineConfig({
   test: {
     environment: "jsdom",
     setupFiles: ["./src/test-setup.ts"],
+    testTimeout: 20_000, // di atas `asyncUtilTimeout`, supaya galatnya menyebut apa yang ditunggu
   },
 });

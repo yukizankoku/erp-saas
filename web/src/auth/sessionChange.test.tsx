@@ -365,7 +365,7 @@ describe("perusahaan aktif dan halaman contoh di browser yang sama (#365)", () =
     await waitFor(() => expect(company()).toHaveValue(C1));
     const menus = s.sent("GET /api/v1/modules/menu");
     act(() => { window.history.pushState(null, "", "/_records"); window.dispatchEvent(new PopStateEvent("popstate")); });
-    await screen.findByRole("searchbox", { name: "Cari" }, { timeout: 3000 });
+    await screen.findByRole("searchbox", { name: "Cari" });
     expect(company()).toHaveValue(C1);
     expect(s.sent("GET /api/v1/modules/menu")).toBe(menus);
   });
@@ -391,7 +391,7 @@ describe("perusahaan aktif dan halaman contoh di browser yang sama (#365)", () =
       "GET /api/v1/org/companies": () => problem(403, "permission.denied"),
     }, "/_records");
     await screen.findByRole("button", { name: "Menu profil" });
-    const search = () => screen.findByRole("searchbox", { name: "Cari" }, { timeout: 3000 }); // halaman dimuat malas
+    const search = () => screen.findByRole("searchbox", { name: "Cari" }); // halaman dimuat malas
     fireEvent.change(await search(), { target: { value: "PT Rahasia" } });
     expect(await search()).toHaveValue("PT Rahasia");
     ended = s.state.changed = true;
