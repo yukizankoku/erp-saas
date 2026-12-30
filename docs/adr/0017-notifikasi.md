@@ -41,6 +41,11 @@ kanal, dengan jam tenang menurut zona waktu user. Infrastruktur `JobQueue`, `Mai
    halaman preferensi menjelaskannya (`email_verified`). Tidak ada tautan "verifikasi email" terpisah: pembuat akun bisa
    memancing pemilik alamat mengkliknya, dan akunnya terbukti tanpa kata sandi dan MFA-nya lepas.
    Nilai payload di email lewat `core.plain_name`, kecuali kunci `EventType.ours` (teks kami sendiri).
+   **Batas email harian (#397):** 50 per kotak surat, 5 per tenant Trial, dan 10 untuk semua tenant Trial bersama-sama
+   (`TRIAL_NOTIFICATION_EMAILS_PER_DAY`). Tenant yang paketnya tidak `active` dihitung seperti Trial. Di atas batas hanya
+   emailnya yang tidak dikirim; anggota yang mematikan kanal aplikasi untuk jenis itu mendapat notifikasinya di aplikasi.
+   Pengingat dan pengumuman dari platform (`EventType.from_platform`) tidak dibatasi. Email notifikasi dikirim setelah email
+   reset kata sandi dan keamanan (`yields=True`). Sisa risiko: tenant berbayar belum punya batas per tenant.
 7. **Jam tenang:** fungsi murni `quiet_hours_end(now, start, end, tz)`; jendela `[start, end)` boleh melewati
    tengah malam; `run_at` job = akhir jendela (UTC). In-app tetap langsung. **Zona waktu:** belum ada kolom
    timezone di `users`, jadi zona disimpan di `notification_settings.timezone`; bila kosong dipakai default

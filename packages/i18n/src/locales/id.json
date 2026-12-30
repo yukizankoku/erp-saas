@@ -483,7 +483,7 @@
   "demo.f.sales": "Sales",
   "notifications.title": "Notifikasi",
   "notifications.preferences": "Preferensi notifikasi",
-  "notifications.preferences.intro": "Pilih jenis kejadian dan kanal yang ingin Anda terima.",
+  "notifications.preferences.intro": "Pilih jenis kejadian dan kanal yang ingin Anda terima. Jumlah email per hari dibatasi; selebihnya hanya tampil di aplikasi.",
   "notifications.preferences.empty": "Belum ada jenis notifikasi.",
   "notifications.email_unverified": "Alamat email {email} belum diverifikasi, jadi notifikasi hanya tampil di aplikasi. Jika alamat itu bukan milik Anda, hubungi admin dan jangan lanjutkan. Untuk memverifikasinya, keluar lalu pilih \"Lupa kata sandi?\" di halaman masuk. Setelah itu semua sesi Anda ditutup, dan verifikasi dua langkah, bila aktif, perlu dipasang lagi.",
   "notifications.channels": "Jenis kejadian dan kanal",

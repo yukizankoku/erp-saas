@@ -32,6 +32,8 @@ class EventType:
     # Kunci payload berisi teks kami sendiri, bukan isian pelanggan: utuh di email. Pemanggilnya
     # hanya boleh kode platform, tidak pernah admin tenant.
     ours: frozenset[str] = frozenset()
+    # Dikirim platform, bukan akibat tindakan pengguna: emailnya tidak ikut batas harian.
+    from_platform: bool = False
 
 
 class _SafeMap(dict[str, Any]):
@@ -102,5 +104,6 @@ events.register(
         default_in_app=True,
         default_email=True,
         ours=frozenset({"title", "message"}),
+        from_platform=True,
     )
 )

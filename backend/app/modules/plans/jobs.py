@@ -34,6 +34,7 @@ events.register(
         },
         default_in_app=True,
         default_email=True,
+        from_platform=True,
     )
 )
 

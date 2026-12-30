@@ -19,6 +19,7 @@ from app.core.email_outbox import OutboxDispatcher, enqueue_email, render_templa
 from app.modules.auth.services import prune_expired_signups
 from app.modules.iam.emails import INVITATION
 from app.modules.iam.signup import tenant_slug
+from app.modules.notifications.jobs import EMAIL_TEMPLATE
 from tests.integration.iam_helpers import PASSWORD, add_member, build_world, new_user
 from tests.integration.test_auth import auth_tables  # noqa: F401
 from tests.integration.test_iam import (  # noqa: F401
@@ -330,9 +331,12 @@ async def test_sign_up_mail_never_delays_password_resets(
     _, account = await new_user(admin_engine)
     for _ in range(3):
         await _token(opened, admin_engine, _email())
-    async with factory() as session:  # undangan juga mengalah: tenant Trial bisa dibuat siapa saja
+    async with factory() as session:  # tenant Trial bisa dibuat siapa saja, jadi ini juga mengalah
         soon = datetime.now(UTC) + timedelta(hours=1)
-        enqueue_email(session, template=INVITATION, recipient=_email(), params={}, expires_at=soon)
+        for template in (INVITATION, EMAIL_TEMPLATE):
+            enqueue_email(
+                session, template=template, recipient=_email(), params={}, expires_at=soon
+            )
         await session.commit()
     reset = await opened.post("/api/v1/auth/password-reset/request", json={"email": account})
     assert reset.status_code == 202

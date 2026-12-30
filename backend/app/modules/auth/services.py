@@ -1099,30 +1099,7 @@ class AuthService:
     async def _over_limit(
         self, namespace: str, value: str, rule: tuple[int, int], now: datetime
     ) -> datetime | None:
-        """Catat satu hit; kembalikan akhir jendela bila batas terlampaui, selain itu None."""
-        limit, window = rule
-        window_start = _window_start(now, window)
-        count = await self.session.scalar(
-            pg_insert(Throttle)
-            .values(
-                bucket=_bucket(namespace, value), count=1, window_start=window_start, updated_at=now
-            )
-            .on_conflict_do_update(
-                index_elements=[Throttle.bucket],
-                set_={
-                    "count": case(
-                        (Throttle.window_start == window_start, Throttle.count + 1), else_=1
-                    ),
-                    "window_start": window_start,
-                    "updated_at": now,
-                },
-            )
-            .returning(Throttle.count)
-        )
-        assert count is not None
-        if count > limit:
-            return window_start + timedelta(seconds=window)
-        return None
+        return await _count_hit(self.session, namespace, value, rule, now)
 
     async def enforce_rate(
         self, namespace: str, value: str, rule: tuple[int, int], *, commit: bool = True
@@ -1155,6 +1132,41 @@ class AuthService:
         if window_end is not None:
             await self.session.commit()
             raise TooManyAttempts(_seconds_until(window_end, now))
+
+
+async def _count_hit(
+    session: AsyncSession, namespace: str, value: str, rule: tuple[int, int], now: datetime
+) -> datetime | None:
+    """Catat satu hit; kembalikan akhir jendela bila batas terlampaui, selain itu None."""
+    limit, window = rule
+    window_start = _window_start(now, window)
+    count = await session.scalar(
+        pg_insert(Throttle)
+        .values(
+            bucket=_bucket(namespace, value), count=1, window_start=window_start, updated_at=now
+        )
+        .on_conflict_do_update(
+            index_elements=[Throttle.bucket],
+            set_={
+                "count": case((Throttle.window_start == window_start, Throttle.count + 1), else_=1),
+                "window_start": window_start,
+                "updated_at": now,
+            },
+        )
+        .returning(Throttle.count)
+    )
+    assert count is not None
+    if count > limit:
+        return window_start + timedelta(seconds=window)
+    return None
+
+
+async def within_rate(
+    session: AsyncSession, namespace: str, value: str, rule: tuple[int, int]
+) -> bool:
+    """Catat satu hit di transaksi pemanggil; False bila batasnya terlampaui. Seperti
+    `enforce_rate`, tetapi tanpa galat dan tanpa commit: untuk job yang punya jalan lain."""
+    return await _count_hit(session, namespace, value, rule, _now()) is None
 
 
 async def read_photo(session: AsyncSession, user_id: UUID) -> bytes:
