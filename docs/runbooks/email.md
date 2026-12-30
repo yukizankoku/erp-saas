@@ -15,8 +15,9 @@ Endpoint auth tidak menunggu pengiriman (selalu 202 untuk reset). Batas paket: `
 | `OUTBOX_RECIPIENT_RETENTION_DAYS` | opsional (30) | Setelah N hari penerima baris selesai disamarkan. |
 | `OUTBOX_BATCH_SIZE`, `OUTBOX_MAX_ATTEMPTS`, `OUTBOX_LEASE_SECONDS` | opsional (20 / 6 / 300) | |
 | `SIGNUP_EMAILS_PER_DAY` | opsional (40) | Email pendaftaran per hari untuk seluruh server. Di bawah kuota harian penyedia (`limits.md`), supaya email lain tetap terkirim. |
-| `TRIAL_INVITE_EMAILS_PER_DAY` | opsional (20) | Email undangan per hari dari semua tenant Trial bersama-sama. Jumlah tiga baris ini harus menyisakan kuota harian penyedia untuk email reset. |
+| `TRIAL_INVITE_EMAILS_PER_DAY` | opsional (20) | Email undangan per hari dari semua tenant Trial bersama-sama. Jumlah empat baris ini harus menyisakan kuota harian penyedia untuk email reset. |
 | `TRIAL_NOTIFICATION_EMAILS_PER_DAY` | opsional (10) | Email notifikasi per hari dari semua tenant Trial bersama-sama; selebihnya hanya tampil di aplikasi (ADR 0017 §6). |
+| `UNPROVEN_RESET_EMAILS_PER_DAY` | opsional (10) | Email reset kata sandi per hari ke semua alamat yang belum terbukti (ADR 0022). |
 
 Bangkitkan secret: `python -c "import secrets; print(secrets.token_urlsafe(48))"`.
 

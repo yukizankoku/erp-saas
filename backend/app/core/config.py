@@ -102,11 +102,13 @@ class Settings(BaseSettings):
     # pengirim email untuk reset kata sandi dan undangan (docs/runbooks/limits.md).
     signup_emails_per_day: int = Field(default=40, ge=1)
     # Email undangan per hari dari semua tenant Trial bersama-sama: satu orang bisa membuat beberapa
-    # tenant Trial. Jumlah ketiga batas ini harus menyisakan kuota harian pengirim
-    # email (100) untuk email reset kata sandi.
+    # tenant Trial. Jumlah keempat batas di bagian ini harus menyisakan kuota
+    # harian pengirim email (100) untuk email reset kata sandi.
     trial_invite_emails_per_day: int = Field(default=20, ge=1)
     # Email notifikasi per hari dari semua tenant Trial bersama-sama; ikut dijumlahkan di atas.
     trial_notification_emails_per_day: int = Field(default=10, ge=1)
+    # Email reset kata sandi per hari ke semua alamat yang belum terbukti; ikut dijumlahkan juga.
+    unproven_reset_emails_per_day: int = Field(default=10, ge=1)
     # MFA TOTP (ADR 0007). Kunci enkripsi field `kid1:base64(32 byte),kid0:...` (pertama = aktif).
     # Wajib valid di staging/production (gagal tertutup); kosong di lokal/test = kunci dev publik.
     field_encryption_keys: SecretStr | None = None
