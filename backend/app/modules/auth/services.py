@@ -197,13 +197,17 @@ def _seconds_until(moment: datetime, now: datetime) -> int:
     return max(1, math.ceil((moment - now).total_seconds()))
 
 
-async def hash_new_password(password: str) -> str:
-    """Cek kebijakan lalu hash (Argon2 di thread, slot terbatas). Untuk pembuatan akun; panggil di
-    luar transaksi agar koneksi tidak tertahan selama hashing."""
+def ensure_password_policy(password: str) -> None:
     try:
         check_password_policy(password)
     except PasswordPolicyError:
         raise PasswordPolicyViolation() from None
+
+
+async def hash_new_password(password: str) -> str:
+    """Cek kebijakan lalu hash (Argon2 di thread, slot terbatas). Untuk pembuatan akun; panggil di
+    luar transaksi agar koneksi tidak tertahan selama hashing."""
+    ensure_password_policy(password)
     try:
         with hashing_slot():
             return await run_in_hasher(hash_password, password)
@@ -270,13 +274,13 @@ async def remove_mfa(session: AsyncSession, user_id: UUID, now: datetime) -> boo
 
 
 async def restart_account(
-    session: AsyncSession, user: User, password_hash: str, now: datetime
+    session: AsyncSession, user: User, password_hash: str, now: datetime, *, lang: str
 ) -> bool:
     """Kata sandi baru dari orang yang membuktikan memegang email akun ini (tautan reset atau
     pendaftaran). Semua sesi dan token reset mati. Bila emailnya baru kali ini terbukti, MFA ikut
     dilepas: mungkin dipasang orang lain yang membuat akunnya lewat tautan undangan (#289,
-    keputusan PO); `True` = MFA tadinya aktif. Pemanggil sudah mengunci baris user dan
-    meng-commit."""
+    keputusan PO); `True` = MFA tadinya aktif. Pemiliknya diberi tahu lewat email. Pemanggil sudah
+    mengunci baris user dan meng-commit."""
     await session.execute(
         update(PasswordReset)
         .where(PasswordReset.user_id == user.id, PasswordReset.used_at.is_(None))
@@ -297,6 +301,13 @@ async def restart_account(
     )
     await session.execute(
         delete(Throttle).where(Throttle.bucket == _bucket("login-fail", user.email))
+    )
+    enqueue_email(
+        session,
+        template=PASSWORD_CHANGED,
+        recipient=user.email,
+        params={"lang": lang, "mfa_removed": mfa_removed},
+        expires_at=now + timedelta(hours=CHANGED_NOTICE_TTL_HOURS),
     )
     return mfa_removed
 
@@ -882,14 +893,7 @@ class AuthService:
             await self.session.commit()
             raise InvalidResetToken()
 
-        mfa_removed = await restart_account(self.session, user, new_hash, now)
-        enqueue_email(
-            self.session,
-            template=PASSWORD_CHANGED,
-            recipient=user.email,
-            params={"lang": lang, "mfa_removed": mfa_removed},
-            expires_at=now + timedelta(hours=CHANGED_NOTICE_TTL_HOURS),
-        )
+        mfa_removed = await restart_account(self.session, user, new_hash, now, lang=lang)
         self._log("password_reset.completed", meta, user_id=user.id)
         if mfa_removed:
             self._log(

@@ -47,6 +47,7 @@ from app.modules.auth.services import (
     Principal,
     RequestMeta,
     create_user,
+    ensure_password_policy,
     hash_new_password,
     ip_rate_key,
     mailbox_of,
@@ -496,6 +497,9 @@ async def register(
     tenant_id = _tenant_of(token)
     with tenant_context(tenant_id):
         usable = await _peek(session, token)
+        # Sebelum akunnya diperiksa: kata sandi yang pasti ditolak tidak boleh membedakan 409 dan
+        # 422, karena itu cara menebak akun tanpa membuat akun (#384).
+        ensure_password_policy(password)
         if await _has_account(session, usable.invitation.email):
             raise InvitationAccountExists()
         await session.commit()  # tidak menahan koneksi selama Argon2; dicek ulang di bawah kunci

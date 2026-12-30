@@ -216,6 +216,9 @@ async def test_signing_up_claims_an_account_someone_else_made(
     assert done.status_code == 201, done.text
     tenant_id = done.json()["tenant_id"]
 
+    notice = (await _outbox(admin_engine, email))[-1]
+    assert notice["template"] == "auth.password_changed" and notice["params"]["mfa_removed"] is True
+
     old = await opened.post("/api/v1/auth/login", json=credentials)
     assert old.status_code == 401
     bearer = {"Authorization": f"Bearer {theirs.json()['access_token']}"}

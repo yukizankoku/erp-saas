@@ -152,7 +152,7 @@ async def complete(
     signup, user = await _usable(session, token, lock=True)
     if user is not None:
         now = _now()
-        if await restart_account(session, user, password_hash, now):
+        if await restart_account(session, user, password_hash, now, lang=lang):
             _log(session, "mfa.disabled", meta, user_id=user.id, reason="email_first_verified")
         user.full_name = full_name
         user.locale = lang

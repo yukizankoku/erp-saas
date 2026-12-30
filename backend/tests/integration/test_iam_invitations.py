@@ -280,6 +280,11 @@ async def test_existing_account_must_sign_in_and_keeps_its_password(
         mailed = (await _outbox(admin_engine, known))[-1]["params"]["token"]
         offer = await client.post(f"{API}/lookup", json={"token": mailed})
         assert offer.json()["has_account"] is expected
+    # kata sandi yang ditolak tidak bisa dipakai menebak: jawabannya sama dengan email bebas
+    _, free = await _new_link(client, owner, email=_email())
+    for link in (token, free):
+        weak = await _register(client, link, password="x")
+        assert (weak.status_code, weak.json()["code"]) == (422, "auth.password_policy")
     taken = await _register(client, token, password="kata sandi milik orang lain")
     assert (taken.status_code, taken.json()["code"]) == (409, "iam.invitation_account_exists")
     after = await _scalar(admin_engine, "SELECT password_hash FROM users WHERE id = :u", u=user_id)
