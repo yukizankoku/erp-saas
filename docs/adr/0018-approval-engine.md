@@ -72,6 +72,7 @@ Divalidasi Pydantic (`extra="forbid"`) saat simpan & publish; dievaluasi oleh fu
   sebelum field dibatasi tetap berlaku; yang membatasi diberi tahu nama alur terbit yang memakainya (`flows` di
   `/fields/definitions/{id}/usage`, #410). Pembaca alur tanpa izin kelola tidak menerima isi syarat pada field yang
   tertutup baginya atau yang definisinya sudah hilang, hanya `condition_hidden: true`.
+  Pemegang `core.audit.view` tetap melihatnya di log audit, sama seperti nilai field-nya (ADR 0014 §7).
   Pengajuan dari sebelum #330 bisa memuat salinan `custom.*` di `context_snapshot`. Aplikasi belum pernah dirilis, jadi
   tidak dibuatkan migrasi penghapusan; pastikan tidak ada baris seperti itu di produksi sebelum rilis pertama.
 - Pemilihan jalur: route berurutan `priority` naik, kondisi pertama yang benar menang; route default terakhir.
