@@ -1,7 +1,7 @@
 # STATE — status terkini proyek
 > Diperbarui setiap checkpoint oleh PM Agent. Maks. 150 baris; ganti isi lama, jangan menumpuk riwayat.
 
-**Diperbarui:** 2026-12-30 WIB (run 2026-12-30T1621 manual; kotak masuk persetujuan #361, preferensi browser per pengguna #353)
+**Diperbarui:** 2026-12-30 WIB (run 2026-12-30T1811 terjadwal, mode hemat; saved view di server #367)
 **Fase aktif:** 1 — Platform Inti · **Mode:** active
 **Batas pemakaian:** berhenti bila mingguan ≥ 65% Sen–Jum; Sab–Min WIB s.d. 100% (keputusan PO 25 Nov). Terakhir: mingguan 6% (30 Nov 20:42 WIB).
 
@@ -13,7 +13,7 @@
 - #71 lampiran via `require_permission` (PR #116); #87 GC lampiran; #88 prune throttles; #21 B1 saved view (PR #106);
   #17 B web notifikasi (PR #108); #18 B2 bahasa web (PR #103). Sisa #69: `stat`/HEAD storage. Status "Vercel" `pending` — abaikan.
 - **Merged PO 14 Des:** PR #74 (tenant di token, migrasi `0008`), #80 (Recycle Bin, migrasi `0012`), #97 (API org + `X-Company-Id`), #100 (API
-  menu/konfigurasi modul), #96 (pemilih tenant web). Head migrasi develop = `0029`; Neon produksi = `0029` (30 Des, run 52686376869).
+  menu/konfigurasi modul), #96 (pemilih tenant web). Head migrasi develop = `0030`; Neon produksi = `0029` (30 Des, run 52686376869).
 - #18 kurs & mata uang (PR #101/#118/#119, ADR 0016, migrasi `0014`), #17 A notifikasi (PR #104, ADR 0017, migrasi `0015`), #8 B menu web (PR #121), #65 profil (PR #122, migrasi `0016`).
 - #16 approval bagian A (PR #123, ADR 0018, migrasi `0017`: 6 tabel RLS FORCE, `approval_actions` append-only): hook `__approval__` + `approval_status` milik
   engine (409 `record.approval_pending`). Default fail-closed: tak ada route cocok → 422 `approval.no_route` (auto-approve hanya bila
@@ -103,12 +103,15 @@
   halaman Persetujuan tidak mengikuti perusahaan aktif (`NO_COMPANY` di `companyStore.ts`), ada filter perusahaan. `module_enabled(company_id=)` = modul di perusahaan datanya.
 - **Run 2026-12-30T1621:** **#361 ditutup** (#363 `b83c323`, ADR 0018): cakupan kotak masuk disaring di SQL, `truncated` bila batas 1000 tercapai; tautan dokumen
   memuat `?company=` (dibaca `CompanyContext`). **#353 ditutup** (#364 `4945363`, ADR 0019): preferensi di `localStorage` WAJIB lewat `auth/userStorage.ts` (kunci per pengguna).
+- **Run 2026-12-30T1811 (mode hemat):** **#367 ditutup** (#369 `3fbe88a`, ADR 0019 §3 addendum): saved view pribadi di server (`saved_views`, migrasi `0030`,
+  `/api/v1/views`, maks. 50/pengguna/model, `__audit_disabled__`, butuh izin `view` model via `meta.service.authorize_model`). Web memindah localStorage sekali.
+  PR #368 ditutup: gitleaks positif palsu (`access.company_id` sebagai argumen) → tulis ulang baris, bukan `.gitleaksignore`. Sisa #21: view bersama (PO), aksi massal filter, keyset.
 - **#165 ADR 0020 Diterima** (PO 25 Des): Trial 30 hr (PO 26 Des, migrasi `0021`; awalnya 14)/5 user/1 co/2 cab/2 gdg/200 MB; tenant lama `business`; audit lihat 90 hr,
   simpan fisik min 1 thn; baca-saja +profil/password/MFA/paket; arsip 30 hr→purge manual; user suspend tak dihitung. Tugas 1–7, 8A, 9, 10A, 10B selesai (`lifecycle` belum terjadwal: butuh secret owner → PO). 8B, 11 belum ada issue. Job partisi audit (8) tak mendesak (partisi s.d. 2028-12; butuh jalur owner). Nit #171 masih terbuka.
 ## Berikutnya (urutan)
 0. Pekerja job (`get_job_runner`) belum ada di deployment: pengingat, purge, dan GC hanya mengantre (#248 butir 3, #247).
 1. #26 signup, #25 backup. Kecil: #365 (perusahaan aktif per pengguna di browser). #21 sisa: saved view di backend, aksi massal dari filter. #350 sebelum HR/payroll.
-   Syarat modul dokumen keuangan sudah lengkap. Kecil: #323, #330, #339. #23 terbuka hanya untuk menutup milestone Fase 1.
+   Syarat modul dokumen keuangan sudah lengkap. Kecil: #323, #330, #339, #370 (batas body HTTP). #23 terbuka hanya untuk menutup milestone Fase 1.
    Lalu 8B job `audit.prune_partitions` (jalur owner; tak mendesak s.d. 2027). Penulis IAM baru WAJIB `_serialize_authz_changes` pertama (ADR 0008);
    penambahan record ber-kuota hanya lewat repository/`ensure_capacity` (guard flush menolak selain itu, ADR 0020 §5 + catatan #217).
 2. #16 sisa: tautan email, HR. Sebelum signup #26: saring URL di nama tenant & tampilkan nama pengundang (ADR 0008 §11). Detail undangan: ADR 0008 addendum.
