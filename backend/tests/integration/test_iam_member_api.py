@@ -248,9 +248,8 @@ async def test_non_owner_limits_when_changing_access(
 async def test_retired_codes_do_not_block_an_admin(
     app: Any, client: httpx.AsyncClient, world: World, admin_engine: AsyncEngine
 ) -> None:
-    """Role lama bisa menyimpan kode yang sudah dilepas (#377): tidak memberi hak apa pun, jadi admin
-    yang tidak memilikinya tetap boleh memberi role itu, mencabutnya, dan menangguhkan pemegangnya.
-    """
+    """Role lama bisa menyimpan kode yang sudah dilepas (#377). Kode itu tidak memberi hak apa pun,
+    jadi admin tetap boleh memberi role itu, mencabutnya, dan menangguhkan pemegangnya."""
     tid = world.tenant_id
     actor, *_ = await _actor(
         app, client, admin_engine, tid, scope_all=True, permissions=[*ADMIN, "iam.member.delete"]
