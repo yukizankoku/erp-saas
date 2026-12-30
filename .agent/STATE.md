@@ -1,7 +1,7 @@
 # STATE — status terkini proyek
 > Diperbarui setiap checkpoint oleh PM Agent. Maks. 150 baris; ganti isi lama, jangan menumpuk riwayat.
 
-**Diperbarui:** 2026-12-30 WIB (run 2026-12-30T0241 manual; lampiran #319 dan #335, nama jenis dokumen #327)
+**Diperbarui:** 2026-12-30 WIB (run 2026-12-30T1223 manual; baris dokumen #341, notifikasi #337, ekspor/impor #324)
 **Fase aktif:** 1 — Platform Inti · **Mode:** active
 **Batas pemakaian:** berhenti bila mingguan ≥ 65% Sen–Jum; Sab–Min WIB s.d. 100% (keputusan PO 25 Nov). Terakhir: mingguan 6% (30 Nov 20:42 WIB).
 
@@ -13,9 +13,8 @@
 - #71 lampiran via `require_permission` (PR #116); #87 GC lampiran; #88 prune throttles; #21 B1 saved view (PR #106);
   #17 B web notifikasi (PR #108); #18 B2 bahasa web (PR #103). Sisa #69: `stat`/HEAD storage. Status "Vercel" `pending` — abaikan.
 - **Merged PO 14 Des:** PR #74 (tenant di token, migrasi `0008`), #80 (Recycle Bin, migrasi `0012`), #97 (API org + `X-Company-Id`), #100 (API
-  menu/konfigurasi modul), #96 (pemilih tenant web). Head migrasi develop = `0029`; Neon produksi = `0025`, `0026`–`0028` menunggu Approve PO (run 52598921083).
-- #18 kurs & mata uang (PR #101/#118/#119, ADR 0016, migrasi `0014`), #17 A notifikasi (PR #104, ADR 0017, migrasi `0015`), #8 B menu web (PR #121).
-- #65 profil + #18 bahasa server (PR #122): `PATCH /api/v1/auth/me`, migrasi `0016`, security_event `profile_updated`.
+  menu/konfigurasi modul), #96 (pemilih tenant web). Head migrasi develop = `0029`; Neon produksi = `0029` (30 Des, run 52686376869).
+- #18 kurs & mata uang (PR #101/#118/#119, ADR 0016, migrasi `0014`), #17 A notifikasi (PR #104, ADR 0017, migrasi `0015`), #8 B menu web (PR #121), #65 profil (PR #122, migrasi `0016`).
 - #16 approval bagian A (PR #123, ADR 0018, migrasi `0017`: 6 tabel RLS FORCE, `approval_actions` append-only): hook `__approval__` + `approval_status` milik
   engine (409 `record.approval_pending`). Default fail-closed: tak ada route cocok → 422 `approval.no_route` (auto-approve hanya bila
   tak ada flow), self-approval dilarang + empat mata, jabatan/atasan → 422. Sisa #16: email, HR.
@@ -101,18 +100,20 @@
   Izin inti baru WAJIB migrasi `grant_to_admin_roles` + didaftarkan di `test_admin_sync_migration.py`.
   **#327 ditutup** (#338 `081f1ed`): halaman Persetujuan memakai `documentTypeName`, bukan kode; alur ganda = 409 `approval.flow_exists`.
   **#335 ditutup** (#340 `fb7dc63`): berkas dokumen terposting tak bisa dihapus (422); `files_deleted` di detail pengajuan; pemeriksa lampiran tanpa model = startup gagal.
+- **Run 2026-12-30T1223:** **#341 ditutup** (#346 `d90990f`; ADR 0021 §10, `framework/documents.py`): baris dokumen (anak `__recycle_children__`, semua tingkat) terkunci saat dokumennya
+  terposting/menunggu, dan membuka ulang dokumen disetujui; `version` dokumen naik. Kode yang memposting: `locked(id)` dulu; jurnal balik: `amend_posted(dokumen, "kolom")`.
+  FK ke dokumen WAJIB `__recycle_children__` atau `__document_links__` (startup gagal). **#337 ditutup** (#344) nama jenis data di notifikasi. **#324 ditutup** (#345) teks multi-baris ekspor→impor utuh.
 - **#165 ADR 0020 Diterima** (PO 25 Des): Trial 30 hr (PO 26 Des, migrasi `0021`; awalnya 14)/5 user/1 co/2 cab/2 gdg/200 MB; tenant lama `business`; audit lihat 90 hr,
   simpan fisik min 1 thn; baca-saja +profil/password/MFA/paket; arsip 30 hr→purge manual; user suspend tak dihitung. Tugas 1–7, 8A, 9, 10A, 10B selesai (`lifecycle` belum terjadwal: butuh secret owner → PO). 8B, 11 belum ada issue. Job partisi audit (8) tak mendesak (partisi s.d. 2028-12; butuh jalur owner). Nit #171 masih terbuka.
 ## Berikutnya (urutan)
 0. Pekerja job (`get_job_runner`) belum ada di deployment: pengingat, purge, dan GC hanya mengantre (#248 butir 3, #247).
-1. **Syarat sebelum modul dokumen keuangan:** jaga baris anak dokumen terposting (#341; ADR 0021 §4).
-   Kecil: #323, #324, #330, #337, #339. #23 terbuka hanya untuk menutup milestone Fase 1.
+1. #21 sisa (p1): draf isian form tersimpan otomatis (`sessionStorage`, ADR 0019 §5), aksi massal di daftar. Lalu #26 signup, #25 backup.
+   Syarat modul dokumen keuangan sudah lengkap. Kecil: #323, #330, #339. #23 terbuka hanya untuk menutup milestone Fase 1.
    Lalu 8B job `audit.prune_partitions` (jalur owner; tak mendesak s.d. 2027). Penulis IAM baru WAJIB `_serialize_authz_changes` pertama (ADR 0008);
    penambahan record ber-kuota hanya lewat repository/`ensure_capacity` (guard flush menolak selain itu, ADR 0020 §5 + catatan #217).
 2. #16 sisa: tautan email, HR. Sebelum signup #26: saring URL di nama tenant & tampilkan nama pengundang (ADR 0008 §11). Detail undangan: ADR 0008 addendum.
 3. Adapter storage nyata (S3-kompatibel; biaya/layanan → PO; prasyarat #247); route local-storage dev selesai (#162). Frontend: UI `settings` company. Pemilih cabang
    butuh desain konteks cabang di backend (belum ada `X-Branch-Id`) — perlu architect dulu.
-4. #21: UI-META-5 (panel samping, workflow; label kustom wajib teks — ADR 0019); #26 signup.
 ## Keputusan PO (26 Des 2026, chat)
 - Merge PR #82, #94, #98, #128 (perilaku Owner/last-owner/anti-eskalasi disetujui) & #151 (fingerprint `.gitleaksignore`).
 - #72 (4): scope target saat memberi role/scope ⊆ scope aktor (Opsi A). Perubahan member di luar scope aktor juga dibatasi → #194.
@@ -129,7 +130,7 @@
 - Tenant/company aktif (#3 B): **tenant dikunci di access token** (dipilih saat login / endpoint ganti tenant → token
   baru, cek keanggotaan); **company aktif lewat header `X-Company-Id`** divalidasi ke hak akses user tiap request.
 - Penyedia email production: **Resend** → #59. `db-production` Required reviewers aktif.
-## Menunggu PO: Approve migrasi produksi `0026`–`0028` (run 52598921083); izin untuk `0029`; rilis ke `main`. HOLD (jangan diingatkan): Resend (domain, secret, `MAILER_BACKEND`, `OUTBOX_DISPATCH_SECRET`) & penjadwal outbox.
+## Menunggu PO: rilis ke `main`. HOLD (jangan diingatkan): Resend (domain, secret, `MAILER_BACKEND`, `OUTBOX_DISPATCH_SECRET`) & penjadwal outbox.
 ## Catatan teknis
 - Uji web yang memicu muat ulang `ListView`: bungkus pengecekan jumlah GET dengan `waitFor` (CI #230 sempat gagal).
 - **Suite backend terbagi (#292, PR #296):** `uv run pytest --shard 1/3` per file, tiap bagian butuh cluster PostgreSQL sendiri (lokal: `PG_DEV_PORT`/`PG_DEV_DIR` berbeda). CI ±6 mnt; check `test` = gabungan
