@@ -138,6 +138,19 @@ describe("Form field kustom", () => {
     expect(await screen.findByText("Nilai terlalu besar.")).toBeInTheDocument();
     expect(field("Isian luas")).toHaveAttribute("aria-invalid", "true");
   });
+
+  it("aturan modul yang menolak satu isian tampil di isian itu", async () => {
+    setup(WH, {
+      [`PATCH ${WHP}/${W1}`]: () => jsonResponse(422, {
+        code: "record.field_invalid", title: "x", errors: [{ loc: ["body", "name"], code: "record.value_taken", msg: "Nilai ini sudah dipakai." }],
+      }, "application/problem+json"),
+    });
+    await edit();
+    type(/^Nama gudang/, "Kembar");
+    save();
+    expect(await screen.findByText("Nilai ini sudah dipakai.")).toBeInTheDocument();
+    expect(field(/^Nama gudang/)).toHaveAttribute("aria-invalid", "true");
+  });
 });
 
 describe("Daftar field kustom", () => {

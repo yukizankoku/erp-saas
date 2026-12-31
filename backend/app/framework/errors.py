@@ -59,6 +59,60 @@ _MESSAGES: dict[str, dict[str, tuple[str, str]]] = {
             "The referenced record was not found. Check the fields that refer to other records.",
         ),
     },
+    "record.field_invalid": {
+        "id": ("Isian perlu diperbaiki", "Periksa isian yang ditandai, lalu simpan lagi."),
+        "en": ("Some fields need fixing", "Check the marked fields, then save again."),
+    },
+    "record.value_taken": {
+        "id": ("Nilai sudah dipakai", "Nilai ini sudah dipakai data lain. Gunakan nilai lain."),
+        "en": ("Value already in use", "Another record already uses this value. Use another one."),
+    },
+    "products.factor_without_base": {
+        "id": ("Isi tanpa satuan dasar", "Isi hanya untuk satuan yang punya satuan dasar."),
+        "en": (
+            "Quantity without a base unit",
+            "Only a unit that has a base unit can have a quantity.",
+        ),
+    },
+    "products.factor_required": {
+        "id": ("Isi belum diisi", "Isi jumlahnya dalam satuan dasar, misalnya 12 untuk lusin."),
+        "en": (
+            "Quantity missing",
+            "Enter how many base units it holds, for example 12 for a dozen.",
+        ),
+    },
+    "products.base_unit_invalid": {
+        "id": (
+            "Bukan satuan dasar",
+            "Pilih satuan yang tidak punya satuan dasar sendiri, dan bukan satuan ini.",
+        ),
+        "en": (
+            "Not a base unit",
+            "Choose a unit that has no base unit of its own, and not this unit.",
+        ),
+    },
+    "products.unit_is_base": {
+        "id": (
+            "Satuan ini dipakai sebagai dasar",
+            "Satuan ini dipakai sebagai dasar oleh satuan lain atau oleh produk (termasuk yang ada "
+            "di Recycle Bin), jadi harus tetap menjadi satuan dasar.",
+        ),
+        "en": (
+            "This unit is a base unit",
+            "Other units or products use this unit as their base (including those in the Recycle "
+            "Bin), so it must stay a base unit.",
+        ),
+    },
+    "products.stock_unit_invalid": {
+        "id": (
+            "Bukan satuan dasar",
+            "Stok dicatat dalam satuan dasar. Pilih satuan yang tidak punya satuan dasar sendiri.",
+        ),
+        "en": (
+            "Not a base unit",
+            "Stock is kept in a base unit. Choose a unit that has no base unit of its own.",
+        ),
+    },
     "record.precondition_required": {
         "id": (
             "Versi data wajib dikirim",
@@ -1227,6 +1281,19 @@ class CodeConflict(RecordError):
 
     code = "org.code_conflict"
     status_code = 409
+
+
+class RecordFieldInvalid(RecordError):
+    """Aturan modul menolak satu isian. `reason` = kunci `_MESSAGES`; pesannya tampil di field itu
+    di form, dan di kolom itu pada hasil impor. Pesan tidak memuat nilai yang dikirim."""
+
+    code = "record.field_invalid"
+    status_code = 422
+
+    def __init__(self, field: str, reason: str) -> None:
+        super().__init__(f"{field}: {reason}")
+        self.field, self.reason = field, reason
+        self.errors = ({"loc": ("body", field), "code": reason},)
 
 
 class RecordInUse(RecordError):

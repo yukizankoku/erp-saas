@@ -38,6 +38,7 @@ from app.framework.errors import (
     PermissionDenied,
     PlanLimitExceeded,
     ProblemError,
+    RecordFieldInvalid,
     error_message,
     preferred_language,
 )
@@ -324,6 +325,7 @@ _PYDANTIC_CODES = {
     "string_too_short": "min_length",
     "string_too_long": "max_length",
     "greater_than_equal": "min",
+    "greater_than": "min",
     "less_than_equal": "max",
     "literal_error": "choice",
 }
@@ -343,6 +345,8 @@ def _issues(row: int, exc: ProblemError | ValidationError) -> list[RowIssue]:
         return [
             RowIssue(row, f"{CUSTOM_PREFIX}{i.key}" if i.key else None, i.code) for i in exc.issues
         ]
+    if isinstance(exc, RecordFieldInvalid):
+        return [RowIssue(row, exc.field, exc.reason)]
     return [RowIssue(row, None, exc.code)]
 
 

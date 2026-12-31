@@ -48,6 +48,12 @@ sumber daya hasil generate. Rute tambahan yang ditulis tangan tetap wajib punya 
   angka mengikuti CLAUDE.md butir 5; di JSON berupa teks, dan angka pecahan JSON (float) ditolak.
 - `scope: company` (default) menambah `company_id` wajib, FK komposit, dan unique per company; `scope: tenant` tanpa company.
   Karena unik per company, kode yang sudah dipakai di cabang yang tidak terlihat pengguna tetap ditolak (409).
+- `unique: true` (hanya `text`): tidak boleh kembar di antara data aktif, per company atau per tenant sesuai `scope`.
+  Nilai kembar → 422 `record.field_invalid` yang menunjuk field itu, di form maupun di kolom impor. Tidak boleh dipakai
+  untuk data pribadi: penolakannya memberi tahu bahwa nilai itu ada di data lain.
+- `min: 0` (boleh sama) atau `above: 0` (harus lebih) untuk tipe angka: batas di input dan `CHECK` di tabel.
+- `example` mengganti nilai contoh di template impor (`""` = kosong). Uji isolasi membuat data dari contoh ini, jadi
+  contoh yang melanggar aturan modul ketahuan di CI.
 - `personal: true` WAJIB untuk field berisi data pribadi atau catatan bebas tentang orang: nilainya tidak ditulis ke log
   audit, yang tidak bisa dihapus (ADR 0010 §6). Setiap field teks harus menyatakan `personal`, `true` maupun `false`;
   begitu juga tipe lain yang namanya lazim untuk data pribadi (tanggal lahir, gaji, agama, dst.).

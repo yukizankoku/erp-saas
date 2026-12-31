@@ -22,6 +22,7 @@ from app.framework.errors import (
     RestoreParentDeleted,
 )
 from app.framework.recycle import RecycleBinService
+from app.framework.resource_registry import numbered_keys
 from app.modules.approval.service import ApprovalService
 from app.modules.contacts.category_service import CategoryService
 from app.modules.contacts.contact_service import ContactService
@@ -252,7 +253,8 @@ async def test_codes_come_from_the_number_series(
     (code,) = [f for f in meta["fields"] if f["key"] == "code"]
     assert (code["required"], code["autoNumber"], code["maxLength"]) == (False, True, 64)
     types = await client.get("/api/v1/numbering/doc-types", headers=owner)
-    assert types.json() == {"items": ["contacts.contact"]}
+    assert types.json() == {"items": numbered_keys()}  # Owner melihat semuanya
+    assert "contacts.contact" in types.json()["items"]
 
     near = await _branch(factory, world, world.company_x, "GX")
     far = await _branch(factory, world, world.company_x, "GZ")

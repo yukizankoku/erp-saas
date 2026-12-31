@@ -63,11 +63,33 @@ def test_the_check_only_module_is_not_released() -> None:
         (_spec(name="approval_editors"), "reserved"),
         (_spec(personal=None), "state `personal: true`"),
         (_spec(name="birth_date", type="date", personal=None), "state `personal: true`"),
+        (_spec(unique=True, personal=True), "personal field cannot be `unique`"),
+        (_spec(unique=True, type="long_text"), "only for type text"),
+        (_spec(min=0), "only for numbers"),
+        (_spec(type="money", required=False, min=0, above=0), "not both"),
     ],
 )
 def test_bad_specifications_are_refused(data: dict[str, Any], message: str) -> None:
     with pytest.raises(ValidationError, match=message):
         ModuleSpec.model_validate(data)
+
+
+def test_limits_reach_the_input_schema_and_the_table() -> None:
+    data = yaml.safe_load((ROOT / "scripts/module_specs/demo.yaml").read_text("utf-8"))
+    tag = Target(table="demo_tags", in_company=False, module="demo")
+    files = generated_files(ModuleSpec.model_validate(data), TARGETS | {"demo.tag": tag})
+    schemas, models = (
+        files["modules/demo/generated/schemas.py"],
+        files["modules/demo/generated/models.py"],
+    )
+    assert "ge=0, max_digits=20, decimal_places=4" in schemas
+    assert "gt=0, max_digits=20, decimal_places=10" in schemas
+    # Teks unik yang kosong akan dianggap kembar, jadi teks kosong ditolak di input.
+    assert "reference: str | None = Field(default=None, min_length=1, max_length=40)" in schemas
+    assert 'CheckConstraint("total >= 0", name="total")' in models
+    assert 'CheckConstraint("rate > 0", name="rate")' in models
+    assert '"reference", unique=True, postgresql_where=NOT_DELETED' in models
+    assert "searchable=('code', 'name', 'reference')" in models
 
 
 def test_a_tenant_wide_record_cannot_point_into_one_company() -> None:

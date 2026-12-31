@@ -1,0 +1,43 @@
+# Data produk Fase 2 (#420, ADR 0023). Kolom `code` dan `company_id` ditambahkan generator (ADR 0021 §3).
+module: products
+label: {id: Produk, en: Products}
+icon: box
+order: 90
+resources:
+  - name: product
+    plural: products
+    label: {id: Produk, en: Product}
+    numbering: true  # kode kosong = nomor otomatis dari seri `products.product`
+    fields:
+      - {name: name, type: text, required: true, personal: false, label: {id: Nama, en: Name}}
+      - name: kind
+        type: select
+        required: true
+        label: {id: Jenis, en: Kind}
+        options:
+          stock: {id: Barang stok, en: Stock item}
+          consumable: {id: Barang habis pakai, en: Consumable}
+          service: {id: Jasa, en: Service}
+      # Stok dicatat dalam satuan ini (ADR 0023 §3).
+      - {name: unit_id, type: ref, required: true, ref: products.unit, label: {id: Satuan, en: Unit}}
+      - {name: category_id, type: ref, ref: products.category, label: {id: Kategori, en: Category}}
+      - {name: barcode, type: text, max: 64, unique: true, personal: false, label: {id: Barcode, en: Barcode}}
+      - {name: sale_price, type: money, min: 0, label: {id: Harga jual, en: Sale price}}
+      - {name: is_discontinued, type: bool, label: {id: Tidak dijual lagi, en: Discontinued}}
+      - {name: description, type: long_text, max: 2000, personal: false, label: {id: Keterangan, en: Description}}
+  - name: category
+    plural: categories
+    label: {id: Kategori produk, en: Product category}
+    scope: tenant
+    fields:
+      - {name: name, type: text, required: true, personal: false, label: {id: Nama, en: Name}}
+      - {name: description, type: long_text, max: 1000, personal: false, label: {id: Keterangan, en: Description}}
+  - name: unit
+    plural: units
+    label: {id: Satuan, en: Unit}
+    scope: tenant
+    fields:
+      - {name: name, type: text, required: true, personal: false, label: {id: Nama, en: Name}}
+      # Kosong = satuan dasar. Contoh turunan: lusin, satuan dasar pcs, isi 12.
+      - {name: base_unit_id, type: ref, ref: products.unit, label: {id: Satuan dasar, en: Base unit}}
+      - {name: factor, type: rate, above: 0, example: "", label: {id: Isi dalam satuan dasar, en: Quantity in base unit}}

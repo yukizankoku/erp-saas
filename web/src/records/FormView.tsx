@@ -166,8 +166,8 @@ function ApiForm({ record, model, can, onSaved, onConflict, forbiddenMessage, ex
       } else if (isForbidden(e)) setMessage(forbiddenMessage ?? errorMessage(e));
       else {
         const byField: Record<string, string> = {};
-        // Pesan field kustom dari server sudah dalam bahasa pengguna (`Accept-Language`).
-        const custom = e instanceof ApiError && e.code === "custom_field.invalid";
+        // Pesan per field dari server sudah dalam bahasa pengguna (`Accept-Language`).
+        const custom = e instanceof ApiError && (e.code === "custom_field.invalid" || e.code === "record.field_invalid");
         if (e instanceof ApiError && e.status === 422) {
           for (const fe of e.fieldErrors) {
             const last = String(fe.loc.at(-1));

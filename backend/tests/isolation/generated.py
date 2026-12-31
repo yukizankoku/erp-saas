@@ -31,6 +31,9 @@ async def _body(
     """Isi minimal yang sah: contoh impor + rujukan wajib yang dibuat baru di tenant A."""
     fields = resource.ui.create_schema.model_fields
     body = {k: v for k, v in resource.examples.items() if k in fields} | {"code": code}
+    for index in resource.model.__table__.indexes:  # type: ignore[attr-defined]
+        if index.unique and (column := list(index.columns.keys())[-1]) in body:
+            body[column] = code  # data uji dibuat berkali-kali: contohnya tidak boleh kembar
     if "company_id" in fields:
         body["company_id"] = str(env.world.company_x)
     for column, key in references_of(resource.model).items():
