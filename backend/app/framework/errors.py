@@ -67,6 +67,63 @@ _MESSAGES: dict[str, dict[str, tuple[str, str]]] = {
         "id": ("Nilai sudah dipakai", "Nilai ini sudah dipakai data lain. Gunakan nilai lain."),
         "en": ("Value already in use", "Another record already uses this value. Use another one."),
     },
+    "accounting.parent_not_group": {
+        "id": ("Bukan akun kelompok", "Pilih akun kelompok sebagai induknya."),
+        "en": ("Not a group account", "Choose a group account as the parent."),
+    },
+    "accounting.parent_other_class": {
+        "id": (
+            "Kelompok berbeda",
+            "Induk dan akun ini harus sama-sama aset, liabilitas, ekuitas, pendapatan, atau beban.",
+        ),
+        "en": (
+            "Different kind",
+            "The parent and this account must both be assets, liabilities, equity, income, or "
+            "expenses.",
+        ),
+    },
+    "accounting.parent_loop": {
+        "id": ("Induk berputar", "Akun ini tidak bisa berada di bawah dirinya sendiri."),
+        "en": ("Circular parent", "An account cannot be placed under itself."),
+    },
+    "accounting.too_many_levels": {
+        "id": ("Terlalu banyak tingkat", "Susunan akun paling dalam 6 tingkat."),
+        "en": ("Too many levels", "The chart of accounts can be at most 6 levels deep."),
+    },
+    "accounting.group_has_children": {
+        "id": (
+            "Masih punya akun di bawahnya",
+            "Akun ini punya akun di bawahnya (termasuk yang ada di Recycle Bin), jadi harus "
+            "tetap menjadi akun kelompok.",
+        ),
+        "en": (
+            "Still has accounts under it",
+            "This account has accounts under it (including those in the Recycle Bin), so it "
+            "must stay a group account.",
+        ),
+    },
+    "accounting.children_other_class": {
+        "id": (
+            "Akun di bawahnya berbeda kelompok",
+            "Akun di bawahnya (termasuk yang ada di Recycle Bin) berbeda kelompok. Pindahkan "
+            "dulu akun itu.",
+        ),
+        "en": (
+            "Accounts under it are of a different kind",
+            "The accounts under it (including those in the Recycle Bin) are of a different "
+            "kind. Move them first.",
+        ),
+    },
+    "accounting.accounts_exist": {
+        "id": (
+            "Akun sudah ada",
+            "Template hanya bisa dipasang selama perusahaan ini belum punya akun.",
+        ),
+        "en": (
+            "Accounts already exist",
+            "A template can only be installed while this company has no accounts.",
+        ),
+    },
     "products.factor_without_base": {
         "id": ("Isi tanpa satuan dasar", "Isi hanya untuk satuan yang punya satuan dasar."),
         "en": (
@@ -1294,6 +1351,13 @@ class RecordFieldInvalid(RecordError):
         super().__init__(f"{field}: {reason}")
         self.field, self.reason = field, reason
         self.errors = ({"loc": ("body", field), "code": reason},)
+
+
+class AccountsAlreadyExist(RecordError):
+    """Template bagan akun hanya untuk perusahaan yang belum punya akun aktif."""
+
+    code = "accounting.accounts_exist"
+    status_code = 409
 
 
 class RecordInUse(RecordError):

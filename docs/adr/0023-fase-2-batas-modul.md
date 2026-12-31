@@ -49,6 +49,8 @@ dibuat, karena memindahkan kepemilikan data antar-modul sesudahnya berarti migra
   dokumen bisa terposting tanpa jurnal selama antreannya macet.
 - Service menolak jurnal yang tidak seimbang dalam mata uang fungsional, tanggal di periode terkunci, akun nonaktif, dan
   asal yang sama dua kali (idempoten per jenis, id, dan kejadian).
+- Bagan akun bertingkat: induk selalu akun kelompok dengan kelompok jenis yang sama (aset, liabilitas, ekuitas,
+  pendapatan, beban), paling dalam 6 tingkat. Jurnal hanya memakai akun yang bukan kelompok.
 - Modul asal mengirim **peran akun** (mis. piutang, persediaan, PPN keluaran), bukan akunnya. Pemetaan peran ke akun
   dikonfigurasi per perusahaan, dan bisa dibuat khusus per kategori produk atau pajak.
 - Keseimbangan dan larangan mengubah jurnal terposting juga dijaga trigger database, karena penjaga ORM tidak melihat SQL

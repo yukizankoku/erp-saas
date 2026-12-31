@@ -1523,6 +1523,20 @@ def _series_post_spec() -> IsolationSpec:
     return IsolationSpec(seed=seed, intact=intact, cross_tenant="reference_invalid")
 
 
+def _account_template_spec() -> IsolationSpec:
+    companies: list[UUID] = []
+
+    async def seed(env: SeedEnv) -> Call:
+        companies.append(await _fresh_company(env))
+        body = {"company_id": str(companies[-1]), "template": "service"}
+        return Call("POST", "/api/v1/accounting/account-templates", json=body)
+
+    async def intact(env: SeedEnv) -> bool:
+        return await _version(env, "accounting_accounts", "company_id", companies[-1]) is None
+
+    return IsolationSpec(seed=seed, intact=intact, cross_tenant="reference_invalid")
+
+
 async def _preview_seed(env: SeedEnv) -> Call:
     body = {"company_id": str(env.world.company_x), "pattern": "{COMPANY}/{SEQ:4}"}
     return Call("POST", f"{_NUM}/preview", json=body)
@@ -1551,6 +1565,7 @@ SPECS.update(
         ("GET", f"{_NUM}/series/{{series_id}}"): IsolationSpec(seed=_series_get_seed),
         ("PATCH", f"{_NUM}/series/{{series_id}}"): _series_patch_spec(),
         ("POST", f"{_NUM}/series"): _series_post_spec(),
+        ("POST", "/api/v1/accounting/account-templates"): _account_template_spec(),
         ("POST", f"{_NUM}/preview"): IsolationSpec(seed=_preview_seed, intact=_no_counters),
     }
 )
