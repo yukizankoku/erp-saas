@@ -82,9 +82,10 @@ async def test_periods_are_closed_and_reopened_by_month(
     again = await books.post("close", until="2026-10-31", expected="2026-10-31")
     assert _marked(again) == _invalid("until", "accounting.period_already_closed")
 
-    # Membuka kembali butuh alasan, dan hanya mundur.
-    blank = await books.post("reopen", until="2026-09-30", expected="2026-10-31", reason="  ")
-    assert blank.status_code == 422
+    # Membuka kembali butuh alasan yang terbaca, dan hanya mundur.
+    for reason in ("  ", "\u200b", "\u2060\ufeff", "\u3164", "...", "Faktur \u202etabmalret"):
+        blank = await books.post("reopen", until=None, expected="2026-10-31", reason=reason)
+        assert blank.status_code == 422, ascii(reason)
     ahead = await books.post("reopen", until="2026-11-30", expected="2026-10-31", reason="x")
     assert _marked(ahead) == _invalid("until", "accounting.period_not_closed")
     back = await books.post(
