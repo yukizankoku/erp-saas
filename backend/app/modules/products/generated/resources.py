@@ -67,7 +67,7 @@ resources.register(
             "created_at": ("Dibuat", "Created"),
             "updated_at": ("Diubah", "Updated"),
         },
-        {"code": "CTH", "name": "Contoh Nama", "factor": "1"},
+        {"code": "CTH", "name": "Contoh Nama"},
     )
 )
 customizable.register("products.unit", UnitService.repository.model, UnitService.repository)

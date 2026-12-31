@@ -74,6 +74,8 @@ class FieldSpec(_Strict):
     max: int = Field(default=200, ge=1, le=5000)
     options: dict[Name, Label] = Field(default_factory=dict)
     ref: str | None = Field(default=None, pattern=r"^[a-z][a-z0-9_]*\.[a-z][a-z0-9_]*$")
+    # Contoh di template impor. Barisnya harus lolos aturan modul; "" = kolomnya kosong.
+    example: str | None = Field(default=None, max_length=100, pattern=r"^[^\x00-\x1f]*$")
     unique: bool = False  # tidak boleh kembar di antara data aktif (per company atau tenant)
     min: int | None = Field(default=None, ge=-1_000_000_000, le=1_000_000_000)  # boleh sama
     above: int | None = Field(default=None, ge=-1_000_000_000, le=1_000_000_000)  # harus lebih
@@ -637,6 +639,8 @@ def labels_of(r: ResourceSpec) -> dict[str, tuple[str, str]]:
 
 
 def example_of(f: FieldSpec) -> str | None:
+    if f.example is not None:
+        return f.example
     if f.type in ("text", "long_text"):
         return f"Contoh {f.label.id}"[: f.max]
     if f.type == "select":

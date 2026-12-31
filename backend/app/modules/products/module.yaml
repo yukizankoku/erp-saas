@@ -40,4 +40,4 @@ resources:
       - {name: name, type: text, required: true, personal: false, label: {id: Nama, en: Name}}
       # Kosong = satuan dasar. Contoh turunan: lusin, satuan dasar pcs, isi 12.
       - {name: base_unit_id, type: ref, ref: products.unit, label: {id: Satuan dasar, en: Base unit}}
-      - {name: factor, type: rate, above: 0, label: {id: Isi dalam satuan dasar, en: Quantity in base unit}}
+      - {name: factor, type: rate, above: 0, example: "", label: {id: Isi dalam satuan dasar, en: Quantity in base unit}}
