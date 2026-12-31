@@ -27,6 +27,7 @@ from app.framework.errors import (
     RecordFieldInvalid,
     RecordInUse,
     RecordNotFound,
+    RecordReferenceInvalid,
     VersionConflict,
 )
 from app.framework.list_query import (
@@ -38,17 +39,18 @@ from app.framework.list_query import (
 )
 from app.framework.plan_quota import prepare_quota_lock
 from app.framework.record import BaseRecord
-from app.framework.recycle import violation
+from app.framework.recycle import recycle_children, violation
 from app.framework.repository import UNIQUE_VIOLATION, TenantRepository
 from app.framework.resource_registry import (
     check_references,
     is_numbered,
     reference_labels,
     references_of,
+    resources,
     used_by,
 )
 from app.framework.resource_schemas import RecordRead
-from app.framework.scope import scope_columns
+from app.framework.scope import company_of, scope_columns
 
 
 async def saved[T](write: Awaitable[T], model: type[BaseRecord] | None = None) -> T:
@@ -252,6 +254,15 @@ class ResourceRepository[T: BaseRecord](TenantRepository[T]):
         rows = await self.session.scalars(stmt.with_for_update(read=True, key_share=True))
         return rows.one_or_none()
 
+    async def shared(self, record_id: UUID) -> T | None:
+        """Seperti `referenced`, tetapi perubahan baris itu juga ditahan sampai transaksi selesai,
+        dan yang dikembalikan keadaan terbaru: untuk menyalin nilainya (`__inherits__`)."""
+        await ensure_tenant_bound(self.session)
+        await prepare_quota_lock(self.session, "reference lock")
+        stmt = self.select().where(self.model.id == record_id).with_for_update(read=True)
+        rows = await self.session.scalars(stmt.execution_options(populate_existing=True))
+        return rows.one_or_none()
+
 
 class ResourceService[T: BaseRecord, C: BaseModel, U: BaseModel]:
     """Subclass: `class ContactService(ResourceService[Contact, ContactCreate, ContactUpdate])`
@@ -317,6 +328,41 @@ class ResourceService[T: BaseRecord, C: BaseModel, U: BaseModel]:
             self.model_key, company_id, values.get(branch) if branch else None, taken=taken
         )
 
+    async def _inherited(self, values: Mapping[str, Any]) -> dict[str, Any]:
+        """Kolom `__inherits__` dari induk yang terlihat pemanggil (ADR 0021 §3)."""
+        inherits = getattr(self.repository.model, "__inherits__", None)
+        if inherits is None:
+            return {}
+        link, columns = inherits
+        key = references_of(self.repository.model)[link]
+        parent = await resources.require(key).repository(self.session).shared(values[link])
+        company_id = values.get("company_id")
+        if parent is None or company_of(parent, company_id) != company_id:
+            raise RecordReferenceInvalid()
+        return {column: getattr(parent, column) for column in columns}
+
+    async def _pass_on(self, record: T, changed: Mapping[str, Any]) -> None:
+        """Teruskan kolom cakupan yang berubah ke semua rincian, juga yang ada di Recycle Bin dan
+        di luar scope penulis: cabang rincian selalu sama dengan cabang induknya."""
+        for child, link in recycle_children(type(record)):
+            inherits = getattr(child, "__inherits__", None)
+            if inherits is None or inherits[0] != link:
+                continue
+            columns = changed.keys() & set(inherits[1])
+            if not columns:
+                continue
+            model: Any = child
+            stmt = sa.select(model).where(
+                getattr(model, link) == record.id,
+                model.tenant_id == await ensure_tenant_bound(self.session),
+            )
+            stmt = stmt.order_by(model.id).with_for_update(key_share=True)
+            rows = await self.session.scalars(stmt.execution_options(populate_existing=True))
+            for row in rows:
+                for column in columns:
+                    setattr(row, column, changed[column])
+            await self.session.flush()
+
     async def _check(self, values: Mapping[str, Any], record: T | None) -> None:
         company_id = values.get("company_id") if record is None else _company_of(record)
         await check_references(self.session, self.repository.model, values, company_id)
@@ -344,6 +390,7 @@ class ResourceService[T: BaseRecord, C: BaseModel, U: BaseModel]:
 
     async def create(self, data: C, *, access: FieldAudience | None = None) -> T:
         values = data.model_dump(exclude={"custom_fields"})
+        values |= await self._inherited(values)
         self.records.check_create_scope(values)  # scope.denied sebelum cek referensi
         await self._check(values, None)
         values |= await custom_values(
@@ -382,11 +429,16 @@ class ResourceService[T: BaseRecord, C: BaseModel, U: BaseModel]:
         # Baris ini bisa sedang dikunci impor yang merujuknya: tunggu paling lama 3 detik (409).
         await prepare_quota_lock(self.session, "record update")
         # Persetujuan gugur bila isinya benar-benar berubah (ADR 0021 §8).
+        scoped = scope_columns(type(record)).values()
+        before = {c: getattr(record, c) for c in scoped if c in values}
         with reopen_on_change():
-            return await saved(
+            record = await saved(
                 self.records.update(record_id, values | custom, expected_version=expected_version),
                 self.repository.model,
             )
+        if moved := {c: values[c] for c, old in before.items() if values[c] != old}:
+            await self._pass_on(record, moved)
+        return record
 
     async def soft_delete(self, record_id: UUID, *, expected_version: int) -> UUID:
         record = await self.get(record_id)  # 404 bila di luar scope/tenant, sebelum aturan modul
