@@ -22,6 +22,13 @@ def scope_columns(model: type) -> Mapping[str, str]:
     return columns
 
 
+def company_of(record: Any, default: UUID | None) -> UUID | None:
+    """Company pemilik record menurut `__scope_columns__` (company sendiri = `id`-nya)."""
+    column = scope_columns(type(record)).get("company")
+    company: UUID | None = getattr(record, column) if column else default
+    return company
+
+
 def scope_criteria(model: type, scope: DataScope) -> sa.ColumnElement[bool]:
     """Kriteria baris yang terlihat bagi `scope` (aturan ADR 0008 §6)."""
     cols = scope_columns(model)

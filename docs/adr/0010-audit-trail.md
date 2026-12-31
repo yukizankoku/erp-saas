@@ -87,6 +87,9 @@ tenant-scoped, viewer global, retensi per paket, CORE-AUD-05/06.
   dimensi cabang/gudang, jadi scope cabang/gudang tidak melihat apa pun). `X-Company-Id` mempersempit ke company itu saja
   (event tanpa company tidak ikut). Filter `company_id` klien hanya berpotongan dengan batas ini, tidak pernah memperluas.
   Event tanpa company hanya terlihat bagi scope penuh tenant tanpa company aktif.
+  Perubahan pada company itu sendiri dicatat dengan `company_id` = `id`-nya (`company_of`, #287), jadi pemegang company X
+  melihat riwayat company X dan bukan company lain. Entri dari sebelum #287 tidak diisi ulang (log append-only).
+  Karena itu nilai field kustom company yang dibatasi role juga terbaca di audit oleh pemegang company itu (ADR 0014 §7).
   Web tidak mengirim `X-Company-Id` ke `/audit/*` (#357, 30 Des 2026): Log Audit menampilkan semua yang boleh dilihat, dan
   perusahaan dipilih lewat filter `company_id`. Sebelumnya perubahan role dan anggota tidak pernah tampil di layar itu.
 - **Izin:** `core.audit.view` otomatis dimiliki Owner (`grants_all`) dan template Admin (`*.*.*`); template lain tidak (tanpa

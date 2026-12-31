@@ -15,7 +15,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.tenancy.session import ensure_tenant_bound
 from app.framework.approval import spec_of
 from app.framework.errors import RecordReferenceInvalid
-from app.framework.scope import scope_columns
+from app.framework.scope import company_of, scope_columns
 from app.framework.ui_meta import ModelUI
 
 # Nama field per model: {field: (id, en)}; disamakan dengan katalog web oleh test.
@@ -149,13 +149,6 @@ def tenant_fk_columns(model: type[Any]) -> set[str]:
         for column in constraint.column_keys
         if column != "tenant_id"
     }
-
-
-def company_of(record: Any, default: UUID | None) -> UUID | None:
-    """Company pemilik record menurut `__scope_columns__` (company sendiri = `id`-nya)."""
-    column = scope_columns(type(record)).get("company")
-    company: UUID | None = getattr(record, column) if column else default
-    return company
 
 
 async def check_references(

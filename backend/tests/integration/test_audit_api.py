@@ -239,6 +239,60 @@ async def test_company_scope_fail_closed(env: IsoEnv, worlds: tuple[World, World
     assert r.status_code == 403 or _ids(r) == []
 
 
+async def test_company_history_is_visible_to_holders_of_that_company_only(
+    env: IsoEnv, worlds: tuple[World, World]
+) -> None:
+    """#287: perubahan pada company dicatat sebagai milik company itu, bukan tanpa company."""
+    a, b = worlds
+    editor = await principal_headers(
+        env, a.tenant_id, ["org.company.view", "org.company.edit", "org.company.create"]
+    )
+    for company in (a.company_x, a.company_y):
+        url = f"/api/v1/org/companies/{company}"
+        etag = (await env.client.get(url, headers=editor)).headers["etag"]
+        r = await env.client.patch(
+            url, headers={**editor, "If-Match": etag}, json={"address": "Jl. Baru"}
+        )
+        assert r.status_code == 200, r.text
+
+    async def seen(headers: dict[str, str], company: UUID) -> list[tuple[str, str | None]]:
+        r = await env.client.get(f"/api/v1/audit/records/companies/{company}", headers=headers)
+        assert r.status_code == 200, r.text
+        return [(i["action"], i["company_id"]) for i in r.json()["items"]]
+
+    async def listed(headers: dict[str, str], **params: str) -> set[str]:
+        r = await env.client.get(
+            EVENTS,
+            headers=headers,
+            params={"entity_type": "companies", "action": "update"} | params,
+        )
+        assert r.status_code == 200, r.text
+        return {i["entity_id"] for i in r.json()["items"]}
+
+    x, y = str(a.company_x), str(a.company_y)
+    full = await _viewer(env, a)
+    only_x = await _scoped_viewer(env, a, [ScopeSpec(a.company_x)])
+    branch_only = await _scoped_viewer(env, a, [ScopeSpec(a.company_x, branch_id=a.branch_a)])
+    assert ("update", x) in await seen(full, a.company_x)
+    assert ("update", x) in await seen(only_x, a.company_x)
+    assert await seen(only_x, a.company_y) == []
+    assert await seen(branch_only, a.company_x) == []
+    assert await seen(await _viewer(env, b), a.company_x) == []
+    assert {x, y} <= await listed(full)
+    assert await listed(only_x) == await listed(full, company_id=x) == {x}
+    assert await listed(only_x, company_id=y) == await listed(branch_only) == set()
+
+    # Company baru: entri `create`-nya juga sudah bertanda company itu.
+    r = await env.client.post(
+        "/api/v1/org/companies", headers=editor,
+        json={"code": "AUD287", "legal_name": "PT Audit"},
+    )  # fmt: skip
+    assert r.status_code == 201, r.text
+    new = r.json()["id"]
+    assert await seen(full, UUID(new)) == [("create", new)]
+    assert await seen(only_x, UUID(new)) == []
+
+
 @pytest.mark.parametrize("method", ["post", "put", "patch", "delete"])
 async def test_no_write_methods(method: str, env: IsoEnv, worlds: tuple[World, World]) -> None:
     a, _ = worlds
