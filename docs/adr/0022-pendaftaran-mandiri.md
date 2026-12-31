@@ -64,6 +64,8 @@ tenant lain, dan tanpa memberi tahu siapa saja yang sudah menjadi pelanggan.
   hari berikutnya; email lain tetap jalan. Alamat berbeda milik orang yang sama (mis. `nama+1@gmail.com`) tetap bisa mendapat
   Trial baru. Tidak ada captcha; ditinjau lagi sebelum pendaftaran dibuka.
 - Halaman web: `/signup`; setelah mendaftar, pengguna mendarat di halaman Perusahaan untuk membuat perusahaan pertamanya.
+  Halaman itu menampilkan panduan selama tenant belum punya perusahaan; setelah perusahaan pertama dibuat, pengguna dibawa ke
+  Beranda yang memuat "Langkah awal" (perusahaan, cabang, anggota, modul; hanya langkah yang ada di menu pengguna) (#26).
   Belum ada: template industri dan data contoh (menunggu modul Akuntansi dan master data Fase 2).
 
 ## Alternatif
