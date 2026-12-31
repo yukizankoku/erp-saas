@@ -110,6 +110,8 @@ Pagar supaya modul baru tidak salah diam-diam:
 - Record dibuka lewat `?id=<uuid>` (`?id=new` = tambah), jadi bisa ditautkan dari notifikasi dan email. Daftar tetap
   terpasang di belakang form, sehingga posisi gulir dan filter bertahan.
 - Modul yang butuh layar khusus mendaftarkan rutenya di `web/src/routes.tsx`; rute itu menang atas halaman generik.
+- Tambahan kecil di atas daftar (mis. pemasangan bagan akun) didaftarkan per kunci model di
+  `web/src/records/pageIntro.ts` dan dimuat malas, jadi halaman generiknya tetap satu.
 - Test backend memastikan setiap `MenuItem.model` punya metadata dan memakai izin `view` yang sama.
 
 ### 7. Nomor otomatis dari seri penomoran

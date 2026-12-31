@@ -17,6 +17,7 @@ import re
 import subprocess
 import sys
 import tempfile
+import textwrap
 from collections.abc import Iterable
 from datetime import UTC, datetime
 from pathlib import Path
@@ -343,7 +344,9 @@ def _model(spec: ModuleSpec, r: ResourceSpec, targets: dict[str, Target]) -> str
     for f in r.fields:
         if f.type == "select":
             allowed = ", ".join(f"'{o}'" for o in f.options)
-            args.append(f'CheckConstraint("{f.name} IN ({allowed})", name="{f.name}")')
+            parts = textwrap.wrap(f"{f.name} IN ({allowed})", 80)  # pilihan banyak: baris ≤ 100
+            check = " ".join(f'"{part}{" " * (part is not parts[-1])}"' for part in parts)
+            args.append(f'CheckConstraint({check}, name="{f.name}")')
         if f.min is not None or f.above is not None:
             limit = f">= {f.min}" if f.above is None else f"> {f.above}"
             args.append(f'CheckConstraint("{f.name} {limit}", name="{f.name}")')

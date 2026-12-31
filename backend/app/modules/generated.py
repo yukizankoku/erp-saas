@@ -4,14 +4,17 @@ from importlib import import_module
 from fastapi import APIRouter
 
 from app.core.modules.manifest import ModuleManifest
+from app.modules.accounting.generated.manifest import manifest as _accounting
 from app.modules.contacts.generated.manifest import manifest as _contacts
 from app.modules.products.generated.manifest import manifest as _products
 
 GENERATED_MODULES: tuple[str, ...] = (
+    "accounting",
     "contacts",
     "products",
 )
 GENERATED_MANIFESTS: tuple[ModuleManifest, ...] = (
+    _accounting,
     _contacts,
     _products,
 )

@@ -1,6 +1,6 @@
 import { ApiError } from "@erp/api-client";
 import { Button } from "@erp/ui";
-import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
+import { Suspense, useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 
 import { useAuth } from "../auth/AuthProvider";
 import { useCompany } from "../company/CompanyContext";
@@ -15,6 +15,7 @@ import { ListView } from "../records/ListView";
 import { rowTitle } from "../records/meta";
 import type { ModelMeta, Row } from "../records/meta";
 import { ModelGate } from "../records/ModelGate";
+import { PAGE_INTROS } from "../records/pageIntro";
 import { useRouter } from "../router";
 
 const NEW = "new";
@@ -90,11 +91,17 @@ function Records({ meta, companyId }: { meta: ModelMeta; companyId: string }) {
   };
   const close = () => navigate(path);
   const canDelete = meta.actions?.delete === true;
+  const Intro = PAGE_INTROS[meta.key];
 
   return (
     <>
       <div hidden={opened !== null} className="my-3">
         {saved && <p role="status" className="mb-3 text-success">{t("records.page.saved", { name })}</p>}
+        {Intro && (
+          <Suspense fallback={null}>
+            <Intro key={companyId} companyId={companyId} canCreate={meta.actions?.create === true} reloadKey={reloadKey} onChanged={reload} />
+          </Suspense>
+        )}
         <ListView
           model={model}
           dataSource={dataSource}

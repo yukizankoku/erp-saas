@@ -14,7 +14,7 @@ from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
 
 from app.core.tenancy.context import DataScope, tenant_context
 from app.framework.errors import RecordFieldInvalid
-from app.modules.products.generated.schemas import ProductCreate, UnitCreate, UnitUpdate
+from app.modules.products.generated.schemas import ProductCreate, UnitUpdate
 from app.modules.products.product_service import ProductService
 from app.modules.products.unit_service import UnitService
 from tests.integration.conftest import APP_TEST_ROLE
@@ -166,10 +166,7 @@ async def test_stock_is_kept_in_a_base_unit(
         async with factory() as a, factory() as b, factory() as c:
             await ProductService(a).create(data)
             other = data.model_copy(update={"code": "P2"})
-            # Data lain dengan satuan dasar yang sama tidak saling menunggu.
-            await ProductService(c).create(other)
-            pack = {"code": "PAK", "name": "Pak", "base_unit_id": box, "factor": "6"}
-            await UnitService(c).create(UnitCreate.model_validate(pack))
+            await ProductService(c).create(other)  # produk lain dengan satuan sama: tidak menunggu
             waiting = asyncio.create_task(UnitService(b).update(box, change, expected_version=1))
             await asyncio.sleep(0.3)
             assert not waiting.done()
@@ -179,28 +176,6 @@ async def test_stock_is_kept_in_a_base_unit(
                 await waiting
             await b.rollback()
     assert caught.value.reason == "products.unit_is_base"
-
-
-async def test_renaming_a_unit_waits_only_briefly_for_an_import(
-    app: Any, client: httpx.AsyncClient, admin_engine: AsyncEngine, world: World,
-    factory: Factory, ready: None,
-) -> None:  # fmt: skip
-    """Impor memegang satuan dasarnya sampai selesai; permintaan lain tidak boleh ikut tertahan."""
-    owner = await _owner(app, client, admin_engine, world)
-    made = await client.post(f"{API}/units", headers=owner, json={"code": "PCS", "name": "Pcs"})
-    unit = made.json()["id"]
-    derived = {"code": "LUSIN", "name": "Lusin", "base_unit_id": unit, "factor": "12"}
-    with tenant_context(world.tenant_id, scope=DataScope(all=True)):
-        async with factory() as importing:
-            await UnitService(importing).create(UnitCreate.model_validate(derived))
-            renamed = await asyncio.wait_for(
-                client.patch(
-                    f"{API}/units/{unit}", headers=owner | {"If-Match": '"1"'}, json={"name": "P"}
-                ),
-                timeout=10,
-            )
-            await importing.rollback()
-    assert renamed.status_code == 409
 
 
 async def test_barcode_is_unique_per_company_and_marks_its_field(

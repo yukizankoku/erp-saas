@@ -27,6 +27,7 @@ from app.framework.local_storage import router as local_storage_router
 from app.framework.resource_attachments import register_resource_attachments
 from app.framework.resource_registry import resources
 from app.modules import generated
+from app.modules.accounting.controllers import router as accounting_router
 from app.modules.approval.controllers import router as approval_router
 from app.modules.approval.role_usage import register_approval_role_usage
 from app.modules.attachments.controllers import router as attachments_router
@@ -109,6 +110,7 @@ def create_app() -> FastAPI:
     app.include_router(notifications_router, prefix=settings.api_prefix)
     app.include_router(recycle_router, prefix=settings.api_prefix)
     app.include_router(views_router, prefix=settings.api_prefix)
+    app.include_router(accounting_router, prefix=settings.api_prefix)
     for generated_router in generated.generated_routers():
         app.include_router(generated_router, prefix=settings.api_prefix)
     resources.check()

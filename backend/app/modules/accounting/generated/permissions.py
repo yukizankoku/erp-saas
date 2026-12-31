@@ -1,0 +1,7 @@
+# Dihasilkan scripts/new_module.py dari module.yaml. JANGAN diedit: akan ditulis ulang.
+from app.core.iam.registry import registry
+
+_ACTIONS = ("view", "create", "edit", "delete", "restore", "import", "export")
+
+for _menu in ("account",):
+    registry.register_menu("accounting", _menu, actions=_ACTIONS, label_key=f"accounting.{_menu}")

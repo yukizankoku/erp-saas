@@ -1,0 +1,37 @@
+# Akuntansi (#424, ADR 0023 §4). Kolom `code` dan `company_id` ditambahkan generator (ADR 0021 §3).
+module: accounting
+label: {id: Akuntansi, en: Accounting}
+icon: book
+order: 60
+resources:
+  - name: account
+    plural: accounts
+    label: {id: Akun, en: Account}
+    fields:
+      - {name: name, type: text, required: true, personal: false, label: {id: Nama, en: Name}}
+      # Jenis menentukan letak akun di laporan; kelompoknya (aset, liabilitas, ...) di `account_types.py`.
+      - name: account_type
+        type: select
+        required: true
+        label: {id: Jenis, en: Type}
+        options:
+          cash_bank: {id: Kas dan bank, en: Cash and bank}
+          receivable: {id: Piutang usaha, en: Trade receivables}
+          inventory: {id: Persediaan, en: Inventory}
+          other_current_asset: {id: Aset lancar lain, en: Other current assets}
+          fixed_asset: {id: Aset tetap, en: Fixed assets}
+          other_asset: {id: Aset lain, en: Other assets}
+          payable: {id: Utang usaha, en: Trade payables}
+          other_current_liability: {id: Liabilitas lancar lain, en: Other current liabilities}
+          long_term_liability: {id: Liabilitas jangka panjang, en: Long-term liabilities}
+          equity: {id: Ekuitas, en: Equity}
+          revenue: {id: Pendapatan, en: Revenue}
+          cost_of_sales: {id: Beban pokok penjualan, en: Cost of sales}
+          expense: {id: Beban usaha, en: Operating expenses}
+          other_income: {id: Pendapatan lain, en: Other income}
+          other_expense: {id: Beban lain, en: Other expenses}
+      - {name: parent_id, type: ref, ref: accounting.account, label: {id: Akun induk, en: Parent account}}
+      # Akun kelompok hanya menjumlahkan akun di bawahnya; jurnal tidak bisa memakainya.
+      - {name: is_group, type: bool, label: {id: Akun kelompok, en: Group account}}
+      - {name: is_inactive, type: bool, label: {id: Tidak dipakai lagi, en: Inactive}}
+      - {name: description, type: long_text, max: 1000, personal: false, label: {id: Keterangan, en: Description}}
