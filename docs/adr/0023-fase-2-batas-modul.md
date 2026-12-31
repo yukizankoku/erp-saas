@@ -1,0 +1,75 @@
+# ADR 0023 — Fase 2: batas modul, data bersama, dan jalur jurnal
+
+**Status:** Diusulkan (31 Des 2026) · **Kebutuhan:** PRD §8.1–8.6, §13 Fase 2 · **Issue:** #23 ·
+**Rujukan:** ADR 0004, 0011, 0016, 0018, 0021
+
+## Konteks
+Fase 2 selesai bila penjualan sampai pelunasan dan pembelian sampai pembayaran membentuk jurnal yang benar, dan laporan
+keuangannya seimbang. Itu melibatkan tujuh modul yang saling memakai. Batasnya perlu ditetapkan sebelum tabel pertama
+dibuat, karena memindahkan kepemilikan data antar-modul sesudahnya berarti migrasi data.
+
+## Keputusan
+
+### 1. Modul dan pemilik data
+
+| Modul | Memiliki | Boleh memakai |
+|---|---|---|
+| `products` | kategori, satuan, produk, satuan dan barcode per produk | `org` |
+| `contacts` | pelanggan dan vendor (satu master, MD-01), alamat, termin | `org` |
+| `accounting` | bagan akun, periode, jurnal, pajak, pemetaan akun, **tagihan pelanggan dan vendor** | `org`, `currency`, `contacts`, `products` |
+| `inventory` | lokasi, pergerakan stok, lapisan nilai persediaan, opname | `products`, `accounting` |
+| `purchasing` | permintaan, pesanan pembelian, pencocokan tiga arah | `inventory`, `accounting` |
+| `sales` | daftar harga, penawaran, pesanan penjualan, limit kredit | `inventory`, `accounting` |
+| `finance` | kas dan bank, penerimaan, pembayaran, kas kecil | `accounting` |
+
+- Panahnya satu arah: `accounting` tidak mengenal `sales` atau `inventory`. Modul bawah menyimpan asal dokumen sebagai jenis
+  dan id, tanpa FK dan tanpa membaca tabelnya.
+- Tagihan ada di `accounting`, bukan di `sales` dan `purchasing`: umur piutang, pajak, dan pelunasan memakai satu bentuk.
+  `sales` dan `purchasing` membuatnya lewat service publik.
+- Modul **Kontak** dikembangkan menjadi master partner. Tidak dibuat modul partner kedua.
+
+### 2. Data per perusahaan
+- Produk, kontak, dan semua transaksi milik satu perusahaan. Akun, pajak, dan nilai persediaan berbeda per perusahaan, dan
+  pengguna yang hanya memegang satu perusahaan tidak boleh melihat data perusahaan lain.
+- Kategori dan satuan berlaku untuk seluruh tenant.
+- Tenant dengan beberapa perusahaan menyalin produk lewat ekspor dan impor. Berbagi produk antar-perusahaan ditinjau
+  bersama transaksi antar-perusahaan (CORE-ORG-07, P3).
+
+### 3. Satuan dan konversi
+- Satuan dasar tidak punya induk. Satuan turunan menunjuk satu satuan dasar dan menyebut isinya (`1 lusin = 12 pcs`).
+  Hanya satu tingkat, jadi tidak ada rantai atau siklus.
+- Isi kemasan yang berbeda per produk (`1 karton = 24` untuk produk A, `40` untuk produk B) disimpan di produknya, dan
+  mengalahkan konversi umum.
+- Stok selalu dicatat dalam satuan dasar produk. Dokumen menyimpan satuan, isi, dan jumlah dasarnya saat dibuat, jadi
+  perubahan konversi tidak mengubah dokumen lama.
+
+### 4. Jurnal hanya lewat satu pintu
+- Satu-satunya penulis jurnal otomatis adalah service publik `accounting`, dipanggil **dalam transaksi yang sama** dengan
+  dokumen asalnya: dokumen dan jurnalnya tersimpan bersama atau batal bersama. Event asinkron ditolak untuk ini, karena
+  dokumen bisa terposting tanpa jurnal selama antreannya macet.
+- Service menolak jurnal yang tidak seimbang dalam mata uang fungsional, tanggal di periode terkunci, akun nonaktif, dan
+  asal yang sama dua kali (idempoten per jenis, id, dan kejadian).
+- Modul asal mengirim **peran akun** (mis. piutang, persediaan, PPN keluaran), bukan akunnya. Pemetaan peran ke akun
+  dikonfigurasi per perusahaan, dan bisa dibuat khusus per kategori produk atau pajak.
+- Keseimbangan dan larangan mengubah jurnal terposting juga dijaga trigger database, karena penjaga ORM tidak melihat SQL
+  langsung (ADR 0021 §10).
+- Koreksi hanya lewat jurnal balik.
+
+### 5. Dokumen dengan baris
+Penawaran, pesanan, penerimaan, tagihan, dan jurnal semuanya punya baris. Polanya dibuat sekali di generator dan satu
+komponen isian baris di web, sebelum modul dokumen pertama. Aturan kuncinya sudah ada di ADR 0021 §10.
+
+### 6. Urutan
+Data bersama → akun dan jurnal → dokumen dengan baris → gudang dan nilai persediaan → pembelian → penjualan → kas dan
+pelunasan → cetak, laporan, dan dashboard. Setiap tahap bisa dirilis sendiri. Daftar kerjanya di milestone Fase 2.
+
+## Konsekuensi
+- `accounting` menjadi modul yang paling banyak dipakai: perubahannya wajib menjalankan suite penuh dan review keamanan.
+- Posting menahan kunci lebih lama karena jurnal ditulis dalam transaksi dokumen. Nomor seri tetap diambil paling akhir.
+- Tarif pajak dan template akun perlu diperiksa akuntan sebelum rilis pertama; sistem hanya menyediakan konfigurasinya.
+
+## Alternatif yang ditolak
+- **Produk per tenant dengan pengaturan per perusahaan:** pengguna satu perusahaan melihat produk perusahaan lain, dan setiap
+  aturan harus menggabungkan dua tabel. Manfaatnya baru terasa pada transaksi antar-perusahaan (P3).
+- **Tagihan di `sales` dan `purchasing`:** pelunasan, umur piutang, dan rekap pajak harus menggabungkan dua bentuk data.
+- **Kategori satuan bertingkat** (gaya Odoo): satu konsep lagi untuk pengguna, tanpa kebutuhan yang belum tertutup di §3.
