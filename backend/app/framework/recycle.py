@@ -7,6 +7,10 @@ Deklarasi model (semua opsional, atribut kelas):
   barisnya: ikut terkunci bersama dokumennya (`framework.documents`). Anak yang terhapus oleh
   satu `soft_delete` memakai `delete_batch_id` yang sama; restore induk memulihkan anak dari batch
   itu saja (anak yang dihapus lebih dulu/terpisah tetap di Recycle Bin).
+- `__detail_children__ = ("tabel_anak", ...)`: sama dalam hal hapus/pulih/purge, tetapi datanya
+  rincian master (mis. alamat kontak), bukan baris dokumen: tidak ikut kunci dan persetujuan.
+- `__inherits__ = ("contact_id", ("branch_id",))` (di anak): kolom cakupan yang selalu sama dengan
+  induk; diisi dan diperbarui `ResourceService`.
 - `__posted_statuses__ = frozenset({"posted"})` (+ `__posted_column__`, default `status`) atau
   metode `is_posted()`: record terposting tak boleh dihapus (`record.posted_locked`, 422).
 - `__purge_exempt__ = True`: dikecualikan dari purge (retensi legal, mis. dokumen keuangan/pajak).
@@ -27,7 +31,7 @@ DELETE fisik lewat ORM (`session.delete`) → baris audit `purge` (listener `aft
 """
 
 import logging
-from collections.abc import AsyncIterator, Collection, Iterable, Iterator, Mapping, Sequence
+from collections.abc import AsyncIterator, Collection, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass, field
@@ -171,9 +175,17 @@ def _fk_columns(
     return attrs or None
 
 
+def child_tables(model: type[BaseRecord]) -> tuple[str, ...]:
+    """Tabel anak yang ikut terhapus/pulih: baris dokumen dan rincian master."""
+    return (
+        *getattr(model, "__recycle_children__", ()),
+        *getattr(model, "__detail_children__", ()),
+    )
+
+
 def recycle_children(model: type[BaseRecord]) -> list[tuple[type[BaseRecord], str]]:
-    """Pasangan (model anak, atribut FK) dari `__recycle_children__`; salah konfigurasi → error."""
-    names: Iterable[str] = getattr(model, "__recycle_children__", ())
+    """Pasangan (model anak, atribut FK) dari `child_tables`; salah konfigurasi → error."""
+    names = child_tables(model)
     parent_table = sa.inspect(model).local_table.name
     out: list[tuple[type[BaseRecord], str]] = []
     for name in names:
@@ -203,13 +215,19 @@ def parents_of(model: type[BaseRecord]) -> list[tuple[type[BaseRecord], str]]:
 
 
 def owners_of(model: type[BaseRecord]) -> list[tuple[type[BaseRecord], str]]:
-    """`parents_of` yang mencantumkan `model` di `__recycle_children__`: `model` bagian darinya."""
+    """`parents_of` yang mencantumkan `model` di `__recycle_children__`: `model` barisnya."""
     table: str = model.__tablename__  # type: ignore[attr-defined]
     return [
         (parent, fk_attr)
         for parent, fk_attr in parents_of(model)
         if table in getattr(parent, "__recycle_children__", ())
     ]
+
+
+def _cascade_owners_of(model: type[BaseRecord]) -> list[tuple[type[BaseRecord], str]]:
+    """`parents_of` yang membawa `model` saat dihapus (baris maupun rincian)."""
+    table: str = model.__tablename__  # type: ignore[attr-defined]
+    return [(parent, fk) for parent, fk in parents_of(model) if table in child_tables(parent)]
 
 
 _moving: ContextVar[tuple[BaseRecord, ...]] = ContextVar("recycle_moving", default=())
@@ -233,7 +251,7 @@ def moves_together(model: type[BaseRecord], id: UUID) -> bool:
 def _awaits_parent_purge(model: type[BaseRecord]) -> list[sa.ColumnElement[bool]]:
     """Baris yang terhapus sebatch dengan induk yang masih di bin: hanya ikut purge induknya."""
     out: list[sa.ColumnElement[bool]] = []
-    for parent_model, fk_attr in owners_of(model):
+    for parent_model, fk_attr in _cascade_owners_of(model):
         parent = aliased(parent_model)
         out.append(
             sa.exists().where(
@@ -1033,6 +1051,7 @@ __all__ = [
     "RecycleBinService",
     "RestoreOutcome",
     "can_be_posted",
+    "child_tables",
     "collect_cascade",
     "enqueue_purge_job",
     "ensure_deletable",

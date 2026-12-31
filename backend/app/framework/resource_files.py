@@ -78,7 +78,10 @@ class ResourceImport:
         self.examples = self.resource.examples
         self.references = references_of(self.resource.model)
         in_company = "company_id" in self.references
-        self.keys: tuple[str, ...] = ("company_id", "code") if in_company else ("code",)
+        # Rincian (`__inherits__`) tidak pindah induk: induknya ikut jadi kunci pencocok.
+        inherits = getattr(self.resource.model, "__inherits__", None)
+        parent = () if inherits is None else (inherits[0],)
+        self.keys: tuple[str, ...] = ("company_id", *parent, "code") if in_company else ("code",)
         active = access.company_id if in_company else None
         self.defaults: Mapping[str, Any] = {} if active is None else {"company_id": active}
         self._targets: dict[str, _Lookup] = {}

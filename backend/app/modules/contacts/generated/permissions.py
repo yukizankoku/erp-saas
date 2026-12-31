@@ -6,5 +6,8 @@ _ACTIONS = ("view", "create", "edit", "delete", "restore", "import", "export")
 for _menu in (
     "category",
     "contact",
+    "address",
+    "person",
+    "payment_term",
 ):
     registry.register_menu("contacts", _menu, actions=_ACTIONS, label_key=f"contacts.{_menu}")

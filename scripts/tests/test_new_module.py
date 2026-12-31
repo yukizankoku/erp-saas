@@ -23,6 +23,9 @@ TARGETS = {
     "org.branch": Target(table="branches", in_company=True, module="org"),
     "contacts.category": Target(table="contacts_categories", in_company=False, module="contacts"),
     "contacts.contact": Target(table="contacts", in_company=True, module="contacts"),
+    "contacts.payment_term": Target(
+        table="contacts_payment_terms", in_company=False, module="contacts"
+    ),
 }
 
 
@@ -146,7 +149,7 @@ def test_a_record_must_carry_the_branch_of_what_it_points_to() -> None:
         {"name": "name", "type": "text", "required": True, "personal": False, "label": label},
         {"name": "contact_id", "type": "ref", "ref": "contacts.contact", "label": label},
     ]
-    address = {"name": "address", "plural": "addresses", "label": label, "fields": fields}
+    address = {"name": "site", "plural": "sites", "label": label, "fields": fields}
     data["resources"].append(address)
     targets = TARGETS | {
         "contacts.contact": TARGETS["contacts.contact"].model_copy(
@@ -182,3 +185,60 @@ def test_translations_are_added_but_never_overwritten(tmp_path: Path) -> None:
     assert catalog["menu.contacts"] == "Buku alamat"
     assert catalog["enum.contacts.contact.kind.supplier"] == "Supplier"
     assert new_module.add_i18n(tmp_path, keys) == 0
+
+
+def _with_child(**change: Any) -> dict[str, Any]:
+    data: dict[str, Any] = copy.deepcopy(EXAMPLE)
+    address = next(r for r in data["resources"] if r["name"] == "address")
+    address.update(change)
+    return data
+
+
+def test_a_child_resource_follows_its_parent() -> None:
+    spec = ModuleSpec.model_validate(EXAMPLE)
+    files = generated_files(spec, TARGETS)
+    models = files["modules/contacts/generated/models.py"]
+    assert "__inherits__ = ('contact_id', ('branch_id', ))" in models
+    assert "__detail_children__ = (" in models
+    assert "__recycle_children__" not in models  # bukan baris dokumen
+    classes = {
+        node.name: {
+            n.target.id for n in node.body
+            if isinstance(n, ast.AnnAssign) and isinstance(n.target, ast.Name)
+        }
+        for node in ast.parse(files["modules/contacts/generated/schemas.py"]).body
+        if isinstance(node, ast.ClassDef)
+    }  # fmt: skip
+    assert "branch_id" not in classes["AddressCreate"] | classes["AddressUpdate"]
+    assert "contact_id" in classes["AddressCreate"] - classes["AddressUpdate"]
+    assert "branch_id" in classes["AddressRead"]
+
+
+@pytest.mark.parametrize(
+    ("change", "message"),
+    [
+        ({"parent": "nothing"}, "another resource"),
+        ({"parent": "address"}, "another resource"),
+        ({"parent": "payment_term"}, "scope company"),
+        ({"parent": "category"}, "scope company"),
+        ({"scope": "tenant"}, "scope company"),
+    ],
+)
+def test_a_bad_parent_is_refused(change: dict[str, Any], message: str) -> None:
+    with pytest.raises(ValidationError, match=message):
+        ModuleSpec.model_validate(_with_child(**change))
+
+
+def test_a_child_needs_one_required_link_and_no_branch_of_its_own() -> None:
+    data = _with_child()
+    fields = next(r for r in data["resources"] if r["name"] == "address")["fields"]
+    link = next(f for f in fields if f["name"] == "contact_id")
+    link["required"] = False
+    with pytest.raises(ValidationError, match="required field"):
+        ModuleSpec.model_validate(data)
+    link["required"] = True
+    fields.append(
+        {"name": "branch_id", "type": "ref", "ref": "org.branch", "label": {"id": "C", "en": "B"}}
+    )
+    with pytest.raises(ValidationError, match="come from `parent`"):
+        ModuleSpec.model_validate(data)

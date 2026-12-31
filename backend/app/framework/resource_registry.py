@@ -15,6 +15,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.tenancy.session import ensure_tenant_bound
 from app.framework.approval import spec_of
 from app.framework.errors import RecordReferenceInvalid
+from app.framework.recycle import child_tables
 from app.framework.scope import company_of, scope_columns
 from app.framework.ui_meta import ModelUI
 
@@ -111,6 +112,24 @@ class ResourceRegistry:
                         f"{key}.{column}: {target!r} is limited by {sorted(finer)}, "
                         f"so {key!r} needs a column in __scope_columns__ for it"
                     )
+            self._check_inherits(key, resource)
+
+    def _check_inherits(self, key: str, resource: Resource) -> None:
+        """`__inherits__`: kolom warisan hanya ditulis sistem, induknya tetap, dan induk membawa
+        rinciannya saat dihapus. Tanpa ini cabang rincian bisa berbeda dari cabang induknya."""
+        inherits = getattr(resource.model, "__inherits__", None)
+        if inherits is None:
+            return
+        link, columns = inherits
+        parent = self.require(references_of(resource.model)[link]).model
+        if resource.model.__tablename__ not in getattr(parent, "__detail_children__", ()):
+            raise ValueError(f"{key}: {parent.__name__}.__detail_children__ must list it")
+        create, update = resource.ui.create_schema, resource.ui.update_schema
+        written = {n for s in (create, update) if s for n in s.model_fields}
+        if set(columns) & written or (update and link in update.model_fields):
+            raise ValueError(f"{key}: inherited columns and {link!r} cannot be written by clients")
+        if set(columns) != set(scope_columns(parent).values()) - {"company_id"}:
+            raise ValueError(f"{key}: inherit every branch and warehouse column of its parent")
 
 
 resources = ResourceRegistry()
@@ -177,7 +196,7 @@ async def used_by(session: AsyncSession, key: str, record_id: UUID) -> list[str]
     memegang `FOR KEY SHARE` (`referenced`), jadi rujukan baru tidak lolos di antaranya."""
     tenant_id = await ensure_tenant_bound(session)
     target = resources.require(key).model
-    together = frozenset(getattr(target, "__recycle_children__", ()))
+    together = frozenset(child_tables(target))
     checks: list[tuple[str, sa.ColumnElement[bool]]] = []
     for other in resources:
         model = resources.require(other).model

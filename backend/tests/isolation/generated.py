@@ -37,7 +37,8 @@ async def _body(
     if "company_id" in fields:
         body["company_id"] = str(env.world.company_x)
     for column, key in references_of(resource.model).items():
-        if column != "company_id" and fields[column].is_required():
+        # Kolom warisan (`__inherits__`) tidak ada di input.
+        if column != "company_id" and column in fields and fields[column].is_required():
             body[column] = str(await _create(session, resources.require(key), env))
     return body
 
@@ -120,6 +121,14 @@ def _specs(resource: Resource) -> dict[RouteKey, IsolationSpec]:
             sql = sa.text("SELECT code FROM companies WHERE id = :i")
             async with env.admin.connect() as conn:
                 cells["company_id"] = await conn.scalar(sql, {"i": env.world.company_x})
+        if inherits := getattr(resource.model, "__inherits__", None):
+            target = resources.require(references_of(resource.model)[inherits[0]]).model
+            sql = sa.text(
+                f"SELECT p.code FROM {target.__tablename__} p JOIN {table} c "  # noqa: S608
+                f"ON c.{inherits[0]} = p.id WHERE c.id = :i"
+            )
+            async with env.admin.connect() as conn:
+                cells[inherits[0]] = await conn.scalar(sql, {"i": made[-1]})
         text = f"{','.join(cells)}\n{','.join(cells.values())}\n"
         ids = (str(made[-1]),)
         params = {"dry_run": "false"}
@@ -128,6 +137,7 @@ def _specs(resource: Resource) -> dict[RouteKey, IsolationSpec]:
     refers = in_company or any(
         resource.ui.create_schema.model_fields[c].is_required()
         for c in references_of(resource.model)
+        if c in resource.ui.create_schema.model_fields
     )
     item = f"{base}/{{{menu}_id}}"
     perms = tuple(f"{module}.{menu}.{a}" for a in ("view", "create", "edit"))

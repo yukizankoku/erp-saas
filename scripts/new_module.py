@@ -129,6 +129,9 @@ class ResourceSpec(_Strict):
     title: Name = "name"
     numbering: bool = False  # `code` kosong = nomor dari seri penomoran `<modul>.<sumber daya>`
     approval: ApprovalOptions | None = None  # `{}` = bisa diajukan, tanpa nominal
+    # Data rincian milik sumber daya lain di modul ini (ADR 0021 §3): ikut hapus/pulih, dan
+    # mewarisi cabang/gudang induknya.
+    parent: Name | None = None
     fields: tuple[FieldSpec, ...] = Field(min_length=1, max_length=60)
 
     @model_validator(mode="after")
@@ -203,7 +206,38 @@ class ModuleSpec(_Strict):
         for resource in self.resources:
             if len(self.table(resource)) > 40:
                 raise ValueError(f"table name {self.table(resource)!r} is longer than 40")
+            if resource.parent is not None:
+                self._check_parent(resource)
         return self
+
+    def _check_parent(self, r: ResourceSpec) -> None:
+        parent = next((p for p in self.resources if p.name == r.parent), None)
+        if parent is None or parent is r or parent.parent is not None:
+            raise ValueError(f"{r.name}: `parent` must be another resource without a parent")
+        if not (r.in_company and parent.in_company):
+            raise ValueError(f"{r.name}: `parent` needs scope company on both")
+        links = [f for f in r.fields if f.ref == self.key(parent)]
+        if len(links) != 1 or not links[0].required:
+            raise ValueError(f"{r.name}: one required field must point to {self.key(parent)!r}")
+        if any(f.ref in SCOPE_REFS for f in r.fields):
+            raise ValueError(f"{r.name}: branch and warehouse come from `parent`, do not add them")
+        if r.approval is not None:
+            raise ValueError(f"{r.name}: a child of `parent` cannot have its own approval")
+
+    def parent_column(self, r: ResourceSpec) -> str | None:
+        """Kolom rujukan ke induk (`parent`)."""
+        if r.parent is None:
+            return None
+        return next(f.name for f in r.fields if f.ref == f"{self.module}.{r.parent}")
+
+    def inherited(self, r: ResourceSpec) -> tuple[FieldSpec, ...]:
+        """Field cakupan milik induk: kolomnya ada di anak, tetapi diisi sistem, bukan klien."""
+        return tuple(
+            f for p in self.resources if p.name == r.parent for f in p.fields if f.ref in SCOPE_REFS
+        )
+
+    def children(self, r: ResourceSpec) -> tuple[ResourceSpec, ...]:
+        return tuple(c for c in self.resources if c.parent == r.name)
 
     def table(self, r: ResourceSpec) -> str:
         return r.plural if r.plural == self.module else f"{self.module}_{r.plural}"
@@ -295,6 +329,11 @@ def _read(f: FieldSpec) -> str:
     return f"    {f.name}: {python}{optional}{label}"
 
 
+def _read_lines(spec: ModuleSpec, r: ResourceSpec) -> list[str]:
+    lines = [_read(f) for f in (*r.fields, *spec.inherited(r))]
+    return lines + ["    approval_status: str"] * bool(r.approval)
+
+
 def render_schemas(spec: ModuleSpec) -> str:
     out = [
         HEADER + "from datetime import date\nfrom typing import Literal\nfrom uuid import UUID\n",
@@ -309,6 +348,8 @@ def render_schemas(spec: ModuleSpec) -> str:
             code = f"str | None = Field(default=None, {limits})"
         company = "    company_id: UUID\n" if r.in_company else ""
         nullable = [f.name for f in r.fields if not f.required and f.type != "bool"]
+        link = spec.parent_column(r)  # rincian tidak pindah induk
+        editable = [f for f in r.fields if f.name != link]
         out.append(f"""
 class {r.cls}Create(CleanInput):
 {company}    code: {code}
@@ -320,13 +361,13 @@ class {r.cls}Update(PatchInput):
     nullable = frozenset({_tuple(nullable)})
 
     code: str | None = Field(default=None, {limits})
-{chr(10).join(_input(f, patch=True) for f in r.fields)}
+{chr(10).join(_input(f, patch=True) for f in editable)}
     custom_fields: CustomFieldsIn | None = None
 
 
 class {r.cls}Read(RecordRead):
 {company}    code: str
-{chr(10).join([_read(f) for f in r.fields] + ["    approval_status: str"] * bool(r.approval))}
+{chr(10).join(_read_lines(spec, r))}
 
 
 class {r.cls}Page(ListPage):
@@ -337,7 +378,8 @@ class {r.cls}Page(ListPage):
 
 def _model(spec: ModuleSpec, r: ResourceSpec, targets: dict[str, Target]) -> str:
     key, table = spec.key(r), spec.table(r)
-    refs = [f for f in r.fields if f.ref is not None]
+    fields = (*r.fields, *spec.inherited(r))
+    refs = [f for f in fields if f.ref is not None]
     company = ["company_id"] if r.in_company else []
     prefix = ", ".join(repr(c) for c in ["tenant_id", *company])
     named = "_".join(["tenant_id", *company])
@@ -345,8 +387,8 @@ def _model(spec: ModuleSpec, r: ResourceSpec, targets: dict[str, Target]) -> str
     scope |= {SCOPE_REFS[f.ref]: f.name for f in refs if f.ref in SCOPE_REFS}
     ui = {"company_id": 'FieldUI(ref="org.company")'} if r.in_company else {}
     ui |= {f.name: f'FieldUI(ref="{f.ref}")' for f in refs}
-    ui |= {f.name: 'FieldUI(widget="textarea")' for f in r.fields if f.type == "long_text"}
-    ui |= {f.name: 'FieldUI(type="money")' for f in r.fields if f.type == "money"}
+    ui |= {f.name: 'FieldUI(widget="textarea")' for f in fields if f.type == "long_text"}
+    ui |= {f.name: 'FieldUI(type="money")' for f in fields if f.type == "money"}
     args = [f'custom_fields_gin("{table}")']
     if r.in_company:
         args.append('tenant_fk("companies", "company_id", ondelete="RESTRICT")')
@@ -367,7 +409,7 @@ def _model(spec: ModuleSpec, r: ResourceSpec, targets: dict[str, Target]) -> str
         else:
             args.append(f'tenant_fk("{target.table}", "{f.name}", ondelete="RESTRICT")')
         args.append(f'Index("ix_{table}_{f.name}", {prefix}, "{f.name}")')
-    for f in r.fields:
+    for f in fields:
         if f.type == "select":
             allowed = ", ".join(f"'{o}'" for o in f.options)
             parts = textwrap.wrap(f"{f.name} IN ({allowed})", 80)  # pilihan banyak: baris ≤ 100
@@ -383,7 +425,7 @@ def _model(spec: ModuleSpec, r: ResourceSpec, targets: dict[str, Target]) -> str
             )
     columns_sql = ["    company_id: Mapped[UUID] = tenant_fk_column()"] if r.in_company else []
     columns_sql.append(f"    code: Mapped[str] = mapped_column(String({r.code_max}))")
-    for f in r.fields:
+    for f in fields:
         annotation, column = _column(f)
         columns_sql.append(f"    {f.name}: Mapped[{annotation}] = {column}")
     marks = "\n    __numbered__ = True" if r.numbering else ""
@@ -400,6 +442,12 @@ def _model(spec: ModuleSpec, r: ResourceSpec, targets: dict[str, Target]) -> str
         )
     if personal := ", ".join(repr(f.name) for f in r.fields if f.personal):
         marks += f"\n    __audit_personal__: ClassVar[frozenset[str]] = frozenset({{{personal}}})"
+    if children := spec.children(r):
+        tables = _tuple(spec.table(c) for c in children)
+        marks += f"\n    __detail_children__ = {tables}"
+    if link := spec.parent_column(r):
+        inherited = _tuple(f.name for f in spec.inherited(r))
+        marks += f"\n    __inherits__ = ({link!r}, {inherited})"
     lookups = tuple(dict.fromkeys(["code", r.title, *(f.name for f in r.fields if f.unique)]))
     listed = ["code", *[f.name for f in r.fields if f.type != "long_text"][:5]]
     status = ["approval_status"] * bool(r.approval)
@@ -512,7 +560,7 @@ def _routes(spec: ModuleSpec, r: ResourceSpec) -> str:
     key, cls, one, many = spec.key(r), r.cls, r.name, r.plural
     path = "/" + many.replace("_", "-")
     parents = [*(["company_id"] if r.in_company else [])]
-    parents += [f.name for f in r.fields if f.type == "ref"]
+    parents += [f.name for f in (*r.fields, *spec.inherited(r)) if f.type == "ref"]
     query = "".join(f"    {p}: UUID | None = None,\n" for p in parents)
     given = "".join(f", {p}={p}" for p in parents)
     match = "    match_active_company(access, body.company_id)\n" if r.in_company else ""
@@ -659,10 +707,10 @@ async def submit_{one}(
 """
 
 
-def labels_of(r: ResourceSpec) -> dict[str, tuple[str, str]]:
+def labels_of(spec: ModuleSpec, r: ResourceSpec) -> dict[str, tuple[str, str]]:
     names = (["company_id"] if r.in_company else []) + ["code"]
     out = {n: SYSTEM_LABELS[n] for n in names}
-    out |= {f.name: (f.label.id, f.label.en) for f in r.fields}
+    out |= {f.name: (f.label.id, f.label.en) for f in (*r.fields, *spec.inherited(r))}
     status = ["approval_status"] * bool(r.approval)
     return out | {n: SYSTEM_LABELS[n] for n in (*status, "created_at", "updated_at")}
 
@@ -697,7 +745,7 @@ def render_resources(spec: ModuleSpec) -> str:
         examples = {"code": "CTH"} | {f.name: e for f in r.fields if (e := example_of(f))}
         out.append(
             f"\nresources.register(Resource({spec.key(r)!r}, {r.cls}Service, "
-            f"{labels_of(r)!r}, {examples!r}))\n"
+            f"{labels_of(spec, r)!r}, {examples!r}))\n"
             f"customizable.register({spec.key(r)!r}, {r.cls}Service.repository.model, "
             f"{r.cls}Service.repository)\n"
         )
@@ -821,7 +869,7 @@ def i18n_keys(spec: ModuleSpec) -> dict[str, tuple[str, str]]:
         key, pair = spec.key(r), (r.label.id, r.label.en)
         out[f"audit.entity.{spec.table(r)}"] = pair  # Log Audit dan Recycle Bin memakai nama tabel
         out |= {f"menu.{key}": pair, key: pair, f"model.{key}": pair, f"model.{key}.plural": pair}
-        out |= {f"field.{key}.{n}": label for n, label in labels_of(r).items()}
+        out |= {f"field.{key}.{n}": label for n, label in labels_of(spec, r).items()}
         for f in r.fields:
             out |= {f"enum.{key}.{f.name}.{o}": (v.id, v.en) for o, v in f.options.items()}
     for p in spec.pages:
@@ -884,13 +932,14 @@ def known_targets(backend: Path, specs: list[ModuleSpec]) -> dict[str, Target]:
                 table=spec.table(r),
                 in_company=r.in_company,
                 module=spec.module,
-                limited_by=limits_of(r),
+                limited_by=limits_of(spec, r),
             )
     return found
 
 
-def limits_of(r: ResourceSpec) -> frozenset[str]:
-    return frozenset(SCOPE_REFS[f.ref] for f in r.fields if f.ref in SCOPE_REFS)
+def limits_of(spec: ModuleSpec, r: ResourceSpec) -> frozenset[str]:
+    fields = (*r.fields, *spec.inherited(r))
+    return frozenset(SCOPE_REFS[f.ref] for f in fields if f.ref in SCOPE_REFS)
 
 
 def check_targets(spec: ModuleSpec, targets: dict[str, Target]) -> None:
@@ -906,7 +955,7 @@ def check_targets(spec: ModuleSpec, targets: dict[str, Target]) -> None:
                     "which belongs to one company"
                 )
             limits = targets[f.ref].limited_by
-            if limits and f.ref not in SCOPE_REFS and not limits & limits_of(r):
+            if limits and f.ref not in SCOPE_REFS and not limits & limits_of(spec, r):
                 raise SystemExit(
                     f"{spec.key(r)}.{f.name}: {f.ref!r} is limited by {sorted(limits)}; "
                     "add a field that points to the same branch or warehouse"

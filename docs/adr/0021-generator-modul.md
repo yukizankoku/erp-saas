@@ -59,6 +59,11 @@ sumber daya hasil generate. Rute tambahan yang ditulis tangan tetap wajib punya 
 - `personal: true` WAJIB untuk field berisi data pribadi atau catatan bebas tentang orang: nilainya tidak ditulis ke log
   audit, yang tidak bisa dihapus (ADR 0010 §6). Setiap field teks harus menyatakan `personal`, `true` maupun `false`;
   begitu juga tipe lain yang namanya lazim untuk data pribadi (tanggal lahir, gaji, agama, dst.).
+- `parent: <sumber daya>` (satu tingkat, sesama modul, keduanya ber-company, #422) menjadikan sumber daya data rincian
+  master, mis. alamat kontak. Butuh tepat satu field `ref` wajib ke induk, yang tidak bisa diubah setelah dibuat. Cabang/gudang
+  tidak ditulis di spesifikasi: diwarisi dari induk (`__inherits__`), tidak diterima dari klien, dan ikut berubah dalam
+  transaksi yang sama. Hapus, pulih, dan purge induk membawanya (`__detail_children__`). Ini BUKAN baris dokumen (§10):
+  mengubahnya tidak menyentuh versi atau persetujuan induk, jadi jangan dipakai untuk isi dokumen.
 
 ### 4. Rujukan antar-modul, impor, dan ekspor
 Modul pemilik mendaftarkan sumber dayanya sekali: `resources.register(Resource(key, service, labels, examples))`
