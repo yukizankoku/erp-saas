@@ -28,9 +28,10 @@ resources:
         options:
           store: {id: Toko, en: Store}
           online: {id: Daring, en: Online}
-      - {name: total, type: money, label: {id: Total, en: Total}}
+      - {name: reference, type: text, max: 40, unique: true, personal: false, label: {id: Referensi, en: Reference}}
+      - {name: total, type: money, min: 0, label: {id: Total, en: Total}}
       - {name: quantity, type: quantity, label: {id: Jumlah, en: Quantity}}
-      - {name: rate, type: rate, label: {id: Kurs, en: Rate}}
+      - {name: rate, type: rate, above: 0, label: {id: Kurs, en: Rate}}
       - {name: lines, type: integer, label: {id: Baris, en: Lines}}
       - {name: due, type: date, label: {id: Jatuh tempo, en: Due}}
       - {name: is_urgent, type: bool, label: {id: Mendesak, en: Urgent}}

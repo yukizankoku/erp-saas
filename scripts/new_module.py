@@ -74,6 +74,9 @@ class FieldSpec(_Strict):
     max: int = Field(default=200, ge=1, le=5000)
     options: dict[Name, Label] = Field(default_factory=dict)
     ref: str | None = Field(default=None, pattern=r"^[a-z][a-z0-9_]*\.[a-z][a-z0-9_]*$")
+    unique: bool = False  # tidak boleh kembar di antara data aktif (per company atau tenant)
+    min: int | None = Field(default=None, ge=-1_000_000_000, le=1_000_000_000)  # boleh sama
+    above: int | None = Field(default=None, ge=-1_000_000_000, le=1_000_000_000)  # harus lebih
     personal: bool | None = None  # True = nilainya tidak ditulis ke log audit (ADR 0010 §6)
 
     @model_validator(mode="after")
@@ -89,6 +92,16 @@ class FieldSpec(_Strict):
         if self.type == "bool" and self.required:
             raise ValueError(f"{self.name}: a bool always has a value; remove `required`")
         text = self.type in ("text", "long_text")
+        if self.unique and self.type != "text":
+            raise ValueError(f"{self.name}: `unique` is only for type text")
+        if self.min is not None or self.above is not None:
+            if self.type != "integer" and self.type not in DECIMALS:
+                raise ValueError(f"{self.name}: `min` and `above` are only for numbers")
+            if self.min is not None and self.above is not None:
+                raise ValueError(f"{self.name}: use `min` or `above`, not both")
+        if self.unique and self.personal:
+            # 409/422 "sudah dipakai" memberi tahu bahwa nilai pribadi itu ada di data lain.
+            raise ValueError(f"{self.name}: a personal field cannot be `unique`")
         if self.personal is None and (text or PERSONAL_NAME.search(self.name)):
             raise ValueError(f"{self.name}: state `personal: true` or `personal: false`")
         return self
@@ -210,6 +223,13 @@ def _column(f: FieldSpec) -> tuple[str, str]:
     return annotation, f"mapped_column({sql}{default})"
 
 
+def _lowest(f: FieldSpec) -> str | None:
+    """Batas bawah Pydantic dari `min`/`above`; pasangannya CHECK di tabel."""
+    if f.above is not None:
+        return f"gt={f.above}"
+    return None if f.min is None else f"ge={f.min}"
+
+
 def _input(f: FieldSpec, *, patch: bool) -> str:
     python = {
         "integer": "int",
@@ -222,11 +242,13 @@ def _input(f: FieldSpec, *, patch: bool) -> str:
     }.get(f.type, "DecimalIn")
     limits = []
     if f.type in ("text", "long_text"):
-        limits = ["min_length=1"] * f.required + [f"max_length={f.max}"]
+        # `unique`: teks kosong akan dianggap kembar; kosongkan dengan null.
+        limits = ["min_length=1"] * (f.required or f.unique) + [f"max_length={f.max}"]
     elif f.type == "integer":
-        limits = ["ge=-2147483648", "le=2147483647"]
+        limits = [_lowest(f) or "ge=-2147483648", "le=2147483647"]
     elif f.type in DECIMALS:
         limits = ["max_digits=20", f"decimal_places={DECIMALS[f.type]}"]
+        limits = [lowest, *limits] if (lowest := _lowest(f)) else limits
     if f.type == "bool" and not patch:
         return f"    {f.name}: bool = False"
     if f.required and not patch:
@@ -320,6 +342,14 @@ def _model(spec: ModuleSpec, r: ResourceSpec, targets: dict[str, Target]) -> str
         if f.type == "select":
             allowed = ", ".join(f"'{o}'" for o in f.options)
             args.append(f'CheckConstraint("{f.name} IN ({allowed})", name="{f.name}")')
+        if f.min is not None or f.above is not None:
+            limit = f">= {f.min}" if f.above is None else f"> {f.above}"
+            args.append(f'CheckConstraint("{f.name} {limit}", name="{f.name}")')
+        if f.unique:
+            args.append(
+                f'Index("uq_{table}_{named}_{f.name}", {prefix}, "{f.name}", unique=True, '
+                "postgresql_where=NOT_DELETED)"
+            )
     columns_sql = ["    company_id: Mapped[UUID] = tenant_fk_column()"] if r.in_company else []
     columns_sql.append(f"    code: Mapped[str] = mapped_column(String({r.code_max}))")
     for f in r.fields:
@@ -339,6 +369,7 @@ def _model(spec: ModuleSpec, r: ResourceSpec, targets: dict[str, Target]) -> str
         )
     if personal := ", ".join(repr(f.name) for f in r.fields if f.personal):
         marks += f"\n    __audit_personal__: ClassVar[frozenset[str]] = frozenset({{{personal}}})"
+    lookups = tuple(dict.fromkeys(["code", r.title, *(f.name for f in r.fields if f.unique)]))
     listed = ["code", *[f.name for f in r.fields if f.type != "long_text"][:5]]
     status = ["approval_status"] * bool(r.approval)
     return f"""
@@ -347,7 +378,7 @@ class {r.cls}(BaseRecord, Base):
     __custom_fields_model__: ClassVar[str] = "{key}"
     __recyclable__ = True{marks}
     __attachment_parent__ = "{key}"
-    __recycle_search__ = ("code", "{r.title}")
+    __recycle_search__ = {lookups!r}
     __recycle_permissions__: ClassVar[dict[str, str]] = {{
         "view": "{key}.view", "delete": "{key}.delete",
     }}
@@ -360,7 +391,7 @@ class {r.cls}(BaseRecord, Base):
         endpoints=Endpoints(base="{spec.route(r)}"),
         title_field="{r.title}",
         list_columns={_tuple(dict.fromkeys(["code", r.title, *listed, *status]))},
-        searchable=("code", "{r.title}"),
+        searchable={lookups!r},
         sortable=("code",),
         filterable={_tuple([*company, *(f.name for f in refs), *status])},
         fields={{{", ".join(f"{k!r}: {v}" for k, v in ui.items())}}},

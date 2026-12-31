@@ -5,9 +5,16 @@ from fastapi import APIRouter
 
 from app.core.modules.manifest import ModuleManifest
 from app.modules.contacts.generated.manifest import manifest as _contacts
+from app.modules.products.generated.manifest import manifest as _products
 
-GENERATED_MODULES: tuple[str, ...] = ("contacts",)
-GENERATED_MANIFESTS: tuple[ModuleManifest, ...] = (_contacts,)
+GENERATED_MODULES: tuple[str, ...] = (
+    "contacts",
+    "products",
+)
+GENERATED_MANIFESTS: tuple[ModuleManifest, ...] = (
+    _contacts,
+    _products,
+)
 
 
 def load_models() -> None:

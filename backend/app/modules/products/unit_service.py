@@ -1,0 +1,64 @@
+"""Aturan bisnis products.unit: satuan dasar dan turunannya, satu tingkat (ADR 0023 §3)."""
+
+from collections.abc import Mapping
+from typing import Any
+from uuid import UUID
+
+import sqlalchemy as sa
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.core.tenancy.session import ensure_tenant_bound
+from app.framework.errors import RecordFieldInvalid
+from app.framework.resource import ResourceService
+from app.modules.products.generated.models import Product, Unit
+from app.modules.products.generated.repositories import UnitRepository
+from app.modules.products.generated.schemas import UnitCreate, UnitUpdate
+
+
+class UnitService(ResourceService[Unit, UnitCreate, UnitUpdate]):
+    """`1 lusin = 12 pcs`: lusin menunjuk satuan dasar pcs dengan isi 12. Satuan turunan tidak bisa
+    menjadi dasar satuan lain, jadi konversi tidak pernah berantai atau berputar."""
+
+    repository = UnitRepository
+
+    async def validate(self, values: Mapping[str, Any], record: Unit | None) -> None:
+        if record is not None and not {"base_unit_id", "factor"} & set(values):
+            return
+        base_id: UUID | None = values.get("base_unit_id", record and record.base_unit_id)
+        factor = values.get("factor", record and record.factor)
+        if base_id is None:
+            if factor is not None:
+                raise RecordFieldInvalid("factor", "products.factor_without_base")
+            return
+        if factor is None:
+            raise RecordFieldInvalid("factor", "products.factor_required")
+        if record is None or base_id != record.base_unit_id:
+            await self._ensure_base(base_id, record)
+
+    async def _ensure_base(self, base_id: UUID, record: Unit | None) -> None:
+        """Kedua satuan dikunci seurutan id: tanpa itu, dua perubahan bersamaan bisa saling
+        menjadikan satuan yang lain sebagai dasarnya."""
+        ids = {base_id} if record is None else {base_id, record.id}
+        locked = {i: await self.records.locked(i) for i in sorted(ids)}
+        base = locked[base_id]
+        if base is None or base.base_unit_id is not None or (record and base_id == record.id):
+            raise RecordFieldInvalid("base_unit_id", "products.base_unit_invalid")
+        if record is not None and await self._used_as_base(record.id):
+            raise RecordFieldInvalid("base_unit_id", "products.unit_is_base")
+
+    async def _used_as_base(self, unit_id: UUID) -> bool:
+        """Dasar satuan lain atau satuan stok produk. Seluruh tenant, termasuk isi Recycle Bin:
+        bila dipulihkan, data itu kembali memakai satuan ini."""
+        tenant_id = await ensure_tenant_bound(self.session)
+        derived = sa.exists().where(Unit.tenant_id == tenant_id, Unit.base_unit_id == unit_id)
+        stocked = sa.exists().where(Product.tenant_id == tenant_id, Product.unit_id == unit_id)
+        return bool(await self.session.scalar(sa.select(sa.or_(derived, stocked))))
+
+
+async def ensure_base_unit(session: AsyncSession, unit_id: UUID, field: str) -> None:
+    """Satuan stok harus satuan dasar. `FOR SHARE`: satuannya tidak bisa menjadi turunan sampai
+    transaksi ini selesai, sedangkan produk lain dengan satuan yang sama tidak saling menunggu."""
+    stmt = UnitRepository(session).select().where(Unit.id == unit_id).with_for_update(read=True)
+    unit = (await session.scalars(stmt.execution_options(populate_existing=True))).one_or_none()
+    if unit is None or unit.base_unit_id is not None:
+        raise RecordFieldInvalid(field, "products.stock_unit_invalid")

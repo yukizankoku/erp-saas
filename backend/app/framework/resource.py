@@ -22,7 +22,13 @@ from app.framework.custom_fields.errors import NotFilterable
 from app.framework.custom_fields.service import CustomFieldService
 from app.framework.custom_fields.visibility import FieldAudience
 from app.framework.documents import document_owners, lock_documents_of
-from app.framework.errors import CodeConflict, RecordInUse, RecordNotFound, VersionConflict
+from app.framework.errors import (
+    CodeConflict,
+    RecordFieldInvalid,
+    RecordInUse,
+    RecordNotFound,
+    VersionConflict,
+)
 from app.framework.list_query import (
     DEFAULT_LIST_PARAMS,
     ListParams,
@@ -32,6 +38,7 @@ from app.framework.list_query import (
 )
 from app.framework.plan_quota import prepare_quota_lock
 from app.framework.record import BaseRecord
+from app.framework.recycle import violation
 from app.framework.repository import UNIQUE_VIOLATION, TenantRepository
 from app.framework.resource_registry import (
     check_references,
@@ -44,14 +51,27 @@ from app.framework.resource_schemas import RecordRead
 from app.framework.scope import scope_columns
 
 
-async def saved[T](write: Awaitable[T]) -> T:
-    """Jalankan penulisan; kode yang sudah dipakai record aktif lain → 409 `CodeConflict`."""
+async def saved[T](write: Awaitable[T], model: type[BaseRecord] | None = None) -> T:
+    """Jalankan penulisan. Kode yang sudah dipakai record aktif lain → 409 `CodeConflict`; nilai
+    field lain yang wajib unik di `model` → 422 yang menunjuk field itu."""
     try:
         return await write
     except IntegrityError as exc:
-        if getattr(exc.orig, "sqlstate", None) == UNIQUE_VIOLATION:
-            raise CodeConflict() from exc
-        raise
+        if getattr(exc.orig, "sqlstate", None) != UNIQUE_VIOLATION:
+            raise
+        field = _unique_field(model, violation(exc, "constraint_name"))
+        if field is not None and field != "code":
+            raise RecordFieldInvalid(field, "record.value_taken") from exc
+        raise CodeConflict() from exc
+
+
+def _unique_field(model: type[BaseRecord] | None, constraint: str | None) -> str | None:
+    """Kolom yang dijaga indeks unik `constraint`: kolom terakhir, setelah tenant dan company."""
+    indexes: Any = getattr(getattr(model, "__table__", None), "indexes", ())
+    for index in indexes:
+        if index.unique and index.name == constraint:
+            return str(list(index.columns.keys())[-1])
+    return None
 
 
 async def custom_values(
@@ -338,7 +358,7 @@ class ResourceService[T: BaseRecord, C: BaseModel, U: BaseModel]:
         if is_numbered(self.repository.model) and values.get("code") is None:
             values["code"] = await self._next_code(values)
         with reopen_on_change():  # baris baru mengubah isi dokumennya (#341)
-            return await saved(self.records.create(values))
+            return await saved(self.records.create(values), self.repository.model)
 
     async def update(
         self,
@@ -362,7 +382,8 @@ class ResourceService[T: BaseRecord, C: BaseModel, U: BaseModel]:
         # Persetujuan gugur bila isinya benar-benar berubah (ADR 0021 §8).
         with reopen_on_change():
             return await saved(
-                self.records.update(record_id, values | custom, expected_version=expected_version)
+                self.records.update(record_id, values | custom, expected_version=expected_version),
+                self.repository.model,
             )
 
     async def soft_delete(self, record_id: UUID, *, expected_version: int) -> UUID:

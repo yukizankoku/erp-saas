@@ -124,7 +124,7 @@ def settings_of(model: type[BaseRecord]) -> list[sa.ForeignKeyConstraint]:
     ]
 
 
-def _violation(exc: IntegrityError, attribute: str) -> str | None:
+def violation(exc: IntegrityError, attribute: str) -> str | None:
     """`constraint_name` / `table_name` dari galat driver (asyncpg atau psycopg)."""
     orig = exc.orig
     driver = getattr(orig, "driver_exception", None) or getattr(orig, "__cause__", None)
@@ -677,7 +677,7 @@ class RecycleBinService:
     @staticmethod
     def _raise_restore_error(exc: IntegrityError) -> None:
         state = getattr(exc.orig, "sqlstate", None)
-        constraint = _violation(exc, "constraint_name")
+        constraint = violation(exc, "constraint_name")
         if state == UNIQUE_VIOLATION:
             raise RestoreConflict(constraint) from exc
         if state == FOREIGN_KEY_VIOLATION:
@@ -795,7 +795,7 @@ class RecycleBinService:
                 await self._purge_tree(record, cutoff, summary)
         except IntegrityError as exc:
             if getattr(exc.orig, "sqlstate", None) == FOREIGN_KEY_VIOLATION:
-                blocker = _violation(exc, "table_name")  # tabel yang masih merujuk
+                blocker = violation(exc, "table_name")  # tabel yang masih merujuk
                 raise PurgeBlocked([blocker] if blocker else ()) from exc
             raise
         finally:
