@@ -113,6 +113,63 @@ export interface paths {
         patch: operations["update_account_api_v1_accounting_accounts__account_id__patch"];
         trace?: never;
     };
+    "/api/v1/accounting/periods": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Read Periods */
+        get: operations["read_periods_api_v1_accounting_periods_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/accounting/periods/close": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Close Period
+         * @description Bulan sebelumnya ikut tertutup. 409 `record.version_conflict` bila kuncinya sudah berubah.
+         */
+        post: operations["close_period_api_v1_accounting_periods_close_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/accounting/periods/reopen": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Reopen Period
+         * @description Bulan sesudahnya ikut terbuka. Alasannya tercatat di log audit.
+         */
+        post: operations["reopen_period_api_v1_accounting_periods_reopen_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/approval/document-types": {
         parameters: {
             query?: never;
@@ -4656,6 +4713,65 @@ export interface components {
             /** Page Size */
             page_size: number;
         };
+        /**
+         * PeriodClose
+         * @description Tutup semua tanggal sampai `until` (akhir bulan). `expected` = kunci yang sedang tampil.
+         */
+        PeriodClose: {
+            /**
+             * Company Id
+             * Format: uuid
+             */
+            company_id: string;
+            /** Expected */
+            expected: string | null;
+            /**
+             * Until
+             * Format: date
+             */
+            until: string;
+        };
+        /**
+         * PeriodReopen
+         * @description Sisakan kunci sampai `until`; `null` = semua periode terbuka lagi.
+         */
+        PeriodReopen: {
+            /**
+             * Company Id
+             * Format: uuid
+             */
+            company_id: string;
+            /**
+             * Expected
+             * Format: date
+             */
+            expected: string;
+            /** Reason */
+            reason: string;
+            /** Until */
+            until: string | null;
+        };
+        /** PeriodsRead */
+        PeriodsRead: {
+            /** Can Close */
+            can_close: boolean;
+            /** Can Reopen */
+            can_reopen: boolean;
+            /**
+             * Closable Until
+             * Format: date
+             */
+            closable_until: string;
+            /**
+             * Company Id
+             * Format: uuid
+             */
+            company_id: string;
+            /** Fiscal Year Start Month */
+            fiscal_year_start_month: number;
+            /** Locked Until */
+            locked_until: string | null;
+        };
         /** PermissionMenu */
         PermissionMenu: {
             /** Actions */
@@ -6156,6 +6272,109 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["AccountRead"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    read_periods_api_v1_accounting_periods_get: {
+        parameters: {
+            query: {
+                company_id: string;
+            };
+            header?: {
+                "X-Company-Id"?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PeriodsRead"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    close_period_api_v1_accounting_periods_close_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                "X-Company-Id"?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PeriodClose"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PeriodsRead"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    reopen_period_api_v1_accounting_periods_reopen_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                "X-Company-Id"?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PeriodReopen"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PeriodsRead"];
                 };
             };
             /** @description Validation Error */

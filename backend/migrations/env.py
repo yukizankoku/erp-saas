@@ -26,6 +26,7 @@ from app.framework.attachments import models as _attachment_models  # noqa: F401
 from app.framework.audit import models as _audit_models  # noqa: F401
 from app.framework.custom_fields import models as _custom_field_models  # noqa: F401
 from app.modules import generated
+from app.modules.accounting import models as _accounting_models  # noqa: F401
 from app.modules.approval import models as _approval_models  # noqa: F401
 from app.modules.auth import models as _auth_models  # noqa: F401
 from app.modules.currency import models as _currency_models  # noqa: F401

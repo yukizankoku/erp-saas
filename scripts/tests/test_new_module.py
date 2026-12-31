@@ -5,7 +5,7 @@ import copy
 import json
 import sys
 from pathlib import Path
-from typing import Any
+from typing import Any, get_args
 
 import pytest
 import yaml
@@ -23,6 +23,14 @@ TARGETS = {
     "org.branch": Target(table="branches", in_company=True, module="org"),
     "contacts.category": Target(table="contacts_categories", in_company=False, module="contacts"),
     "contacts.contact": Target(table="contacts", in_company=True, module="contacts"),
+}
+
+
+PAGE = {
+    "name": "merge_tool",
+    "route": "merge_tools",
+    "label": {"id": "Gabung", "en": "Merge"},
+    "actions": ["view", "edit"],
 }
 
 
@@ -67,6 +75,10 @@ def test_the_check_only_module_is_not_released() -> None:
         (_spec(unique=True, type="long_text"), "only for type text"),
         (_spec(min=0), "only for numbers"),
         (_spec(type="money", required=False, min=0, above=0), "not both"),
+        (_spec({"pages": [PAGE | {"actions": ["edit"]}]}), "must include `view`"),
+        (_spec({"pages": [PAGE | {"actions": ["view", "manage"]}]}), "Input should be"),
+        (_spec({"pages": [PAGE | {"name": "contact"}]}), "must be unique"),
+        (_spec({"pages": [PAGE | {"route": "contacts"}]}), "must be unique"),
     ],
 )
 def test_bad_specifications_are_refused(data: dict[str, Any], message: str) -> None:
@@ -90,6 +102,29 @@ def test_limits_reach_the_input_schema_and_the_table() -> None:
     assert 'CheckConstraint("rate > 0", name="rate")' in models
     assert '"reference", unique=True, postgresql_where=NOT_DELETED' in models
     assert "searchable=('code', 'name', 'reference')" in models
+
+
+def test_a_hand_written_page_only_gets_its_menu_and_permissions() -> None:
+    files = generated_files(ModuleSpec.model_validate(_spec({"pages": [PAGE]})), TARGETS)
+    permissions = files["modules/contacts/generated/permissions.py"]
+    assert """register_menu("contacts", "merge_tool", actions=('view', 'edit', )""" in permissions
+    manifest = files["modules/contacts/generated/manifest.py"]
+    assert 'route="/contacts/merge-tools", permission="contacts.merge_tool.view")' in manifest
+    without = generated_files(ModuleSpec.model_validate(EXAMPLE), TARGETS)
+    assert {n for n, c in files.items() if c != without[n]} == {
+        "modules/contacts/generated/permissions.py",
+        "modules/contacts/generated/manifest.py",
+    }
+
+
+def test_page_actions_are_those_of_the_permission_registry() -> None:
+    source = (ROOT / "backend/app/core/iam/registry.py").read_text("utf-8")
+    (actions,) = [
+        ast.literal_eval(n.value)
+        for n in ast.parse(source).body
+        if isinstance(n, ast.Assign) and getattr(n.targets[0], "id", "") == "ACTIONS"
+    ]
+    assert get_args(new_module.Action) == actions
 
 
 def test_a_tenant_wide_record_cannot_point_into_one_company() -> None:

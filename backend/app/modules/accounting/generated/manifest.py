@@ -22,6 +22,13 @@ manifest = ModuleManifest(
                     permission="accounting.account.view",
                     model="accounting.account",
                 ),
+                MenuItem(
+                    key="accounting.period",
+                    label="menu.accounting.period",
+                    order=20,
+                    route="/accounting/periods",
+                    permission="accounting.period.view",
+                ),
             ),
         ),
     ),

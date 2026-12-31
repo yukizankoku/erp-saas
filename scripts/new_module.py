@@ -58,6 +58,13 @@ SYSTEM_LABELS = {
 }
 
 
+# Sama dengan `ACTIONS` di app/core/iam/registry.py (dijaga test).
+Action = Literal[
+    "view", "create", "edit", "delete", "restore", "purge",
+    "approve", "import", "export", "print", "configure",
+]  # fmt: skip
+
+
 class _Strict(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
@@ -160,18 +167,37 @@ class ResourceSpec(_Strict):
         return 64 if self.numbering else 32  # nomor hasil pola maks. 64 (ADR 0011 §9)
 
 
+class PageSpec(_Strict):
+    """Halaman yang ditulis tangan: generator hanya mendaftarkan menu dan izinnya."""
+
+    name: Name
+    route: Name  # alamat web `/<modul>/<route>`
+    label: Label
+    actions: tuple[Action, ...]
+
+    @model_validator(mode="after")
+    def _consistent(self) -> Self:
+        if "view" not in self.actions or len(set(self.actions)) != len(self.actions):
+            raise ValueError(f"{self.name}: actions must include `view`, each one once")
+        return self
+
+
 class ModuleSpec(_Strict):
     module: Name
     label: Label
     icon: Name
     order: int = Field(default=100, ge=1, le=10_000)
     resources: tuple[ResourceSpec, ...] = Field(min_length=1, max_length=20)
+    pages: tuple[PageSpec, ...] = Field(default=(), max_length=20)
 
     @model_validator(mode="after")
     def _consistent(self) -> Self:
-        for values in ([r.name for r in self.resources], [r.plural for r in self.resources]):
+        for values in (
+            [r.name for r in self.resources] + [p.name for p in self.pages],
+            [r.plural for r in self.resources] + [p.route for p in self.pages],
+        ):
             if len(set(values)) != len(values):
-                raise ValueError("resource names and plurals must be unique")
+                raise ValueError("resource and page names, plurals, and routes must be unique")
         if keyword.iskeyword(self.module) or self.module == "generated":
             raise ValueError(f"module name {self.module!r} is reserved")
         for resource in self.resources:
@@ -700,7 +726,11 @@ for _menu in {menus}:
     registry.register_menu(
         "{spec.module}", _menu, actions=_ACTIONS, label_key=f"{spec.module}.{{_menu}}"
     )
-"""
+""" + "".join(
+        f'registry.register_menu("{spec.module}", "{p.name}", actions={_tuple(p.actions)}, '
+        f'label_key="{spec.module}.{p.name}")\n'
+        for p in spec.pages
+    )
 
 
 def render_manifest(spec: ModuleSpec) -> str:
@@ -709,6 +739,10 @@ def render_manifest(spec: ModuleSpec) -> str:
         f'MenuItem(key="{spec.key(r)}", label="menu.{spec.key(r)}", order={n * 10}, '
         f'route="{spec.route(r)}", permission="{spec.key(r)}.view", model="{spec.key(r)}"),'
         for n, r in enumerate(spec.resources, 1)
+    ) + "".join(
+        f'MenuItem(key="{m}.{p.name}", label="menu.{m}.{p.name}", order={n * 10}, '
+        f'route="{f"/{m}/{p.route}".replace("_", "-")}", permission="{m}.{p.name}.view"),'
+        for n, p in enumerate(spec.pages, len(spec.resources) + 1)
     )
     needs = {str(f.ref).split(".")[0] for r in spec.resources for f in r.fields if f.ref} | {"org"}
     needs |= {"numbering"} if any(r.numbering for r in spec.resources) else set()
@@ -790,6 +824,8 @@ def i18n_keys(spec: ModuleSpec) -> dict[str, tuple[str, str]]:
         out |= {f"field.{key}.{n}": label for n, label in labels_of(r).items()}
         for f in r.fields:
             out |= {f"enum.{key}.{f.name}.{o}": (v.id, v.en) for o, v in f.options.items()}
+    for p in spec.pages:
+        out |= {f"{prefix}{m}.{p.name}": (p.label.id, p.label.en) for prefix in ("menu.", "")}
     return out
 
 

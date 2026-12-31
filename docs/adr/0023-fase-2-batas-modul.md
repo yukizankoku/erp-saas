@@ -51,6 +51,9 @@ dibuat, karena memindahkan kepemilikan data antar-modul sesudahnya berarti migra
   asal yang sama dua kali (idempoten per jenis, id, dan kejadian).
 - Bagan akun bertingkat: induk selalu akun kelompok dengan kelompok jenis yang sama (aset, liabilitas, ekuitas,
   pendapatan, beban), paling dalam 6 tingkat. Jurnal hanya memakai akun yang bukan kelompok.
+- Periode ditutup dengan **satu tanggal kunci per perusahaan**, selalu akhir bulan: menutup satu bulan ikut menutup semua
+  bulan sebelumnya. Menutup dan membuka kembali adalah izin terpisah, dan membuka kembali wajib dengan alasan. Setiap
+  posting memanggil `ensure_period_open` dalam transaksinya, sehingga penutupan menunggu posting yang sudah lolos.
 - Modul asal mengirim **peran akun** (mis. piutang, persediaan, PPN keluaran), bukan akunnya. Pemetaan peran ke akun
   dikonfigurasi per perusahaan, dan bisa dibuat khusus per kategori produk atau pajak.
 - Keseimbangan dan larangan mengubah jurnal terposting juga dijaga trigger database, karena penjaga ORM tidak melihat SQL

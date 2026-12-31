@@ -49,6 +49,7 @@ def test_every_module_service_is_registered_and_its_references_resolve() -> None
 # FK ke sumber daya terdaftar yang sengaja tidak menahan penghapusan (`used_by`, #320): pengaturan,
 # yang diam selama targetnya di Recycle Bin dan berlaku lagi setelah dipulihkan.
 NOT_BLOCKING = {
+    ("accounting_period_locks", "company_id"),
     ("approval_flows", "company_id"),
     ("custom_field_definitions", "company_id"),
     ("exchange_rates", "company_id"),
