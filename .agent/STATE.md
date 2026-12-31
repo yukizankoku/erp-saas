@@ -93,7 +93,7 @@
 - **Run 2026-12-31T1811 (mode hemat):** **#422 ditutup** (#444 `46b00be`, migrasi `0037`, ADR 0021 §3): `kind` + `both`; `contacts.payment_term` (tenant), `contacts.address`, `contacts.person`.
   Fitur generator `parent:` = rincian (`__detail_children__`): ikut hapus/pulihkan induk, `branch_id` diwarisi (kiriman klien 422) dan ikut saat cabang induk berubah; tak menyentuh approval/versi induk.
   `payment_days` lama tetap (label "lama", jangan drop tanpa PO). Lanjutan review security: #445 (p3).
-- **Run 2027-01-01T0011 (mode hemat):** #26 sisa panduan perusahaan pertama → PR #446 (web saja): panduan di halaman Perusahaan saat kosong, lalu ke Beranda
+- **Run 2027-01-01T0011 (mode hemat):** #26 sisa panduan perusahaan pertama → **PR #446 merged** `9005132` (web saja): panduan di halaman Perusahaan saat kosong, lalu ke Beranda
   "Langkah awal" (langkah disaring menu pengguna). `main` di-mount ulang saat company aktif berubah: state halaman hilang (uji: cari ulang dari `screen`).
   #25 backup belum bisa: menunggu PO memilih object storage.
 - **#165 ADR 0020 Diterima** (PO 25 Des): Trial 30 hr (PO 26 Des, migrasi `0021`; awalnya 14)/5 user/1 co/2 cab/2 gdg/200 MB; tenant lama `business`; audit lihat 90 hr,
@@ -101,7 +101,7 @@
 ## Berikutnya (urutan)
 0. Pekerja job (`get_job_runner`) belum ada di deployment: pengingat, purge, dan GC hanya mengantre (#248 butir 3, #247).
 1. **Fase 2:** #425 jurnal dan service posting (belum `status:ready`; termasuk sisa #424: akun terpakai, periode tertutup, penutup tahunan), lalu #427 dokumen dengan baris, #426 pajak, #421 satuan produk, #439 impor bertingkat, #445.
-   Fase 1: #26 sisa (template industri dan data contoh; PR #446 panduan), #25 backup, #21 sisa (view bersama: PO). Kecil: #274. **Menunggu PO:** #441 (izin role bawaan Finance), #414.
+   Fase 1: #26 sisa (template industri dan data contoh; panduan selesai #446), #25 backup, #21 sisa (view bersama: PO). Kecil: #274. **Menunggu PO:** #441 (izin role bawaan Finance), #414.
    Lalu 8B job `audit.prune_partitions` (jalur owner; tak mendesak s.d. 2027). Penulis IAM baru WAJIB `_serialize_authz_changes` pertama (ADR 0008);
    penambahan record ber-kuota hanya lewat repository/`ensure_capacity` (guard flush menolak selain itu, ADR 0020 §5 + catatan #217).
 2. #16 sisa: tautan email, HR. Detail undangan: ADR 0008 addendum. **Sebelum pendaftaran dibuka** (keputusan PO):
