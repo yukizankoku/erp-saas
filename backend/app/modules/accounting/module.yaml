@@ -3,6 +3,9 @@ module: accounting
 label: {id: Akuntansi, en: Accounting}
 icon: book
 order: 60
+pages:
+  # `edit` = menutup periode, `configure` = membuka kembali.
+  - {name: period, route: periods, actions: [view, edit, configure], label: {id: Periode Akuntansi, en: Accounting Periods}}
 resources:
   - name: account
     plural: accounts

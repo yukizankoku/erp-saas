@@ -155,7 +155,7 @@ class ModuleService:
         ctx = get_context()
         scope = ctx.scope if ctx is not None else None
         # Tulis tingkat tenant = scope_all; tingkat company = scope penuh company (bukan hanya
-        # cabang/gudang), fail-closed tanpa scope (seperti `_require_full_company` di org).
+        # cabang/gudang), fail-closed tanpa scope (seperti `require_full_company` di org).
         if scope is None or not (
             scope.all if company_id is None else (scope.all or company_id in scope.full_companies)
         ):

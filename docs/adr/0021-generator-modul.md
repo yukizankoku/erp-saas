@@ -54,6 +54,8 @@ sumber daya hasil generate. Rute tambahan yang ditulis tangan tetap wajib punya 
 - `min: 0` (boleh sama) atau `above: 0` (harus lebih) untuk tipe angka: batas di input dan `CHECK` di tabel.
 - `example` mengganti nilai contoh di template impor (`""` = kosong). Uji isolasi membuat data dari contoh ini, jadi
   contoh yang melanggar aturan modul ketahuan di CI.
+- `pages` mendaftarkan halaman yang ditulis tangan di modul itu (mis. periode akuntansi): menu, alamat, dan izinnya
+  saja. Tabel, rute API, dan halaman web-nya ditulis sendiri, di luar `generated/`.
 - `personal: true` WAJIB untuk field berisi data pribadi atau catatan bebas tentang orang: nilainya tidak ditulis ke log
   audit, yang tidak bisa dihapus (ADR 0010 §6). Setiap field teks harus menyatakan `personal`, `true` maupun `false`;
   begitu juga tipe lain yang namanya lazim untuk data pribadi (tanggal lahir, gaji, agama, dst.).

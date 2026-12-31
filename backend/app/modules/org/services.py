@@ -222,7 +222,7 @@ class CompanyService:
         self, company_id: UUID, content_type: str, size: int
     ) -> tuple[str, PresignedUrl]:
         """Izin & scope sama dengan PATCH company. Kunci dibuat server, tak pernah dari klien."""
-        await self._require_full_company(company_id)
+        await self.require_full_company(company_id)
         key = new_logo_key(company_id, content_type)
         upload = await self.storage_provider().presigned_upload_url(
             key, content_type, size, LOGO_UPLOAD_URL_TTL_SECONDS
@@ -249,7 +249,7 @@ class CompanyService:
             },
         )
 
-    async def _require_full_company(self, company_id: UUID) -> None:
+    async def require_full_company(self, company_id: UUID) -> None:
         """Tulis profil/pengaturan company hanya untuk scope penuh company (fail-closed)."""
         await self.get(company_id)  # 404 bila di luar scope/tenant
         # Tanpa konteks/scope → tolak (fail-closed, sama dengan enablement): penulis tanpa
@@ -268,7 +268,7 @@ class CompanyService:
         expected_version: int,
         access: FieldAudience | None = None,
     ) -> Company:
-        await self._require_full_company(company_id)
+        await self.require_full_company(company_id)
         values = data.model_dump(exclude_unset=True, exclude={"custom_fields"})
         # Nilai lama (field kustom, logo) hanya sah bila dibaca pada versi `expected_version`
         # (dicek `custom_changes`): UPDATE ber-versi (StaleDataError → 409) lalu menjamin tak ada
@@ -315,7 +315,7 @@ class CompanyService:
         self, company_id: UUID, patch: dict[str, Any], *, expected_version: int
     ) -> dict[str, Any]:
         """Merge dangkal (kunci level atas di `patch` menimpa); selalu meng-assign dict baru."""
-        await self._require_full_company(company_id)
+        await self.require_full_company(company_id)
         company = await self.get(company_id)
         merged = {**company.settings, **patch}
         try:

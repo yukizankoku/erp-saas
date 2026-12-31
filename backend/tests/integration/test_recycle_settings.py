@@ -20,6 +20,7 @@ from app.core.tenancy.scope import DataScope
 from app.framework.custom_fields.models import CustomFieldDefinition
 from app.framework.custom_fields.service import CustomFieldService
 from app.framework.recycle import run_purge_job
+from app.modules.accounting.models import PeriodLock
 from app.modules.approval.models import (
     ApprovalFlow,
     ApprovalFlowLevel,
@@ -42,8 +43,8 @@ from tests.integration.test_recycle_api import API, PURGE, VIEW, _gone, _hdr
 
 COMPANY = ["org.company.view", "org.company.delete"]
 SETTINGS = {
-    "approval_flows", "custom_field_definitions", "exchange_rates", "iam_membership_scopes",
-    "number_series", "tenant_modules",
+    "accounting_period_locks", "approval_flows", "custom_field_definitions", "exchange_rates",
+    "iam_membership_scopes", "number_series", "tenant_modules",
 }  # fmt: skip
 NESTED = {
     "approval_flow_levels", "approval_flow_routes", "approval_flow_versions",
@@ -83,6 +84,7 @@ async def _configure(
             )
             await add(NumberSeriesCounter(series_id=series, period_key="-", next_value=7))
             await add(TenantModule(module_key="contacts", company_id=company, enabled=False))
+            await add(PeriodLock(company_id=company, locked_until=date(2026, 11, 30)))
             await add(
                 ExchangeRate(
                     company_id=company, from_currency="USD", to_currency="IDR",

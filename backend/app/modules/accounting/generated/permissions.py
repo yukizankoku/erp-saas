@@ -5,3 +5,13 @@ _ACTIONS = ("view", "create", "edit", "delete", "restore", "import", "export")
 
 for _menu in ("account",):
     registry.register_menu("accounting", _menu, actions=_ACTIONS, label_key=f"accounting.{_menu}")
+registry.register_menu(
+    "accounting",
+    "period",
+    actions=(
+        "view",
+        "edit",
+        "configure",
+    ),
+    label_key="accounting.period",
+)

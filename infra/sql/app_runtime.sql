@@ -95,6 +95,10 @@ BEGIN
   IF to_regclass('public.iam_invitations') IS NOT NULL THEN
     REVOKE DELETE, TRUNCATE ON public.iam_invitations FROM app_runtime;
   END IF;
+  -- Tanggal kunci akuntansi (migrasi 0036): kunci yang hilang berarti semua periode terbuka.
+  IF to_regclass('public.accounting_period_locks') IS NOT NULL THEN
+    REVOKE DELETE, TRUNCATE ON public.accounting_period_locks FROM app_runtime;
+  END IF;
   -- Outbox email global (migrasi 0004): SELECT/INSERT/UPDATE saja; baris lama dipangkas role owner.
   IF to_regclass('public.email_outbox') IS NOT NULL THEN
     REVOKE DELETE, TRUNCATE ON public.email_outbox FROM app_runtime;

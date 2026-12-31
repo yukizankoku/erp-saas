@@ -32,6 +32,7 @@ from app.framework.custom_fields.service import (
     CustomFieldService,
     DefinitionCreate,
 )
+from app.modules.accounting.period_service import PeriodService
 from app.modules.approval.permissions import (
     APPROVAL_APPROVE,
     APPROVAL_VIEW,
@@ -1537,6 +1538,35 @@ def _account_template_spec() -> IsolationSpec:
     return IsolationSpec(seed=seed, intact=intact, cross_tenant="reference_invalid")
 
 
+LOCKED = date(2026, 6, 30)
+
+
+def _periods_spec(action: str) -> IsolationSpec:
+    """Kunci periode milik perusahaan baru; `reopen` membutuhkan periode yang sudah ditutup."""
+    companies: list[UUID] = []
+
+    async def seed(env: SeedEnv) -> Call:
+        companies.append(await _fresh_company(env))
+        company = str(companies[-1])
+        if action == "read":
+            return Call("GET", "/api/v1/accounting/periods", params={"company_id": company})
+        body: dict[str, object] = {"company_id": company, "until": str(LOCKED), "expected": None}
+        if action == "reopen":
+            async with env.factory() as session:
+                scope = DataScope(all=True)
+                with tenant_context(env.tenant_id, user_id=env.world.owner_id, scope=scope):
+                    await PeriodService(session).close(companies[-1], LOCKED, expected=None)
+                    await session.commit()
+            body |= {"until": None, "expected": str(LOCKED), "reason": "Koreksi"}
+        return Call("POST", f"/api/v1/accounting/periods/{action}", json=body)
+
+    async def intact(env: SeedEnv) -> bool:
+        version = await _version(env, "accounting_period_locks", "company_id", companies[-1])
+        return version == (1 if action == "reopen" else None)
+
+    return IsolationSpec(seed=seed, intact=None if action == "read" else intact)
+
+
 async def _preview_seed(env: SeedEnv) -> Call:
     body = {"company_id": str(env.world.company_x), "pattern": "{COMPANY}/{SEQ:4}"}
     return Call("POST", f"{_NUM}/preview", json=body)
@@ -1566,6 +1596,9 @@ SPECS.update(
         ("PATCH", f"{_NUM}/series/{{series_id}}"): _series_patch_spec(),
         ("POST", f"{_NUM}/series"): _series_post_spec(),
         ("POST", "/api/v1/accounting/account-templates"): _account_template_spec(),
+        ("GET", "/api/v1/accounting/periods"): _periods_spec("read"),
+        ("POST", "/api/v1/accounting/periods/close"): _periods_spec("close"),
+        ("POST", "/api/v1/accounting/periods/reopen"): _periods_spec("reopen"),
         ("POST", f"{_NUM}/preview"): IsolationSpec(seed=_preview_seed, intact=_no_counters),
     }
 )

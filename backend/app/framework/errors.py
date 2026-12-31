@@ -6,6 +6,7 @@ ke paket i18n bersama saat P1-17 tersedia.
 """
 
 from collections.abc import Iterable
+from datetime import date
 from typing import Any
 
 from fastapi import FastAPI, Request
@@ -113,6 +114,26 @@ _MESSAGES: dict[str, dict[str, tuple[str, str]]] = {
             "The accounts under it (including those in the Recycle Bin) are of a different "
             "kind. Move them first.",
         ),
+    },
+    "accounting.period_locked": {
+        "id": ("Periode sudah ditutup", "Periode akuntansi pada tanggal ini sudah ditutup."),
+        "en": ("Period closed", "The accounting period on this date is closed."),
+    },
+    "accounting.month_end_required": {
+        "id": ("Bukan akhir bulan", "Periode ditutup sampai hari terakhir suatu bulan."),
+        "en": ("Not a month end", "A period closes on the last day of a month."),
+    },
+    "accounting.period_not_ended": {
+        "id": ("Bulan belum berakhir", "Bulan ini belum berakhir, jadi belum bisa ditutup."),
+        "en": ("Month not ended", "This month has not ended yet, so it cannot be closed."),
+    },
+    "accounting.period_already_closed": {
+        "id": ("Sudah ditutup", "Periode ini sudah ditutup."),
+        "en": ("Already closed", "This period is already closed."),
+    },
+    "accounting.period_not_closed": {
+        "id": ("Belum ditutup", "Periode ini belum ditutup."),
+        "en": ("Not closed", "This period is not closed."),
     },
     "accounting.accounts_exist": {
         "id": (
@@ -1358,6 +1379,17 @@ class AccountsAlreadyExist(RecordError):
 
     code = "accounting.accounts_exist"
     status_code = 409
+
+
+class PeriodLocked(RecordError):
+    """Tanggal transaksi ada di periode akuntansi yang sudah ditutup (ACC-04)."""
+
+    code = "accounting.period_locked"
+    status_code = 409
+
+    def __init__(self, locked_until: date) -> None:
+        super().__init__()
+        self.details = {"locked_until": locked_until.isoformat()}
 
 
 class RecordInUse(RecordError):

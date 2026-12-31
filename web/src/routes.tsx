@@ -31,6 +31,7 @@ const ApprovalFlows = lazy(() => import("./pages/ApprovalFlows"));
 const Approvals = lazy(() => import("./pages/Approvals"));
 const Branches = lazy(() => import("./pages/Branches"));
 const Warehouses = lazy(() => import("./pages/Warehouses"));
+const AccountingPeriods = lazy(() => import("./pages/AccountingPeriods"));
 const Numbering = lazy(() => import("./pages/Numbering"));
 const CustomFields = lazy(() => import("./pages/CustomFields"));
 const AuditLog = lazy(() => import("./pages/AuditLog"));
@@ -65,6 +66,7 @@ export function renderRoute(path: string): ReactElement {
   if (path === "/org/companies") return <Companies />;
   if (path === "/settings/exchange-rates") return <ExchangeRates />;
   if (path === "/settings/numbering") return <Numbering />;
+  if (path === "/accounting/periods") return <AccountingPeriods />;
   if (path === "/settings/custom-fields") return <CustomFields />;
   if (path === "/org/branches") return <Branches />;
   if (path === "/org/warehouses") return <Warehouses />;
