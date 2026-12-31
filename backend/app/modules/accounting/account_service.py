@@ -12,16 +12,19 @@ from app.framework.errors import (
     RecordFieldInvalid,
     RecordReferenceInvalid,
 )
-from app.framework.plan_quota import prepare_quota_lock
-from app.framework.resource import ResourceService
+from app.framework.resource import ResourceService, saved
 from app.framework.resource_registry import check_references
 from app.modules.accounting.account_templates import TEMPLATES, TemplateKey
 from app.modules.accounting.account_types import CLASS_OF
 from app.modules.accounting.generated.models import Account
 from app.modules.accounting.generated.repositories import AccountRepository
 from app.modules.accounting.generated.schemas import AccountCreate, AccountUpdate
+from app.modules.accounting.locks import company_lock
 
 MAX_LEVELS = 6
+# Mengubah susunan dilakukan satu per satu per perusahaan: dua pemindahan bersamaan bisa saling
+# menjadikan yang lain induknya.
+LOCK = "accounts"
 _STRUCTURE = frozenset({"account_type", "parent_id", "is_group"})
 
 
@@ -38,10 +41,10 @@ class AccountService(ResourceService[Account, AccountCreate, AccountUpdate]):
         def value(name: str) -> Any:
             return values[name] if name in values else getattr(record, name, None)
 
+        # Akun baru belum punya anak, jadi penambahan tidak bisa saling merusak susunan dan tidak
+        # perlu saling menunggu. Akar ikut mengunci: template tidak boleh menyusul di atasnya.
+        await company_lock(self.session, LOCK, value("company_id"), shared=record is None)
         parent_id: UUID | None = value("parent_id")
-        if record is None and parent_id is None:
-            return
-        await self._lock_chart(value("company_id"))
         account_class = CLASS_OF[value("account_type")]
         below = 0
         if record is not None:
@@ -52,7 +55,7 @@ class AccountService(ResourceService[Account, AccountCreate, AccountUpdate]):
         """Pasang template ke perusahaan yang belum punya akun; mengembalikan jumlah akun."""
         self.records.check_create_scope({"company_id": company_id})
         await check_references(self.session, Account, {"company_id": company_id}, company_id)
-        await self._lock_chart(company_id)
+        await company_lock(self.session, LOCK, company_id)
         tenant_id = await ensure_tenant_bound(self.session)
         taken = sa.exists().where(
             Account.tenant_id == tenant_id,
@@ -63,29 +66,18 @@ class AccountService(ResourceService[Account, AccountCreate, AccountUpdate]):
             raise AccountsAlreadyExist()
         groups: dict[str, UUID] = {}
         for line in TEMPLATES[key]:
-            account = await self.records.create(
-                {
-                    "company_id": company_id,
-                    "code": line.code,
-                    "name": line.id if language == "id" else line.en,
-                    "account_type": line.type,
-                    "parent_id": groups[line.parent] if line.parent else None,
-                    "is_group": line.is_group,
-                }
-            )
+            values = {
+                "company_id": company_id,
+                "code": line.code,
+                "name": line.id if language == "id" else line.en,
+                "account_type": line.type,
+                "parent_id": groups[line.parent] if line.parent else None,
+                "is_group": line.is_group,
+            }
+            account = await saved(self.records.create(values), Account)
             if line.is_group:
                 groups[line.code] = account.id
         return len(TEMPLATES[key])
-
-    async def _lock_chart(self, company_id: UUID) -> None:
-        """Satu perubahan susunan akun per perusahaan pada satu waktu: dua pemindahan bersamaan
-        bisa saling menjadikan yang lain induknya. Tunggu dibatasi 3 detik (409)."""
-        tenant_id = await ensure_tenant_bound(self.session)
-        await prepare_quota_lock(self.session, "chart of accounts")
-        await self.session.execute(
-            sa.text("SELECT pg_advisory_xact_lock(hashtextextended(:k, 0))"),
-            {"k": f"accounting.accounts:{tenant_id}:{company_id}"},
-        )
 
     async def _check_parents(
         self, parent_id: UUID | None, record: Account | None, account_class: str, below: int

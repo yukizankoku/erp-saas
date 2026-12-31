@@ -10,10 +10,10 @@ import pytest
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
 
 from app.core.tenancy.context import DataScope, tenant_context
-from app.framework.errors import RecordFieldInvalid
+from app.framework.errors import AccountsAlreadyExist, RecordFieldInvalid
 from app.modules.accounting.account_service import MAX_LEVELS, AccountService
 from app.modules.accounting.account_templates import TEMPLATES
-from app.modules.accounting.generated.schemas import AccountUpdate
+from app.modules.accounting.generated.schemas import AccountCreate, AccountUpdate
 from app.modules.iam.services import ScopeSpec
 from tests.integration.conftest import APP_TEST_ROLE
 from tests.integration.iam_helpers import World
@@ -169,3 +169,29 @@ async def test_a_template_fills_an_empty_company_once(
     )
     assert (await install(near, world.company_y, "trade")).status_code == 403
     assert (await install(owner, world.company_x, "other")).status_code == 422
+
+
+async def test_new_accounts_do_not_wait_for_each_other_but_a_template_does(
+    app: Any, client: httpx.AsyncClient, admin_engine: AsyncEngine, world: World,
+    factory: Factory, ready: None,
+) -> None:  # fmt: skip
+    """Impor akun yang panjang tidak menahan orang lain, dan template tidak menyusul di atasnya."""
+    company = world.company_x
+
+    def account(code: str) -> AccountCreate:
+        return AccountCreate(company_id=company, code=code, name=code, account_type="cash_bank")
+
+    with tenant_context(world.tenant_id, user_id=world.owner_id, scope=DataScope(all=True)):
+        async with factory() as importing, factory() as other, factory() as template:
+            await AccountService(importing).create(account("1100"))  # belum di-commit
+            async with asyncio.timeout(1):
+                await AccountService(other).create(account("9000"))
+            await other.rollback()
+            installing = asyncio.create_task(
+                AccountService(template).install_template(company, "trade", "id")
+            )
+            await asyncio.sleep(0.3)
+            assert not installing.done()
+            await importing.commit()
+            with pytest.raises(AccountsAlreadyExist):
+                await installing

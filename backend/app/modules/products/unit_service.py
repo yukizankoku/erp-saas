@@ -9,6 +9,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.tenancy.session import ensure_tenant_bound
 from app.framework.errors import RecordFieldInvalid
+from app.framework.plan_quota import prepare_quota_lock
 from app.framework.resource import ResourceService
 from app.modules.products.generated.models import Product, Unit
 from app.modules.products.generated.repositories import UnitRepository
@@ -36,11 +37,15 @@ class UnitService(ResourceService[Unit, UnitCreate, UnitUpdate]):
             await self._ensure_base(base_id, record)
 
     async def _ensure_base(self, base_id: UUID, record: Unit | None) -> None:
-        """Kedua satuan dikunci seurutan id: tanpa itu, dua perubahan bersamaan bisa saling
-        menjadikan satuan yang lain sebagai dasarnya."""
-        ids = {base_id} if record is None else {base_id, record.id}
-        locked = {i: await self.records.locked(i) for i in sorted(ids)}
-        base = locked[base_id]
+        """Satuan yang diubah dikunci tulis dan dasarnya `FOR SHARE`, seurutan id: dua perubahan
+        bersamaan tidak bisa saling menjadikan yang lain dasarnya, sedangkan satuan dan produk lain
+        dengan dasar yang sama tidak saling menunggu."""
+        base = None
+        for unit_id in sorted({base_id} if record is None else {base_id, record.id}):
+            if unit_id == base_id:
+                base = await shared_unit(self.session, unit_id)
+            if record is not None and unit_id == record.id:
+                await self.records.locked(unit_id)
         if base is None or base.base_unit_id is not None or (record and base_id == record.id):
             raise RecordFieldInvalid("base_unit_id", "products.base_unit_invalid")
         if record is not None and await self._used_as_base(record.id):
@@ -55,10 +60,17 @@ class UnitService(ResourceService[Unit, UnitCreate, UnitUpdate]):
         return bool(await self.session.scalar(sa.select(sa.or_(derived, stocked))))
 
 
-async def ensure_base_unit(session: AsyncSession, unit_id: UUID, field: str) -> None:
-    """Satuan stok harus satuan dasar. `FOR SHARE`: satuannya tidak bisa menjadi turunan sampai
-    transaksi ini selesai, sedangkan produk lain dengan satuan yang sama tidak saling menunggu."""
+async def shared_unit(session: AsyncSession, unit_id: UUID) -> Unit | None:
+    """Satuan terbaru, `FOR SHARE`: tidak bisa berubah sampai transaksi ini selesai, tetapi pembaca
+    lain dengan kunci yang sama tidak menunggu. Tunggu dibatasi 3 detik (409)."""
+    await ensure_tenant_bound(session)
+    await prepare_quota_lock(session, "unit lock")
     stmt = UnitRepository(session).select().where(Unit.id == unit_id).with_for_update(read=True)
-    unit = (await session.scalars(stmt.execution_options(populate_existing=True))).one_or_none()
+    return (await session.scalars(stmt.execution_options(populate_existing=True))).one_or_none()
+
+
+async def ensure_base_unit(session: AsyncSession, unit_id: UUID, field: str) -> None:
+    """Satuan stok harus satuan dasar, dan tetap begitu sampai transaksi ini selesai."""
+    unit = await shared_unit(session, unit_id)
     if unit is None or unit.base_unit_id is not None:
         raise RecordFieldInvalid(field, "products.stock_unit_invalid")

@@ -379,6 +379,8 @@ class ResourceService[T: BaseRecord, C: BaseModel, U: BaseModel]:
             lambda attr: values[attr] if attr in values else getattr(record, attr)
         )
         await self._check(values, record)
+        # Baris ini bisa sedang dikunci impor yang merujuknya: tunggu paling lama 3 detik (409).
+        await prepare_quota_lock(self.session, "record update")
         # Persetujuan gugur bila isinya benar-benar berubah (ADR 0021 §8).
         with reopen_on_change():
             return await saved(
