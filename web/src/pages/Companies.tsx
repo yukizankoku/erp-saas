@@ -12,6 +12,7 @@ import { CompanyLogo } from "../org/CompanyLogo";
 import type { CompanyRow } from "../org/api";
 import { DeleteDialog } from "../org/DeleteDialog";
 import { OrgRecordForm, timeZones, withFields } from "../org/OrgRecordForm";
+import { useRouter } from "../router";
 import { allowAll, useOrgList } from "../org/useOrgList";
 import { createApiRecordSource } from "../records/api";
 import { flattenCustom } from "../records/custom";
@@ -89,7 +90,7 @@ function CompanyList({ meta, companyId, reloadKey, onRows, rowActions, onImporte
 export default function Companies() {
   const { t } = useI18n();
   const { api: client } = useAuth();
-  const { reload, companyId = "" } = useCompany();
+  const { reload, companyId = "", companies, status } = useCompany();
   const api = useMemo(() => createOrgApi(client), [client]);
   const [deleting, setDeleting] = useState<CompanyRow | null>(null);
   const [reloadKey, setReloadKey] = useState(0);
@@ -105,6 +106,11 @@ export default function Companies() {
   const meta = metaError ? null : kept;
   const canEdit = meta?.actions?.edit === true;
   const canDelete = meta?.actions?.delete === true;
+  // Panduan perusahaan pertama (#26). Setelah dibuat, `main` di-mount ulang karena company aktif berubah;
+  // pengguna diarahkan ke Beranda yang menandai langkah ini selesai dan menampilkan langkah berikutnya.
+  const { navigate } = useRouter();
+  const noCompany = status === "ready" && companies.length === 0;
+  const guide = meta?.actions?.create === true && noCompany;
 
   const [editing, setEditing] = useState<string | null>(null);
   const formModel = useMemo(() => meta && withFields(meta, formFields(editing !== null)), [meta, editing]);
@@ -118,6 +124,12 @@ export default function Companies() {
     <div>
       <h1 className="text-xl font-semibold">{t("companies.title")}</h1>
       <p className="text-muted">{t("companies.intro")}</p>
+      {guide && (
+        <section aria-labelledby="first-company" className="mt-3 max-w-2xl rounded-md border border-border bg-surface p-3">
+          <h2 id="first-company" className="font-semibold">{t("companies.first.title")}</h2>
+          <p className="mt-1 text-sm">{t("companies.first.body")}</p>
+        </section>
+      )}
 
       <div className="my-3">
         {meta ? (
@@ -178,6 +190,7 @@ export default function Companies() {
           onChanged={() => {
             reloadList();
             reload();
+            if (guide && editing === null) navigate("/");
           }}
           extra={({ row, replace, refresh }) => (
             <CompanyLogo

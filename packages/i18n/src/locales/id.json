@@ -1,6 +1,5 @@
 {
   "app.welcome": "Selamat datang di {name}",
-  "app.skeleton": "Kerangka aplikasi (Fase 0). Modul akan muncul di sini mulai Fase 1.",
   "common.save": "Simpan",
   "common.cancel": "Batal",
   "errors.generic": "Terjadi kesalahan. Coba lagi.",
@@ -1626,5 +1625,20 @@
   "field.contacts.payment_term.days": "Hari",
   "field.contacts.payment_term.description": "Keterangan",
   "field.contacts.payment_term.created_at": "Dibuat",
-  "field.contacts.payment_term.updated_at": "Diubah"
+  "field.contacts.payment_term.updated_at": "Diubah",
+  "home.start.title": "Langkah awal",
+  "home.start.intro": "Siapkan tenant Anda langkah demi langkah. Lewati langkah yang belum Anda perlukan.",
+  "home.start.intro_empty": "Tenant Anda belum punya perusahaan. Mulailah dengan membuat perusahaan pertama.",
+  "home.start.done": "Selesai",
+  "home.start.here": "Mulai di sini",
+  "home.start.company": "Buat perusahaan pertama",
+  "home.start.company_hint": "Badan usaha pemilik data: kode, nama legal, mata uang fungsional, zona waktu, dan awal tahun fiskal.",
+  "home.start.branch": "Tambah cabang",
+  "home.start.branch_hint": "Lokasi usaha di bawah perusahaan, mis. kantor pusat atau toko.",
+  "home.start.member": "Undang anggota tim",
+  "home.start.member_hint": "Beri setiap orang peran sesuai tugasnya.",
+  "home.start.modules": "Pilih modul",
+  "home.start.modules_hint": "Aktifkan modul yang dipakai perusahaan Anda.",
+  "companies.first.title": "Buat perusahaan pertama Anda",
+  "companies.first.body": "Isi formulir Tambah perusahaan di bawah halaman ini. Kode dan nama legal wajib diisi. Periksa mata uang fungsional dan awal tahun fiskal dengan teliti karena keduanya dipakai untuk pembukuan. NPWP, alamat, dan logo bisa dilengkapi nanti."
 }
