@@ -22,6 +22,7 @@ from app.modules.auth.photos import photo_response
 from app.modules.iam import members, services
 from app.modules.iam.access import AccessContext, require_permission
 from app.modules.iam.invitation_controllers import router as invitation_router
+from app.modules.iam.rate_limit import LIMIT_IAM_WRITES
 from app.modules.iam.schemas import (
     MemberListItem,
     MemberPage,
@@ -145,7 +146,9 @@ async def get_member_photo(membership_id: UUID, access: MemberViewer, session: S
     return photo_response(await members.member_photo(session, viewer, membership_id))
 
 
-@router.put("/members/{membership_id}/roles", response_model=MemberRead)
+@router.put(
+    "/members/{membership_id}/roles", response_model=MemberRead, dependencies=LIMIT_IAM_WRITES
+)
 async def replace_member_roles(
     membership_id: UUID,
     body: MemberRolesUpdate,
@@ -166,7 +169,9 @@ async def replace_member_roles(
     return out
 
 
-@router.put("/members/{membership_id}/scopes", response_model=MemberRead)
+@router.put(
+    "/members/{membership_id}/scopes", response_model=MemberRead, dependencies=LIMIT_IAM_WRITES
+)
 async def replace_member_scopes(
     membership_id: UUID,
     body: MemberScopesUpdate,
@@ -188,7 +193,10 @@ async def replace_member_scopes(
     return out
 
 
-@router.post("/members/{membership_id}/suspend", response_model=MemberStatusRead)
+@router.post(
+    "/members/{membership_id}/suspend",
+    response_model=MemberStatusRead,
+)
 @allow_when_read_only  # hanya mencabut akses, mis. karyawan keluar (ADR 0020 §6, #259)
 async def suspend_member(
     membership_id: UUID, access: MemberEditor, session: Session
@@ -196,7 +204,11 @@ async def suspend_member(
     return await _set_status(session, access, membership_id, "inactive")
 
 
-@router.post("/members/{membership_id}/reactivate", response_model=MemberStatusRead)
+@router.post(
+    "/members/{membership_id}/reactivate",
+    response_model=MemberStatusRead,
+    dependencies=LIMIT_IAM_WRITES,
+)
 async def reactivate_member(
     membership_id: UUID, access: MemberEditor, session: Session
 ) -> MemberStatusRead:
@@ -233,7 +245,12 @@ async def get_role(role_id: UUID, _: RoleViewer, session: Session, response: Res
     return out
 
 
-@router.post("/roles", response_model=RoleRead, status_code=status.HTTP_201_CREATED)
+@router.post(
+    "/roles",
+    response_model=RoleRead,
+    status_code=status.HTTP_201_CREATED,
+    dependencies=LIMIT_IAM_WRITES,
+)
 async def create_role(
     body: RoleCreate, access: RoleCreator, session: Session, response: Response
 ) -> RoleRead:
@@ -244,7 +261,7 @@ async def create_role(
     return out
 
 
-@router.patch("/roles/{role_id}", response_model=RoleRead)
+@router.patch("/roles/{role_id}", response_model=RoleRead, dependencies=LIMIT_IAM_WRITES)
 async def update_role(
     role_id: UUID,
     body: RoleUpdate,
@@ -266,7 +283,9 @@ async def update_role(
     return out
 
 
-@router.delete("/roles/{role_id}", status_code=status.HTTP_204_NO_CONTENT)
+@router.delete(
+    "/roles/{role_id}", status_code=status.HTTP_204_NO_CONTENT, dependencies=LIMIT_IAM_WRITES
+)
 async def delete_role(
     role_id: UUID, access: RoleDeleter, version: IfMatch, session: Session
 ) -> Response:

@@ -798,9 +798,10 @@ async def test_non_owner_grants_only_permissions_they_hold(
     """Keputusan PO 4 Des 2026 (ADR 0008 §9): aktor non-Owner tidak bisa memberi permission yang
     tidak ia pegang — lewat assign_roles, create_role, maupun set_role_permissions."""
     branch_view = "org.branch.view"
-    manager, _, _, _ = await add_member(admin_engine, world.tenant_id, permissions=[VIEW, EXPORT])
+    held = [VIEW, EXPORT, "iam.role.create", "iam.role.edit"]
+    manager, _, _, _ = await add_member(admin_engine, world.tenant_id, permissions=held)
     idle, _, _, _ = await add_member(
-        admin_engine, world.tenant_id, permissions=[VIEW, EXPORT], status="inactive"
+        admin_engine, world.tenant_id, permissions=held, status="inactive"
     )
     _, _, target, _ = await add_member(admin_engine, world.tenant_id)
     narrow = (await add_member(admin_engine, world.tenant_id, permissions=[VIEW]))[3]
@@ -926,7 +927,7 @@ async def test_two_actors_editing_same_role_do_not_deadlock(
 ) -> None:
     """Target dikunci FOR UPDATE sebelum guard: dua aktor pemegang role R tidak deadlock (40P01)."""
     branch_view = "org.branch.view"
-    perms = [VIEW, EXPORT, branch_view]
+    perms = [VIEW, EXPORT, branch_view, "iam.role.edit"]
     a, _, a_member, a_role = await add_member(admin_engine, world.tenant_id, permissions=perms)
     b, _, b_member, b_role = await add_member(admin_engine, world.tenant_id, permissions=perms)
     shared = (await add_member(admin_engine, world.tenant_id, permissions=[VIEW]))[3]
@@ -964,7 +965,11 @@ async def test_role_grant_and_role_permission_change_are_serialized(
     Kini transaksi kedua menunggu yang pertama lalu ditolak, apa pun urutannya."""
     x, tenant = world.company_x, world.tenant_id
     on_x = [ScopeSpec(x)]
-    a = (await add_member(admin_engine, tenant, permissions=[VIEW, EXPORT], scopes=on_x))[0]
+    a = (
+        await add_member(
+            admin_engine, tenant, permissions=[VIEW, EXPORT, "iam.role.edit"], scopes=on_x
+        )
+    )[0]
     b = (await add_member(admin_engine, tenant, permissions=[VIEW], scope_all=True))[0]
     role = (await add_member(admin_engine, tenant, permissions=[VIEW], scopes=on_x))[3]
     target = (await add_member(admin_engine, tenant, scopes=[ScopeSpec(world.company_y)]))[2]
@@ -1294,7 +1299,7 @@ async def test_non_owner_changes_only_members_within_own_scope(
         assert role is not None
         return membership, role
 
-    actor = [VIEW, MEMBER_EDIT]
+    actor = [VIEW, MEMBER_EDIT, "iam.role.edit"]
     on_x = (await add_member(admin_engine, tenant, permissions=actor, scopes=[ScopeSpec(x)]))[0]
     on_branch_a = (
         await add_member(
@@ -1377,7 +1382,7 @@ async def test_scope_guard_covers_reactivation_role_edits_and_new_members(
         await add_member(
             admin_engine,
             tenant,
-            permissions=[VIEW, EXPORT, MEMBER_EDIT],
+            permissions=[VIEW, EXPORT, MEMBER_EDIT, "iam.role.edit"],
             scopes=[ScopeSpec(x)],
         )
     )[0]
