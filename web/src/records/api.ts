@@ -4,6 +4,7 @@ import type { ApiClient } from "@erp/api-client";
 
 import { flattenCustom, nestCustom } from "./custom";
 import type { ExportFile, ImportOptions, ImportReport, ImportSource, ListDataSource, ListQuery } from "./datasource";
+import { named } from "./download";
 import { groupableFields, isSortable } from "./meta";
 import type { FieldMeta, LookupItem, LookupSource, ModelMeta, Row } from "./meta";
 import { metaCacheEpoch, metaCacheKey, readMetaCache, writeMetaCache } from "./metaCache";
@@ -101,11 +102,6 @@ export interface ApiListOptions {
   companyId: string;
   /** Panjang minimum `q` yang diterima endpoint (grammar baku 2; endpoint org 1). */
   minQ?: number;
-}
-
-function named(data: unknown, response: Response, fallback: string): ExportFile {
-  const name = /filename="([\w.-]+)"/.exec(response.headers.get("content-disposition") ?? "");
-  return { blob: data as Blob, filename: name?.[1] ?? fallback };
 }
 
 /** Impor daftar (ADR 0015 bagian B2): berkas mentah sebagai body, bukan multipart. */
