@@ -2,7 +2,8 @@
 
 Tidak ada kolom, tabel, atau baris yang dihapus saat upgrade. `contacts.payment_term_id` diisi dari
 `payment_days` lama (satu termin per tenant per nilai hari; nilai negatif dibiarkan tanpa termin),
-kolom lamanya tetap ada. Pilihan `kind` bertambah `both`.
+kolom lamanya tetap ada. Pilihan `kind` bertambah `both`. Pengisian ini SQL biasa, jadi ikut
+tertulis pada mode offline (`--sql`); hanya pemberian izin Admin yang dilewati mode offline.
 
 Downgrade gagal selama masih ada kontak ber-`kind = 'both'` (juga yang di Recycle Bin): ubah dulu
 jenisnya. Selain itu `payment_days` diisi dari termin yang terpasang, lalu tabel barunya dihapus
@@ -19,7 +20,6 @@ from alembic import op
 from sqlalchemy.dialects import postgresql
 
 from app.core.iam.admin_sync import grant_to_admin_roles
-from app.core.ids import uuid7
 from app.core.tenancy.rls import disable_tenant_rls, enable_tenant_rls
 
 revision: str = "0037"
@@ -76,26 +76,24 @@ def _force_rls(tables: Sequence[str], *, on: bool) -> None:
         op.execute(f"ALTER TABLE {table} {'' if on else 'NO '}FORCE ROW LEVEL SECURITY")
 
 
+# Backfill berupa SQL biasa, jadi mode offline (`--sql`) ikut menuliskannya dan hasilnya sama
+# dengan mode online (#445). `id` = UUIDv7 yang dibuat di SQL (sama dengan 0031).
+BACKFILL_TERMS_SQL = (
+    "INSERT INTO contacts_payment_terms (id, tenant_id, code, name, days) "
+    "SELECT encode(set_bit(set_bit(overlay(uuid_send(gen_random_uuid()) PLACING "
+    "substring(int8send((extract(epoch FROM clock_timestamp()) * 1000)::bigint) FROM 3) "
+    "FROM 1 FOR 6), 52, 1), 53, 1), 'hex')::uuid, "
+    "d.tenant_id, 'TEMPO-' || d.payment_days, d.payment_days || ' hari', d.payment_days "
+    "FROM (SELECT DISTINCT tenant_id, payment_days FROM contacts "
+    "WHERE payment_days >= 0 ORDER BY tenant_id, payment_days) d",
+    "UPDATE contacts c SET payment_term_id = t.id FROM contacts_payment_terms t "
+    "WHERE t.tenant_id = c.tenant_id AND t.days = c.payment_days AND c.payment_days >= 0",
+)
+
+
 def _backfill_terms() -> None:
-    bind = op.get_bind()
-    found = bind.execute(
-        sa.text(
-            "SELECT DISTINCT tenant_id, payment_days FROM contacts "
-            "WHERE payment_days >= 0 ORDER BY tenant_id, payment_days"
-        )
-    ).all()
-    insert = sa.text(
-        "INSERT INTO contacts_payment_terms (id, tenant_id, code, name, days) "
-        "VALUES (:id, :tenant, :code, :name, :days)"
-    )
-    link = sa.text(
-        "UPDATE contacts SET payment_term_id = :id "
-        "WHERE tenant_id = :tenant AND payment_days = :days"
-    )
-    for tenant, days in found:
-        row = {"id": uuid7(), "tenant": tenant, "days": days}
-        bind.execute(insert, row | {"code": f"TEMPO-{days}", "name": f"{days} hari"})
-        bind.execute(link, row)
+    for statement in BACKFILL_TERMS_SQL:
+        op.execute(statement)
 
 
 def upgrade() -> None:
@@ -352,10 +350,9 @@ def upgrade() -> None:
         "ix_contacts_payment_term_id", "contacts", ["tenant_id", "company_id", "payment_term_id"]
     )
     _kind_check(KINDS)
-    if not op.get_context().as_sql:
-        _force_rls(("contacts",), on=False)
-        _backfill_terms()
-        _force_rls(("contacts",), on=True)
+    _force_rls(("contacts",), on=False)
+    _backfill_terms()
+    _force_rls(("contacts",), on=True)
     for table in TABLES:
         enable_tenant_rls(table)
     op.execute(GRANT_SQL)

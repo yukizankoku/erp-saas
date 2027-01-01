@@ -191,7 +191,7 @@ class Address(BaseRecord, Base):
     )
     __inherits__ = ("contact_id", ("branch_id",))
     __attachment_parent__ = "contacts.address"
-    __recycle_search__ = ("code", "name")
+    __recycle_search__ = ("code",)
     __recycle_permissions__: ClassVar[dict[str, str]] = {
         "view": "contacts.address.view",
         "delete": "contacts.address.delete",
@@ -275,7 +275,7 @@ class Person(BaseRecord, Base):
     __audit_personal__: ClassVar[frozenset[str]] = frozenset({"name", "email", "phone", "notes"})
     __inherits__ = ("contact_id", ("branch_id",))
     __attachment_parent__ = "contacts.person"
-    __recycle_search__ = ("code", "name")
+    __recycle_search__ = ("code",)
     __recycle_permissions__: ClassVar[dict[str, str]] = {
         "view": "contacts.person.view",
         "delete": "contacts.person.delete",
