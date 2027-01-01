@@ -2,12 +2,14 @@
 # ruff: noqa: F811
 
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
 from uuid import UUID
 
 import pytest
-from sqlalchemy import select
+from sqlalchemy import select, text
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 
+from app.core.adapters.storage import LocalFileStorage, UrlSigner
 from app.core.ids import uuid7
 from app.core.tenancy.context import tenant_context
 from app.core.tenancy.scope import DataScope
@@ -153,3 +155,68 @@ async def test_replaced_key_still_referenced_or_foreign_is_not_scheduled(
         (await s.scalars(select(Company).where(Company.id == company))).one().logo_key = legacy
     await _set_logo_via_service(factory, tenant, user, company, None)
     assert await _gc_rows(factory, tenant, user, company) == []
+
+
+async def test_gc_deletes_only_abandoned_logo_uploads(
+    factory: Factory, admin_engine: AsyncEngine, tmp_path: Path
+) -> None:
+    """#247: logo yang di-PUT tapi tak dipasang dihapus setelah tiketnya kedaluwarsa."""
+    storage = LocalFileStorage(tmp_path, UrlSigner("test-secret-not-real"))
+    tenant, other, user = await new_tenant(admin_engine), await new_tenant(admin_engine), uuid7()
+    company = await make_company(factory, tenant, user)
+    other_company = await make_company(factory, other, user)
+
+    async def ticket(tid: UUID, cid: UUID) -> str:
+        async with factory() as session:
+            with tenant_context(tid, user_id=user, scope=DataScope(all=True)):
+                service = CompanyService(session, lambda: storage)
+                key, _ = await service.request_logo_upload(cid, "image/png", len(PNG), settings())
+                await storage.put(key, PNG, "image/png")
+                await session.commit()
+                return key
+
+    async def install(key: str) -> None:
+        await _set_logo_via_service(
+            factory,
+            tenant,
+            user,
+            company,
+            key,
+            storage=storage,  # type: ignore[arg-type]
+        )
+
+    installed, abandoned = await ticket(tenant, company), await ticket(tenant, company)
+    foreign = await ticket(other, other_company)
+    await install(installed)
+
+    def later() -> datetime:
+        return datetime.now(UTC) + timedelta(hours=2)
+
+    with tenant_context(tenant):
+        await gc_pending_attachments(factory, storage, settings())  # tiket masih berlaku
+        assert await storage.exists(abandoned)
+        result = await gc_pending_attachments(factory, storage, settings(), clock=later)
+        assert result.failures == 0
+        assert not await storage.exists(abandoned)
+        assert await storage.exists(installed)
+    with tenant_context(other):
+        assert await storage.exists(foreign)
+
+    # Objek yang muncul lagi dengan tiket kedaluwarsa tak bisa dipasang.
+    with tenant_context(tenant):
+        await storage.put(abandoned, PNG, "image/png")
+    with pytest.raises(InvalidInput):
+        await install(abandoned)
+
+    # Sabuk pengaman: kunci yang masih dirujuk company tak dihapus sekalipun tiketnya tersisa.
+    async with admin_engine.begin() as conn:
+        await conn.execute(
+            text(
+                "UPDATE attachments SET external_key = :k, objects_deleted_at = NULL "
+                "WHERE tenant_id = :t AND external_key = :old"
+            ),
+            {"k": installed, "t": tenant, "old": abandoned},
+        )
+    with tenant_context(tenant):
+        await gc_pending_attachments(factory, storage, settings(), clock=later)
+        assert await storage.exists(installed)

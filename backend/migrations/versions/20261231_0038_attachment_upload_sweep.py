@@ -1,7 +1,7 @@
-"""Lampiran: tanda sisa objek unggahan sudah disapu (#247, ADR 0009)
+"""Lampiran: tanda sisa objek unggahan sudah disapu dan kunci objek tiket luar (#247, ADR 0009)
 
-Baris `ready` lama bernilai NULL, jadi GC menyapunya sekali. Downgrade membuang kolom dan indeksnya;
-berkasnya tidak berubah.
+Baris `ready` lama bernilai NULL, jadi GC menyapunya sekali. Downgrade membuang kedua kolom dan
+indeksnya; berkasnya tidak berubah.
 
 Revision ID: 0038
 Revises: 0037
@@ -28,8 +28,17 @@ def upgrade() -> None:
         ["tenant_id", "id"],
         postgresql_where=sa.text("status = 'ready' AND upload_deleted_at IS NULL"),
     )
+    op.add_column("attachments", sa.Column("external_key", sa.String(512), nullable=True))
+    op.create_index(
+        "ix_attachments_tenant_id_external_key",
+        "attachments",
+        ["tenant_id", "external_key"],
+        postgresql_where=sa.text("external_key IS NOT NULL"),
+    )
 
 
 def downgrade() -> None:
+    op.drop_index("ix_attachments_tenant_id_external_key", table_name="attachments")
+    op.drop_column("attachments", "external_key")
     op.drop_index("ix_attachments_tenant_id_upload_sweep", table_name="attachments")
     op.drop_column("attachments", "upload_deleted_at")

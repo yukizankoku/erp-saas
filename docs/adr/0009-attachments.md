@@ -160,10 +160,16 @@ ditinggalkan baru bebas setelah TTL (diperpendek di addendum #229).
 - **Tiket yang ditolak `confirm`** (`too_large`, `size_mismatch`, `type_not_allowed`) tetap memesan kuota tenant dan batas per
   pengguna sampai umur URL unggah lewat, sama dengan `pending`: penolakan tidak mencabut URL PUT. Ini menutup celah di addendum
   #229. Berkas `ready` yang dihapus tetap bebas seketika (#319).
-- **Sisa `<id>.upload` baris `ready`** (PUT ulang setelah konfirmasi) dihapus GC setelah URL unggahnya mati (1 hari), lalu baris
-  ditandai `upload_deleted_at` (migrasi `0038`).
+- **Sisa `<id>.upload` baris `ready`** (PUT ulang setelah konfirmasi) dihapus GC setelah URL unggahnya mati
+  (`ATTACHMENT_UPLOAD_URL_TTL_SECONDS` + 5 menit), lalu baris ditandai `upload_deleted_at` (migrasi `0038`).
 - **Baris `rejected` yang sudah bersih** dilewati lewat `objects_deleted_at` (#319). Baris baru berumur < 1 hari belum
   ditandai, jadi di atas kapasitas satu run sisanya menunggu paling lama sampai baris lama ditandai.
 - **URL unggah logo** memakai batas laju, kuota tenant, dan batas per pengguna yang sama (`reserve_external_upload`): satu baris
   `pending` per tiket dengan kunci tiruan, dihitung sampai TTL `pending`. Logo yang sudah terpasang tidak dihitung
   (maks. 1 MiB per company).
+- **Logo yang diunggah tapi tak dipasang:** baris tiket menyimpan `external_key`, dikosongkan saat PATCH memasangnya. PATCH atas
+  tiket yang sudah kedaluwarsa ditolak; GC menghapus objeknya bila tak dirujuk `companies.logo_key`. Selama GC belum dijadwalkan
+  (#248) objeknya tetap menumpuk.
+- **Sisa:** URL PUT logo masih berlaku sampai 60 detik setelah PATCH, sehingga isi yang sudah diverifikasi bisa ditimpa (maks.
+  ukuran tiket; unduhan tetap memaksa tipe gambar + `nosniff`). Menyalin ke kunci final belum dilakukan: `logo_key` yang
+  dikirim klien akan berubah.

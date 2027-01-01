@@ -87,6 +87,26 @@ class AttachmentRepository(TenantRepository[Attachment]):
         )
         return (await self.session.execute(stmt)).scalar_one_or_none()
 
+    async def claim_external_key(self, key: str) -> bool:
+        """Tandai tiket unggah `key` terpakai. False bila tiketnya sudah kedaluwarsa (objeknya
+        dihapus/akan dihapus GC). Kunci tanpa tiket diterima. `FOR UPDATE`: tahap 1 GC dan
+        pemasangan saling menunggu atau melewati."""
+        tenant_id = await ensure_tenant_bound(self.session)
+        stmt = (
+            sa.select(Attachment)
+            .where(Attachment.tenant_id == tenant_id, Attachment.external_key == key)
+            .with_for_update()
+            .execution_options(populate_existing=True)
+        )
+        ticket = (await self.session.scalars(stmt)).one_or_none()
+        if ticket is None:
+            return True
+        if ticket.status != STATUS_PENDING:
+            return False
+        ticket.external_key = None
+        await self.session.flush()
+        return True
+
     async def lock_quota(self) -> None:
         """Kunci advisory kuota per tenant sampai akhir transaksi: dua request_upload paralel tak
         sama-sama lolos kuota. Diambil juga untuk paket tanpa batas, agar unggahan yang sedang

@@ -8,6 +8,8 @@ Job tenant `attachments.gc_pending` (dijalankan runner dalam `tenant_context`):
   baris ditandai `objects_deleted_at` dan tidak dipindai lagi.
 - `ready` yang URL unggahnya sudah mati → hapus `<id>.upload` (PUT ulang setelah konfirmasi),
   lalu tandai `upload_deleted_at` (#247).
+- Tiket unggah luar skema (`external_key`, mis. logo) yang `rejected` dan tak pernah dipasang →
+  objeknya ikut dihapus, kecuali masih dirujuk kolom `__purge_storage_keys__` induknya (#247).
 Status `rejected` di-commit lebih dulu, baru objek dihapus di luar transaksi.
 Batch terbatas (`BATCH_SIZE` x `MAX_BATCHES` per run); baris dikunci `FOR UPDATE SKIP LOCKED`
 sehingga GC paralel/konfirmasi bersamaan tak saling timpa. Kegagalan hapus objek per baris dicatat
@@ -31,6 +33,7 @@ from app.core.ports.providers import get_storage
 from app.core.ports.storage import InvalidStorageKey, ObjectStorage, assert_tenant_owned
 from app.core.tenancy.context import require_tenant_id, tenant_context
 from app.core.tenancy.session import ensure_tenant_bound
+from app.framework.attachments.access import parent_class
 from app.framework.attachments.models import (
     STATUS_PENDING,
     STATUS_READY,
@@ -47,6 +50,8 @@ MAX_BATCHES = 20
 # Umur terpanjang signed URL unggah. Sampai lewat, objek yang sudah dihapus masih bisa diunggah
 # ulang, jadi barisnya diperiksa lagi di run berikutnya dan belum ditandai bersih.
 UPLOAD_URL_MAX_AGE = timedelta(days=1)
+# Kelonggaran selisih jam di atas umur URL unggah lampiran sebelum tahap 3 menyapu `.upload`.
+UPLOAD_SWEEP_MARGIN = timedelta(minutes=5)
 
 Clock = Callable[[], datetime]
 SessionFactory = async_sessionmaker[AsyncSession]
@@ -64,20 +69,46 @@ def _utcnow() -> datetime:
     return datetime.now(UTC)
 
 
-async def _purge(storage: ObjectStorage, attachment_id: UUID, storage_key: str) -> bool:
+async def _unused(factory: SessionFactory, parent_model: str, key: str) -> bool:
+    """`key` tak dirujuk kolom kunci storage model induknya (juga record di Recycle Bin).
+
+    Model tak dikenal / tanpa kolom kunci → False (fail-closed: objek dibiarkan)."""
+    model = parent_class(parent_model)
+    columns: tuple[str, ...] = getattr(model, "__purge_storage_keys__", ())
+    if model is None or not columns:
+        return False
+    async with factory() as session, session.begin():
+        tenant_id = await ensure_tenant_bound(session)
+        stmt = (
+            sa.select(model.id)
+            .where(
+                model.tenant_id == tenant_id,
+                sa.or_(*(getattr(model, column) == key for column in columns)),
+            )
+            .limit(1)
+        )
+        return (await session.scalar(stmt)) is None
+
+
+async def _purge(
+    storage: ObjectStorage, attachment_id: UUID, storage_key: str, external_key: str | None = None
+) -> bool:
     """Hapus objek upload, final & `storage_key` lampiran; False bila ada yang gagal (di-log).
 
     `storage_key` mencakup objek luar skema lampiran yang dijadwalkan purge (mis. logo, #125);
     hanya kunci milik tenant konteks yang dihapus (kunci asing diabaikan, tak pernah lintas tenant).
     """
     keys = [upload_key(attachment_id), final_key(attachment_id)]
-    try:
-        extra = assert_tenant_owned(storage_key)
-    except InvalidStorageKey:
-        logger.warning("attachment gc: storage key not tenant-owned, skipped")
-    else:
-        if extra not in keys:
-            keys.append(extra)
+    for candidate in (storage_key, external_key):
+        if candidate is None:
+            continue
+        try:
+            extra = assert_tenant_owned(candidate)
+        except InvalidStorageKey:
+            logger.warning("attachment gc: storage key not tenant-owned, skipped")
+        else:
+            if extra not in keys:
+                keys.append(extra)
     ok = True
     for key in keys:
         try:
@@ -141,7 +172,13 @@ async def gc_pending_attachments(
         async with factory() as session, session.begin():
             await ensure_tenant_bound(session)
             stmt = (
-                sa.select(Attachment.id, Attachment.storage_key, Attachment.created_at)
+                sa.select(
+                    Attachment.id,
+                    Attachment.storage_key,
+                    Attachment.created_at,
+                    Attachment.external_key,
+                    Attachment.parent_model,
+                )
                 .where(
                     Attachment.tenant_id == tenant_id,
                     Attachment.status == STATUS_REJECTED,
@@ -154,8 +191,10 @@ async def gc_pending_attachments(
                 stmt = stmt.where(Attachment.id > after)
             found = (await session.execute(stmt)).all()
         settled: list[UUID] = []
-        for attachment_id, storage_key, created_at in found:
-            if not await _purge(storage, attachment_id, storage_key):
+        for attachment_id, storage_key, created_at, external_key, parent_model in found:
+            if external_key is not None and not await _unused(factory, parent_model, external_key):
+                external_key = None
+            if not await _purge(storage, attachment_id, storage_key, external_key):
                 failures += 1
                 continue
             cleaned += 1
@@ -178,6 +217,9 @@ async def gc_pending_attachments(
     # cukup dan baris yang sudah ditandai tak pernah menghalangi baris berikutnya.
     swept = 0
     after = None
+    url_ttl = timedelta(seconds=settings.attachment_upload_url_ttl_seconds)
+    urls_dead_before = now - url_ttl - UPLOAD_SWEEP_MARGIN
+    own_upload_key = sa.literal(f"t/{tenant_id}/attachments/") + sa.cast(Attachment.id, sa.Text)
     for _ in range(max_batches):
         async with factory() as session, session.begin():
             await ensure_tenant_bound(session)
@@ -187,7 +229,8 @@ async def gc_pending_attachments(
                     Attachment.tenant_id == tenant_id,
                     Attachment.status == STATUS_READY,
                     Attachment.upload_deleted_at.is_(None),
-                    Attachment.created_at < settled_before,
+                    Attachment.created_at < urls_dead_before,
+                    Attachment.storage_key != own_upload_key + ".upload",
                 )
                 .order_by(Attachment.id)
                 .limit(batch_size)

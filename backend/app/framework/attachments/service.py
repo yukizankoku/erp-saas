@@ -26,7 +26,7 @@ from app.core.config import Settings
 from app.core.ids import uuid7
 from app.core.plans.service import EntitlementService
 from app.core.ports.entitlements import Entitlements
-from app.core.ports.storage import ObjectStorage, PresignedUrl, tenant_key
+from app.core.ports.storage import ObjectStorage, PresignedUrl, assert_tenant_owned, tenant_key
 from app.core.tenancy.context import current_user_id
 from app.framework.approval import APPROVED, file_parent, note_file_editors
 from app.framework.attachments.access import (
@@ -346,13 +346,15 @@ async def reserve_external_upload(
     parent_model: str,
     parent_id: UUID,
     size_bytes: int,
+    external_key: str,
     entitlements: Entitlements | None = None,
 ) -> None:
     """Tiket unggah untuk objek di luar skema lampiran (mis. logo, #247): batas laju & kuota sama
     dengan lampiran. Pemanggil WAJIB sudah memeriksa izin & scope induk, lalu commit.
 
     Barisnya `pending` biasa dengan kunci tiruan milik baris itu sendiri (tak pernah ada URL-nya),
-    jadi kedaluwarsanya lewat GC tak pernah menyentuh objek yang diunggah."""
+    sehingga `confirm` tak bisa menyentuh objeknya. `external_key` = kunci objek yang diunggah:
+    pemasangnya wajib memanggil `claim_external_upload`, selain itu GC menghapusnya."""
     user_id = current_user_id()
     if user_id is None:
         raise ParentForbidden()
@@ -371,8 +373,14 @@ async def reserve_external_upload(
             "size_bytes": size_bytes,
             "uploaded_by": user_id,
             "status": STATUS_PENDING,
+            "external_key": assert_tenant_owned(external_key),
         }
     )
+
+
+async def claim_external_upload(session: AsyncSession, key: str) -> bool:
+    """Panggil di transaksi yang memasang objek `reserve_external_upload`; False → tolak."""
+    return await AttachmentRepository(session).claim_external_key(key)
 
 
 async def count_deleted_files(
