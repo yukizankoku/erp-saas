@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, within } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { App } from "../App";
@@ -138,5 +138,86 @@ describe("Halaman paket & pemakaian", () => {
     setup({ [MENU]: () => jsonResponse(200, []), [URL]: () => problem(403, "permission.denied") });
     await screen.findByText("Anda tidak memiliki izin untuk melihat paket.");
     expect(screen.queryByRole("link", { name: /Paket & Pemakaian/ })).not.toBeInTheDocument();
+  });
+});
+
+describe("Unduh data (tenant arsip, #274)", () => {
+  const EXPORTS = "GET /api/v1/meta/exports";
+  const sources = (archived = true) =>
+    jsonResponse(200, {
+      archived,
+      items: [
+        { key: "org.company", base: "/org/companies" },
+        { key: "products.unit", base: "/products/units" },
+      ],
+    });
+  const file = () => new Response("code\nA1\n", { status: 200, headers: { "content-disposition": 'attachment; filename="org-company-20270101.csv"' } });
+  const archived = () => jsonResponse(200, plan({ status: "archived" }));
+  const readOnly = () => problem(403, "plan.read_only");
+
+  it("mengunduh langsung dari rute ekspor walau menu dan daftar ditolak", async () => {
+    const createObjectURL = vi.fn(() => "blob:x");
+    vi.stubGlobal("URL", Object.assign(globalThis.URL, { createObjectURL, revokeObjectURL: vi.fn() }));
+    const click = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
+    const seen: string[] = [];
+    setup({
+      [URL]: archived,
+      [MENU]: readOnly,
+      [EXPORTS]: () => sources(),
+      "GET /api/v1/org/companies/export": (r) => {
+        seen.push(new globalThis.URL(r.url).search);
+        return file();
+      },
+    });
+    expect(await screen.findByRole("heading", { level: 2, name: "Unduh data" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Unduh Satuan (XLSX)" })).toBeInTheDocument();
+    expect(await seriousViolations(document.body)).toEqual([]);
+    fireEvent.click(screen.getByRole("button", { name: "Unduh Perusahaan (CSV)" }));
+    await waitFor(() => expect(click).toHaveBeenCalled());
+    expect(seen).toEqual(["?format=csv"]);
+    expect(createObjectURL).toHaveBeenCalled();
+    click.mockRestore();
+  });
+
+  it("galat unduhan ditampilkan", async () => {
+    setup({ [URL]: archived, [EXPORTS]: () => sources(), "GET /api/v1/org/companies/export": () => problem(429, "export.busy") });
+    fireEvent.click(await screen.findByRole("button", { name: "Unduh Perusahaan (XLSX)" }));
+    expect(await screen.findByRole("alert")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Unduh Perusahaan (XLSX)" })).toBeEnabled();
+  });
+
+  it("tanpa izin melihat paket tetap bisa mengunduh", async () => {
+    setup({ [URL]: () => problem(403, "permission.denied"), [EXPORTS]: () => sources() });
+    expect(await screen.findByRole("button", { name: "Unduh Perusahaan (CSV)" })).toBeInTheDocument();
+  });
+
+  it("tanpa izin ekspor diberi tahu; daftar gagal bisa dicoba ulang", async () => {
+    let n = 0;
+    setup({ [URL]: archived, [EXPORTS]: () => (n++ === 0 ? problem(500, "internal") : jsonResponse(200, { archived: true, items: [] })) });
+    fireEvent.click(await screen.findByRole("button", { name: "Coba lagi" }));
+    expect(await screen.findByText(/tidak memiliki izin ekspor/)).toBeInTheDocument();
+  });
+
+  it("daftar ditolak 403 permission.denied bukan galat", async () => {
+    let asked = 0;
+    setup({ [URL]: archived, [EXPORTS]: () => (asked++, problem(403, "permission.denied")) });
+    await screen.findByRole("table");
+    await waitFor(() => expect(asked).toBe(1));
+    await new Promise((r) => setTimeout(r, 0));
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Coba lagi" })).not.toBeInTheDocument();
+  });
+
+  it("daftar ditolak 403 plan.read_only tampil sebagai galat", async () => {
+    setup({ [URL]: archived, [EXPORTS]: () => problem(403, "plan.read_only") });
+    expect(await screen.findByRole("button", { name: "Coba lagi" })).toBeInTheDocument();
+  });
+
+  it("tidak tampil pada tenant aktif", async () => {
+    let asked = 0;
+    setup({ [EXPORTS]: () => (asked++, sources(false)) });
+    await screen.findByRole("table");
+    expect(screen.queryByRole("heading", { name: "Unduh data" })).not.toBeInTheDocument();
+    expect(asked).toBe(0);
   });
 });

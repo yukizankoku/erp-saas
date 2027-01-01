@@ -288,7 +288,8 @@ Partisi bulanan dipakai bersama semua tenant (ADR 0010 §2), jadi retensi dipisa
     Konsekuensi yang diterima: member yang dinonaktifkan saat baca-saja (termasuk karena salah klik, atau admin oleh admin
     setara) baru bisa diaktifkan lagi setelah paket aktif. UI wajib meminta konfirmasi yang menyebut hal ini. Tenant tidak
     bisa terkunci total: Owner aktif terakhir tidak dapat dinonaktifkan.
-  - `allow_when_archived`: `GET /tenant/plan` dan ekspor daftar org (`GET /org/{companies,branches,warehouses}/export`).
+  - `allow_when_archived`: `GET /tenant/plan` dan ekspor daftar org (`GET /org/{companies,branches,warehouses}/export`); ekspor modul hasil generate; daftar ekspor `GET /meta/exports`
+    (ADR 0015 B1).
 - Rute tanpa tenant (login, refresh, logout, MFA, `/auth/me`, sesi, `switch-tenant`) tidak terpengaruh. Rute export
   baru: tandai `allow_when_archived` dan tambahkan ke daftar putih.
 - Izin dicek sebelum status paket: pemanggil tanpa izin tetap mendapat `permission.denied`.

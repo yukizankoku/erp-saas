@@ -1972,6 +1972,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/meta/exports": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Export Sources */
+        get: operations["list_export_sources_api_v1_meta_exports_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/meta/models/{model_key}": {
         parameters: {
             query?: never;
@@ -4190,6 +4207,26 @@ export interface components {
             filename: string;
             /** Url */
             url: string;
+        };
+        /** ExportSourceRead */
+        ExportSourceRead: {
+            /**
+             * Base
+             * @description Ekspornya di `GET /api/v1{base}/export`
+             */
+            base: string;
+            /** Key */
+            key: string;
+        };
+        /** ExportSourcesRead */
+        ExportSourcesRead: {
+            /**
+             * Archived
+             * @description Tenant diarsipkan/menunggu penghapusan
+             */
+            archived: boolean;
+            /** Items */
+            items: components["schemas"]["ExportSourceRead"][];
         };
         /**
          * FieldModelList
@@ -11343,6 +11380,37 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["SignupOffer"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_export_sources_api_v1_meta_exports_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                "X-Company-Id"?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ExportSourcesRead"];
                 };
             };
             /** @description Validation Error */

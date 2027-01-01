@@ -17,3 +17,13 @@ class ModelMetaRead(BaseModel):
     endpoints: dict[str, str]
     workflow: dict[str, Any] | None = None
     panels: list[dict[str, Any]] = Field(default_factory=list)
+
+
+class ExportSourceRead(BaseModel):
+    key: str
+    base: str = Field(description="Ekspornya di `GET /api/v1{base}/export`")
+
+
+class ExportSourcesRead(BaseModel):
+    archived: bool = Field(description="Tenant diarsipkan/menunggu penghapusan")
+    items: list[ExportSourceRead]
