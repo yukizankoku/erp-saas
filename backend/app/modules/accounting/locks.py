@@ -8,6 +8,9 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.tenancy.session import ensure_tenant_bound
 from app.framework.plan_quota import prepare_quota_lock
 
+# Susunan akun, peran akun, dan posting jurnal (berbagi).
+ACCOUNTS = "accounts"
+
 
 async def company_lock(
     session: AsyncSession, name: str, company_id: UUID, *, shared: bool = False

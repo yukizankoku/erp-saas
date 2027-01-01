@@ -49,6 +49,8 @@ def test_every_module_service_is_registered_and_its_references_resolve() -> None
 # FK ke sumber daya terdaftar yang sengaja tidak menahan penghapusan (`used_by`, #320): pengaturan,
 # yang diam selama targetnya di Recycle Bin dan berlaku lagi setelah dipulihkan.
 NOT_BLOCKING = {
+    ("accounting_account_roles", "company_id"),
+    ("accounting_account_roles", "account_id"),
     ("accounting_period_locks", "company_id"),
     ("approval_flows", "company_id"),
     ("custom_field_definitions", "company_id"),
@@ -59,6 +61,9 @@ NOT_BLOCKING = {
     ("number_series", "branch_id"),
     ("number_series", "company_id"),
     ("tenant_modules", "company_id"),
+    # Jurnal belum punya endpoint (#425): perusahaan dan akunnya baru tertahan saat purge.
+    ("accounting_journals", "company_id"),
+    ("accounting_journal_lines", "account_id"),
     ("approval_requests", "company_id"),  # bukan pengaturan: tertahan lewat dokumennya sendiri
 }
 

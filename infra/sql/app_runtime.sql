@@ -99,6 +99,11 @@ BEGIN
   IF to_regclass('public.accounting_period_locks') IS NOT NULL THEN
     REVOKE DELETE, TRUNCATE ON public.accounting_period_locks FROM app_runtime;
   END IF;
+  -- Jurnal dan pemetaan peran akun (migrasi 0040): draft dihapus lunak, yang terposting tidak pernah.
+  IF to_regclass('public.accounting_journals') IS NOT NULL THEN
+    REVOKE DELETE, TRUNCATE ON public.accounting_journals, public.accounting_journal_lines,
+      public.accounting_account_roles FROM app_runtime;
+  END IF;
   -- Outbox email global (migrasi 0004): SELECT/INSERT/UPDATE saja; baris lama dipangkas role owner.
   IF to_regclass('public.email_outbox') IS NOT NULL THEN
     REVOKE DELETE, TRUNCATE ON public.email_outbox FROM app_runtime;
@@ -184,6 +189,13 @@ BEGIN
   IF COALESCE(has_table_privilege('app_runtime', to_regclass('public.security_events'),
                                   'UPDATE, DELETE, TRUNCATE'), false) THEN
     RAISE EXCEPTION 'app_runtime can still modify public.security_events';
+  END IF;
+  IF EXISTS (
+       SELECT FROM unnest(ARRAY['accounting_journals', 'accounting_journal_lines',
+                                'accounting_account_roles']) AS t(name)
+        WHERE has_table_privilege('app_runtime', to_regclass('public.' || t.name),
+                                  'DELETE, TRUNCATE')) THEN
+    RAISE EXCEPTION 'app_runtime can still DELETE/TRUNCATE accounting journal tables';
   END IF;
   IF COALESCE(has_table_privilege('app_runtime', to_regclass('public.email_outbox'),
                                   'DELETE, TRUNCATE'), false) THEN

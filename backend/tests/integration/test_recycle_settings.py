@@ -46,6 +46,8 @@ SETTINGS = {
     "accounting_period_locks", "approval_flows", "custom_field_definitions", "exchange_rates",
     "iam_membership_scopes", "number_series", "tenant_modules",
 }  # fmt: skip
+# Juga pengaturan, tetapi barisnya selalu menunjuk akun, dan akun menahan purge perusahaannya.
+WITH_ACCOUNT = {"accounting_account_roles"}
 NESTED = {
     "approval_flow_levels", "approval_flow_routes", "approval_flow_versions",
     "number_series_counters",
@@ -54,14 +56,14 @@ NESTED = {
 
 def test_only_settings_follow_their_company() -> None:
     """Tabel baru yang merujuk company/cabang/gudang menahan purge, kecuali sengaja didaftarkan."""
-    parents = {"companies", "branches", "warehouses", *SETTINGS, *NESTED}
+    parents = {"companies", "branches", "warehouses", *SETTINGS, *WITH_ACCOUNT, *NESTED}
     cascading = {
         table.name
         for table in Base.metadata.tables.values()
         for fk in table.foreign_key_constraints
         if fk.referred_table.name in parents and (fk.ondelete or "").upper() == "CASCADE"
     }
-    assert cascading == SETTINGS | NESTED
+    assert cascading == SETTINGS | WITH_ACCOUNT | NESTED
 
 
 async def _configure(
@@ -343,4 +345,4 @@ async def test_documents_and_requests_still_hold_the_company(
 def test_company_model_is_covered() -> None:
     from app.framework.recycle import settings_of
 
-    assert {fk.table.name for fk in settings_of(Company)} == SETTINGS
+    assert {fk.table.name for fk in settings_of(Company)} == SETTINGS | WITH_ACCOUNT

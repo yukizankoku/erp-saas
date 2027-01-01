@@ -67,6 +67,20 @@ dibuat, karena memindahkan kepemilikan data antar-modul sesudahnya berarti migra
 - Keseimbangan dan larangan mengubah jurnal terposting juga dijaga trigger database, karena penjaga ORM tidak melihat SQL
   langsung (ADR 0021 §10).
 - Koreksi hanya lewat jurnal balik.
+- Alur posting (`JournalService`): simpan draft dan barisnya, ambil nomor seri `accounting.journal` (periode seri
+  mengikuti tanggal jurnal) paling akhir, lalu satu UPDATE menjadi `posted`. Trigger menolak jurnal yang lahir
+  terposting, tidak seimbang, kurang dari dua baris, memakai akun kelompok, atau diubah sesudah terposting.
+- Urutan kunci: jurnal asli (hanya pembalikan), periode (berbagi), `accounts` (berbagi), indeks unik jurnal, seri dan
+  counter nomor, baris akun. Mengubah peran akun, atau mengubah/menghapus akun, mengambil `accounts` eksklusif sebelum
+  memeriksa.
+- Jurnal balik menukar debit dan kredit persis, sekali saja, bertanggal tidak sebelum aslinya, di periode terbuka, dan
+  tetap bisa memakai akun yang kini nonaktif. Asalnya kosong (tautannya `reversal_of_id`) dan tidak bisa dibalik lagi.
+- Posting yang gagal dibatalkan utuh (savepoint), walau pemanggil menangkap galatnya. Asal yang jurnalnya sudah dibalik
+  diposting ulang dengan kejadian lain.
+- Trigger tidak memeriksa periode, akun nonaktif, atau perubahan akun yang sudah dipakai; itu tugas service.
+- Akses ke perusahaan dan cabang diperiksa pemanggil; kunci periode, akun, dan peran dibaca tanpa scope pengguna.
+- Baru mata uang fungsional; jurnal bermata uang asing menyusul, begitu juga pemetaan peran per kategori produk atau
+  pajak.
 
 ### 5. Dokumen dengan baris
 Penawaran, pesanan, penerimaan, tagihan, dan jurnal semuanya punya baris. Polanya dibuat sekali di generator dan satu

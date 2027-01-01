@@ -145,6 +145,105 @@ _MESSAGES: dict[str, dict[str, tuple[str, str]]] = {
             "A template can only be installed while this company has no accounts.",
         ),
     },
+    "accounting.entries_too_few": {
+        "id": ("Baris kurang", "Jurnal butuh minimal dua baris."),
+        "en": ("Not enough lines", "A journal needs at least two lines."),
+    },
+    "accounting.unbalanced": {
+        "id": ("Jurnal tidak seimbang", "Total debit harus sama dengan total kredit."),
+        "en": ("Journal not balanced", "Total debit must equal total credit."),
+    },
+    "accounting.amount_invalid": {
+        "id": ("Nominal tidak valid", "Tiap baris berisi debit atau kredit, lebih dari nol."),
+        "en": ("Invalid amount", "Each line has a debit or a credit, greater than zero."),
+    },
+    "accounting.amount_precision": {
+        "id": ("Desimal terlalu banyak", "Nominal paling banyak 4 angka di belakang koma."),
+        "en": ("Too many decimals", "An amount has at most 4 decimal places."),
+    },
+    "accounting.amount_range": {
+        "id": ("Nominal terlalu besar", "Nominal melebihi batas yang bisa disimpan."),
+        "en": ("Amount too large", "The amount exceeds what can be stored."),
+    },
+    "accounting.account_group": {
+        "id": ("Akun kelompok", "Akun kelompok tidak bisa dipakai. Pilih akun di bawahnya."),
+        "en": ("Group account", "A group account cannot be used. Choose an account under it."),
+    },
+    "accounting.account_inactive": {
+        "id": ("Akun tidak dipakai lagi", "Pilih akun yang masih aktif."),
+        "en": ("Inactive account", "Choose an active account."),
+    },
+    "accounting.account_used": {
+        "id": (
+            "Akun sudah dipakai jurnal",
+            "Jenis dan status kelompok akun yang sudah dipakai jurnal tidak bisa diubah.",
+        ),
+        "en": (
+            "Account used by journals",
+            "The type and group setting of an account used by journals cannot be changed.",
+        ),
+    },
+    "accounting.account_mapped": {
+        "id": (
+            "Akun dipakai sebagai peran",
+            "Akun ini dipakai pada pemetaan akun. Ganti dulu pemetaannya.",
+        ),
+        "en": (
+            "Account mapped to a role",
+            "This account is used in the account mapping. Change the mapping first.",
+        ),
+    },
+    "accounting.role_unknown": {
+        "id": ("Peran akun tidak dikenal", "Peran akun ini tidak ada."),
+        "en": ("Unknown account role", "This account role does not exist."),
+    },
+    "accounting.role_unmapped": {
+        "id": (
+            "Peran akun belum diatur",
+            "Pilih dulu akun untuk peran ini di pemetaan akun perusahaan.",
+        ),
+        "en": (
+            "Account role not set",
+            "Choose an account for this role in the company's account mapping first.",
+        ),
+    },
+    "accounting.role_account_type": {
+        "id": ("Jenis akun tidak cocok", "Jenis akun ini tidak cocok untuk peran tersebut."),
+        "en": ("Wrong account type", "This account type does not fit the role."),
+    },
+    "accounting.source_invalid": {
+        "id": (
+            "Dokumen asal tidak valid",
+            "Jenis dan kejadian dokumen asal wajib diisi, maksimal 64 karakter.",
+        ),
+        "en": (
+            "Invalid source document",
+            "The source type and event are required, at most 64 characters.",
+        ),
+    },
+    "accounting.source_posted": {
+        "id": ("Sudah dijurnal", "Dokumen ini sudah punya jurnal untuk kejadian tersebut."),
+        "en": ("Already journaled", "This document already has a journal for this event."),
+    },
+    "accounting.already_reversed": {
+        "id": ("Sudah dibalik", "Jurnal ini sudah punya jurnal balik."),
+        "en": ("Already reversed", "This journal already has a reversal."),
+    },
+    "accounting.journal_not_posted": {
+        "id": ("Jurnal belum diposting", "Hanya jurnal terposting yang bisa dibalik."),
+        "en": ("Journal not posted", "Only a posted journal can be reversed."),
+    },
+    "accounting.reversal_of_reversal": {
+        "id": ("Jurnal balik", "Jurnal balik tidak bisa dibalik. Buat jurnal baru."),
+        "en": ("Reversal journal", "A reversal cannot be reversed. Create a new journal."),
+    },
+    "accounting.reversal_before_entry": {
+        "id": (
+            "Tanggal terlalu awal",
+            "Tanggal jurnal balik tidak boleh sebelum tanggal jurnal aslinya.",
+        ),
+        "en": ("Date too early", "A reversal cannot be dated before the original journal."),
+    },
     "products.factor_without_base": {
         "id": ("Isi tanpa satuan dasar", "Isi hanya untuk satuan yang punya satuan dasar."),
         "en": (
@@ -1438,6 +1537,29 @@ class PeriodLocked(RecordError):
     def __init__(self, locked_until: date) -> None:
         super().__init__()
         self.details = {"locked_until": locked_until.isoformat()}
+
+
+class AccountRoleUnmapped(RecordError):
+    """Peran akun yang diminta posting belum dipetakan di perusahaan ini (ACC-03)."""
+
+    code = "accounting.role_unmapped"
+    status_code = 422
+
+    def __init__(self, role: str) -> None:
+        super().__init__(role)
+        self.details = {"role": role}
+
+
+class JournalSourcePosted(RecordError):
+    """Kejadian dokumen asal ini sudah punya jurnal."""
+
+    code = "accounting.source_posted"
+    status_code = 409
+
+
+class JournalAlreadyReversed(RecordError):
+    code = "accounting.already_reversed"
+    status_code = 409
 
 
 class RecordInUse(RecordError):
