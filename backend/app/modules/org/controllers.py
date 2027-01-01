@@ -244,10 +244,12 @@ async def request_logo_upload(
     _: Annotated[AccessContext, _perm("org.company.edit")],
     session: Session,
     storage: Storage,
+    settings: AppSettings,
 ) -> LogoUploadResponse:
     key, up = await CompanyService(session, storage).request_logo_upload(
-        company_id, body.content_type, body.size
+        company_id, body.content_type, body.size, settings
     )
+    await session.commit()
     return LogoUploadResponse(
         logo_key=key,
         upload=UploadTarget(

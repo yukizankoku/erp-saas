@@ -6,6 +6,8 @@ Job tenant `attachments.gc_pending` (dijalankan runner dalam `tenant_context`):
 - `rejected` (juga `deleted` #319 dan `parent_purged` dari purge Recycle Bin, #125) → pastikan
   objek upload/final/`storage_key` terhapus, diulang sampai berhasil (`delete` idempoten), lalu
   baris ditandai `objects_deleted_at` dan tidak dipindai lagi.
+- `ready` yang URL unggahnya sudah mati → hapus `<id>.upload` (PUT ulang setelah konfirmasi),
+  lalu tandai `upload_deleted_at` (#247).
 Status `rejected` di-commit lebih dulu, baru objek dihapus di luar transaksi.
 Batch terbatas (`BATCH_SIZE` x `MAX_BATCHES` per run); baris dikunci `FOR UPDATE SKIP LOCKED`
 sehingga GC paralel/konfirmasi bersamaan tak saling timpa. Kegagalan hapus objek per baris dicatat
@@ -29,7 +31,12 @@ from app.core.ports.providers import get_storage
 from app.core.ports.storage import InvalidStorageKey, ObjectStorage, assert_tenant_owned
 from app.core.tenancy.context import require_tenant_id, tenant_context
 from app.core.tenancy.session import ensure_tenant_bound
-from app.framework.attachments.models import STATUS_PENDING, STATUS_REJECTED, Attachment
+from app.framework.attachments.models import (
+    STATUS_PENDING,
+    STATUS_READY,
+    STATUS_REJECTED,
+    Attachment,
+)
 from app.framework.attachments.service import final_key, upload_key
 
 logger = logging.getLogger(__name__)
@@ -50,6 +57,7 @@ class GcResult:
     expired: int = 0
     cleaned: int = 0
     failures: int = 0
+    uploads_swept: int = 0
 
 
 def _utcnow() -> datetime:
@@ -165,9 +173,53 @@ async def gc_pending_attachments(
         if len(found) < batch_size:
             break
         after = found[-1][0]
+
+    # Tahap 3: sisa `<id>.upload` baris `ready`. Hanya setelah URL unggahnya mati, jadi sekali hapus
+    # cukup dan baris yang sudah ditandai tak pernah menghalangi baris berikutnya.
+    swept = 0
+    after = None
+    for _ in range(max_batches):
+        async with factory() as session, session.begin():
+            await ensure_tenant_bound(session)
+            query = (
+                sa.select(Attachment.id)
+                .where(
+                    Attachment.tenant_id == tenant_id,
+                    Attachment.status == STATUS_READY,
+                    Attachment.upload_deleted_at.is_(None),
+                    Attachment.created_at < settled_before,
+                )
+                .order_by(Attachment.id)
+                .limit(batch_size)
+            )
+            if after is not None:
+                query = query.where(Attachment.id > after)
+            ready = (await session.scalars(query)).all()
+        done: list[UUID] = []
+        for attachment_id in ready:
+            try:
+                await storage.delete(upload_key(attachment_id))
+            except Exception:
+                failures += 1
+                logger.warning("attachment gc: object delete failed", exc_info=True)
+            else:
+                done.append(attachment_id)
+        if done:
+            async with factory() as session, session.begin():
+                await ensure_tenant_bound(session)
+                await session.execute(
+                    sa.update(Attachment)
+                    .where(Attachment.tenant_id == tenant_id, Attachment.id.in_(done))
+                    .values(upload_deleted_at=now, updated_at=Attachment.updated_at)
+                    .execution_options(synchronize_session=False)
+                )
+            swept += len(done)
+        if len(ready) < batch_size:
+            break
+        after = ready[-1]
     if failures:
         logger.warning("attachment gc: %d object deletions failed; retried next run", failures)
-    return GcResult(expired, cleaned, failures)
+    return GcResult(expired, cleaned, failures, swept)
 
 
 @job_handlers.register(JOB_NAME)

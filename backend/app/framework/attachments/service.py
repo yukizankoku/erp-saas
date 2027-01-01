@@ -117,31 +117,9 @@ class AttachmentService:
         await self.registry.check(self.session, parent_model, parent_id, "write", self.caller)
         if size_bytes <= 0 or size_bytes > self.settings.attachment_max_bytes:
             raise FileTooLarge()
-        quota = await self.entitlements.limit("attachment_bytes")
-        # Semua hitungan di bawah berjalan di bawah kunci per tenant, juga untuk paket tanpa batas:
-        # permintaan paralel tak sama-sama lolos.
-        await self.attachments.lock_quota()
-        recent = await self.attachments.recent_requests(user_id, RATE_WINDOW)
-        if recent >= self.settings.attachment_uploads_per_minute_per_user:
-            raise UploadRateLimited()  # sebelum menjumlah pemakaian tenant (lebih mahal)
-        if quota is not None:
-            used = await self.attachments.usage_bytes(
-                pending_ttl_seconds=self.settings.attachment_pending_ttl_seconds
-            )
-            if used + size_bytes > quota:
-                raise PlanLimitExceeded("attachment_bytes", limit=quota, current=used)
-        # Satu pengguna tak boleh memesan seluruh kuota lewat unggahan yang tak pernah selesai.
-        pending_count, pending = await self.attachments.pending_of(
-            user_id, pending_ttl_seconds=self.settings.attachment_pending_ttl_seconds
+        await _check_upload_limits(
+            self.attachments, self.entitlements, self.settings, user_id, size_bytes
         )
-        pending_max = (
-            self.settings.attachment_pending_max_files_per_user * self.settings.attachment_max_bytes
-        )
-        if (
-            pending + size_bytes > pending_max
-            or pending_count >= self.settings.attachment_pending_max_count_per_user
-        ):
-            raise PendingLimitExceeded()
         attachment_id = uuid7()
         # Kunci unggahan sementara; setelah lolos validasi isi disalin ke kunci final yang tak
         # pernah punya URL PUT (signed PUT masih valid s.d. TTL → bisa menimpa objek).
@@ -324,6 +302,77 @@ class AttachmentService:
         attachment.status = STATUS_REJECTED
         attachment.reject_reason = reason
         await self.session.commit()
+
+
+async def _check_upload_limits(
+    attachments: AttachmentRepository,
+    entitlements: Entitlements,
+    settings: Settings,
+    user_id: UUID,
+    size_bytes: int,
+) -> None:
+    """Batas laju, kuota tenant, dan batas per pengguna sebelum menerbitkan tiket unggah.
+
+    Mengambil `lock_quota`; baris tiketnya ditulis pemanggil di transaksi yang sama."""
+    quota = await entitlements.limit("attachment_bytes")
+    # Semua hitungan di bawah berjalan di bawah kunci per tenant, juga untuk paket tanpa batas:
+    # permintaan paralel tak sama-sama lolos.
+    await attachments.lock_quota()
+    recent = await attachments.recent_requests(user_id, RATE_WINDOW)
+    if recent >= settings.attachment_uploads_per_minute_per_user:
+        raise UploadRateLimited()  # sebelum menjumlah pemakaian tenant (lebih mahal)
+    ttls = {
+        "pending_ttl_seconds": settings.attachment_pending_ttl_seconds,
+        "upload_url_ttl_seconds": settings.attachment_upload_url_ttl_seconds,
+    }
+    if quota is not None:
+        used = await attachments.usage_bytes(**ttls)
+        if used + size_bytes > quota:
+            raise PlanLimitExceeded("attachment_bytes", limit=quota, current=used)
+    # Satu pengguna tak boleh memesan seluruh kuota lewat unggahan yang tak pernah selesai.
+    pending_count, pending = await attachments.pending_of(user_id, **ttls)
+    pending_max = settings.attachment_pending_max_files_per_user * settings.attachment_max_bytes
+    if (
+        pending + size_bytes > pending_max
+        or pending_count >= settings.attachment_pending_max_count_per_user
+    ):
+        raise PendingLimitExceeded()
+
+
+async def reserve_external_upload(
+    session: AsyncSession,
+    *,
+    settings: Settings,
+    parent_model: str,
+    parent_id: UUID,
+    size_bytes: int,
+    entitlements: Entitlements | None = None,
+) -> None:
+    """Tiket unggah untuk objek di luar skema lampiran (mis. logo, #247): batas laju & kuota sama
+    dengan lampiran. Pemanggil WAJIB sudah memeriksa izin & scope induk, lalu commit.
+
+    Barisnya `pending` biasa dengan kunci tiruan milik baris itu sendiri (tak pernah ada URL-nya),
+    jadi kedaluwarsanya lewat GC tak pernah menyentuh objek yang diunggah."""
+    user_id = current_user_id()
+    if user_id is None:
+        raise ParentForbidden()
+    attachments = AttachmentRepository(session)
+    await _check_upload_limits(
+        attachments, entitlements or EntitlementService(session), settings, user_id, size_bytes
+    )
+    ticket_id = uuid7()
+    await attachments.create(
+        {
+            "id": ticket_id,
+            "parent_model": parent_model,
+            "parent_id": parent_id,
+            "storage_key": tenant_key("upload-tickets", str(ticket_id)),
+            "filename": "upload-ticket",
+            "size_bytes": size_bytes,
+            "uploaded_by": user_id,
+            "status": STATUS_PENDING,
+        }
+    )
 
 
 async def count_deleted_files(

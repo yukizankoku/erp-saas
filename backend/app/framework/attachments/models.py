@@ -50,6 +50,12 @@ class Attachment(BaseRecord, Base):
             postgresql_where=text("status = 'rejected' AND objects_deleted_at IS NULL"),
         ),
         Index(
+            "ix_attachments_tenant_id_upload_sweep",
+            "tenant_id",
+            "id",
+            postgresql_where=text("status = 'ready' AND upload_deleted_at IS NULL"),
+        ),
+        Index(
             "uq_attachments_tenant_id_storage_key",
             "tenant_id",
             "storage_key",
@@ -72,3 +78,5 @@ class Attachment(BaseRecord, Base):
     confirmed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     # Diisi GC setelah objek baris `rejected` pasti hilang dan tak bisa diunggah ulang.
     objects_deleted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    # Diisi GC setelah sisa `<id>.upload` baris `ready` dihapus (URL unggahnya sudah mati).
+    upload_deleted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))

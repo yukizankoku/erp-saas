@@ -7,6 +7,7 @@ from uuid import UUID
 import sqlalchemy as sa
 from sqlalchemy import CursorResult
 
+from app.core.config import get_settings
 from app.core.ids import uuid7, uuid7_floor
 from app.core.tenancy.context import current_user_id, require_tenant_id
 from app.core.tenancy.session import ensure_tenant_bound
@@ -26,6 +27,8 @@ from app.framework.repository import (
 )
 
 REASON_DELETED = "deleted"  # dihapus pengguna satu per satu, bukan bersama induknya
+# Alasan `rejected` dari penolakan isi oleh `confirm` (#247).
+CONTENT_REJECT_REASONS = ("too_large", "size_mismatch", "type_not_allowed")
 
 
 class AttachmentRepository(TenantRepository[Attachment]):
@@ -95,10 +98,35 @@ class AttachmentRepository(TenantRepository[Attachment]):
             {"k": f"attachments-quota:{tenant_id}"},
         )
 
-    async def used_bytes(self, *, pending_ttl_seconds: int) -> int:
+    async def used_bytes(
+        self, *, pending_ttl_seconds: int, upload_url_ttl_seconds: int | None = None
+    ) -> int:
         """`usage_bytes` di bawah kunci per tenant (untuk penegakan kuota)."""
         await self.lock_quota()
-        return await self.usage_bytes(pending_ttl_seconds=pending_ttl_seconds)
+        return await self.usage_bytes(
+            pending_ttl_seconds=pending_ttl_seconds, upload_url_ttl_seconds=upload_url_ttl_seconds
+        )
+
+    @staticmethod
+    def _reserved(
+        pending_ttl_seconds: int, upload_url_ttl_seconds: int | None
+    ) -> sa.ColumnElement[bool]:
+        """Tiket yang masih memesan kuota: `pending` belum kedaluwarsa, atau ditolak `confirm`
+        selagi URL PUT-nya masih berlaku (penolakan bukan pembatalan tiket, #247)."""
+        if upload_url_ttl_seconds is None:
+            upload_url_ttl_seconds = get_settings().attachment_upload_url_ttl_seconds
+        now = datetime.now(UTC)
+        return sa.or_(
+            sa.and_(
+                Attachment.status == STATUS_PENDING,
+                Attachment.created_at > now - timedelta(seconds=pending_ttl_seconds),
+            ),
+            sa.and_(
+                Attachment.status == STATUS_REJECTED,
+                Attachment.reject_reason.in_(CONTENT_REJECT_REASONS),
+                Attachment.created_at > now - timedelta(seconds=upload_url_ttl_seconds),
+            ),
+        )
 
     @staticmethod
     def _quota_select(*columns: sa.ColumnElement[Any]) -> sa.Select[Any]:
@@ -107,31 +135,36 @@ class AttachmentRepository(TenantRepository[Attachment]):
         minta unggah lagi memberi URL unggah baru di luar batas paket/per pengguna."""
         return sa.select(*columns).where(Attachment.tenant_id == require_tenant_id())
 
-    async def usage_bytes(self, *, pending_ttl_seconds: int) -> int:
-        """Pemakaian: `ready` aktif + `pending` belum kedaluwarsa, terhapus atau tidak (tanpa
-        kunci; baca saja)."""
+    async def usage_bytes(
+        self, *, pending_ttl_seconds: int, upload_url_ttl_seconds: int | None = None
+    ) -> int:
+        """Pemakaian: `ready` aktif + tiket yang masih memesan (`_reserved`), terhapus atau tidak
+        (tanpa kunci; baca saja)."""
         await ensure_tenant_bound(self.session)
-        cutoff = datetime.now(UTC) - timedelta(seconds=pending_ttl_seconds)
         stmt = self._quota_select(sa.func.coalesce(sa.func.sum(Attachment.size_bytes), 0)).where(
             sa.or_(
                 sa.and_(Attachment.status == STATUS_READY, Attachment.deleted_at.is_(None)),
-                sa.and_(Attachment.status == STATUS_PENDING, Attachment.created_at > cutoff),
+                self._reserved(pending_ttl_seconds, upload_url_ttl_seconds),
             )
         )
         return int((await self.session.execute(stmt)).scalar_one())
 
-    async def pending_of(self, user_id: UUID, *, pending_ttl_seconds: int) -> tuple[int, int]:
-        """(jumlah, byte) `pending` belum kedaluwarsa milik satu pengunggah, terhapus atau tidak.
+    async def pending_of(
+        self,
+        user_id: UUID,
+        *,
+        pending_ttl_seconds: int,
+        upload_url_ttl_seconds: int | None = None,
+    ) -> tuple[int, int]:
+        """(jumlah, byte) tiket yang masih memesan milik satu pengunggah, terhapus atau tidak.
 
         Panggil di bawah `lock_quota`."""
         await ensure_tenant_bound(self.session)
-        cutoff = datetime.now(UTC) - timedelta(seconds=pending_ttl_seconds)
         stmt = self._quota_select(
             sa.func.count(), sa.func.coalesce(sa.func.sum(Attachment.size_bytes), 0)
         ).where(
             Attachment.uploaded_by == user_id,
-            Attachment.status == STATUS_PENDING,
-            Attachment.created_at > cutoff,
+            self._reserved(pending_ttl_seconds, upload_url_ttl_seconds),
         )
         count, total = (await self.session.execute(stmt)).one()
         return int(count), int(total)

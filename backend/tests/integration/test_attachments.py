@@ -5,6 +5,7 @@ from collections.abc import AsyncIterator, Callable, Iterator
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
 from typing import Any
 from uuid import UUID
 
@@ -20,7 +21,7 @@ from sqlalchemy.ext.asyncio import (
 )
 from sqlalchemy.pool import NullPool
 
-from app.core.adapters.storage import MemoryStorage, UrlSigner
+from app.core.adapters.storage import LocalFileStorage, MemoryStorage, UrlSigner
 from app.core.config import Settings
 from app.core.ids import uuid7
 from app.core.ports.jobs import job_handlers
@@ -896,3 +897,73 @@ async def test_gc_job_registered_and_enqueue_per_active_tenant(
     count = await enqueue_gc_for_active_tenants(queue, factory, bucket="b1")
     assert count == len(queue.calls) >= 2
     assert {(t1, GC_JOB, f"{GC_JOB}:b1"), (t2, GC_JOB, f"{GC_JOB}:b1")} <= set(queue.calls)
+
+
+async def test_rejected_confirm_keeps_reserving_while_upload_url_lives(
+    factory: Factory, admin_engine: AsyncEngine, storage: MemoryStorage, registry: Any
+) -> None:
+    """#247: penolakan `confirm` tak membatalkan URL PUT, jadi kuotanya belum bebas."""
+    tenant, user = await new_tenant(admin_engine), uuid7()
+    parent = await make_company(factory, tenant, user)
+    size = len(HTML)
+    limits: dict[str, Any] = {"quota": size, "attachment_upload_url_ttl_seconds": 300}
+    rejected = await upload(factory, storage, registry, tenant, user, parent, HTML)
+    async with scope(factory, tenant, user) as s:
+        with pytest.raises(TypeNotAllowed):
+            await svc(s, storage, registry).confirm_upload(rejected)
+
+    async def age(seconds: int) -> None:
+        async with admin_engine.begin() as conn:
+            await conn.execute(
+                text(
+                    "UPDATE attachments SET created_at = now() - make_interval(secs => :s) "
+                    "WHERE id = :i"
+                ),
+                {"s": seconds, "i": rejected},
+            )
+
+    async def request(**kw: Any) -> None:
+        async with scope(factory, tenant, user) as s:
+            await svc(s, storage, registry, **kw).request_upload(
+                PARENT_MODEL, parent, "a.pdf", size
+            )
+
+    await age(290)
+    with pytest.raises(PlanLimitExceeded) as exc:
+        await request(**limits)
+    assert exc.value.details["current"] == size
+    with pytest.raises(PendingLimitExceeded):  # juga di batas per pengguna
+        await request(attachment_max_bytes=size, attachment_pending_max_files_per_user=1)
+    await age(310)
+    await request(**limits)
+
+
+async def test_gc_sweeps_upload_object_left_on_ready_rows(
+    factory: Factory, admin_engine: AsyncEngine, registry: Any, tmp_path: Path
+) -> None:
+    """#247: PUT ulang setelah `ready` meninggalkan `<id>.upload` (adapter filesystem lokal)."""
+    storage = LocalFileStorage(tmp_path, UrlSigner("test-secret-not-real"))
+    tenant, user = await new_tenant(admin_engine), uuid7()
+    parent = await make_company(factory, tenant, user)
+    ids = [await upload(factory, storage, registry, tenant, user, parent) for _ in range(3)]
+    for att_id in ids:
+        async with scope(factory, tenant, user) as s:
+            await svc(s, storage, registry).confirm_upload(att_id)
+    with tenant_context(tenant):
+        late = [tenant_key("attachments", f"{i}.upload") for i in ids]
+        final = [tenant_key("attachments", str(i)) for i in ids]
+        for key in late:
+            await storage.put(key, PDF, "application/octet-stream")
+        # Selama URL unggah mungkin hidup belum disentuh: objeknya bisa muncul lagi.
+        young = await gc_pending_attachments(factory, storage, settings())
+        assert young.uploads_swept == 0 and await storage.exists(late[0])
+        # Kapasitas satu run lebih kecil dari jumlah baris: run berikutnya maju.
+        for expected in (1, 1, 1, 0):
+            result = await gc_pending_attachments(
+                factory, storage, settings(), clock=_later(25), batch_size=1, max_batches=1
+            )
+            assert result.uploads_swept == expected and result.failures == 0
+        for key, kept in zip(late, final, strict=True):
+            assert not await storage.exists(key)
+            assert await storage.get(kept) == PDF
+    assert (await _status(factory, tenant, ids[0]))[0] == "ready"

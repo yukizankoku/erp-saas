@@ -15,10 +15,12 @@ import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.business_date import business_date, resolve_timezone
+from app.core.config import Settings
 from app.core.ports.providers import get_storage
 from app.core.ports.storage import ObjectStorage, PresignedUrl
 from app.core.tenancy.context import get_context
 from app.core.tenancy.session import ensure_tenant_bound
+from app.framework.attachments.service import reserve_external_upload
 from app.framework.custom_fields.visibility import FieldAudience
 from app.framework.errors import (
     InvalidInput,
@@ -219,10 +221,18 @@ class CompanyService:
         await verify_logo_object(self.storage_provider(), key)
 
     async def request_logo_upload(
-        self, company_id: UUID, content_type: str, size: int
+        self, company_id: UUID, content_type: str, size: int, settings: Settings
     ) -> tuple[str, PresignedUrl]:
-        """Izin & scope sama dengan PATCH company. Kunci dibuat server, tak pernah dari klien."""
+        """Izin & scope sama dengan PATCH company. Kunci dibuat server, tak pernah dari klien.
+        Batas laju & kuota sama dengan tiket lampiran (#247); pemanggil wajib commit."""
         await self.require_full_company(company_id)
+        await reserve_external_upload(
+            self.session,
+            settings=settings,
+            parent_model=Company.__attachment_parent__,
+            parent_id=company_id,
+            size_bytes=size,
+        )
         key = new_logo_key(company_id, content_type)
         upload = await self.storage_provider().presigned_upload_url(
             key, content_type, size, LOGO_UPLOAD_URL_TTL_SECONDS

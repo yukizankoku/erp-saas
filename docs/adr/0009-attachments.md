@@ -155,3 +155,15 @@ ditinggalkan baru bebas setelah TTL (diperpendek di addendum #229).
 - **Diterima:** menghapus berkas tidak menaikkan `version`, jadi pengaju bisa mengajukan data yang berkasnya baru dihapus orang lain.
   Penyetuju tetap menilai isi sebenarnya, dan yang menghapus tidak bisa menyetujuinya.
 - Urutan hapus/konfirmasi terhadap ajukan/setujui diuji dengan transaksi yang benar-benar mengantre di dokumen yang sama.
+
+## Addendum (#247): prasyarat adapter storage
+- **Tiket yang ditolak `confirm`** (`too_large`, `size_mismatch`, `type_not_allowed`) tetap memesan kuota tenant dan batas per
+  pengguna sampai umur URL unggah lewat, sama dengan `pending`: penolakan tidak mencabut URL PUT. Ini menutup celah di addendum
+  #229. Berkas `ready` yang dihapus tetap bebas seketika (#319).
+- **Sisa `<id>.upload` baris `ready`** (PUT ulang setelah konfirmasi) dihapus GC setelah URL unggahnya mati (1 hari), lalu baris
+  ditandai `upload_deleted_at` (migrasi `0038`).
+- **Baris `rejected` yang sudah bersih** dilewati lewat `objects_deleted_at` (#319). Baris baru berumur < 1 hari belum
+  ditandai, jadi di atas kapasitas satu run sisanya menunggu paling lama sampai baris lama ditandai.
+- **URL unggah logo** memakai batas laju, kuota tenant, dan batas per pengguna yang sama (`reserve_external_upload`): satu baris
+  `pending` per tiket dengan kunci tiruan, dihitung sampai TTL `pending`. Logo yang sudah terpasang tidak dihitung
+  (maks. 1 MiB per company).
