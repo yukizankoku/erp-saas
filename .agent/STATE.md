@@ -13,7 +13,7 @@
 - #71 lampiran via `require_permission` (PR #116); #87 GC lampiran; #88 prune throttles; #21 B1 saved view (PR #106);
   #17 B web notifikasi (PR #108); #18 B2 bahasa web (PR #103). Sisa #69: `stat`/HEAD storage. Status "Vercel" `pending` — abaikan.
 - **Merged PO 14 Des:** PR #74 (tenant di token, migrasi `0008`), #80 (Recycle Bin, migrasi `0012`), #97 (API org + `X-Company-Id`), #100 (API
-  menu/konfigurasi modul), #96 (pemilih tenant web). Head migrasi develop = `0037` (`0038` di PR #452); Neon produksi = `0031`; run 52913681137 (`0032` + `0033`) menunggu PO approve, `0034`–`0036` menunggu izin PO.
+  menu/konfigurasi modul), #96 (pemilih tenant web). Head migrasi develop = `0038`; Neon produksi = `0031`; run 52913681137 (`0032` + `0033`) menunggu PO approve, `0034`–`0036` menunggu izin PO.
 - #18 kurs & mata uang (PR #101/#118/#119, ADR 0016, migrasi `0014`), #17 A notifikasi (PR #104, ADR 0017, migrasi `0015`), #8 B menu web (PR #121), #65 profil (PR #122, migrasi `0016`).
 - #16 approval bagian A (PR #123, ADR 0018, migrasi `0017`: 6 tabel RLS FORCE, `approval_actions` append-only): hook `__approval__` + `approval_status` milik
   engine (409 `record.approval_pending`). Default fail-closed: tak ada route cocok → 422 `approval.no_route` (auto-approve hanya bila
@@ -94,17 +94,16 @@
   Fitur generator `parent:` = rincian (`__detail_children__`): ikut hapus/pulihkan induk, `branch_id` diwarisi (kiriman klien 422) dan ikut saat cabang induk berubah; tak menyentuh approval/versi induk.
   `payment_days` lama tetap (label "lama", jangan drop tanpa PO). Lanjutan review security: #445 (p3).
 - **Run 2027-01-01T0011 (mode hemat):** #26 sisa panduan perusahaan pertama → **PR #446 merged** `9005132` (web saja): panduan di halaman Perusahaan saat kosong, lalu ke Beranda
-  "Langkah awal" (langkah disaring menu pengguna). `main` di-mount ulang saat company aktif berubah: state halaman hilang (uji: cari ulang dari `screen`).
-  #25 backup belum bisa: menunggu PO memilih object storage.
+  "Langkah awal". `main` di-mount ulang saat company aktif berubah (uji: cari ulang dari `screen`). #25 backup: menunggu PO memilih object storage.
 - **Run 2027-01-01T1811 (mode hemat):** #445 R2+R3 → **PR #448 merged** `7d5eea4` (security LULUS): field `personal: true` tidak masuk `__recycle_search__` (generator, ADR 0021);
   backfill 0037 kini SQL set-based (UUIDv7 di SQL seperti 0031) sehingga `--sql` offline ikut menulisnya. **R1 (izin rincian saat hapus induk) → `needs-po`** (opsi A rekomendasi).
   Catatan security: `contacts.name` `personal: false` tetap dicari — kontak perorangan? (tanyakan PO bila relevan).
 - **Run 2027-01-02T0011:** **#274 ditutup** (#450 `3bb25f5`, ADR 0015 B1/0020 §6): `GET /api/v1/meta/exports` (`allow_when_archived`) + bagian Unduh data di `/settings/plan` untuk tenant arsip;
-  `plan.read_only` di layar itu = galat. **#247** PR #452 (migrasi `0038`) dalam review. #449 ditutup: gitleaks positif palsu di commit pertama → PR baru satu commit (riwayat tak boleh ditulis ulang; cek lokal `gitleaks git --log-opts="origin/develop..HEAD"`).
+  `plan.read_only` di layar itu = galat. **#247** butir 1-3, 5 (#452 `a85850c`, migrasi `0038`, ADR 0009): tiket ditolak tetap memesan kuota selama URL hidup, GC sapu `.upload` & logo tak terpasang; sisa butir 4 (jadwal GC). #449 ditutup: gitleaks positif palsu di commit pertama → PR baru satu commit (riwayat tak boleh ditulis ulang; cek lokal `gitleaks git --log-opts="origin/develop..HEAD"`).
   **#260 ditutup** (#451 `e004fe9`, ADR 0008): aktor tanpa kode tetap harus aktif; `create_role`/`update_role`/`set_role_permissions` mensyaratkan izinnya di service; tulis `/iam/*` 60/menit/pengguna (lintas tenant),
   kecuali suspend member & cabut undangan (pencabutan akses tak boleh 429).
 - **#165 ADR 0020 Diterima** (PO 25 Des): Trial 30 hr (PO 26 Des, migrasi `0021`; awalnya 14)/5 user/1 co/2 cab/2 gdg/200 MB; tenant lama `business`; audit lihat 90 hr,
-  simpan fisik min 1 thn; baca-saja +profil/password/MFA/paket; arsip 30 hr→purge manual; user suspend tak dihitung. Tugas 1–7, 8A, 9, 10A, 10B selesai (`lifecycle` belum terjadwal: butuh secret owner → PO). 8B, 11 belum ada issue. Job partisi audit (8) tak mendesak (partisi s.d. 2028-12; butuh jalur owner). Nit #171 masih terbuka.
+  simpan fisik min 1 thn; baca-saja +profil/password/MFA/paket; arsip 30 hr→purge manual; user suspend tak dihitung. Tugas 1–7, 8A, 9, 10A, 10B selesai (`lifecycle` belum terjadwal: butuh secret owner → PO). 8B, 11 belum ada issue. Job partisi audit (8) tak mendesak (partisi s.d. 2028-12; butuh jalur owner).
 ## Berikutnya (urutan)
 0. Pekerja job (`get_job_runner`) belum ada di deployment: pengingat, purge, dan GC hanya mengantre (#248 butir 3, #247).
 1. **Fase 2:** #425 jurnal dan service posting (belum `status:ready`; termasuk sisa #424: akun terpakai, periode tertutup, penutup tahunan), lalu #427 dokumen dengan baris, #426 pajak, #421 satuan produk, #439 impor bertingkat, #445 R1 (PO).
@@ -148,4 +147,4 @@
 - GitHub **tidak menjalankan workflow `pull_request` bila PR konflik** (`mergeable_state: dirty`) → selesaikan konflik
   (merge develop ke branch), bukan close/reopen.
 - **Header keamanan web (#291, PR #297):** `vercel.json` harus persis sama dengan `scripts/check-web-headers.mjs` (dicek saat build). Skrip/gaya inline diblokir CSP; `vite preview` memakai header itu.
-- Uji migrasi naik/turun hanya di DB bersih (user ber-MFA membuat downgrade `0005` menolak, ADR 0007).
+- Uji migrasi naik/turun hanya di DB bersih (user ber-MFA membuat downgrade `0005` menolak, ADR 0007). Nit #171 masih terbuka.
