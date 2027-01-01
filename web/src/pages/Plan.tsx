@@ -6,6 +6,7 @@ import { useAuth } from "../auth/AuthProvider";
 import { isForbidden } from "../enablement/api";
 import { useI18n } from "../i18n-context";
 import { fetchTenantPlan } from "../plan/api";
+import { DownloadData } from "../plan/DownloadData";
 import type { TenantPlan } from "../plan/api";
 
 const RESOURCES = [
@@ -150,6 +151,8 @@ export default function Plan() {
       ) : plan ? (
         render(plan)
       ) : null}
+      {/* Tanpa izin melihat paket, unduh data tetap tersedia bagi pemegang izin ekspor. */}
+      {state === "forbidden" || plan?.status === "archived" || plan?.status === "purge_pending" ? <DownloadData /> : null}
     </div>
   );
 }

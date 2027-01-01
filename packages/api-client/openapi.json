@@ -3687,6 +3687,47 @@
         "title": "DownloadResponse",
         "type": "object"
       },
+      "ExportSourceRead": {
+        "properties": {
+          "base": {
+            "description": "Ekspornya di `GET /api/v1{base}/export`",
+            "title": "Base",
+            "type": "string"
+          },
+          "key": {
+            "title": "Key",
+            "type": "string"
+          }
+        },
+        "required": [
+          "key",
+          "base"
+        ],
+        "title": "ExportSourceRead",
+        "type": "object"
+      },
+      "ExportSourcesRead": {
+        "properties": {
+          "archived": {
+            "description": "Tenant diarsipkan/menunggu penghapusan",
+            "title": "Archived",
+            "type": "boolean"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/ExportSourceRead"
+            },
+            "title": "Items",
+            "type": "array"
+          }
+        },
+        "required": [
+          "archived",
+          "items"
+        ],
+        "title": "ExportSourcesRead",
+        "type": "object"
+      },
       "FieldModelList": {
         "description": "`can_create*`: petunjuk UI menurut izin dan scope pemanggil; penegakan tetap di service.",
         "properties": {
@@ -21152,6 +21193,60 @@
         "summary": "Look Up Signup",
         "tags": [
           "iam"
+        ]
+      }
+    },
+    "/api/v1/meta/exports": {
+      "get": {
+        "operationId": "list_export_sources_api_v1_meta_exports_get",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "X-Company-Id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Company-Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ExportSourcesRead"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "List Export Sources",
+        "tags": [
+          "meta"
         ]
       }
     },

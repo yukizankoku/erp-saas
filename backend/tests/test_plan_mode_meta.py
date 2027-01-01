@@ -38,6 +38,7 @@ READ_ONLY_EXCEPTIONS: dict[tuple[str, str], str] = {
 }
 ARCHIVED_EXCEPTIONS: dict[tuple[str, str], str] = {
     ("GET", "/api/v1/tenant/plan"): "halaman paket & tawaran upgrade",
+    ("GET", "/api/v1/meta/exports"): "daftar ekspor milik pemanggil untuk unduh data (#274)",
     ("GET", "/api/v1/org/companies/export"): "tenant arsip tetap bisa mengambil datanya",
     ("GET", "/api/v1/org/branches/export"): "tenant arsip tetap bisa mengambil datanya",
     ("GET", "/api/v1/org/warehouses/export"): "tenant arsip tetap bisa mengambil datanya",
@@ -144,3 +145,11 @@ def test_read_only_exceptions_are_unsafe_methods() -> None:
     """GET sudah boleh saat `read_only`; penanda di GET hanya membingungkan daftar putih."""
     for method, path in READ_ONLY_EXCEPTIONS:
         assert method in UNSAFE, path
+
+
+def test_every_listed_export_source_has_an_archived_export_route() -> None:
+    """`GET /meta/exports` menunjuk `{base}/export` untuk tiap sumber daya terdaftar (#274)."""
+    marked = _marked()
+    for key in resources:
+        path = f"/api/v1{resources.require(key).ui.endpoints.base}/export"
+        assert marked.get(("GET", path), ("", set()))[0] == ALLOW_ARCHIVED, key
