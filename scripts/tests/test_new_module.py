@@ -244,6 +244,33 @@ def test_a_child_needs_one_required_link_and_no_branch_of_its_own() -> None:
         ModuleSpec.model_validate(data)
 
 
+def _with_unique(*group: str) -> dict[str, Any]:
+    data: dict[str, Any] = copy.deepcopy(EXAMPLE)
+    address = next(r for r in data["resources"] if r["name"] == "address")
+    address["unique_together"] = [list(group)]
+    return data
+
+
+def test_unique_together_becomes_a_partial_index() -> None:
+    spec = ModuleSpec.model_validate(_with_unique("contact_id", "kind"))
+    models = generated_files(spec, TARGETS)["modules/contacts/generated/models.py"]
+    assert "'uq_contacts_addresses_contact_id_kind'" in models.replace('"', "'")
+
+
+@pytest.mark.parametrize(
+    ("group", "message"),
+    [
+        (("contact_id",), "two or more"),
+        (("contact_id", "contact_id"), "two or more"),
+        (("contact_id", "nothing"), "two or more"),
+        (("contact_id", "name"), "personal field"),
+    ],
+)
+def test_a_bad_unique_together_is_refused(group: tuple[str, ...], message: str) -> None:
+    with pytest.raises(ValidationError, match=message):
+        ModuleSpec.model_validate(_with_unique(*group))
+
+
 def test_personal_fields_are_not_searched_in_the_recycle_bin() -> None:
     """#445: Recycle Bin tidak mencari dengan data pribadi (nama orang kontak, nama alamat)."""
     spec = ModuleSpec.model_validate(EXAMPLE)

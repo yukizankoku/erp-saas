@@ -1645,5 +1645,19 @@
   "home.start.modules": "Choose modules",
   "home.start.modules_hint": "Turn on the modules your company uses.",
   "companies.first.title": "Create your first company",
-  "companies.first.body": "Fill in the Add company form further down this page. Code and legal name are required. Check the functional currency and fiscal year start carefully, as both are used for bookkeeping. Tax ID, address, and logo can be added later."
+  "companies.first.body": "Fill in the Add company form further down this page. Code and legal name are required. Check the functional currency and fiscal year start carefully, as both are used for bookkeeping. Tax ID, address, and logo can be added later.",
+  "audit.entity.products_product_units": "Product unit",
+  "menu.products.product_unit": "Product unit",
+  "products.product_unit": "Product unit",
+  "model.products.product_unit": "Product unit",
+  "model.products.product_unit.plural": "Product unit",
+  "field.products.product_unit.company_id": "Company",
+  "field.products.product_unit.code": "Code",
+  "field.products.product_unit.name": "Name",
+  "field.products.product_unit.product_id": "Product",
+  "field.products.product_unit.unit_id": "Unit",
+  "field.products.product_unit.factor": "Quantity in base unit",
+  "field.products.product_unit.barcode": "Barcode",
+  "field.products.product_unit.created_at": "Created",
+  "field.products.product_unit.updated_at": "Updated"
 }

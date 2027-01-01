@@ -6,6 +6,7 @@ from uuid import UUID
 from sqlalchemy import (
     Boolean,
     CheckConstraint,
+    ForeignKeyConstraint,
     Index,
     Numeric,
     String,
@@ -33,6 +34,7 @@ class Product(BaseRecord, Base):
     __custom_fields_model__: ClassVar[str] = "products.product"
     __recyclable__ = True
     __numbered__ = True
+    __detail_children__ = ("products_product_units",)
     __attachment_parent__ = "products.product"
     __recycle_search__ = ("code", "name", "barcode")
     __recycle_permissions__: ClassVar[dict[str, str]] = {
@@ -200,3 +202,93 @@ class Unit(BaseRecord, Base):
     name: Mapped[str] = mapped_column(String(200))
     base_unit_id: Mapped[UUID | None] = tenant_fk_column(nullable=True)
     factor: Mapped[Decimal | None] = mapped_column(Numeric(20, 10))
+
+
+class ProductUnit(BaseRecord, Base):
+    __tablename__ = "products_product_units"
+    __custom_fields_model__: ClassVar[str] = "products.product_unit"
+    __recyclable__ = True
+    __inherits__ = ("product_id", ())
+    __attachment_parent__ = "products.product_unit"
+    __recycle_search__ = ("code", "name", "barcode")
+    __recycle_permissions__: ClassVar[dict[str, str]] = {
+        "view": "products.product_unit.view",
+        "delete": "products.product_unit.delete",
+    }
+    __scope_columns__: ClassVar[dict[str, str]] = {"company": "company_id"}
+    __ui__: ClassVar[ModelUI] = ModelUI(
+        key="products.product_unit",
+        read_schema=schemas.ProductUnitRead,
+        create_schema=schemas.ProductUnitCreate,
+        update_schema=schemas.ProductUnitUpdate,
+        endpoints=Endpoints(base="/products/product-units"),
+        title_field="name",
+        list_columns=(
+            "code",
+            "name",
+            "product_id",
+            "unit_id",
+            "factor",
+            "barcode",
+        ),
+        searchable=("code", "name", "barcode"),
+        sortable=("code",),
+        filterable=(
+            "company_id",
+            "product_id",
+            "unit_id",
+        ),
+        fields={
+            "company_id": FieldUI(ref="org.company"),
+            "product_id": FieldUI(ref="products.product"),
+            "unit_id": FieldUI(ref="products.unit"),
+        },
+    )
+    __table_args__ = (
+        custom_fields_gin("products_product_units"),
+        tenant_fk("companies", "company_id", ondelete="RESTRICT"),
+        UniqueConstraint("tenant_id", "company_id", "id"),
+        Index(
+            "uq_products_product_units_tenant_id_company_id_code",
+            "tenant_id",
+            "company_id",
+            "code",
+            unique=True,
+            postgresql_where=NOT_DELETED,
+        ),
+        ForeignKeyConstraint(
+            ["tenant_id", "company_id", "product_id"],
+            ["products.tenant_id", "products.company_id", "products.id"],
+            name="fk_products_product_units_product_id",
+            ondelete="RESTRICT",
+        ),
+        Index("ix_products_product_units_product_id", "tenant_id", "company_id", "product_id"),
+        tenant_fk("products_units", "unit_id", ondelete="RESTRICT"),
+        Index("ix_products_product_units_unit_id", "tenant_id", "company_id", "unit_id"),
+        CheckConstraint("factor > 0", name="factor"),
+        Index(
+            "uq_products_product_units_tenant_id_company_id_barcode",
+            "tenant_id",
+            "company_id",
+            "barcode",
+            unique=True,
+            postgresql_where=NOT_DELETED,
+        ),
+        Index(
+            "uq_products_product_units_product_id_unit_id",
+            "tenant_id",
+            "company_id",
+            "product_id",
+            "unit_id",
+            unique=True,
+            postgresql_where=NOT_DELETED,
+        ),
+    )
+
+    company_id: Mapped[UUID] = tenant_fk_column()
+    code: Mapped[str] = mapped_column(String(32))
+    name: Mapped[str] = mapped_column(String(200))
+    product_id: Mapped[UUID] = tenant_fk_column(nullable=False)
+    unit_id: Mapped[UUID] = tenant_fk_column(nullable=False)
+    factor: Mapped[Decimal] = mapped_column(Numeric(20, 10))
+    barcode: Mapped[str | None] = mapped_column(String(64))

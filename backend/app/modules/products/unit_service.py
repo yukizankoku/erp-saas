@@ -11,14 +11,19 @@ from app.core.tenancy.session import ensure_tenant_bound
 from app.framework.errors import RecordFieldInvalid
 from app.framework.plan_quota import prepare_quota_lock
 from app.framework.resource import ResourceService
-from app.modules.products.generated.models import Product, Unit
+from app.modules.products.generated.models import Product, ProductUnit, Unit
 from app.modules.products.generated.repositories import UnitRepository
 from app.modules.products.generated.schemas import UnitCreate, UnitUpdate
 
 
 class UnitService(ResourceService[Unit, UnitCreate, UnitUpdate]):
     """`1 lusin = 12 pcs`: lusin menunjuk satuan dasar pcs dengan isi 12. Satuan turunan tidak bisa
-    menjadi dasar satuan lain, jadi konversi tidak pernah berantai atau berputar."""
+    menjadi dasar satuan lain, jadi konversi tidak pernah berantai atau berputar.
+
+    Urutan kunci tetap untuk semua penulis satuan (#421): produk → satuan (seurutan id) → baris
+    yang ditulis → kunci barcode di database. Pengubah satuan tidak pernah mengunci produk.
+    Satuan produk memegang produk dan satuannya `FOR SHARE`; pengubah satuan stok atau satuan
+    dasar mengunci tulis barisnya sebelum memeriksa pemakaian."""
 
     repository = UnitRepository
 
@@ -30,11 +35,15 @@ class UnitService(ResourceService[Unit, UnitCreate, UnitUpdate]):
         if base_id is None:
             if factor is not None:
                 raise RecordFieldInvalid("factor", "products.factor_without_base")
+            if record is not None and record.base_unit_id is not None:
+                await self._ensure_not_packaging(record.id)
             return
         if factor is None:
             raise RecordFieldInvalid("factor", "products.factor_required")
         if record is None or base_id != record.base_unit_id:
             await self._ensure_base(base_id, record)
+            if record is not None:  # sesudah `_ensure_base`: urutan kunci seurutan id
+                await self._ensure_not_packaging(record.id)
 
     async def _ensure_base(self, base_id: UUID, record: Unit | None) -> None:
         """Satuan yang diubah dikunci tulis dan dasarnya `FOR SHARE`, seurutan id: dua perubahan
@@ -50,6 +59,15 @@ class UnitService(ResourceService[Unit, UnitCreate, UnitUpdate]):
             raise RecordFieldInvalid("base_unit_id", "products.base_unit_invalid")
         if record is not None and await self._used_as_base(record.id):
             raise RecordFieldInvalid("base_unit_id", "products.unit_is_base")
+
+    async def _ensure_not_packaging(self, unit_id: UUID) -> None:
+        """Satuan turunan yang dipakai satuan produk tidak pindah dasar. Seluruh tenant, termasuk
+        isi Recycle Bin. Dikunci dulu: penulis satuan produk (`FOR SHARE`) ditunggu."""
+        await self.records.locked(unit_id)
+        tenant_id = await ensure_tenant_bound(self.session)
+        used = sa.exists().where(ProductUnit.tenant_id == tenant_id, ProductUnit.unit_id == unit_id)
+        if await self.session.scalar(sa.select(used)):
+            raise RecordFieldInvalid("base_unit_id", "products.unit_in_product_unit")
 
     async def _used_as_base(self, unit_id: UUID) -> bool:
         """Dasar satuan lain atau satuan stok produk. Seluruh tenant, termasuk isi Recycle Bin:

@@ -41,3 +41,16 @@ resources:
       # Kosong = satuan dasar. Contoh turunan: lusin, satuan dasar pcs, isi 12.
       - {name: base_unit_id, type: ref, ref: products.unit, label: {id: Satuan dasar, en: Base unit}}
       - {name: factor, type: rate, above: 0, example: "", label: {id: Isi dalam satuan dasar, en: Quantity in base unit}}
+  # Kemasan per produk (#421): isi di sini mengalahkan `unit.factor`. Barcode juga tidak boleh
+  # sama dengan barcode produk (trigger database, ADR 0023 §3).
+  - name: product_unit
+    plural: product_units
+    label: {id: Satuan produk, en: Product unit}
+    parent: product
+    unique_together: [[product_id, unit_id]]
+    fields:
+      - {name: name, type: text, required: true, personal: false, label: {id: Nama, en: Name}}
+      - {name: product_id, type: ref, required: true, ref: products.product, label: {id: Produk, en: Product}}
+      - {name: unit_id, type: ref, required: true, ref: products.unit, label: {id: Satuan, en: Unit}}
+      - {name: factor, type: rate, required: true, above: 0, label: {id: Isi dalam satuan dasar, en: Quantity in base unit}}
+      - {name: barcode, type: text, max: 64, unique: true, personal: false, label: {id: Barcode, en: Barcode}}

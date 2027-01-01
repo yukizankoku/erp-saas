@@ -40,7 +40,24 @@ async def _body(
         # Kolom warisan (`__inherits__`) tidak ada di input.
         if column != "company_id" and column in fields and fields[column].is_required():
             body[column] = str(await _create(session, resources.require(key), env))
+    if fit := FIT.get(resource.key):
+        await fit(session, env, body)
     return body
+
+
+async def _derived_unit(session: AsyncSession, env: SeedEnv, body: dict[str, Any]) -> None:
+    """Satuan produk harus turunan satuan stok produknya (#421): satuan acak ditolak."""
+    products = resources.require("products.product")
+    product = await products.service(session).get(UUID(body["product_id"]))
+    units = resources.require("products.unit")
+    unit = await _body(session, units, env, _new_code())
+    unit |= {"base_unit_id": str(product.unit_id), "factor": "12"}
+    record = await units.service(session).create(units.ui.create_schema(**unit))
+    body["unit_id"] = str(record.id)
+
+
+# Isian yang harus saling cocok, tidak cukup rujukan acak.
+FIT = {"products.product_unit": _derived_unit}
 
 
 async def _create(session: AsyncSession, resource: Resource, env: SeedEnv) -> UUID:

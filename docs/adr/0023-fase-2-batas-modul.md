@@ -40,6 +40,12 @@ dibuat, karena memindahkan kepemilikan data antar-modul sesudahnya berarti migra
   Hanya satu tingkat, jadi tidak ada rantai atau siklus.
 - Isi kemasan yang berbeda per produk (`1 karton = 24` untuk produk A, `40` untuk produk B) disimpan di produknya, dan
   mengalahkan konversi umum.
+- Isi per produk adalah sumber daya `products.product_unit` (#421): satuannya harus turunan satuan stok produk, dan
+  selama barisnya ada (juga di Recycle Bin) satuan stok produk serta dasar satuannya tidak bisa diganti.
+- Satu barcode menunjuk satu produk dan satuan dalam satu perusahaan, lintas `products` dan `products_product_units`.
+  Dijaga trigger database dengan kunci advisory, karena satu indeks unik tidak bisa mencakup dua tabel.
+- Modul lain mengonversi lewat `products/conversion.py` (6 desimal). Konversi yang tidak kembali persis ke jumlah
+  semula ditolak, bukan dibulatkan diam-diam.
 - Stok selalu dicatat dalam satuan dasar produk. Dokumen menyimpan satuan, isi, dan jumlah dasarnya saat dibuat, jadi
   perubahan konversi tidak mengubah dokumen lama.
 

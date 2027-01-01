@@ -7,5 +7,6 @@ for _menu in (
     "product",
     "category",
     "unit",
+    "product_unit",
 ):
     registry.register_menu("products", _menu, actions=_ACTIONS, label_key=f"products.{_menu}")

@@ -191,6 +191,54 @@ _MESSAGES: dict[str, dict[str, tuple[str, str]]] = {
             "Stock is kept in a base unit. Choose a unit that has no base unit of its own.",
         ),
     },
+    "products.unit_other_kind": {
+        "id": (
+            "Satuan tidak sejenis",
+            "Pilih satuan turunan dari satuan stok produk ini, mis. lusin untuk stok dalam pcs.",
+        ),
+        "en": (
+            "Unit of another kind",
+            "Choose a unit derived from this product's stock unit, for example dozen for pcs.",
+        ),
+    },
+    "products.unit_has_product_units": {
+        "id": (
+            "Produk punya satuan kemasan",
+            "Satuan stok tidak bisa diganti selama produk ini punya satuan produk, termasuk yang "
+            "ada di Recycle Bin.",
+        ),
+        "en": (
+            "Product has product units",
+            "The stock unit cannot change while this product has product units, including those "
+            "in the Recycle Bin.",
+        ),
+    },
+    "products.unit_in_product_unit": {
+        "id": (
+            "Satuan ini dipakai satuan produk",
+            "Satuan dasarnya tidak bisa diubah selama dipakai satuan produk, termasuk yang ada di "
+            "Recycle Bin.",
+        ),
+        "en": (
+            "Unit used by product units",
+            "Its base unit cannot change while product units use it, including those in the "
+            "Recycle Bin.",
+        ),
+    },
+    "products.quantity_not_exact": {
+        "id": (
+            "Jumlah tidak bisa dikonversi tepat",
+            "Hasil konversinya tidak bisa disimpan dalam 6 angka desimal tanpa mengubah jumlah.",
+        ),
+        "en": (
+            "Quantity cannot be converted exactly",
+            "The result cannot be kept in 6 decimals without changing the quantity.",
+        ),
+    },
+    "products.quantity_out_of_range": {
+        "id": ("Jumlah di luar batas", "Jumlahnya terlalu besar atau bukan angka."),
+        "en": ("Quantity out of range", "The quantity is too large or not a number."),
+    },
     "record.precondition_required": {
         "id": (
             "Versi data wajib dikirim",

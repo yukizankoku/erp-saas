@@ -132,6 +132,9 @@ class ResourceSpec(_Strict):
     # Data rincian milik sumber daya lain di modul ini (ADR 0021 §3): ikut hapus/pulih, dan
     # mewarisi cabang/gudang induknya.
     parent: Name | None = None
+    # Gabungan field yang tidak boleh kembar di antara data aktif (ADR 0021 §3). Galatnya
+    # menunjuk field terakhir.
+    unique_together: tuple[tuple[Name, ...], ...] = ()
     fields: tuple[FieldSpec, ...] = Field(min_length=1, max_length=60)
 
     @model_validator(mode="after")
@@ -142,6 +145,11 @@ class ResourceSpec(_Strict):
         title = next((f for f in self.fields if f.name == self.title), None)
         if title is None or title.type != "text" or not title.required:
             raise ValueError(f"{self.name}: title {self.title!r} must be a required text field")
+        for group in self.unique_together:
+            if len(group) < 2 or len(set(group)) != len(group) or not set(group) <= set(names):
+                raise ValueError(f"{self.name}: `unique_together` needs two or more of its fields")
+            if any(f.personal for f in self.fields if f.name in group):
+                raise ValueError(f"{self.name}: a personal field cannot be in `unique_together`")
         if keyword.iskeyword(self.name) or self.name == self.plural:
             raise ValueError(f"{self.name}: name must differ from plural and not be a keyword")
         if self.numbering and not self.in_company:
@@ -206,6 +214,9 @@ class ModuleSpec(_Strict):
         for resource in self.resources:
             if len(self.table(resource)) > 40:
                 raise ValueError(f"table name {self.table(resource)!r} is longer than 40")
+            for group in resource.unique_together:
+                if len(_unique_name(self.table(resource), group)) > 63:
+                    raise ValueError(f"{resource.name}: `unique_together` index name is too long")
             if resource.parent is not None:
                 self._check_parent(resource)
         return self
@@ -263,6 +274,10 @@ def load(path: Path) -> ModuleSpec:
 
 
 # --------------------------------------------------------------------------------- render
+def _unique_name(table: str, columns: tuple[str, ...]) -> str:
+    return f"uq_{table}_{'_'.join(columns)}"
+
+
 def _tuple(values: Iterable[str]) -> str:
     return "(" + "".join(f"{v!r}, " for v in values) + ")"
 
@@ -423,6 +438,11 @@ def _model(spec: ModuleSpec, r: ResourceSpec, targets: dict[str, Target]) -> str
                 f'Index("uq_{table}_{named}_{f.name}", {prefix}, "{f.name}", unique=True, '
                 "postgresql_where=NOT_DELETED)"
             )
+    for group in r.unique_together:
+        args.append(
+            f'Index("{_unique_name(table, group)}", {prefix}, '
+            f"{', '.join(repr(c) for c in group)}, unique=True, postgresql_where=NOT_DELETED)"
+        )
     columns_sql = ["    company_id: Mapped[UUID] = tenant_fk_column()"] if r.in_company else []
     columns_sql.append(f"    code: Mapped[str] = mapped_column(String({r.code_max}))")
     for f in fields:

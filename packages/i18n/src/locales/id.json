@@ -1645,5 +1645,19 @@
   "home.start.modules": "Pilih modul",
   "home.start.modules_hint": "Aktifkan modul yang dipakai perusahaan Anda.",
   "companies.first.title": "Buat perusahaan pertama Anda",
-  "companies.first.body": "Isi formulir Tambah perusahaan di bawah halaman ini. Kode dan nama legal wajib diisi. Periksa mata uang fungsional dan awal tahun fiskal dengan teliti karena keduanya dipakai untuk pembukuan. NPWP, alamat, dan logo bisa dilengkapi nanti."
+  "companies.first.body": "Isi formulir Tambah perusahaan di bawah halaman ini. Kode dan nama legal wajib diisi. Periksa mata uang fungsional dan awal tahun fiskal dengan teliti karena keduanya dipakai untuk pembukuan. NPWP, alamat, dan logo bisa dilengkapi nanti.",
+  "audit.entity.products_product_units": "Satuan produk",
+  "menu.products.product_unit": "Satuan produk",
+  "products.product_unit": "Satuan produk",
+  "model.products.product_unit": "Satuan produk",
+  "model.products.product_unit.plural": "Satuan produk",
+  "field.products.product_unit.company_id": "Perusahaan",
+  "field.products.product_unit.code": "Kode",
+  "field.products.product_unit.name": "Nama",
+  "field.products.product_unit.product_id": "Produk",
+  "field.products.product_unit.unit_id": "Satuan",
+  "field.products.product_unit.factor": "Isi dalam satuan dasar",
+  "field.products.product_unit.barcode": "Barcode",
+  "field.products.product_unit.created_at": "Dibuat",
+  "field.products.product_unit.updated_at": "Diubah"
 }
