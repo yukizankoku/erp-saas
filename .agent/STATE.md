@@ -1,7 +1,7 @@
 # STATE — status terkini proyek
 > Diperbarui setiap checkpoint oleh PM Agent. Maks. 150 baris; ganti isi lama, jangan menumpuk riwayat.
 
-**Diperbarui:** 2027-01-01 WIB (run 2027-01-01T0011 terjadwal, mode hemat; #26 panduan perusahaan pertama)
+**Diperbarui:** 2027-01-01 WIB (run 2027-01-01T1811 terjadwal, mode hemat; #445 R2/R3)
 **Fase aktif:** 2 — ERP inti (rancangan: ADR 0023, backlog #420–#436, #439, #441; sisa Fase 1: #419) · **Mode:** active
 **Batas pemakaian:** berhenti bila mingguan ≥ 65% Sen–Jum; Sab–Min WIB s.d. 100% (keputusan PO 25 Nov). Terakhir: mingguan 6% (30 Nov 20:42 WIB).
 
@@ -96,11 +96,14 @@
 - **Run 2027-01-01T0011 (mode hemat):** #26 sisa panduan perusahaan pertama → **PR #446 merged** `9005132` (web saja): panduan di halaman Perusahaan saat kosong, lalu ke Beranda
   "Langkah awal" (langkah disaring menu pengguna). `main` di-mount ulang saat company aktif berubah: state halaman hilang (uji: cari ulang dari `screen`).
   #25 backup belum bisa: menunggu PO memilih object storage.
+- **Run 2027-01-01T1811 (mode hemat):** #445 R2+R3 → **PR #448 merged** `7d5eea4` (security LULUS): field `personal: true` tidak masuk `__recycle_search__` (generator, ADR 0021);
+  backfill 0037 kini SQL set-based (UUIDv7 di SQL seperti 0031) sehingga `--sql` offline ikut menulisnya. **R1 (izin rincian saat hapus induk) → `needs-po`** (opsi A rekomendasi).
+  Catatan security: `contacts.name` `personal: false` tetap dicari — kontak perorangan? (tanyakan PO bila relevan).
 - **#165 ADR 0020 Diterima** (PO 25 Des): Trial 30 hr (PO 26 Des, migrasi `0021`; awalnya 14)/5 user/1 co/2 cab/2 gdg/200 MB; tenant lama `business`; audit lihat 90 hr,
   simpan fisik min 1 thn; baca-saja +profil/password/MFA/paket; arsip 30 hr→purge manual; user suspend tak dihitung. Tugas 1–7, 8A, 9, 10A, 10B selesai (`lifecycle` belum terjadwal: butuh secret owner → PO). 8B, 11 belum ada issue. Job partisi audit (8) tak mendesak (partisi s.d. 2028-12; butuh jalur owner). Nit #171 masih terbuka.
 ## Berikutnya (urutan)
 0. Pekerja job (`get_job_runner`) belum ada di deployment: pengingat, purge, dan GC hanya mengantre (#248 butir 3, #247).
-1. **Fase 2:** #425 jurnal dan service posting (belum `status:ready`; termasuk sisa #424: akun terpakai, periode tertutup, penutup tahunan), lalu #427 dokumen dengan baris, #426 pajak, #421 satuan produk, #439 impor bertingkat, #445.
+1. **Fase 2:** #425 jurnal dan service posting (belum `status:ready`; termasuk sisa #424: akun terpakai, periode tertutup, penutup tahunan), lalu #427 dokumen dengan baris, #426 pajak, #421 satuan produk, #439 impor bertingkat, #445 R1 (PO).
    Fase 1: #26 sisa (template industri dan data contoh; panduan selesai #446), #25 backup, #21 sisa (view bersama: PO). Kecil: #274. **Menunggu PO:** #441 (izin role bawaan Finance), #414.
    Lalu 8B job `audit.prune_partitions` (jalur owner; tak mendesak s.d. 2027). Penulis IAM baru WAJIB `_serialize_authz_changes` pertama (ADR 0008);
    penambahan record ber-kuota hanya lewat repository/`ensure_capacity` (guard flush menolak selain itu, ADR 0020 §5 + catatan #217).
