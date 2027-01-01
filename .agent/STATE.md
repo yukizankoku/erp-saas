@@ -1,7 +1,7 @@
 # STATE — status terkini proyek
 > Diperbarui setiap checkpoint oleh PM Agent. Maks. 150 baris; ganti isi lama, jangan menumpuk riwayat.
 
-**Diperbarui:** 2027-01-02 WIB (run 2027-01-02T0011 terjadwal; #274, #260, #247)
+**Diperbarui:** 2027-01-02 WIB (run 2027-01-02T0511 terjadwal; #421, #425, #427)
 **Fase aktif:** 2 — ERP inti (rancangan: ADR 0023, backlog #420–#436, #439, #441; sisa Fase 1: #419) · **Mode:** active
 **Batas pemakaian:** berhenti bila mingguan ≥ 65% Sen–Jum; Sab–Min WIB s.d. 100% (keputusan PO 25 Nov). Terakhir: mingguan 6% (30 Nov 20:42 WIB).
 
@@ -13,7 +13,7 @@
 - #71 lampiran via `require_permission` (PR #116); #87 GC lampiran; #88 prune throttles; #21 B1 saved view (PR #106);
   #17 B web notifikasi (PR #108); #18 B2 bahasa web (PR #103). Sisa #69: `stat`/HEAD storage. Status "Vercel" `pending` — abaikan.
 - **Merged PO 14 Des:** PR #74 (tenant di token, migrasi `0008`), #80 (Recycle Bin, migrasi `0012`), #97 (API org + `X-Company-Id`), #100 (API
-  menu/konfigurasi modul), #96 (pemilih tenant web). Head migrasi develop = `0038`; Neon produksi = `0031`; run 52913681137 (`0032` + `0033`) menunggu PO approve, `0034`–`0036` menunggu izin PO.
+  menu/konfigurasi modul), #96 (pemilih tenant web). Head migrasi develop = `0039`; Neon produksi = `0031`; run 52913681137 (`0032` + `0033`) menunggu PO approve, `0034`–`0036` menunggu izin PO.
 - #18 kurs & mata uang (PR #101/#118/#119, ADR 0016, migrasi `0014`), #17 A notifikasi (PR #104, ADR 0017, migrasi `0015`), #8 B menu web (PR #121), #65 profil (PR #122, migrasi `0016`).
 - #16 approval bagian A (PR #123, ADR 0018, migrasi `0017`: 6 tabel RLS FORCE, `approval_actions` append-only): hook `__approval__` + `approval_status` milik
   engine (409 `record.approval_pending`). Default fail-closed: tak ada route cocok → 422 `approval.no_route` (auto-approve hanya bila
@@ -102,6 +102,8 @@
   `plan.read_only` di layar itu = galat. **#247** butir 1-3, 5 (#452 `a85850c`, migrasi `0038`, ADR 0009): tiket ditolak tetap memesan kuota selama URL hidup, GC sapu `.upload` & logo tak terpasang; sisa butir 4 (jadwal GC). #449 ditutup: gitleaks positif palsu di commit pertama → PR baru satu commit (riwayat tak boleh ditulis ulang; cek lokal `gitleaks git --log-opts="origin/develop..HEAD"`).
   **#260 ditutup** (#451 `e004fe9`, ADR 0008): aktor tanpa kode tetap harus aktif; `create_role`/`update_role`/`set_role_permissions` mensyaratkan izinnya di service; tulis `/iam/*` 60/menit/pengguna (lintas tenant),
   kecuali suspend member & cabut undangan (pencabutan akses tak boleh 429).
+- **Run 2027-01-02T0511:** **#421 ditutup** (#454 `72ff079`, migrasi `0039`, ADR 0023 §3): `products.product_unit`, barcode unik lintas produk dan satuannya (trigger), konversi lewat `products/conversion.py`;
+  generator: `unique_together` (semua fieldnya wajib isi). **#425 bagian 1** = PR #455 (migrasi `0040`).
 - **#165 ADR 0020 Diterima** (PO 25 Des): Trial 30 hr (PO 26 Des, migrasi `0021`; awalnya 14)/5 user/1 co/2 cab/2 gdg/200 MB; tenant lama `business`; audit lihat 90 hr,
   simpan fisik min 1 thn; baca-saja +profil/password/MFA/paket; arsip 30 hr→purge manual; user suspend tak dihitung. Tugas 1–7, 8A, 9, 10A, 10B selesai (`lifecycle` belum terjadwal: butuh secret owner → PO). 8B, 11 belum ada issue. Job partisi audit (8) tak mendesak (partisi s.d. 2028-12; butuh jalur owner).
 ## Berikutnya (urutan)
