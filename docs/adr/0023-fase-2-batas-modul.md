@@ -75,6 +75,9 @@ dibuat, karena memindahkan kepemilikan data antar-modul sesudahnya berarti migra
   memeriksa.
 - Jurnal balik menukar debit dan kredit persis, sekali saja, bertanggal tidak sebelum aslinya, di periode terbuka, dan
   tetap bisa memakai akun yang kini nonaktif. Asalnya kosong (tautannya `reversal_of_id`) dan tidak bisa dibalik lagi.
+- Posting yang gagal dibatalkan utuh (savepoint), walau pemanggil menangkap galatnya. Asal yang jurnalnya sudah dibalik
+  diposting ulang dengan kejadian lain.
+- Trigger tidak memeriksa periode, akun nonaktif, atau perubahan akun yang sudah dipakai; itu tugas service.
 - Akses ke perusahaan dan cabang diperiksa pemanggil; kunci periode, akun, dan peran dibaca tanpa scope pengguna.
 - Baru mata uang fungsional; jurnal bermata uang asing menyusul, begitu juga pemetaan peran per kategori produk atau
   pajak.

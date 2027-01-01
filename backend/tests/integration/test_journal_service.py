@@ -33,6 +33,7 @@ from app.modules.accounting.generated.schemas import AccountUpdate
 from app.modules.accounting.journal_service import DOC_TYPE, Entry, JournalService, Source
 from app.modules.accounting.models import Journal
 from app.modules.accounting.period_service import PeriodService
+from app.modules.numbering.errors import SeriesUnavailable
 from app.modules.numbering.schemas import SeriesCreate
 from app.modules.numbering.service import NumberingService
 from tests.integration.conftest import APP_TEST_ROLE
@@ -111,6 +112,15 @@ class Books:
     ) -> Journal:
         async with self.tx() as s:
             return await JournalService(s).post(self.company, day, entries or self.sale(), **values)
+
+    async def activate_series(self, *, active: bool) -> None:
+        async with self.admin.begin() as conn:
+            await conn.execute(
+                text(
+                    "UPDATE number_series SET active = :a WHERE company_id = :c AND doc_type = :d"
+                ),
+                {"a": active, "c": self.company, "d": DOC_TYPE},
+            )
 
     async def reverse(self, journal_id: UUID, on: date = DAY) -> Journal:
         async with self.tx() as s:
@@ -377,6 +387,34 @@ async def test_rollback_keeps_no_journal_and_no_number(books: Books) -> None:
             raise RuntimeError("dokumen gagal")
     assert await books.count() == await books.count("accounting_journal_lines") == 0
     assert (await books.post()).number == "JU/2026/12/0001"
+
+
+async def test_a_caught_failure_leaves_no_draft_behind(books: Books) -> None:
+    """Pemanggil yang menangkap galat lalu commit tidak menyisakan draft yang memegang asalnya."""
+    source = Source("sales.invoice", uuid4(), "posted")
+    january = date(2027, 1, 5)
+    original = await books.post()
+    await books.activate_series(active=False)
+    async with books.tx() as s:
+        with pytest.raises(SeriesUnavailable):
+            await JournalService(s).post(books.company, january, books.sale(), source)
+        with pytest.raises(SeriesUnavailable):
+            await JournalService(s).reverse(original.id, january)
+    assert (await books.count(), await books.count("accounting_journal_lines")) == (1, 2)
+    await books.activate_series(active=True)
+    assert (await books.post(day=january, source=source)).status == "posted"
+    assert (await books.reverse(original.id, january)).status == "posted"
+
+
+async def test_journals_outside_the_scope_look_missing(books: Books) -> None:
+    """Keadaan jurnal (sudah dibalik, tanggalnya) tidak bocor ke pengguna perusahaan lain."""
+    original = await books.post()
+    reversal = await books.reverse(original.id)
+    other = DataScope.from_rows([(books.world.company_y, None, None)])
+    for journal_id in (original.id, reversal.id):
+        async with books.tx(scope=other) as s:
+            with pytest.raises(RecordNotFound):
+                await JournalService(s).reverse(journal_id, date(2026, 1, 1))
 
 
 async def test_reversal_rules(books: Books) -> None:

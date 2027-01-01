@@ -1,7 +1,8 @@
 """Satu-satunya pintu posting jurnal (ACC-02/ACC-03, ADR 0023 §4).
 
 Service tidak commit: jurnal ikut transaksi pemanggil, jadi dokumen asal dan jurnalnya tersimpan
-bersama atau batal bersama. Setelah galat dari sini, sesi wajib di-rollback oleh pemanggil.
+bersama atau batal bersama. Galat membatalkan seluruh jurnalnya (savepoint), jadi tidak ada draft
+yang tertinggal memegang asalnya walau pemanggil menangkap galat itu lalu commit.
 
 Izin dan akses ke perusahaan (serta cabang dokumen asalnya) adalah tugas PEMANGGIL: pengguna satu
 cabang boleh memposting fakturnya, dan kunci periode, akun, serta peran dibaca tanpa scope data.
@@ -58,7 +59,8 @@ _SOURCE_MAX = 64
 
 @dataclass(frozen=True, slots=True)
 class Source:
-    """Dokumen asal; satu (`type`, `id`, `event`) paling banyak satu jurnal per perusahaan."""
+    """Dokumen asal; satu (`type`, `id`, `event`) paling banyak satu jurnal per perusahaan, juga
+    setelah jurnalnya dibalik: posting ulang memakai `event` lain."""
 
     type: str
     id: UUID
@@ -101,10 +103,13 @@ def _checked(entries: Sequence[Entry]) -> list[Entry]:
 
 
 @asynccontextmanager
-async def _coded_errors() -> AsyncIterator[None]:
-    """Galat database yang bisa terjadi karena balapan → RecordError berkode."""
+async def _all_or_nothing(session: AsyncSession) -> AsyncIterator[None]:
+    """Savepoint, dan galat database yang bisa terjadi karena balapan → RecordError berkode."""
+    await ensure_tenant_bound(session)
+    await session.flush()  # galat tulisan tertunda milik pemanggil keluar apa adanya
     try:
-        yield
+        async with session.begin_nested():
+            yield
     except IntegrityError as exc:
         match violation(exc, "constraint_name"):
             case "uq_accounting_journals_source":
@@ -140,8 +145,7 @@ class JournalService:
             0 < len(source.type) <= _SOURCE_MAX and 0 < len(source.event) <= _SOURCE_MAX
         ):
             raise RecordFieldInvalid("source", "accounting.source_invalid")
-        await self.session.flush()  # galat tulisan tertunda pemanggil apa adanya
-        async with _coded_errors():
+        async with _all_or_nothing(self.session):
             company = await CompanyService(self.session).get(company_id)
             await ensure_period_open(self.session, company_id, entry_date)
             await company_lock(self.session, ACCOUNTS, company_id, shared=True)
@@ -158,10 +162,12 @@ class JournalService:
 
     async def reverse(self, journal_id: UUID, on: date, memo: str | None = None) -> Journal:
         """Jurnal balik bertanggal `on`: debit dan kredit ditukar persis. Akun yang kini nonaktif
-        tetap dipakai. Jurnal balik tidak bisa dibalik; koreksinya jurnal baru."""
-        await self.session.flush()
-        async with _coded_errors():
+        tetap dipakai. Jurnal balik tidak bisa dibalik; koreksinya jurnal baru. Jurnal tidak
+        menyimpan cabang, jadi akses ke cabang dokumen asalnya diperiksa pemanggil."""
+        async with _all_or_nothing(self.session):
             original = await self._locked(journal_id)
+            # Diperiksa pertama: di luar cakupan selalu 404, tanpa membocorkan keadaannya.
+            company = await CompanyService(self.session).get(original.company_id)
             if original.status != "posted":
                 raise RecordFieldInvalid("journal_id", "accounting.journal_not_posted")
             if original.reversal_of_id is not None:
@@ -170,7 +176,6 @@ class JournalService:
                 raise JournalAlreadyReversed()
             if on < original.entry_date:
                 raise RecordFieldInvalid("on", "accounting.reversal_before_entry")
-            company = await CompanyService(self.session).get(original.company_id)
             await ensure_period_open(self.session, company.id, on)
             await company_lock(self.session, ACCOUNTS, company.id, shared=True)
             lines = [
