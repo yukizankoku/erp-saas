@@ -2,7 +2,8 @@
 
 Isi satuan sebuah produk: satuan stok = 1; satuan produk (`product_unit`) mengalahkan
 `Unit.factor`; selain turunan satuan stok ditolak. Jumlah disimpan 6 desimal, dan konversi yang
-tidak kembali persis ke jumlah semula ditolak, jadi tidak ada jumlah yang hilang diam-diam.
+tidak kembali persis ke jumlah semula ditolak. Hasil yang lolos berbeda paling banyak 0,0000005 dari
+nilai tepatnya, karena pembulatan 6 desimal.
 """
 
 from dataclasses import dataclass

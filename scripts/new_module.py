@@ -150,6 +150,11 @@ class ResourceSpec(_Strict):
                 raise ValueError(f"{self.name}: `unique_together` needs two or more of its fields")
             if any(f.personal for f in self.fields if f.name in group):
                 raise ValueError(f"{self.name}: a personal field cannot be in `unique_together`")
+            # NULL selalu dianggap berbeda oleh indeks unik, jadi baris kembar akan lolos.
+            if not all(f.required for f in self.fields if f.name in group):
+                raise ValueError(f"{self.name}: `unique_together` fields must be required")
+        if len({frozenset(group) for group in self.unique_together}) != len(self.unique_together):
+            raise ValueError(f"{self.name}: duplicate `unique_together` group")
         if keyword.iskeyword(self.name) or self.name == self.plural:
             raise ValueError(f"{self.name}: name must differ from plural and not be a keyword")
         if self.numbering and not self.in_company:

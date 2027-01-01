@@ -52,7 +52,8 @@ sumber daya hasil generate. Rute tambahan yang ditulis tangan tetap wajib punya 
   Nilai kembar → 422 `record.field_invalid` yang menunjuk field itu, di form maupun di kolom impor. Tidak boleh dipakai
   untuk data pribadi: penolakannya memberi tahu bahwa nilai itu ada di data lain.
 - `unique_together: [[field_a, field_b]]` (#421): gabungan yang tidak boleh kembar di antara data aktif, per company atau
-  tenant. Galatnya menunjuk field terakhir. Field pribadi ditolak, dengan alasan yang sama seperti `unique`.
+  tenant. Galatnya menunjuk field terakhir. Semua fieldnya wajib diisi, karena
+  nilai kosong tidak pernah dianggap kembar. Field pribadi ditolak, dengan alasan yang sama seperti `unique`.
 - `min: 0` (boleh sama) atau `above: 0` (harus lebih) untuk tipe angka: batas di input dan `CHECK` di tabel.
 - `example` mengganti nilai contoh di template impor (`""` = kosong). Uji isolasi membuat data dari contoh ini, jadi
   contoh yang melanggar aturan modul ketahuan di CI.

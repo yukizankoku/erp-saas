@@ -45,7 +45,9 @@ dibuat, karena memindahkan kepemilikan data antar-modul sesudahnya berarti migra
 - Satu barcode menunjuk satu produk dan satuan dalam satu perusahaan, lintas `products` dan `products_product_units`.
   Dijaga trigger database dengan kunci advisory, karena satu indeks unik tidak bisa mencakup dua tabel.
 - Modul lain mengonversi lewat `products/conversion.py` (6 desimal). Konversi yang tidak kembali persis ke jumlah
-  semula ditolak, bukan dibulatkan diam-diam.
+  semula ditolak. Yang lolos bisa berbeda paling banyak 0,0000005 dari hasil kali tepatnya, karena pembulatan 6 desimal.
+- Setiap baris ber-barcode menahan satu kunci sampai transaksinya selesai. Impor besar serentak bisa menghabiskan tabel kunci
+  PostgreSQL (uji: 10.000 kunci lolos, 15.000 gagal dengan konfigurasi bawaan).
 - Stok selalu dicatat dalam satuan dasar produk. Dokumen menyimpan satuan, isi, dan jumlah dasarnya saat dibuat, jadi
   perubahan konversi tidak mengubah dokumen lama.
 

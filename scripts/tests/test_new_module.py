@@ -264,11 +264,20 @@ def test_unique_together_becomes_a_partial_index() -> None:
         (("contact_id", "contact_id"), "two or more"),
         (("contact_id", "nothing"), "two or more"),
         (("contact_id", "name"), "personal field"),
+        (("contact_id", "is_default"), "must be required"),
     ],
 )
 def test_a_bad_unique_together_is_refused(group: tuple[str, ...], message: str) -> None:
     with pytest.raises(ValidationError, match=message):
         ModuleSpec.model_validate(_with_unique(*group))
+
+
+def test_the_same_unique_together_group_twice_is_refused() -> None:
+    data = _with_unique("contact_id", "kind")
+    resource = next(r for r in data["resources"] if r.get("unique_together"))
+    resource["unique_together"].append(["kind", "contact_id"])
+    with pytest.raises(ValidationError, match="duplicate `unique_together`"):
+        ModuleSpec.model_validate(data)
 
 
 def test_personal_fields_are_not_searched_in_the_recycle_bin() -> None:
