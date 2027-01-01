@@ -198,14 +198,19 @@ describe("Unduh data (tenant arsip, #274)", () => {
     expect(await screen.findByText(/tidak memiliki izin ekspor/)).toBeInTheDocument();
   });
 
-  it.each(["permission.denied", "plan.read_only"])("daftar ditolak 403 %s bukan galat", async (code) => {
+  it("daftar ditolak 403 permission.denied bukan galat", async () => {
     let asked = 0;
-    setup({ [URL]: archived, [EXPORTS]: () => (asked++, problem(403, code)) });
+    setup({ [URL]: archived, [EXPORTS]: () => (asked++, problem(403, "permission.denied")) });
     await screen.findByRole("table");
     await waitFor(() => expect(asked).toBe(1));
     await new Promise((r) => setTimeout(r, 0));
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Coba lagi" })).not.toBeInTheDocument();
+  });
+
+  it("daftar ditolak 403 plan.read_only tampil sebagai galat", async () => {
+    setup({ [URL]: archived, [EXPORTS]: () => problem(403, "plan.read_only") });
+    expect(await screen.findByRole("button", { name: "Coba lagi" })).toBeInTheDocument();
   });
 
   it("tidak tampil pada tenant aktif", async () => {

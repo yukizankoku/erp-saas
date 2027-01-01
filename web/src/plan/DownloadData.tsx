@@ -2,7 +2,7 @@ import { Button } from "@erp/ui";
 import { useCallback, useEffect, useRef, useState } from "react";
 
 import { useAuth } from "../auth/AuthProvider";
-import { hasCode, isForbidden, useErrorMessage } from "../auth/errors";
+import { isForbidden, useErrorMessage } from "../auth/errors";
 import { useI18n } from "../i18n-context";
 import type { ExportFormat } from "../records/datasource";
 import { download } from "../records/download";
@@ -32,8 +32,9 @@ export function DownloadData() {
       const res = await fetchExportSources(client);
       if (mine === seq.current) setSources(res);
     } catch (e) {
-      // Penolakan izin maupun paket: tak ada yang ditawarkan, dan mencoba ulang tak mengubahnya.
-      if (mine === seq.current) setFailed(!isForbidden(e) && !hasCode(e, "plan.read_only"));
+      // Tanpa izin: tak ada yang ditawarkan. Penolakan paket (`plan.read_only`, bukan larangan izin)
+      // berarti rute ini kehilangan pengecualian arsipnya: tampilkan galat, jangan diam (review #449).
+      if (mine === seq.current) setFailed(!isForbidden(e));
     }
   }, [client]);
 
