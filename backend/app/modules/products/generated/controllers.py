@@ -35,6 +35,10 @@ from app.modules.products.generated.schemas import (
     ProductCreate,
     ProductPage,
     ProductRead,
+    ProductUnitCreate,
+    ProductUnitPage,
+    ProductUnitRead,
+    ProductUnitUpdate,
     ProductUpdate,
     UnitCreate,
     UnitPage,
@@ -42,6 +46,7 @@ from app.modules.products.generated.schemas import (
     UnitUpdate,
 )
 from app.modules.products.product_service import ProductService
+from app.modules.products.product_unit_service import ProductUnitService
 from app.modules.products.unit_service import UnitService
 
 router = APIRouter(prefix="/products", tags=["products"])
@@ -440,5 +445,147 @@ async def delete_unit(
     session: Session,
 ) -> Response:
     await UnitService(session).soft_delete(unit_id, expected_version=version)
+    await session.commit()
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+@router.get("/product-units", response_model=ProductUnitPage)
+async def list_product_units(
+    access: Annotated[AccessContext, _perm("products.product_unit.view")],
+    _module: Module,
+    session: Session,
+    params: Params,
+    company_id: UUID | None = None,
+    product_id: UUID | None = None,
+    unit_id: UUID | None = None,
+) -> ProductUnitPage:
+    result = await ProductUnitService(session).list(
+        params,
+        access.permissions,
+        access=access,
+        company_id=company_id,
+        product_id=product_id,
+        unit_id=unit_id,
+    )
+    items = await read_records(ProductUnitRead, result.items, session, access)
+    return ProductUnitPage(**page_meta(result), items=items)
+
+
+@router.post("/product-units", response_model=ProductUnitRead, status_code=status.HTTP_201_CREATED)
+async def create_product_unit(
+    body: ProductUnitCreate,
+    access: Annotated[AccessContext, _perm("products.product_unit.create")],
+    _module: Module,
+    session: Session,
+    response: Response,
+) -> ProductUnitRead:
+    match_active_company(access, body.company_id)
+    record = await ProductUnitService(session).create(body, access=access)
+    (out,) = await read_records(ProductUnitRead, [record], session, access)
+    await session.commit()
+    set_etag(response, out.version)
+    return out
+
+
+@router.get("/product-units/import/template", response_class=Response, responses=TEMPLATE_RESPONSES)
+async def product_unit_import_template(
+    access: Annotated[AccessContext, _perm("products.product_unit.import")],
+    _module: Module,
+    session: Session,
+    request: Request,
+) -> Response:
+    return await import_template(
+        session, access, ResourceImport(session, access, "products.product_unit"), request
+    )
+
+
+@router.post(
+    "/product-units/import",
+    response_model=ImportReport,
+    responses=IMPORT_RESPONSES,
+    openapi_extra=IMPORT_BODY,
+    max_body_size=SELF_LIMITED,
+)
+async def import_product_units(
+    access: Annotated[AccessContext, _perm("products.product_unit.import")],
+    _module: Module,
+    session: Session,
+    request: Request,
+    params: Import,
+) -> ImportReport | Response:
+    adapter = ResourceImport(session, access, "products.product_unit")
+    out = await import_file(session, access, adapter, request, params)
+    await session.commit()
+    return out
+
+
+@router.get("/product-units/export", response_class=Response, responses=EXPORT_RESPONSES)
+@allow_when_archived
+async def export_product_units(
+    access: Annotated[AccessContext, _perm("products.product_unit.export")],
+    _module: Module,
+    session: Session,
+    params: Params,
+    export: Export,
+    company_id: UUID | None = None,
+    product_id: UUID | None = None,
+    unit_id: UUID | None = None,
+) -> Response:
+    out = await export_resource(
+        session,
+        access,
+        "products.product_unit",
+        params,
+        export,
+        company_id=company_id,
+        product_id=product_id,
+        unit_id=unit_id,
+    )
+    await session.commit()  # event audit `export`
+    return out
+
+
+@router.get("/product-units/{product_unit_id}", response_model=ProductUnitRead)
+async def get_product_unit(
+    product_unit_id: UUID,
+    access: Annotated[AccessContext, _perm("products.product_unit.view")],
+    _module: Module,
+    session: Session,
+    response: Response,
+) -> ProductUnitRead:
+    record = await ProductUnitService(session).get(product_unit_id)
+    (out,) = await read_records(ProductUnitRead, [record], session, access)
+    set_etag(response, out.version)
+    return out
+
+
+@router.patch("/product-units/{product_unit_id}", response_model=ProductUnitRead)
+async def update_product_unit(
+    product_unit_id: UUID,
+    body: ProductUnitUpdate,
+    access: Annotated[AccessContext, _perm("products.product_unit.edit")],
+    _module: Module,
+    version: IfMatch,
+    session: Session,
+    response: Response,
+) -> ProductUnitRead:
+    record = await ProductUnitService(session).update(
+        product_unit_id, body, expected_version=version, access=access
+    )
+    (out,) = await read_records(ProductUnitRead, [record], session, access)
+    await session.commit()
+    set_etag(response, out.version)
+    return out
+
+
+@router.delete("/product-units/{product_unit_id}", status_code=status.HTTP_204_NO_CONTENT)
+async def delete_product_unit(
+    product_unit_id: UUID,
+    _: Annotated[AccessContext, _perm("products.product_unit.delete")],
+    _module: Module,
+    version: IfMatch,
+    session: Session,
+) -> Response:
+    await ProductUnitService(session).soft_delete(product_unit_id, expected_version=version)
     await session.commit()
     return Response(status_code=status.HTTP_204_NO_CONTENT)

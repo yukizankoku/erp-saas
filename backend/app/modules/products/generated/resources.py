@@ -3,6 +3,7 @@ from app.framework.custom_fields.registry import customizable
 from app.framework.resource_registry import Resource, resources
 from app.modules.products.category_service import CategoryService
 from app.modules.products.product_service import ProductService
+from app.modules.products.product_unit_service import ProductUnitService
 from app.modules.products.unit_service import UnitService
 
 resources.register(
@@ -71,3 +72,25 @@ resources.register(
     )
 )
 customizable.register("products.unit", UnitService.repository.model, UnitService.repository)
+
+resources.register(
+    Resource(
+        "products.product_unit",
+        ProductUnitService,
+        {
+            "company_id": ("Perusahaan", "Company"),
+            "code": ("Kode", "Code"),
+            "name": ("Nama", "Name"),
+            "product_id": ("Produk", "Product"),
+            "unit_id": ("Satuan", "Unit"),
+            "factor": ("Isi dalam satuan dasar", "Quantity in base unit"),
+            "barcode": ("Barcode", "Barcode"),
+            "created_at": ("Dibuat", "Created"),
+            "updated_at": ("Diubah", "Updated"),
+        },
+        {"code": "CTH", "name": "Contoh Nama", "factor": "1", "barcode": "Contoh Barcode"},
+    )
+)
+customizable.register(
+    "products.product_unit", ProductUnitService.repository.model, ProductUnitService.repository
+)

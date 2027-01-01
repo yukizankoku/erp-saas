@@ -129,3 +129,41 @@ class UnitRead(RecordRead):
 
 class UnitPage(ListPage):
     items: list[UnitRead]
+
+
+class ProductUnitCreate(CleanInput):
+    company_id: UUID
+    code: str = Field(min_length=1, max_length=32)
+    name: str = Field(min_length=1, max_length=200)
+    product_id: UUID
+    unit_id: UUID
+    factor: DecimalIn = Field(gt=0, max_digits=20, decimal_places=10)
+    barcode: str | None = Field(default=None, min_length=1, max_length=64)
+    custom_fields: CustomFieldsIn = Field(default_factory=dict)
+
+
+class ProductUnitUpdate(PatchInput):
+    nullable = frozenset(("barcode",))
+
+    code: str | None = Field(default=None, min_length=1, max_length=32)
+    name: str | None = Field(default=None, min_length=1, max_length=200)
+    unit_id: UUID | None = None
+    factor: DecimalIn | None = Field(default=None, gt=0, max_digits=20, decimal_places=10)
+    barcode: str | None = Field(default=None, min_length=1, max_length=64)
+    custom_fields: CustomFieldsIn | None = None
+
+
+class ProductUnitRead(RecordRead):
+    company_id: UUID
+    code: str
+    name: str
+    product_id: UUID
+    product_id_label: str | None = None
+    unit_id: UUID
+    unit_id_label: str | None = None
+    factor: DecimalStr
+    barcode: str | None
+
+
+class ProductUnitPage(ListPage):
+    items: list[ProductUnitRead]
