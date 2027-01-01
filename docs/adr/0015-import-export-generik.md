@@ -57,8 +57,11 @@ menghormati keamanan level field.
 - **Audit:** satu event `export` per berkas (format, jumlah baris, kolom, nama field filter; tanpa nilai filter).
 - Judul kolom id/en di `FIELD_LABELS` per modul, disamakan dengan `packages/i18n` oleh test.
 
-Tombol Ekspor di `ListView` mengirim filter, urutan, dan kolom yang tampil. Belum ada: ekspor besar lewat job (CORE-IMX-08)
-dan layar unduh untuk tenant arsip (#274).
+Tombol Ekspor di `ListView` mengirim filter, urutan, dan kolom yang tampil. Tenant arsip mengunduh dari bagian "Unduh
+data" di halaman paket (#274): `GET /meta/exports` (semua anggota, `allow_when_archived`) memberi daftar sumber daya yang
+boleh diekspor pemanggil. Flag `archived` di responsnya terlihat oleh semua anggota (diterima). Modul diperiksa tanpa
+company (`strict_unscoped`, fail-closed): modul yang dimatikan di salah satu company tidak ditawarkan; jangan
+dilonggarkan. Belum ada: ekspor besar lewat job (CORE-IMX-08).
 
 ## Bagian B2: impor daftar (CORE-IMX-03..07)
 `GET <list>/import/template` dan `POST <list>/import` (`framework/list_import.py`), pertama untuk company, cabang, gudang

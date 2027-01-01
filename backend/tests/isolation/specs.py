@@ -1568,7 +1568,26 @@ def _periods_spec(action: str) -> IsolationSpec:
 
 
 async def _export_sources_seed(env: SeedEnv) -> Call:
-    return Call("GET", "/api/v1/meta/exports")
+    """Hanya tenant A yang diarsipkan dan memakai modul `products` (harness menyalakannya di semua
+    tenant, jadi di tenant lain dimatikan): respons B tak boleh memuat keduanya."""
+    async with env.admin.begin() as conn:
+        await conn.execute(
+            text(
+                "INSERT INTO tenant_plans (tenant_id, plan_code, status, overrides) "
+                "VALUES (:t, 'business', 'archived', '{}') "
+                "ON CONFLICT (tenant_id) DO UPDATE SET plan_code = excluded.plan_code, "
+                "status = excluded.status"
+            ),
+            {"t": env.tenant_id},
+        )
+        await conn.execute(
+            text(
+                "UPDATE tenant_modules SET enabled = false "
+                "WHERE module_key = 'products' AND tenant_id <> :t"
+            ),
+            {"t": env.tenant_id},
+        )
+    return Call("GET", "/api/v1/meta/exports", ids=('"archived":true', '"products.unit"'))
 
 
 async def _preview_seed(env: SeedEnv) -> Call:
@@ -1593,12 +1612,14 @@ SPECS.update(
             extra_permissions=("org.company.view",),
             no_permission_status=404,
         ),
-        # Rute `member` untuk semua anggota: isinya kunci model dari registry kode yang disaring
-        # permission pemanggil (tanpa baris data tenant). Isi diuji di test_plan_read_only.py.
+        # Rute `member` terbuka bagi semua anggota (200 tanpa permission, daftar kosong): ekspor
+        # tetap boleh saat arsip (ADR 0020 §6, ADR 0015 B1) dan isinya hanya kunci model dari
+        # registry kode yang disaring permission pemanggil. Status arsip dan modul aktif milik
+        # tenant; isi per permission diuji di tests/integration/test_plan_read_only.py.
         ("GET", "/api/v1/meta/exports"): IsolationSpec(
             seed=_export_sources_seed,
-            cross_tenant="self",
-            extra_permissions=("org.company.view", "org.company.export"),
+            cross_tenant="empty",
+            extra_permissions=("products.unit.view", "products.unit.export"),
             no_permission_status=200,
         ),
         ("GET", f"{_NUM}/series"): IsolationSpec(seed=_series_list_seed, cross_tenant="empty"),
