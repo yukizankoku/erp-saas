@@ -242,3 +242,27 @@ def test_a_child_needs_one_required_link_and_no_branch_of_its_own() -> None:
     )
     with pytest.raises(ValidationError, match="come from `parent`"):
         ModuleSpec.model_validate(data)
+
+
+def test_personal_fields_are_not_searched_in_the_recycle_bin() -> None:
+    """#445: Recycle Bin tidak mencari dengan data pribadi (nama orang kontak, nama alamat)."""
+    spec = ModuleSpec.model_validate(EXAMPLE)
+    tree = ast.parse(generated_files(spec, TARGETS)["modules/contacts/generated/models.py"])
+    personal: dict[str, set[str]] = {
+        r.cls: {f.name for f in r.fields if f.personal} for r in spec.resources
+    }
+    searched: dict[str, tuple[str, ...]] = {}
+    for node in tree.body:
+        if isinstance(node, ast.ClassDef):
+            for item in node.body:
+                if (
+                    isinstance(item, ast.Assign)
+                    and isinstance(item.targets[0], ast.Name)
+                    and item.targets[0].id == "__recycle_search__"
+                ):
+                    searched[node.name] = ast.literal_eval(item.value)
+    assert searched.keys() == personal.keys()
+    assert any(personal.values())  # contoh memang memuat data pribadi
+    for cls, columns in searched.items():
+        assert "code" in columns
+        assert not set(columns) & personal[cls], cls

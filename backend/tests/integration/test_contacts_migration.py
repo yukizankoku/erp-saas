@@ -1,16 +1,19 @@
 # ruff: noqa: F811
 """Migrasi 0037 (#422) atas data kontak lama: tidak ada yang hilang, naik maupun turun."""
 
+import io
+from argparse import Namespace
 from typing import Any
 from uuid import uuid4
 
 import pytest
 from alembic import command
+from alembic.config import Config
 from sqlalchemy import Connection, text
 from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
 
 from app.core.ids import uuid7
-from tests.integration.test_audit_migration import _config, clean_db  # noqa: F401
+from tests.integration.test_audit_migration import BACKEND_DIR, _config, clean_db  # noqa: F401
 
 KEPT = "SELECT id, tenant_id, code, name, kind, address, payment_days, version, deleted_at"
 
@@ -100,3 +103,28 @@ async def test_old_contacts_survive_up_and_down(clean_db: AsyncEngine) -> None:
     await _migrate(clean_db, command.upgrade, "head")
     async with clean_db.connect() as conn:
         assert await _contacts(conn) == before
+
+
+async def test_offline_sql_fills_the_same_terms(clean_db: AsyncEngine) -> None:
+    """#445: `alembic upgrade --sql` menuliskan pengisian termin, bukan melewatinya diam-diam."""
+    await _migrate(clean_db, command.upgrade, "0036")
+    async with clean_db.begin() as conn:
+        await _seed(conn)
+
+    config = Config(output_buffer=io.StringIO())
+    config.set_main_option("script_location", str(BACKEND_DIR / "migrations"))
+    config.cmd_opts = Namespace(x=[f"db_url={clean_db.url.render_as_string(False)}"])
+    command.upgrade(config, "0036:0037", sql=True)
+    script = config.output_buffer.getvalue()
+    assert "INSERT INTO contacts_payment_terms" in script
+
+    async with clean_db.connect() as conn:
+        raw = await conn.get_raw_connection()
+        await raw.driver_connection.execute(script)  # type: ignore[union-attr]
+    async with clean_db.connect() as conn:
+        assert await conn.scalar(text("SELECT version_num FROM alembic_version")) == "0037"
+        assert await conn.scalar(text("SELECT count(*) FROM contacts_payment_terms")) == 4
+        linked = "SELECT count(*) FROM contacts WHERE payment_term_id IS NOT NULL"
+        assert await conn.scalar(text(linked)) == 6
+        ids = "SELECT count(*) FROM contacts_payment_terms WHERE substring(id::text, 15, 1) = '7'"
+        assert await conn.scalar(text(ids)) == 4

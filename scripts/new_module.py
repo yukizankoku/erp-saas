@@ -449,6 +449,9 @@ def _model(spec: ModuleSpec, r: ResourceSpec, targets: dict[str, Target]) -> str
         inherited = _tuple(f.name for f in spec.inherited(r))
         marks += f"\n    __inherits__ = ({link!r}, {inherited})"
     lookups = tuple(dict.fromkeys(["code", r.title, *(f.name for f in r.fields if f.unique)]))
+    # Recycle Bin dibuka lintas jenis data: data pribadi tidak dijadikan kunci pencarian (#445).
+    personal_names = {f.name for f in r.fields if f.personal}
+    recycle_lookups = tuple(n for n in lookups if n not in personal_names)
     listed = ["code", *[f.name for f in r.fields if f.type != "long_text"][:5]]
     status = ["approval_status"] * bool(r.approval)
     return f"""
@@ -457,7 +460,7 @@ class {r.cls}(BaseRecord, Base):
     __custom_fields_model__: ClassVar[str] = "{key}"
     __recyclable__ = True{marks}
     __attachment_parent__ = "{key}"
-    __recycle_search__ = {lookups!r}
+    __recycle_search__ = {recycle_lookups!r}
     __recycle_permissions__: ClassVar[dict[str, str]] = {{
         "view": "{key}.view", "delete": "{key}.delete",
     }}
