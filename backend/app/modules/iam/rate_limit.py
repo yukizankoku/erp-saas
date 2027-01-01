@@ -2,7 +2,8 @@
 
 Penulis IAM mengantre pada kunci tenant sambil memegang satu koneksi database, jadi satu pengguna
 tidak boleh menumpuk permintaan tanpa batas. Pasang di `dependencies=` rute: dijalankan sebelum
-dependency izin, dan hit di-commit sehingga permintaan yang ditolak pun dihitung."""
+dependency izin, dan hit di-commit sehingga permintaan yang ditolak pun dihitung. Jatahnya per
+pengguna lintas tenant. Pencabutan akses (suspend member, cabut undangan) sengaja tidak dibatasi."""
 
 from typing import Annotated
 

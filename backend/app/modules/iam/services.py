@@ -990,8 +990,8 @@ async def set_role_permissions(
     if role.grants_all:
         raise ValueError("a grants_all role has no editable permission list")
     old = set(role.permissions)
-    # Hanya mencabut / tanpa perubahan: tetap wajib `iam.role.edit`, bukan lolos tanpa cek (#260).
-    await _guard_within_actor(session, actor_id, set(new) - old or {ROLE_EDIT})
+    # `iam.role.edit` selalu wajib, juga saat hanya mencabut atau tanpa perubahan (#260).
+    await _guard_within_actor(session, actor_id, (set(new) - old) | {ROLE_EDIT})
     if set(new) != old:  # menambah maupun mencabut kode (#194)
         await _guard_role_holders_within_actor(session, actor_id, role_id)
     updated = await repo.update(role_id, {"permissions": new}, expected_version=role.version)

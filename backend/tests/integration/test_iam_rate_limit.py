@@ -27,6 +27,11 @@ from tests.integration.test_org import org_tables  # noqa: F401
 
 ROLES = "/api/v1/iam/roles"
 PERMISSIONS = ["iam.role.view", "iam.role.create"]
+# Pencabutan akses: offboarding darurat tidak boleh tertahan 429.
+UNLIMITED = {
+    ("/members/{membership_id}/suspend", "POST"),
+    ("/invitations/{invitation_id}", "DELETE"),
+}
 
 
 def test_every_authenticated_iam_write_route_is_rate_limited() -> None:
@@ -44,7 +49,7 @@ def test_every_authenticated_iam_write_route_is_rate_limited() -> None:
     def calls(dependant: Any) -> list[Any]:
         return [c for d in dependant.dependencies for c in [d.call, *calls(d)]]
 
-    unlimited, writes = [], 0
+    unlimited, writes = set(), 0
     for route in routes(router.routes):
         if not route.methods & {"POST", "PUT", "PATCH", "DELETE"}:
             continue
@@ -53,8 +58,8 @@ def test_every_authenticated_iam_write_route_is_rate_limited() -> None:
             continue  # publik: dibatasi per IP di service
         writes += 1
         if rate_limit.limit_iam_writes not in used:
-            unlimited.append((route.path, route.methods))
-    assert writes >= 11 and unlimited == []
+            unlimited |= {(route.path.removeprefix(router.prefix), m) for m in route.methods}
+    assert writes >= 11 and unlimited == UNLIMITED
 
 
 async def test_iam_writes_are_limited_per_user(
@@ -146,3 +151,18 @@ async def test_empty_code_list_still_requires_an_active_membership(
         await services._guard_within_actor(session, world.owner_id, [])
         with pytest.raises(PermissionDenied):
             await services._guard_within_actor(session, outsider, [])
+
+
+async def test_adding_role_permissions_also_requires_role_edit(
+    world: World, admin_engine: AsyncEngine
+) -> None:
+    """Memegang kode yang ditambahkan saja tidak cukup untuk mengubah role."""
+    tenant, code = world.tenant_id, "org.company.view"
+    actor = (await add_member(admin_engine, tenant, permissions=[code], scope_all=True))[0]
+    role_id = (await add_member(admin_engine, tenant, permissions=[]))[3]
+    assert role_id is not None
+    async with tenant_session(admin_engine, tenant) as session:
+        with pytest.raises(PermissionDenied):
+            await services.set_role_permissions(
+                session, actor_id=actor, role_id=role_id, permissions=[code]
+            )

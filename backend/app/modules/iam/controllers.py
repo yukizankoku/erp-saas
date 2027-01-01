@@ -196,7 +196,6 @@ async def replace_member_scopes(
 @router.post(
     "/members/{membership_id}/suspend",
     response_model=MemberStatusRead,
-    dependencies=LIMIT_IAM_WRITES,
 )
 @allow_when_read_only  # hanya mencabut akses, mis. karyawan keluar (ADR 0020 §6, #259)
 async def suspend_member(

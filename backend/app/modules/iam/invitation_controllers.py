@@ -152,9 +152,7 @@ async def create_invitation_link(
     return InvitationLink(url=invitation_url(settings, token), expires_at=expires_at)
 
 
-@router.delete(
-    "/{invitation_id}", status_code=status.HTTP_204_NO_CONTENT, dependencies=LIMIT_IAM_WRITES
-)
+@router.delete("/{invitation_id}", status_code=status.HTTP_204_NO_CONTENT)
 @allow_when_read_only
 async def revoke_invitation(invitation_id: UUID, access: Inviter, session: Session) -> Response:
     """Boleh saat paket baca-saja: hanya mencabut akses, seperti menonaktifkan anggota (#259)."""

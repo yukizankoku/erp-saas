@@ -284,11 +284,15 @@ dengan tenant / `switch-tenant` (#3B, §4).
 ## Addendum (#260): cek aktor tanpa kode dan batas laju tulis
 - `_guard_within_actor` dengan daftar kode kosong tetap mensyaratkan user aktif ber-membership aktif (atau aktor
   sistem). `create_role` selalu mensyaratkan `iam.role.create`, `update_role` `iam.role.edit`, dan
-  `set_role_permissions` yang tidak menambah kode `iam.role.edit`. Lewat API tidak ada perubahan hak.
+  `set_role_permissions` selalu
+  `iam.role.edit` (juga saat menambah kode). Lewat API tidak ada perubahan hak.
 - Rute tulis `/iam/*` terautentikasi wajib memakai `dependencies=LIMIT_IAM_WRITES` (60 per menit per pengguna, lintas
   rute; 429 `auth.too_many_attempts` + `Retry-After`), karena penulis yang mengantre kunci tenant memegang koneksi
   database. Permintaan yang ditolak izin pun dihitung. Dijaga meta-test di `test_iam_rate_limit.py`. Rute publik tetap
   memakai batas per IP.
+- Jatah per pengguna berlaku lintas tenant (disengaja): berpindah tenant tidak menambah jatah.
+- Pengecualian: pencabutan akses (`POST /iam/members/{id}/suspend`, `DELETE /iam/invitations/{id}`) tidak memakai
+  jatah ini, agar offboarding darurat tidak tertahan 429. Daftar pengecualian eksplisit di meta-test.
 
 ## Addendum (#65): aktif/nonaktif member & pengaman Owner
 - API `POST /iam/members/{id}/suspend` dan `/reactivate` (permission `iam.member.edit`, idempoten) memanggil
