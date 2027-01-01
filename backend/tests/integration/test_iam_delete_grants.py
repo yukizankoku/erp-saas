@@ -60,7 +60,9 @@ async def test_runtime_role_deletes_only_what_the_app_really_deletes(
         for block in _provision_blocks():
             await conn.execute(text(block))
         real = await _allowed(conn, "SELECT")  # tanpa model yang hanya ada di suite uji
-        assert await _allowed(conn, "DELETE") == (set(recyclable_models()) & real) | OTHERS
+        # Yang dikecualikan dari purge (retensi legal) tidak pernah dihapus, jadi tanpa DELETE.
+        purged = {n for n, m in recyclable_models().items() if not hasattr(m, "__purge_exempt__")}
+        assert await _allowed(conn, "DELETE") == (purged & real) | OTHERS
         assert await _allowed(conn, "TRUNCATE") == set()
         with pytest.raises(DBAPIError, match="permission denied"):
             async with conn.begin_nested():
