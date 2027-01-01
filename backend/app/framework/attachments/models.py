@@ -32,7 +32,9 @@ class Attachment(BaseRecord, Base):
 
     __tablename__ = "attachments"
     # Audit (ADR 0010 §6): kunci storage, nama file & hash tak ditulis nilainya ke audit_log.
-    __audit_redact__: ClassVar[frozenset[str]] = frozenset({"storage_key", "filename", "sha256"})
+    __audit_redact__: ClassVar[frozenset[str]] = frozenset(
+        {"storage_key", "external_key", "filename", "sha256"}
+    )
     __table_args__ = (
         ForeignKeyConstraint(["tenant_id"], ["tenants.id"], ondelete="RESTRICT"),
         CheckConstraint("size_bytes > 0", name="size_positive"),
@@ -48,6 +50,18 @@ class Attachment(BaseRecord, Base):
             "tenant_id",
             "id",
             postgresql_where=text("status = 'rejected' AND objects_deleted_at IS NULL"),
+        ),
+        Index(
+            "ix_attachments_tenant_id_upload_sweep",
+            "tenant_id",
+            "id",
+            postgresql_where=text("status = 'ready' AND upload_deleted_at IS NULL"),
+        ),
+        Index(
+            "ix_attachments_tenant_id_external_key",
+            "tenant_id",
+            "external_key",
+            postgresql_where=text("external_key IS NOT NULL"),
         ),
         Index(
             "uq_attachments_tenant_id_storage_key",
@@ -72,3 +86,8 @@ class Attachment(BaseRecord, Base):
     confirmed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     # Diisi GC setelah objek baris `rejected` pasti hilang dan tak bisa diunggah ulang.
     objects_deleted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    # Diisi GC setelah sisa `<id>.upload` baris `ready` dihapus (URL unggahnya sudah mati).
+    upload_deleted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    # Baris tiket unggah luar skema (mis. logo): kunci objek yang belum dipasang. Dikosongkan saat
+    # dipasang; bila tiketnya kedaluwarsa, GC menghapus objeknya (#247).
+    external_key: Mapped[str | None] = mapped_column(String(512))

@@ -15,10 +15,12 @@ import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.business_date import business_date, resolve_timezone
+from app.core.config import Settings
 from app.core.ports.providers import get_storage
 from app.core.ports.storage import ObjectStorage, PresignedUrl
 from app.core.tenancy.context import get_context
 from app.core.tenancy.session import ensure_tenant_bound
+from app.framework.attachments.service import claim_external_upload, reserve_external_upload
 from app.framework.custom_fields.visibility import FieldAudience
 from app.framework.errors import (
     InvalidInput,
@@ -219,11 +221,20 @@ class CompanyService:
         await verify_logo_object(self.storage_provider(), key)
 
     async def request_logo_upload(
-        self, company_id: UUID, content_type: str, size: int
+        self, company_id: UUID, content_type: str, size: int, settings: Settings
     ) -> tuple[str, PresignedUrl]:
-        """Izin & scope sama dengan PATCH company. Kunci dibuat server, tak pernah dari klien."""
+        """Izin & scope sama dengan PATCH company. Kunci dibuat server, tak pernah dari klien.
+        Batas laju & kuota sama dengan tiket lampiran (#247); pemanggil wajib commit."""
         await self.require_full_company(company_id)
         key = new_logo_key(company_id, content_type)
+        await reserve_external_upload(
+            self.session,
+            settings=settings,
+            parent_model=Company.__attachment_parent__,
+            parent_id=company_id,
+            size_bytes=size,
+            external_key=key,
+        )
         upload = await self.storage_provider().presigned_upload_url(
             key, content_type, size, LOGO_UPLOAD_URL_TTL_SECONDS
         )
@@ -278,13 +289,19 @@ class CompanyService:
             self.session, current, data.custom_fields, access, expected_version
         )
         old_logo: str | None = None
+        new_logo: str | None = None
         if "logo_key" in values:
             old_logo = current.logo_key
             if values["logo_key"] != old_logo:  # kirim ulang nilai sama tak pernah ditolak
                 await self._check_logo_key(company_id, values["logo_key"])
+                new_logo = values["logo_key"]
         company = await saved(
             self.companies.update(company_id, values, expected_version=expected_version)
         )
+        # Setelah UPDATE (urutan kunci sama dengan purge: induk lalu baris lampiran). Tiket yang
+        # sudah kedaluwarsa ditolak: objeknya milik GC (#247).
+        if new_logo and not await claim_external_upload(self.session, new_logo):
+            raise InvalidInput()
         # Logo lama yang diganti/dikosongkan → objeknya dihapus GC lampiran setelah commit (#157).
         await release_replaced_storage_key(self.session, company, "logo_key", old_logo)
         return company

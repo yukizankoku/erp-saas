@@ -11,6 +11,7 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
 
 from app.core.adapters.storage import LocalFileStorage, MemoryStorage, UrlSigner
+from app.core.config import Settings, get_settings
 from app.core.ids import uuid7
 from app.core.ports.providers import get_storage_provider
 from app.core.tenancy.context import tenant_context
@@ -20,6 +21,7 @@ from tests.integration.test_auth import auth_tables  # noqa: F401
 from tests.integration.test_iam import app, client, factory, iam_tables, world  # noqa: F401
 from tests.integration.test_org import org_tables  # noqa: F401
 from tests.integration.test_org_api import API, _code, _hdr
+from tests.integration.test_plan_quota import set_plan
 
 PNG = b"\x89PNG\r\n\x1a\n" + b"x" * 64
 JPEG = b"\xff\xd8\xff" + b"x" * 64
@@ -267,3 +269,42 @@ async def test_download_url_hidden_for_legacy_logo_key(
         )
     r = await client.get(_url(cid, "/logo/download-url"), headers=h)
     assert (r.status_code, _code(r)) == (404, "record.not_found")
+
+
+async def test_logo_upload_url_is_rate_limited_and_counts_against_quota(
+    app: Any,  # noqa: F811
+    client: httpx.AsyncClient,  # noqa: F811
+    admin_engine: AsyncEngine,
+    world: World,  # noqa: F811
+    storage: MemoryStorage,
+) -> None:
+    """#247: tiket logo dibatasi seperti tiket lampiran dan memesan kuota penyimpanan."""
+    app.dependency_overrides[get_settings] = lambda: Settings(
+        _env_file=None, attachment_uploads_per_minute_per_user=2
+    )
+    h = await _hdr(app, client, admin_engine, world, PERMS)
+    url = _url(world.company_x, "/logo/upload-url")
+    body = {"content_type": "image/png", "size": len(PNG)}
+    for _ in range(2):
+        assert (await client.post(url, json=body, headers=h)).status_code == 200
+    limited = await client.post(url, json=body, headers=h)
+    assert (limited.status_code, _code(limited)) == (429, "attachment.rate_limited")
+    assert limited.headers["retry-after"] == "60"
+    async with admin_engine.begin() as conn:
+        rows = (
+            await conn.execute(
+                text(
+                    "SELECT status, size_bytes, storage_key FROM attachments "
+                    "WHERE tenant_id = :t AND parent_id = :p"
+                ),
+                {"t": world.tenant_id, "p": world.company_x},
+            )
+        ).all()
+    assert [(r.status, r.size_bytes) for r in rows] == [("pending", len(PNG))] * 2
+    assert all("/upload-tickets/" in r.storage_key for r in rows)
+
+    # Kuota: dua tiket di atas memesan byte; tiket berikutnya melewati batas paket.
+    app.dependency_overrides.pop(get_settings)
+    await set_plan(admin_engine, world.tenant_id, "business", attachment_bytes=2 * len(PNG))
+    full = await client.post(url, json=body, headers=h)
+    assert (full.status_code, _code(full)) == (409, "plan.limit_exceeded")
