@@ -798,9 +798,10 @@ async def test_non_owner_grants_only_permissions_they_hold(
     """Keputusan PO 4 Des 2026 (ADR 0008 §9): aktor non-Owner tidak bisa memberi permission yang
     tidak ia pegang — lewat assign_roles, create_role, maupun set_role_permissions."""
     branch_view = "org.branch.view"
-    manager, _, _, _ = await add_member(admin_engine, world.tenant_id, permissions=[VIEW, EXPORT])
+    held = [VIEW, EXPORT, "iam.role.create", "iam.role.edit"]
+    manager, _, _, _ = await add_member(admin_engine, world.tenant_id, permissions=held)
     idle, _, _, _ = await add_member(
-        admin_engine, world.tenant_id, permissions=[VIEW, EXPORT], status="inactive"
+        admin_engine, world.tenant_id, permissions=held, status="inactive"
     )
     _, _, target, _ = await add_member(admin_engine, world.tenant_id)
     narrow = (await add_member(admin_engine, world.tenant_id, permissions=[VIEW]))[3]
@@ -1294,7 +1295,7 @@ async def test_non_owner_changes_only_members_within_own_scope(
         assert role is not None
         return membership, role
 
-    actor = [VIEW, MEMBER_EDIT]
+    actor = [VIEW, MEMBER_EDIT, "iam.role.edit"]
     on_x = (await add_member(admin_engine, tenant, permissions=actor, scopes=[ScopeSpec(x)]))[0]
     on_branch_a = (
         await add_member(
@@ -1377,7 +1378,7 @@ async def test_scope_guard_covers_reactivation_role_edits_and_new_members(
         await add_member(
             admin_engine,
             tenant,
-            permissions=[VIEW, EXPORT, MEMBER_EDIT],
+            permissions=[VIEW, EXPORT, MEMBER_EDIT, "iam.role.edit"],
             scopes=[ScopeSpec(x)],
         )
     )[0]

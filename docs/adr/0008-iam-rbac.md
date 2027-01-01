@@ -281,6 +281,15 @@ dengan tenant / `switch-tenant` (#3B, §4).
 - Deadlock/lock timeout (SQLSTATE 40P01/55P03) dipetakan handler global ke 409 `record.version_conflict`
   (dapat diulang klien), bukan 500.
 
+## Addendum (#260): cek aktor tanpa kode dan batas laju tulis
+- `_guard_within_actor` dengan daftar kode kosong tetap mensyaratkan user aktif ber-membership aktif (atau aktor
+  sistem). `create_role` selalu mensyaratkan `iam.role.create`, `update_role` `iam.role.edit`, dan
+  `set_role_permissions` yang tidak menambah kode `iam.role.edit`. Lewat API tidak ada perubahan hak.
+- Rute tulis `/iam/*` terautentikasi wajib memakai `dependencies=LIMIT_IAM_WRITES` (60 per menit per pengguna, lintas
+  rute; 429 `auth.too_many_attempts` + `Retry-After`), karena penulis yang mengantre kunci tenant memegang koneksi
+  database. Permintaan yang ditolak izin pun dihitung. Dijaga meta-test di `test_iam_rate_limit.py`. Rute publik tetap
+  memakai batas per IP.
+
 ## Addendum (#65): aktif/nonaktif member & pengaman Owner
 - API `POST /iam/members/{id}/suspend` dan `/reactivate` (permission `iam.member.edit`, idempoten) memanggil
   `set_member_status`. Member `inactive` ditolak seketika: `_load_grant`/`is_active_member` hanya menerima

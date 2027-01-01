@@ -21,6 +21,7 @@ from app.modules.iam.access import AccessContext, require_permission
 from app.modules.iam.emails import invitation_url
 from app.modules.iam.invitations import PendingInvitation
 from app.modules.iam.members import Viewer
+from app.modules.iam.rate_limit import LIMIT_IAM_WRITES
 from app.modules.iam.schemas import (
     InvitationAccepted,
     InvitationCreate,
@@ -88,7 +89,12 @@ async def list_invitations(
     )
 
 
-@router.post("", response_model=InvitationRead, status_code=status.HTTP_201_CREATED)
+@router.post(
+    "",
+    response_model=InvitationRead,
+    status_code=status.HTTP_201_CREATED,
+    dependencies=LIMIT_IAM_WRITES,
+)
 async def create_invitation(
     body: InvitationCreate, request: Request, access: Inviter, session: Session, auth: Auth
 ) -> InvitationRead:
@@ -108,7 +114,9 @@ async def create_invitation(
     return out
 
 
-@router.post("/{invitation_id}/resend", response_model=InvitationRead)
+@router.post(
+    "/{invitation_id}/resend", response_model=InvitationRead, dependencies=LIMIT_IAM_WRITES
+)
 async def resend_invitation(
     invitation_id: UUID, request: Request, access: Inviter, session: Session, auth: Auth
 ) -> InvitationRead:
@@ -125,7 +133,7 @@ async def resend_invitation(
     return out
 
 
-@router.post("/{invitation_id}/link", response_model=InvitationLink)
+@router.post("/{invitation_id}/link", response_model=InvitationLink, dependencies=LIMIT_IAM_WRITES)
 async def create_invitation_link(
     invitation_id: UUID,
     access: Inviter,
@@ -144,7 +152,9 @@ async def create_invitation_link(
     return InvitationLink(url=invitation_url(settings, token), expires_at=expires_at)
 
 
-@router.delete("/{invitation_id}", status_code=status.HTTP_204_NO_CONTENT)
+@router.delete(
+    "/{invitation_id}", status_code=status.HTTP_204_NO_CONTENT, dependencies=LIMIT_IAM_WRITES
+)
 @allow_when_read_only
 async def revoke_invitation(invitation_id: UUID, access: Inviter, session: Session) -> Response:
     """Boleh saat paket baca-saja: hanya mencabut akses, seperti menonaktifkan anggota (#259)."""
@@ -193,7 +203,7 @@ async def register_from_invitation(
 @router.post(
     "/accept",
     response_model=InvitationAccepted,
-    dependencies=[Depends(authenticated_only)],
+    dependencies=[Depends(authenticated_only), *LIMIT_IAM_WRITES],
     max_body_size=PUBLIC_BODY_BYTES,
 )
 async def accept_invitation(

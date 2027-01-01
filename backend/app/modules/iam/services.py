@@ -560,13 +560,19 @@ async def _guard_within_actor(
     session: AsyncSession, actor_id: UUID | None, codes: Iterable[str]
 ) -> None:
     """Aktor non-Owner hanya boleh memberi permission yang ia pegang sendiri (keputusan PO
-    4 Des 2026, ADR 0008 §9) — mencegah eskalasi hak lewat role."""
-    wanted = set(codes)
-    if actor_id is None or not wanted:
+    4 Des 2026, ADR 0008 §9) — mencegah eskalasi hak lewat role.
+
+    Daftar kosong tidak berarti lolos: aktor tetap harus user aktif ber-membership aktif (#260)."""
+    if actor_id is None:
         return
+    wanted = set(codes)
     is_owner, held = await _actor_permissions(session, actor_id)
-    if not is_owner and not wanted <= held:
+    if is_owner:
+        return
+    if not wanted <= held:
         raise PermissionDenied()
+    if not held:  # memegang izin sudah membuktikan keanggotaan aktif; tanpa izin, cek langsung
+        await _actor_scope(session, actor_id)
 
 
 ScopeRow = tuple[UUID, UUID | None, UUID | None]  # (company_id, branch_id, warehouse_id)
@@ -926,7 +932,7 @@ async def create_role(
     if unknown:
         raise ValueError(f"unregistered permission codes: {unknown}")
     await _serialize_authz_changes(session)
-    await _guard_within_actor(session, actor_id, codes)
+    await _guard_within_actor(session, actor_id, {ROLE_CREATE, *codes})
     try:
         role = await RoleRepository(session).create(
             {"name": name, "description": description, "permissions": codes}
@@ -948,6 +954,7 @@ async def update_role(
     """Ubah nama/deskripsi role; `template_key` & `grants_all` tidak dapat diubah (403)."""
     repo = RoleRepository(session)
     await _serialize_authz_changes(session)  # semua penulis IAM: kunci ini pertama (#201)
+    await _guard_within_actor(session, actor_id, {ROLE_EDIT})
     role = await repo.get(role_id)
     if role is None:
         raise RecordNotFound()
@@ -983,7 +990,8 @@ async def set_role_permissions(
     if role.grants_all:
         raise ValueError("a grants_all role has no editable permission list")
     old = set(role.permissions)
-    await _guard_within_actor(session, actor_id, set(new) - old)
+    # Hanya mencabut / tanpa perubahan: tetap wajib `iam.role.edit`, bukan lolos tanpa cek (#260).
+    await _guard_within_actor(session, actor_id, set(new) - old or {ROLE_EDIT})
     if set(new) != old:  # menambah maupun mencabut kode (#194)
         await _guard_role_holders_within_actor(session, actor_id, role_id)
     updated = await repo.update(role_id, {"permissions": new}, expected_version=role.version)
