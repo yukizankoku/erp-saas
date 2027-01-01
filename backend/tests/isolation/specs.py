@@ -1567,6 +1567,10 @@ def _periods_spec(action: str) -> IsolationSpec:
     return IsolationSpec(seed=seed, intact=None if action == "read" else intact)
 
 
+async def _export_sources_seed(env: SeedEnv) -> Call:
+    return Call("GET", "/api/v1/meta/exports")
+
+
 async def _preview_seed(env: SeedEnv) -> Call:
     body = {"company_id": str(env.world.company_x), "pattern": "{COMPANY}/{SEQ:4}"}
     return Call("POST", f"{_NUM}/preview", json=body)
@@ -1588,6 +1592,14 @@ SPECS.update(
             cross_tenant="empty",
             extra_permissions=("org.company.view",),
             no_permission_status=404,
+        ),
+        # Rute `member` untuk semua anggota: isinya kunci model dari registry kode yang disaring
+        # permission pemanggil (tanpa baris data tenant). Isi diuji di test_plan_read_only.py.
+        ("GET", "/api/v1/meta/exports"): IsolationSpec(
+            seed=_export_sources_seed,
+            cross_tenant="self",
+            extra_permissions=("org.company.view", "org.company.export"),
+            no_permission_status=200,
         ),
         ("GET", f"{_NUM}/series"): IsolationSpec(seed=_series_list_seed, cross_tenant="empty"),
         # Daftar tetap dari registry kode, tanpa baca data tenant.

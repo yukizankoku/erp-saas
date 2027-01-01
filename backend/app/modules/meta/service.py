@@ -11,7 +11,9 @@ from uuid import UUID
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.modules.registry import ModuleRegistry
+from app.core.plans.service import ARCHIVED_STATUSES, EntitlementService
 from app.framework.custom_fields.field_types import DEFAULT_TEXT_LENGTH
+from app.framework.resource_registry import resources
 from app.framework.ui_meta import (
     META_VERSION,
     build_meta,
@@ -124,6 +126,29 @@ async def authorize_model(
     service = ModuleService(session, registry)
     if module not in await service.enabled_modules(active_company, strict_unscoped=True):
         raise MetaModelUnknown()
+
+
+async def export_sources(
+    session: AsyncSession, registry: ModuleRegistry, access: AccessContext
+) -> tuple[bool, list[tuple[str, str]]]:
+    """(tenant diarsipkan?, (key, base) yang bisa diekspor pemanggil), untuk unduh data tanpa
+    menu/metadata (CORE-IMX-01). Syaratnya sama dengan rute ekspor: izin `export` + `view` dan
+    modul aktif; tanpa company terpilih modul diperiksa fail-closed (`strict_unscoped`)."""
+    enabled = await ModuleService(session, registry).enabled_modules(
+        access.company_id, strict_unscoped=True
+    )
+    items: list[tuple[str, str]] = []
+    for key in sorted(resources):
+        ui = resources.require(key).ui
+        needed = {permission_code(ui, action) for action in ("view", "export")}
+        module = key.partition(".")[0]
+        manifest = registry.get(module)
+        if needed <= access.permissions and (
+            manifest is None or manifest.core or module in enabled
+        ):
+            items.append((key, ui.endpoints.base))
+    status = (await EntitlementService(session).current()).status
+    return status in ARCHIVED_STATUSES, items
 
 
 class MetaService:

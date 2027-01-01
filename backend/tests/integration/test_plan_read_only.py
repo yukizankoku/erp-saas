@@ -121,3 +121,34 @@ async def test_tenant_without_plan_is_read_only(
             headers=h,
         )
     )
+
+
+async def test_archived_tenant_downloads_everything_it_may_export(
+    app: Any, client: httpx.AsyncClient, admin_engine: AsyncEngine, world: World
+) -> None:
+    """Layar "Unduh data" (#274): daftar dari server, lalu unduh langsung tanpa daftar/metadata."""
+    perms = [
+        "org.company.view",
+        "org.company.export",
+        "org.branch.view",  # tanpa export
+        "org.warehouse.export",  # tanpa view
+        "products.unit.view",  # modul belum aktif
+        "products.unit.export",
+    ]
+    h = await _hdr(app, client, admin_engine, world, perms)
+    url = "/api/v1/meta/exports"
+    active = await client.get(url, headers=h)
+    assert (active.status_code, active.json()["archived"]) == (200, False), active.text
+    await _set_plan(admin_engine, world.tenant_id, "business", "archived")
+    listed = await client.get(url, headers=h)
+    assert listed.status_code == 200, listed.text
+    assert listed.json() == {
+        "archived": True,
+        "items": [{"key": "org.company", "base": "/org/companies"}],
+    }
+    for item in listed.json()["items"]:
+        got = await client.get(f"/api/v1{item['base']}/export", headers=h)
+        assert got.status_code == 200, got.text
+        assert "attachment" in got.headers["content-disposition"]
+    nobody = await _hdr(app, client, admin_engine, world, [])
+    assert (await client.get(url, headers=nobody)).json()["items"] == []
