@@ -32,7 +32,7 @@ Framework (PR-1) dan generator (PR-2) sudah berjalan.
       - {name: quantity, type: quantity, above: 0, required: true, label: {id: Jumlah, en: Quantity}}
       - {name: amount, type: money, computed: true, label: {id: Nilai, en: Amount}}
 ```
-- `computed: true` (baru, hanya angka): ada di skema baca, tidak ada di skema tulis, `NOT NULL DEFAULT 0`, diisi kait server. Pada dokumen berbaris, field `approval.amount` WAJIB `computed`. Tanpa itu klien bisa mengirim total kecil untuk menghindari syarat persetujuan. Startup sudah menolak nominal persetujuan yang ada di schema tulis (PR-1).
+- `computed: true` (baru, hanya angka, hanya pada sumber daya ber-`lines`): ada di skema baca, tidak ada di skema tulis, `NOT NULL DEFAULT 0`, diisi kait server. Pada dokumen berbaris, field `approval.amount` WAJIB `computed`. Tanpa itu klien bisa mengirim total kecil untuk menghindari syarat persetujuan. Startup sudah menolak nominal persetujuan yang ada di schema tulis (PR-1).
 - Generator menolak: `lines` tanpa `approval` (penjaga §10 hanya mengenali dokumen ber-`__approval__` atau yang bisa terposting), `lines` bersama `parent`, `long_text`/`unique` di baris, ref baris ke data per cabang/gudang bila kepala dokumennya tidak punya dimensi itu, dan jumlah `max` teks × `max` baris > 500.000 karakter. `lines` menjadi nama field terlarang (`demo.yaml` memakainya sebagai integer: ganti nama).
 - **Hasil generate:** kelas `OrderLine`, tabel `<modul>_order_lines` (maks. 40 karakter), kolom `company_id`, `order_id`, `position`, dan field baris. FK komposit `(tenant_id, company_id, order_id)`, indeks `(tenant_id, order_id, position)` tidak unik (menukar urutan akan melanggar indeks unik). `OrderLine` tidak didaftarkan sebagai sumber daya: tanpa rute, izin, `__ui__`, `code`, atau lampiran sendiri. Induk: `__recycle_children__`.
 - **Pemeriksaan runtime** (juga untuk model tulisan tangan). `check_documents()` menolak deklarasi `lines` bila barisnya tidak ada di `__recycle_children__`, dokumennya tidak ber-`__approval__` atau tidak bisa terposting, tanpa kolom `position`, urutan kelasnya sebelum dokumennya, ber-`__plan_quota__`, punya anak sendiri, schema inputnya bukan `id` + kolom bisnis baris, atau `min`/`max` di luar 0-500. `register()` menolak kolom tenant FK baris yang bisa ditulis tanpa `FieldUI(ref=...)`, dan `check()` menolak rujukan baris ke data per cabang/gudang bila dokumennya tidak punya dimensi itu.
@@ -118,7 +118,13 @@ Bentuk `loc`-nya sama dengan galat Pydantic, jadi web cukup satu pembaca. Kode j
   - Ref baris ke `org.branch`/`org.warehouse` juga mensyaratkan dimensi itu di kepala, sama dengan `check()`.
   - Model baris memakai `__document_links__` untuk kolom rujukannya, supaya boleh menunjuk dokumen lain.
   - `ModelMeta.lines` juga memuat `labelKey` (`field.<key>.lines`). Field barisnya memakai kunci `field.<key>.lines.<nama>`.
-- **Kait hitung wajib ditulis tangan.** Service hasil generate hanya menyebutkannya di docstring. Selama `prepare_lines` belum diisi, kolom `computed` (termasuk nominal persetujuan) tetap 0; ini wajib diperiksa di review modul.
+- **Kolom `computed` dijaga saat runtime** (hasil review keamanan). Framework mengenalnya dari deklarasi `ModelUI.computed` dan `LinesUI.computed`, bukan menebak:
+  - Nilai lamanya dikosongkan sebelum `prepare_lines`; kolom yang belum terisi sesudahnya = `ValueError` yang menyebut kolomnya, dan tidak ada yang tersimpan. Hasil hitungan yang sama tidak menaikkan versi.
+  - Startup menolak: service tanpa override `prepare_lines`, `computed` tanpa `lines` (generator juga menolak), kolom `computed` di schema tulis, dan nominal persetujuan dokumen berbaris yang tidak dideklarasikan `computed`.
+  - Kerangka service hasil generate berisi `prepare_lines` yang melempar `NotImplementedError` sampai diisi.
+  - Jaminan "terisi" tidak membuktikan rumusnya benar; itu tetap diperiksa di review modul.
+- **Izin per field pada baris** (`read_perm`/`write_perm`) ditolak saat startup: hanya metadata yang menyaringnya, bukan API.
+- **Angka hasil kait:** `int` dan `Decimal` diperiksa terhadap presisi kolom; `float` adalah galat program.
 - **Uji perilaku** atas modul hasil generate ada di `scripts/module_specs/demo_lines_test.py`, dijalankan `check_generator.sh`.
 
 **Terukur, 200 baris** (lewat HTTP, PostgreSQL lokal dengan RLS dan audit, modul `demo`):
