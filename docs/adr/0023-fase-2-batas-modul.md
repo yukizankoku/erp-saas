@@ -84,7 +84,7 @@ dibuat, karena memindahkan kepemilikan data antar-modul sesudahnya berarti migra
 
 ### 5. Dokumen dengan baris
 Penawaran, pesanan, penerimaan, tagihan, dan jurnal semuanya punya baris. Polanya dibuat sekali di generator dan satu
-komponen isian baris di web, sebelum modul dokumen pertama. Aturan kuncinya sudah ada di ADR 0021 §10.
+komponen isian baris di web, sebelum modul dokumen pertama. Aturan kuncinya sudah ada di ADR 0021 §10; rancangannya di [ADR 0024](0024-dokumen-dengan-baris.md).
 
 ### 6. Urutan
 Data bersama → akun dan jurnal → dokumen dengan baris → gudang dan nilai persediaan → pembelian → penjualan → kas dan
