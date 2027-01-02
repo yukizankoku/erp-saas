@@ -11,6 +11,8 @@ import type { ListDataSource, ListQuery } from "./datasource";
 import { ExportMenu } from "./ExportMenu";
 import { formatCell, isNumeric } from "./format";
 import { Lookup } from "./Lookup";
+import { UNREADABLE } from "./decimal";
+import { NumberInput } from "./NumberInput";
 import { groupableFields, isSortable, labelText, readableFields, rowTitle, safeGet, safeSet, shortId } from "./meta";
 import { VIEW_NAME_MAX, createApiSavedViewStore, createLocalSavedViewStore, validateViewName } from "./savedViews";
 import type { SavedView, SavedViewStore } from "./savedViews";
@@ -131,7 +133,7 @@ export function ListView({
   /** Buang referensi ke field yang tak boleh dibaca/diurutkan/difilter (berubah sejak view disimpan). */
   const sanitize = (v: SavedView) => ({
     search: v.search,
-    filters: Object.fromEntries(Object.entries(v.filters).filter(([k]) => readableKeys.has(k) && readable.some((f) => f.key === k && f.filterable))),
+    filters: Object.fromEntries(Object.entries(v.filters).filter(([k, x]) => !x.startsWith(UNREADABLE) && readableKeys.has(k) && readable.some((f) => f.key === k && f.filterable))),
     sort: v.sort && readable.some((f) => f.key === v.sort!.key && isSortable(f)) ? v.sort : null,
     columns: readable.map((f) => f.key).filter((k) => v.columns.includes(k)),
     groupBy: v.groupBy && groupable.some((f) => f.key === v.groupBy) ? v.groupBy : null,
@@ -163,7 +165,7 @@ export function ListView({
   // Nilai filter reference yang tak ada di opsi (mis. view dari company lain) diabaikan.
   const effectiveFilters = Object.entries(dFilters).filter(([k, v]) => {
     const known = fieldOptions?.[k]?.options;
-    return v && (fieldOptions?.[k]?.lookup || !known?.length || known.some((o) => o.value === v));
+    return v && !v.startsWith(UNREADABLE) && (fieldOptions?.[k]?.lookup || !known?.length || known.some((o) => o.value === v));
   });
   const filtersKey = JSON.stringify(effectiveFilters);
   const filter = useMemo<ListFilter>(
@@ -396,6 +398,9 @@ export function ListView({
                       ? [["true", "common.yes"], ["false", "common.no"]].map(([v, k]) => <option key={v} value={v}>{t(k!)}</option>)
                       : f.options?.map((o) => <option key={o.value} value={o.value}>{labelText(o, t, locale)}</option>)}
                 </Select>
+              ) : isNumeric(f) ? (
+                <NumberInput id={fid} selfError value={filters[f.key] ?? ""}
+                  onChange={(v) => change({ target: { value: v } })} />
               ) : (
                 <Input id={fid} type={f.type === "date" ? "date" : undefined} value={filters[f.key] ?? ""} onChange={change}
                   placeholder={f.type === "text" && f.filterOps && !f.filterOps.includes("contains") ? t("records.filter.exact") : undefined} />

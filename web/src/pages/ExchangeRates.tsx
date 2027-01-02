@@ -6,6 +6,7 @@ import type { FormEvent } from "react";
 import { useAuth } from "../auth/AuthProvider";
 import { isForbidden, useErrorMessage } from "../auth/errors";
 import { createCurrencyApi, isPositiveRate } from "../currency/api";
+import { NumberInput } from "../records/NumberInput";
 import type { Currency, Rate, RateType } from "../currency/api";
 import { useI18n } from "../i18n-context";
 
@@ -252,7 +253,7 @@ export default function ExchangeRates() {
         </div>
         <div className="flex flex-col gap-1">
           <label htmlFor="rate-form-rate">{t("rates.form.rate")}</label>
-          <Input id="rate-form-rate" inputMode="decimal" autoComplete="off" value={form.rate} onChange={setM("rate")} {...inv("rate")} />
+          <NumberInput id="rate-form-rate" value={form.rate} onChange={(rate) => setForm((p) => ({ ...p, rate }))} {...inv("rate")} />
           {fieldErr("rate")}
         </div>
         {formError ? (

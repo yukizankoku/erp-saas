@@ -11,6 +11,7 @@ import { BLANK, FIELD_TYPES, bodyOf, changesOf, hasLimits, hasScale, isChoice, k
 import type { CustomType, FormErrors, Values } from "./definition";
 import { OptionsEditor } from "./OptionsEditor";
 import { RoleLimit } from "./RoleLimit";
+import { NumberInput } from "../records/NumberInput";
 
 interface Props {
   api: FieldsApi;
@@ -236,7 +237,7 @@ export function FieldForm({ api, modelKey, targets, roles, places, placeName, ed
             {(["min", "max"] as const).map((k) => (
               <div key={k} className="flex min-w-0 flex-1 basis-40 flex-col gap-1">
                 <label htmlFor={`cfd-${k}`}>{t(`custom_fields.form.${k}`)}</label>
-                <Input id={`cfd-${k}`} inputMode="decimal" value={form[k]} onChange={(e) => set(k, e.target.value)} {...aria("limits")} />
+                <NumberInput id={`cfd-${k}`} value={form[k]} onChange={(v) => set(k, v)} {...aria("limits")} />
               </div>
             ))}
           </div>

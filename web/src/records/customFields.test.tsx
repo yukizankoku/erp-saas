@@ -102,7 +102,7 @@ describe("Form field kustom", () => {
   it("record baru: nilai default terisi; default yang dikosongkan dikirim null; wajib & bulat dicek", async () => {
     const { sent } = setup();
     await screen.findByRole("cell", { name: "Gudang Utama" });
-    expect(field("Isian sewa")).toHaveValue("100.00");
+    expect(field("Isian sewa")).toHaveValue("100,00");
     type(/^Kode gudang/, "N");
     type(/^Nama gudang/, "Baru");
     save();

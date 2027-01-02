@@ -99,7 +99,7 @@ describe("Halaman generik dari metadata", () => {
         next_cursor: null,
       }),
     });
-    expect(await screen.findByLabelText("limit", { selector: "form input" })).toHaveValue("1500000.5");
+    expect(await screen.findByLabelText("limit", { selector: "form input" })).toHaveValue("1500000,5");
     expect(screen.getByLabelText("rate", { selector: "form input" })).toHaveValue("10");
     const panel = await screen.findByRole("complementary", { name: "Riwayat" });
     await within(panel).findByText(/Ani/);
