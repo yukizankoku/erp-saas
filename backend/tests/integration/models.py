@@ -5,7 +5,7 @@ from decimal import Decimal
 from typing import ClassVar
 from uuid import UUID
 
-from sqlalchemy import Date, Index, MetaData, Numeric, String, Uuid, text
+from sqlalchemy import CheckConstraint, Date, Index, Integer, MetaData, Numeric, String, Uuid, text
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
 
 from app.core.db import NAMING_CONVENTION
@@ -270,3 +270,58 @@ class BillRepository(TenantRepository[Bill]):
 
 class BillLineRepository(ResourceRepository[BillLine]):
     model = BillLine
+
+
+class Part(BaseRecord, IntegrationBase):
+    """Data yang dirujuk baris dokumen uji (ADR 0024)."""
+
+    __tablename__ = "rls_test_parts"
+    __custom_fields_model__ = "test.part"
+    __scope_columns__: ClassVar[dict[str, str]] = {"company": "company_id"}
+    __table_args__ = (Index("ix_rls_test_parts_tenant_id_code", "tenant_id", "code"),)
+
+    company_id: Mapped[UUID] = mapped_column(Uuid)
+    code: Mapped[str] = mapped_column(String(50))
+    name: Mapped[str] = mapped_column(String(100))
+
+
+class Order(BaseRecord, IntegrationBase):
+    """Dokumen bernomor dengan `lines`; `__ui__`-nya dipasang test (tidak ikut katalog aplikasi)."""
+
+    __tablename__ = "rls_test_orders"
+    __custom_fields_model__ = "test.order"
+    __recyclable__ = True
+    __numbered__ = True
+    __scope_columns__: ClassVar[dict[str, str]] = {"company": "company_id"}
+    __recycle_children__ = ("rls_test_order_lines",)
+    __posted_statuses__ = frozenset({"posted"})
+    __approval__ = ApprovalSpec(document_type="test.order", view_permission=DOC_VIEW)
+    __table_args__ = (Index("ix_rls_test_orders_tenant_id_code", "tenant_id", "code"),)
+
+    company_id: Mapped[UUID] = mapped_column(Uuid)
+    code: Mapped[str] = mapped_column(String(50))
+    note: Mapped[str] = mapped_column(String(100), server_default=text("''"))
+    total: Mapped[Decimal] = mapped_column(Numeric(20, 4), server_default=text("0"))
+    status: Mapped[str] = mapped_column(String(20), server_default=text("'draft'"))
+    approval_status: Mapped[str] = approval_status_column()
+    approval_editors: Mapped[list[UUID]] = approval_editors_column()
+
+
+class OrderLine(BaseRecord, IntegrationBase):
+    __tablename__ = "rls_test_order_lines"
+    __recyclable__ = True
+    __table_args__ = (
+        tenant_fk("rls_test_orders", "order_id"),
+        tenant_fk("rls_test_parts", "part_id"),
+        # Galat database di tengah flush (sesudah nomor diambil).
+        CheckConstraint("quantity < 1000000", name="quantity_limit"),
+        Index("ix_rls_test_order_lines_tenant_id_order_id", "tenant_id", "order_id", "position"),
+    )
+
+    company_id: Mapped[UUID] = mapped_column(Uuid)
+    order_id: Mapped[UUID] = tenant_fk_column()
+    position: Mapped[int] = mapped_column(Integer)
+    part_id: Mapped[UUID] = tenant_fk_column()
+    quantity: Mapped[Decimal] = mapped_column(Numeric(20, 6))
+    note: Mapped[str] = mapped_column(String(100), server_default=text("''"))
+    amount: Mapped[Decimal] = mapped_column(Numeric(20, 4), server_default=text("0"))

@@ -31,7 +31,7 @@ class SavedViewRepository(TenantRepository[SavedView]):
         _blocked("list")
 
     async def update(
-        self, id: UUID, values: Mapping[str, Any], *, expected_version: int
+        self, id: UUID, values: Mapping[str, Any], *, expected_version: int, **_: Any
     ) -> NoReturn:
         _blocked("update")
 

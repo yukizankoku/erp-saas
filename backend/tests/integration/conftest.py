@@ -44,6 +44,9 @@ from tests.integration.models import (
     ItemChild,
     LegalDoc,
     LockedNote,
+    Order,
+    OrderLine,
+    Part,
     RecycleDoc,
     RecycleLine,
 )
@@ -256,6 +259,9 @@ async def _setup(url: str) -> None:
                 Bill,
                 BillLine,
                 BillTax,
+                Part,
+                Order,
+                OrderLine,
             ):
                 for statement in tenant_rls_sql(model.__tablename__):
                     await conn.execute(text(statement))

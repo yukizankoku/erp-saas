@@ -40,16 +40,18 @@ from app.framework.approval import (
 )
 from app.framework.audit.recorder import PURGE_INFO_KEY
 from app.framework.errors import RecordPostedLocked, RecordReferenceInvalid, VersionConflict
-from app.framework.plan_quota import lock_precheck
+from app.framework.plan_quota import QUOTA_ATTR, lock_precheck
 from app.framework.record import SYSTEM_COLUMNS, BaseRecord
 from app.framework.recycle import (
     can_be_posted,
+    child_tables,
     is_posted,
     moves_together,
     owners_of,
     parents_of,
     record_models,
 )
+from app.framework.ui_meta import MAX_LINES, LinesUI, lines_of
 
 type Model = type[BaseRecord]
 type Key = tuple[Model, UUID]
@@ -296,6 +298,8 @@ def check_documents(models: Iterable[Model] | None = None) -> None:
         name = model.__name__
         ui = getattr(model, "__ui__", None)
         _check_posted_state(model)
+        if (spec := lines_of(model)) is not None:
+            _check_lines(model, spec)
         owners = document_owners(model)
         if owners and getattr(model, "__attachment_parent__", None) is not None:
             raise ValueError(f"{name}: attach files to the document, not to its lines")
@@ -323,6 +327,35 @@ def check_documents(models: Iterable[Model] | None = None) -> None:
                     f"{name}.{fk}: add {name} to {parent.__name__}.__recycle_children__ if it is "
                     f"part of the document, or {fk!r} to __document_links__ if it only refers to it"
                 )
+
+
+def _check_lines(document: Model, spec: LinesUI) -> None:
+    """Deklarasi `ModelUI.lines` (ADR 0024): barisnya harus terjaga dan tersimpan satu flush."""
+    line = record_models().get(spec.table)
+    if line is None or not any(parent is document for parent, _ in owners_of(line)):
+        raise ValueError(
+            f"{document.__name__}: {spec.table!r} must be listed in __recycle_children__"
+        )
+    name = line.__name__
+    columns = {a.key for a in inspect(line).column_attrs}
+    if not is_document(document):
+        raise ValueError(f"{document.__name__}: lines need __approval__ or a posted state")
+    if "position" not in columns:
+        raise ValueError(f"{name}: a document line needs a `position` column")
+    # Tanpa relationship(), SQLAlchemy mengurutkan INSERT menurut `modul.NamaKelas`, bukan FK.
+    if inspect(line)._sort_key <= inspect(document)._sort_key:
+        raise ValueError(f"{name} must sort after {document.__name__} (module and class name)")
+    if getattr(line, QUOTA_ATTR, None) is not None:
+        raise ValueError(f"{name}: lines do not count against a plan quota")
+    if child_tables(line):
+        raise ValueError(f"{name}: a declared line cannot have its own child rows")
+    written = set(spec.input_schema.model_fields) - {"id"}
+    managed = SYSTEM_COLUMNS | {"id", "custom_fields", "company_id", "position"}
+    managed |= {fk for _, fk in owners_of(line)}
+    if "id" not in spec.input_schema.model_fields or written - (columns - managed):
+        raise ValueError(f"{name}: input schema is `id` plus business columns of the line")
+    if not 0 <= spec.min <= spec.max <= MAX_LINES:
+        raise ValueError(f"{document.__name__}: lines need 0 <= min <= max <= {MAX_LINES}")
 
 
 def _check_posted_state(model: Model) -> None:

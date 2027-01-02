@@ -36,7 +36,7 @@ class _OwnerOnly:
         _blocked("list")
 
     async def update(
-        self, id: UUID, values: Mapping[str, Any], *, expected_version: int
+        self, id: UUID, values: Mapping[str, Any], *, expected_version: int, **_: Any
     ) -> NoReturn:
         _blocked("update")
 
@@ -47,7 +47,7 @@ class _OwnerOnly:
 
 
 class _NoCreate(_OwnerOnly):
-    async def create(self, values: Mapping[str, Any]) -> NoReturn:
+    async def create(self, values: Mapping[str, Any], **_: Any) -> NoReturn:
         _blocked("create")
 
 

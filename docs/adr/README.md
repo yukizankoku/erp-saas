@@ -26,3 +26,4 @@ ADR tidak diedit setelah diterima — keputusan baru yang menggantikan ditulis s
 | 0021 | Generator modul & lapisan sumber daya bersama | Diusulkan |
 | 0022 | Pendaftaran mandiri | Diterima |
 | 0023 | Fase 2: batas modul, data bersama, dan jalur jurnal | Diusulkan |
+| 0024 | Dokumen dengan baris | Diusulkan |

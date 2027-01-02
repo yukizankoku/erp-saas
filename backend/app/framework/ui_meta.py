@@ -105,6 +105,24 @@ class Endpoints:
     base: str
 
 
+MAX_LINES = 500  # batas atas dan bawaan jumlah baris satu dokumen (ADR 0024)
+
+
+@dataclass(frozen=True, slots=True)
+class LinesUI:
+    """Baris dokumen (kunci `lines`). `table` = tabel model barisnya, anak `__recycle_children__`
+    dokumennya dengan kolom `position`. `min` diperiksa saat diajukan, bukan saat disimpan."""
+
+    table: str
+    input_schema: type[BaseModel]  # `id` (opsional) + kolom yang boleh diisi klien
+    read_schema: type[BaseModel]
+    fields: Mapping[str, FieldUI] = field(default_factory=dict)
+    min: int = 0
+    max: int = MAX_LINES
+    totals: tuple[str, ...] = ()
+    balanced: bool = False
+
+
 @dataclass(frozen=True, slots=True)
 class ModelUI:
     key: str
@@ -123,6 +141,12 @@ class ModelUI:
     menu: str | None = None  # menu permission; default = entitas pada key
     small: bool = False  # tabel kecil per tenant: sort/filter tanpa indeks diizinkan
     small_reason: str = ""
+    lines: LinesUI | None = None
+
+
+def lines_of(model: type) -> LinesUI | None:
+    lines: LinesUI | None = getattr(getattr(model, "__ui__", None), "lines", None)
+    return lines
 
 
 # ------------------------------------------------------------------ registry

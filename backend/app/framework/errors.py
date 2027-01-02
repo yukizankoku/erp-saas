@@ -5,9 +5,9 @@ untuk klien dan pesan i18n id+en (dipilih dari `Accept-Language`, default `id`).
 ke paket i18n bersama saat P1-17 tersedia.
 """
 
-from collections.abc import Iterable
+from collections.abc import Iterable, Sequence
 from datetime import date
-from typing import Any
+from typing import Any, NamedTuple
 
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
@@ -63,6 +63,28 @@ _MESSAGES: dict[str, dict[str, tuple[str, str]]] = {
     "record.field_invalid": {
         "id": ("Isian perlu diperbaiki", "Periksa isian yang ditandai, lalu simpan lagi."),
         "en": ("Some fields need fixing", "Check the marked fields, then save again."),
+    },
+    "record.line_unknown": {
+        "id": (
+            "Baris tidak dikenal",
+            "Baris ini tidak ada di dokumen ini atau sudah dihapus. Muat ulang lalu coba lagi.",
+        ),
+        "en": (
+            "Unknown line",
+            "This line is not on this document or was deleted. Reload and try again.",
+        ),
+    },
+    "record.line_duplicate": {
+        "id": ("Baris ganda", "Baris yang sama dikirim lebih dari sekali."),
+        "en": ("Duplicate line", "The same line was sent more than once."),
+    },
+    "record.lines_min": {
+        "id": ("Baris kurang", "Tambahkan baris sebelum mengajukan dokumen ini."),
+        "en": ("Not enough lines", "Add lines before submitting this document."),
+    },
+    "record.lines_max": {
+        "id": ("Baris terlalu banyak", "Jumlah baris melebihi batas dokumen ini."),
+        "en": ("Too many lines", "This document has more lines than allowed."),
     },
     "record.value_taken": {
         "id": ("Nilai sudah dipakai", "Nilai ini sudah dipakai data lain. Gunakan nilai lain."),
@@ -1519,6 +1541,35 @@ class RecordFieldInvalid(RecordError):
         super().__init__(f"{field}: {reason}")
         self.field, self.reason = field, reason
         self.errors = ({"loc": ("body", field), "code": reason},)
+
+
+class LineIssue(NamedTuple):
+    """Satu galat baris. `row` = indeks di array yang dikirim; None = seluruh tabel."""
+
+    code: str  # kunci `_MESSAGES`
+    row: int | None = None
+    field: str | None = None
+
+
+class RecordLinesInvalid(RecordError):
+    """Galat per baris (ADR 0024 §3), bentuknya sama dengan galat Pydantic: `loc` = `body`, `lines`,
+    indeks, kolom. Paling banyak `MAX_VALIDATION_ERRORS`, tanpa memuat nilai yang dikirim."""
+
+    code = "record.field_invalid"
+    status_code = 422
+
+    def __init__(self, issues: Sequence[LineIssue]) -> None:
+        super().__init__(self.code)
+        self.issues = tuple(issues[:MAX_VALIDATION_ERRORS])
+        self.errors = tuple(
+            {
+                "loc": ("body", "lines")
+                + (() if i.row is None else (str(i.row),))
+                + (() if i.field is None else (i.field,)),
+                "code": i.code,
+            }
+            for i in self.issues
+        )
 
 
 class AccountsAlreadyExist(RecordError):

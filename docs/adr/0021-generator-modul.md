@@ -162,6 +162,7 @@ record induk tanpa kode modul (ADR 0009, addendum #23).
 
 ### 10. Dokumen dan barisnya (#341)
 `framework/documents.py` menjaga isi dokumen di `before_flush`, jadi semua jalur tulis ORM ikut diperiksa.
+Menyimpan dokumen beserta barisnya dalam satu permintaan (`lines`): [ADR 0024](0024-dokumen-dengan-baris.md).
 - **Dokumen** = model ber-`__approval__`, atau yang bisa terposting (`is_posted()`/`__posted_statuses__`). **Barisnya** = anak di
   `__recycle_children__`, berapa pun tingkatnya (pajak → baris → faktur). Tidak ada deklarasi tambahan.
 - Menambah, mengubah, menghapus, atau memulihkan baris mengikuti keadaan dokumennya:

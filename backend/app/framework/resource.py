@@ -21,11 +21,14 @@ from app.framework.approval import reopen_on_change
 from app.framework.custom_fields.errors import NotFilterable
 from app.framework.custom_fields.service import CustomFieldService
 from app.framework.custom_fields.visibility import FieldAudience
+from app.framework.document_lines import DocumentLines, LineSet
 from app.framework.documents import document_owners, lock_documents_of
 from app.framework.errors import (
     CodeConflict,
+    LineIssue,
     RecordFieldInvalid,
     RecordInUse,
+    RecordLinesInvalid,
     RecordNotFound,
     RecordReferenceInvalid,
     VersionConflict,
@@ -51,6 +54,7 @@ from app.framework.resource_registry import (
 )
 from app.framework.resource_schemas import RecordRead
 from app.framework.scope import company_of, scope_columns
+from app.framework.ui_meta import lines_of
 
 
 async def saved[T](write: Awaitable[T], model: type[BaseRecord] | None = None) -> T:
@@ -161,7 +165,8 @@ async def read_records[R: RecordRead](
     schema: type[R], records: Sequence[BaseRecord], session: AsyncSession, access: FieldAudience
 ) -> list[R]:
     """Record → schema baca, termasuk field kustom yang boleh dilihat pemanggil dan nama target
-    rujukan bila schema punya field `<kolom>_label`."""
+    rujukan bila schema punya field `<kolom>_label`. Schema detail yang punya `lines` (bawaan `[]`)
+    ikut diisi baris dokumennya."""
     if not records:
         return []
     values = await read_custom_fields(session, records, access)
@@ -170,12 +175,20 @@ async def read_records[R: RecordRead](
         for column, key in references_of(type(records[0])).items()
         if f"{column}_label" in schema.model_fields
     }
-    return [
+    result = [
         schema.model_validate(record).model_copy(
             update={"custom_fields": custom}
             | {f"{c}_label": found.get(getattr(record, c)) for c, found in names.items()}
         )
         for record, custom in zip(records, values, strict=True)
+    ]
+    spec = lines_of(type(records[0]))
+    if spec is None or "lines" not in schema.model_fields:
+        return result
+    lines = DocumentLines(session, type(records[0]), spec)
+    return [
+        item.model_copy(update={"lines": await lines.read(record.id)})
+        for item, record in zip(result, records, strict=True)
     ]
 
 
@@ -227,6 +240,14 @@ class ResourceRepository[T: BaseRecord](TenantRepository[T]):
         )
         return await query.execute(self.session)
 
+    async def referenced_many(self, record_ids: Collection[UUID]) -> dict[UUID, T]:
+        """`referenced` untuk banyak target dalam satu query (baris dokumen), dikunci urut id."""
+        await ensure_tenant_bound(self.session)
+        await prepare_quota_lock(self.session, "reference lock")
+        stmt = self.select().where(self.model.id.in_(record_ids)).order_by(self.model.id)
+        rows = await self.session.scalars(stmt.with_for_update(read=True, key_share=True))
+        return {row.id: row for row in rows}
+
     async def locked(self, record_id: UUID, *, for_delete: bool = False) -> T | None:
         """Baris terbaru yang terlihat pemanggil, dikunci sampai transaksi selesai. Tunggu dibatasi
         (3 detik → 409); `key_share`: baris lain yang merujuknya (FK) tidak saling menunggu.
@@ -274,11 +295,20 @@ class ResourceService[T: BaseRecord, C: BaseModel, U: BaseModel]:
         self.session = session
         self.records = self.repository(session)
         self.model_key = model_key_of(self.repository.model)
+        spec = lines_of(self.repository.model)
+        self.lines = DocumentLines(session, self.repository.model, spec) if spec else None
 
     async def validate(self, values: Mapping[str, Any], record: T | None) -> None:
         """Aturan modul atas `values` yang akan disimpan (create: `record` None; update: hanya
         kolom yang berubah). Rujukan (`FieldUI(ref=...)`) sudah diperiksa sebelumnya. `code` masih
         None bila nomornya akan diambil dari seri penomoran."""
+
+    async def prepare_lines(
+        self, values: dict[str, Any], lines: list[dict[str, Any]], record: T | None
+    ) -> None:
+        """Dokumen berbaris (ADR 0024): isi kolom `computed` di `lines` (keadaan akhir semua baris,
+        juga saat hanya kepala yang diubah) dan di `values`. Galat baris: `RecordLinesInvalid`.
+        Tidak boleh menambah atau membuang baris. Dipanggil sebelum `validate`."""
 
     async def before_delete(self, record: T) -> None:
         """Aturan modul sebelum soft delete. Baris sudah dikunci, dan pemakaian oleh sumber daya
@@ -297,6 +327,8 @@ class ResourceService[T: BaseRecord, C: BaseModel, U: BaseModel]:
         self.records.check_write_scope(lambda attr: getattr(record, attr))
         if record.version != expected_version:
             raise VersionConflict()
+        if self.lines and len(await self.lines.load(record.id)) < self.lines.spec.min:
+            raise RecordLinesInvalid([LineIssue("record.lines_min")])
         await self.before_submit(record)
         return record
 
@@ -363,10 +395,21 @@ class ResourceService[T: BaseRecord, C: BaseModel, U: BaseModel]:
                     setattr(row, column, changed[column])
             await self.session.flush()
 
-    async def _check(self, values: Mapping[str, Any], record: T | None) -> None:
+    async def _check(
+        self, values: dict[str, Any], record: T | None, lines: LineSet | None = None
+    ) -> None:
         company_id = values.get("company_id") if record is None else _company_of(record)
         await check_references(self.session, self.repository.model, values, company_id)
+        if self.lines and lines is not None:
+            await self.lines.check_references(lines, company_id)
+            await self.prepare_lines(values, lines.rows, record)
         await self.validate(values, record)
+
+    def _attach(self, lines: LineSet | None) -> dict[str, Any]:
+        """Argumen tambahan repository; kosong bagi sumber daya tanpa baris."""
+        if self.lines is None or lines is None:
+            return {}
+        return {"attach": self.lines.writer(lines)}
 
     async def get(self, record_id: UUID) -> T:
         record = await self.records.get(record_id)
@@ -389,10 +432,12 @@ class ResourceService[T: BaseRecord, C: BaseModel, U: BaseModel]:
         return await self.records.search(params, permissions, *custom, **parents)
 
     async def create(self, data: C, *, access: FieldAudience | None = None) -> T:
-        values = data.model_dump(exclude={"custom_fields"})
+        skip = {"custom_fields"} | ({"lines"} if self.lines else set())
+        values = data.model_dump(exclude=skip)
         values |= await self._inherited(values)
         self.records.check_create_scope(values)  # scope.denied sebelum cek referensi
-        await self._check(values, None)
+        lines = self.lines.draft([], getattr(data, "lines", None) or []) if self.lines else None
+        await self._check(values, None, lines)
         values |= await custom_values(
             self.session,
             self.model_key,
@@ -405,7 +450,8 @@ class ResourceService[T: BaseRecord, C: BaseModel, U: BaseModel]:
         if is_numbered(self.repository.model) and values.get("code") is None:
             values["code"] = await self._next_code(values)
         with reopen_on_change():  # baris baru mengubah isi dokumennya (#341)
-            return await saved(self.records.create(values), self.repository.model)
+            write = self.records.create(values, **self._attach(lines))
+            return await saved(write, self.repository.model)
 
     async def update(
         self,
@@ -415,7 +461,8 @@ class ResourceService[T: BaseRecord, C: BaseModel, U: BaseModel]:
         expected_version: int,
         access: FieldAudience | None = None,
     ) -> T:
-        values = data.model_dump(exclude_unset=True, exclude={"custom_fields"})
+        skip = {"custom_fields"} | ({"lines"} if self.lines else set())
+        values = data.model_dump(exclude_unset=True, exclude=skip)
         record = await self.get(record_id)
         # Terlihat belum tentu boleh ditulis (scope gudang saja): scope.denied sebelum aturan field.
         self.records.check_write_scope(lambda attr: getattr(record, attr))
@@ -425,17 +472,24 @@ class ResourceService[T: BaseRecord, C: BaseModel, U: BaseModel]:
         self.records.check_write_scope(
             lambda attr: values[attr] if attr in values else getattr(record, attr)
         )
-        await self._check(values, record)
+        lines = None
+        if self.lines:
+            existing = await self.lines.load(record.id)
+            lines = self.lines.draft(existing, getattr(data, "lines", None))
+        await self._check(values, record, lines)
         # Baris ini bisa sedang dikunci impor yang merujuknya: tunggu paling lama 3 detik (409).
         await prepare_quota_lock(self.session, "record update")
         # Persetujuan gugur bila isinya benar-benar berubah (ADR 0021 §8).
         scoped = scope_columns(type(record)).values()
         before = {c: getattr(record, c) for c in scoped if c in values}
         with reopen_on_change():
-            record = await saved(
-                self.records.update(record_id, values | custom, expected_version=expected_version),
-                self.repository.model,
+            write = self.records.update(
+                record_id,
+                values | custom,
+                expected_version=expected_version,
+                **self._attach(lines),
             )
+            record = await saved(write, self.repository.model)
         if moved := {c: values[c] for c, old in before.items() if values[c] != old}:
             await self._pass_on(record, moved)
         return record

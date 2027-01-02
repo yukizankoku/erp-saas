@@ -206,11 +206,13 @@ def content_editors(record: BaseRecord) -> set[UUID]:
 def _note_editor(record: BaseRecord) -> None:
     """Tambahkan pelaku ke `approval_editors`; hanya persetujuan final oleh orang yang
     mengosongkannya (engine), bukan persetujuan otomatis tanpa alur."""
-    before: Any = getattr(record, EDITORS_COLUMN) or []  # baris baru: None
+    before: Any = getattr(record, EDITORS_COLUMN)  # baris baru: None
     actor = current_user_id()  # None = sistem
     # Ekspresi SQL: pelakunya sudah dicatat di flush ini (dokumen dan barisnya berubah bersama).
-    if actor is None or isinstance(before, ClauseElement) or actor in before:
+    # Diperiksa sebelum dipakai sebagai daftar: nilai kebenaran ekspresi SQL adalah galat.
+    if actor is None or isinstance(before, ClauseElement) or actor in (before or []):
         return
+    before = before or []
     state = inspect(record)
     if not state.persistent:
         setattr(record, EDITORS_COLUMN, [*before, actor])

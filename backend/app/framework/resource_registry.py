@@ -15,9 +15,9 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.tenancy.session import ensure_tenant_bound
 from app.framework.approval import spec_of
 from app.framework.errors import RecordReferenceInvalid
-from app.framework.recycle import child_tables
+from app.framework.recycle import child_tables, owners_of, record_models
 from app.framework.scope import company_of, scope_columns
-from app.framework.ui_meta import ModelUI
+from app.framework.ui_meta import ModelUI, lines_of
 
 # Nama field per model: {field: (id, en)}; disamakan dengan katalog web oleh test.
 FieldLabels = Mapping[str, tuple[str, str]]
@@ -73,6 +73,13 @@ class ResourceRegistry:
             references_of(resource.model)
         ):
             raise ValueError(f"{resource.key!r}: {sorted(missing)} need FieldUI(ref=...)")
+        if (lines := lines_of(resource.model)) is not None:
+            line = record_models()[lines.table]
+            unchecked = set(lines.input_schema.model_fields) & tenant_fk_columns(line)
+            if unchecked := unchecked - set(line_references(resource.model)):
+                raise ValueError(
+                    f"{resource.key!r}: line {sorted(unchecked)} need FieldUI(ref=...)"
+                )
         if resource.ui.update_schema and "company_id" in resource.ui.update_schema.model_fields:
             raise ValueError(f"{resource.key!r}: company_id must not be updatable")
         if is_numbered(resource.model):  # seri penomoran berlaku per company
@@ -105,7 +112,11 @@ class ResourceRegistry:
         satu cabang akan membaca nama dan mengubah record milik cabang lain."""
         for key, resource in self._entries.items():
             own = scope_columns(resource.model)
-            for column, target in references_of(resource.model).items():
+            columns = [
+                *references_of(resource.model).items(),
+                *((f"lines.{c}", t) for c, t in line_references(resource.model).items()),
+            ]
+            for column, target in columns:
                 finer = {"branch", "warehouse"} & set(scope_columns(self.require(target).model))
                 if finer and column not in own.values() and not finer & set(own):
                     raise ValueError(
@@ -156,6 +167,14 @@ def references_of(model: type[Any]) -> dict[str, str]:
     return {column: f.ref for column, f in ui.fields.items() if f.ref is not None}
 
 
+def line_references(model: type[Any]) -> dict[str, str]:
+    """Kolom rujukan baris dokumen (`ModelUI.lines`) → kunci sumber daya targetnya."""
+    lines = lines_of(model)
+    if lines is None:
+        return {}
+    return {column: f.ref for column, f in lines.fields.items() if f.ref is not None}
+
+
 def tenant_fk_columns(model: type[Any]) -> set[str]:
     """Kolom FK komposit ke tabel tenant (selain `tenant_id`/`company_id` pembawa scope)."""
     table = getattr(model, "__table__", None)
@@ -189,7 +208,8 @@ async def check_references(
 
 async def used_by(session: AsyncSession, key: str, record_id: UUID) -> list[str]:
     """Jenis data (nama tabel) aktif yang masih merujuk sebuah record, menurut `FieldUI(ref=...)`
-    semua sumber daya terdaftar. Sengaja SELURUH tenant: scope pemanggil atau `X-Company-Id` tidak
+    semua sumber daya terdaftar, termasuk barisnya (dilaporkan sebagai jenis dokumennya).
+    Sengaja SELURUH tenant: scope pemanggil atau `X-Company-Id` tidak
     boleh menyembunyikan pemakainya. Anak yang ikut terhapus (`__recycle_children__`) tak dihitung.
 
     Panggil setelah baris record dikunci `FOR UPDATE` (`ResourceRepository.locked`): penulis rujukan
@@ -200,24 +220,38 @@ async def used_by(session: AsyncSession, key: str, record_id: UUID) -> list[str]
     checks: list[tuple[str, sa.ColumnElement[bool]]] = []
     for other in resources:
         model = resources.require(other).model
-        columns = [column for column, ref in references_of(model).items() if ref == key]
-        if not columns or model.__tablename__ in together:
+        if model.__tablename__ in together:
             continue
-        users = [model.tenant_id == tenant_id, model.deleted_at.is_(None)]
-        if model is target:
-            users.append(model.id != record_id)
-        users.append(sa.or_(*(getattr(model, column) == record_id for column in columns)))
+        columns = [column for column, ref in references_of(model).items() if ref == key]
+        if columns:
+            users = [model.tenant_id == tenant_id, model.deleted_at.is_(None)]
+            if model is target:
+                users.append(model.id != record_id)
+            users.append(sa.or_(*(getattr(model, column) == record_id for column in columns)))
+            checks.append((model.__tablename__, sa.exists().where(*users)))
+        columns = [column for column, ref in line_references(model).items() if ref == key]
+        if not columns:
+            continue
+        line = record_models()[lines_of(model).table]  # type: ignore[union-attr]
+        if line.__tablename__ in together:  # type: ignore[attr-defined]
+            continue
+        users = [line.tenant_id == tenant_id, line.deleted_at.is_(None)]
+        if model is target:  # baris milik record itu sendiri ikut terhapus bersamanya
+            parent = next(fk for owner, fk in owners_of(line) if owner is model)
+            users.append(getattr(line, parent) != record_id)
+        users.append(sa.or_(*(getattr(line, column) == record_id for column in columns)))
         checks.append((model.__tablename__, sa.exists().where(*users)))
     if not checks:
         return []
     found = (await session.execute(sa.select(*(check for _, check in checks)))).one()
-    return sorted(name for (name, _), used in zip(checks, found, strict=True) if used)
+    return sorted({name for (name, _), used in zip(checks, found, strict=True) if used})
 
 
 async def reference_labels(
-    session: AsyncSession, key: str, ids: Collection[UUID | None]
+    session: AsyncSession, key: str, ids: Collection[UUID | None], *, with_code: bool = False
 ) -> dict[UUID, str]:
-    """id target → nama, untuk rujukan milik record yang sudah lolos akses (ADR 0019 §3).
+    """id target → nama (`with_code`: `kode — nama`, untuk baris dokumen), untuk rujukan milik
+    record yang sudah lolos akses (ADR 0019 §3).
 
     Sengaja tanpa scope/izin target dan termasuk yang terhapus; pemanggil hanya boleh mengirim id
     dari record yang memang boleh dilihat."""
@@ -227,7 +261,10 @@ async def reference_labels(
     tenant_id = await ensure_tenant_bound(session)
     target = resources.require(key)
     model, title = target.model, getattr(target.model, target.ui.title_field)
+    columns = [model.id, title]
+    if with_code and target.ui.title_field != "code":
+        columns.insert(1, model.code)
     rows = await session.execute(
-        sa.select(model.id, title).where(model.tenant_id == tenant_id, model.id.in_(wanted))
+        sa.select(*columns).where(model.tenant_id == tenant_id, model.id.in_(wanted))
     )
-    return {row[0]: row[1] for row in rows}
+    return {row[0]: " — ".join(str(part) for part in row[1:]) for row in rows}

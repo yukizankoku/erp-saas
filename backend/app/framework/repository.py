@@ -115,8 +115,13 @@ class TenantRepository[T: BaseRecord]:
             has_more=len(rows) > page_size,
         )
 
-    async def create(self, values: Mapping[str, Any]) -> T:
-        """Buat record; `id` boleh dari klien (offline), kolom sistem selalu dari framework."""
+    async def create(
+        self, values: Mapping[str, Any], *, attach: Callable[[T], None] | None = None
+    ) -> T:
+        """Buat record; `id` boleh dari klien (offline), kolom sistem selalu dari framework.
+
+        `attach(record)` menambahkan baris dokumen ke sesi (tanpa query): satu flush dengan
+        record-nya, di dalam savepoint yang sama."""
         self._check_values(values, allow_id=True)
         ensure_status_not_written(self.model, values, creating=True)
         tenant_id = await ensure_tenant_bound(self.session)
@@ -126,6 +131,8 @@ class TenantRepository[T: BaseRecord]:
         for key, value in values.items():
             setattr(record, key, _plain(value))
         record.tenant_id = tenant_id
+        if attach is not None and record.id is None:
+            record.id = uuid7()  # baris merujuknya, dan penjaga dokumen mengenalinya sebagai baru
         # Flush tulisan tertunda milik pemanggil di luar savepoint: FK error-nya bukan input ini.
         await self.session.flush()
         if "id" not in values:
@@ -133,6 +140,8 @@ class TenantRepository[T: BaseRecord]:
             try:
                 async with self.session.begin_nested():  # savepoint: tulisan lain tetap utuh
                     self.session.add(record)
+                    if attach is not None:
+                        attach(record)
                     await self.session.flush()
             except IntegrityError as exc:
                 self._raise_if_reference_violation(exc)
@@ -143,6 +152,8 @@ class TenantRepository[T: BaseRecord]:
             # insert ini yang batal; tulisan lain di transaksi pemanggil tetap utuh (atomisitas).
             async with self.session.begin_nested():
                 self.session.add(record)
+                if attach is not None:
+                    attach(record)
                 await self.session.flush()
         except IntegrityError as exc:
             self._raise_if_reference_violation(exc)
@@ -152,9 +163,17 @@ class TenantRepository[T: BaseRecord]:
             raise RecordConflict() from exc
         return record
 
-    async def update(self, id: UUID, values: Mapping[str, Any], *, expected_version: int) -> T:
+    async def update(
+        self,
+        id: UUID,
+        values: Mapping[str, Any],
+        *,
+        expected_version: int,
+        attach: Callable[[T], None] | None = None,
+    ) -> T:
         """Ubah record bila versinya masih `expected_version` (If-Match); versi lalu naik 1.
-        Record terposting ditolak (`RecordPostedLocked`, 422)."""
+        Record terposting ditolak (`RecordPostedLocked`, 422). `attach(record)` mengubah baris
+        dokumen di flush yang sama."""
         self._check_values(values, allow_id=False)
         ensure_status_not_written(self.model, values, creating=False)
         record = await self._get_for_write(id, expected_version)
@@ -168,6 +187,8 @@ class TenantRepository[T: BaseRecord]:
             async with self.session.begin_nested():
                 for key, value in values.items():
                     setattr(record, key, _plain(value))
+                if attach is not None:
+                    attach(record)
                 await self._flush()
         except RecordReferenceInvalid:
             # Buang perubahan tertunda agar autoflush berikutnya tidak mengulang UPDATE yang gagal.
