@@ -1,7 +1,7 @@
 # STATE — status terkini proyek
 > Diperbarui setiap checkpoint oleh PM Agent. Maks. 150 baris; ganti isi lama, jangan menumpuk riwayat.
 
-**Diperbarui:** 2027-01-02 WIB (run 2027-01-02T0511 terjadwal; #421, #425, #427)
+**Diperbarui:** 2027-01-02 WIB (run 2027-01-02T1011 terjadwal; #458, #427, #425)
 **Fase aktif:** 2 — ERP inti (rancangan: ADR 0023, backlog #420–#436, #439, #441; sisa Fase 1: #419) · **Mode:** active
 **Batas pemakaian:** berhenti bila mingguan ≥ 65% Sen–Jum; Sab–Min WIB s.d. 100% (keputusan PO 25 Nov). Terakhir: mingguan 6% (30 Nov 20:42 WIB).
 
@@ -101,11 +101,13 @@
   generator: `unique_together` (semua fieldnya wajib isi).
   **#425 bagian 1** (#455 `a0e9df3`, migrasi `0040`, ADR 0023 §4): jurnal hanya lewat `JournalService.post/reverse` (tanpa commit; akses perusahaan dan cabang tugas pemanggil), peran akun `AccountRoleService`; trigger menolak
   jurnal timpang atau perubahan jurnal terposting. Butuh seri `accounting.journal` buatan admin. **#427 PR-1** (#456 `6433008`, **ADR 0024**): dokumen + baris satu flush lewat `ModelUI(lines=LinesUI(...))`, kait `prepare_lines`.
+- **Run 2027-01-02T1011:** **#458 ditutup** (#459 `d49d574`, ADR 0024): isian angka web WAJIB lewat `records/NumberInput.tsx` + `records/decimal.ts` (ikut bahasa pengguna, tanpa float); nilai API tak ditafsir ulang.
+  **#427 PR-2** (#460 `adb212d`, ADR 0024 §6): generator `lines` dan `computed`; kolom `computed` dideklarasikan di `ModelUI`/`LinesUI`, dikosongkan sebelum `prepare_lines` dan wajib diisi (startup menolak tanpa override).
 - **#165 ADR 0020 Diterima** (PO 25 Des): Trial 30 hr (PO 26 Des, migrasi `0021`; awalnya 14)/5 user/1 co/2 cab/2 gdg/200 MB; tenant lama `business`; audit lihat 90 hr,
   simpan fisik min 1 thn; baca-saja +profil/password/MFA/paket; arsip 30 hr→purge manual; user suspend tak dihitung. Tugas 1–7, 8A, 9, 10A, 10B selesai (`lifecycle` belum terjadwal: butuh secret owner → PO). 8B, 11 belum ada issue. Job partisi audit (8) tak mendesak (partisi s.d. 2028-12; butuh jalur owner).
 ## Berikutnya (urutan)
 0. Pekerja job (`get_job_runner`) belum ada di deployment: pengingat, purge, dan GC hanya mengantre (#248 butir 3, #247).
-1. **Fase 2:** #427 PR-2 generator `lines` (ADR 0024 §5; wajib `max_digits`), lalu PR-3 jurnal manual (#425 bagian 2), PR-4/5 web; sesudahnya #426 pajak, jurnal penutup tahunan (#425 bagian 3), #439 impor bertingkat, #458, #457, #445 R1 (PO).
+1. **Fase 2:** jurnal manual backend (#425 bagian 2 = #427 PR-3; branch `feat/425-manual-journal`), lalu #427 PR-4 (tempel Excel, konflik; pembaca angka sudah ada)/PR-5 web; sesudahnya #426 pajak, jurnal penutup tahunan (#425 bagian 3), #439 impor bertingkat, #457, #445 R1 (PO).
    Fase 1: #26 sisa (template industri dan data contoh; panduan selesai #446), #25 backup, #21 sisa (view bersama: PO), #247 butir 4 + #248 butir 3 (penjadwalan GC/purge, menunggu pekerja job). **Menunggu PO:** #441 (izin role bawaan Finance), #414.
    Lalu 8B job `audit.prune_partitions` (jalur owner; tak mendesak s.d. 2027). Penulis IAM baru WAJIB `_serialize_authz_changes` pertama (ADR 0008);
    penambahan record ber-kuota hanya lewat repository/`ensure_capacity` (guard flush menolak selain itu, ADR 0020 §5 + catatan #217).
