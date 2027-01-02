@@ -14,6 +14,8 @@ cd "$COPY/backend"
 "$PY" ../scripts/new_module.py ../scripts/module_specs/demo.yaml | grep -v '^{'
 "$PY" ../scripts/new_module.py --check
 # Perilaku dokumen berbaris hasil generate (ADR 0024) diuji terhadap modul yang baru dibuat.
+# Kait hitung ditulis tangan: kerangkanya sengaja gagal sampai diisi.
+cp ../scripts/module_specs/demo_order_service.py app/modules/demo/order_service.py
 cp ../scripts/module_specs/demo_lines_test.py tests/integration/test_demo_lines.py
 
 database() { # nama → URL database baru yang kosong

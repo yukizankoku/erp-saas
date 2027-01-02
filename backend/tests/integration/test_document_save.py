@@ -19,6 +19,7 @@ from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
 from app.core.tenancy.context import tenant_context
 from app.core.tenancy.scope import DataScope
 from app.framework.approval import ApprovalSpec
+from app.framework.document_lines import out_of_range
 from app.framework.documents import check_documents
 from app.framework.errors import (
     LineIssue,
@@ -109,6 +110,7 @@ LINES = LinesUI(
     read_schema=LineRead,
     fields={"part_id": FieldUI(ref="test.part")},
     min=1,
+    computed=("amount",),
 )
 ORDER_UI = ModelUI(
     key="test.order",
@@ -118,6 +120,7 @@ ORDER_UI = ModelUI(
     endpoints=Endpoints("/test/orders"),
     title_field="code",
     lines=LINES,
+    computed=("total",),
 )
 PART_UI = ModelUI(
     key="test.part",
@@ -544,9 +547,12 @@ async def test_a_hook_cannot_reorder_lines_or_change_their_references(
     order = await shop.create(shop.line("2"), shop.line("1"))
     elsewhere = uuid4()
 
+    original = OrderService.prepare_lines
+
     async def hook(
         self: OrderService, values: dict[str, Any], lines: list[dict[str, Any]], record: Any
     ) -> None:
+        await original(self, values, lines, record)
         meddle({"elsewhere": elsewhere}, lines)
 
     monkeypatch.setattr(OrderService, "prepare_lines", hook)
@@ -579,6 +585,101 @@ async def test_a_hook_cannot_change_a_header_reference(
         with pytest.raises(ValueError, match="reference columns"):
             await OrderService(s).update(order.id, OrderUpdate(), expected_version=1)
     assert await shop.snapshot() == before
+
+
+async def _nothing(
+    self: OrderService, values: dict[str, Any], lines: list[dict[str, Any]], record: Any
+) -> None:
+    pass
+
+
+async def _no_total(
+    self: OrderService, values: dict[str, Any], lines: list[dict[str, Any]], record: Any
+) -> None:
+    for row in lines:
+        row["amount"] = Decimal(1)
+
+
+async def _no_amount(
+    self: OrderService, values: dict[str, Any], lines: list[dict[str, Any]], record: Any
+) -> None:
+    values["total"] = Decimal(1)
+
+
+@pytest.mark.parametrize(
+    ("hook", "column"), [(_nothing, "total"), (_no_total, "total"), (_no_amount, "amount")]
+)
+async def test_a_hook_that_leaves_a_computed_column_unset_saves_nothing(
+    shop: Shop, monkeypatch: pytest.MonkeyPatch, hook: Any, column: str
+) -> None:
+    order = await shop.create(shop.line("2"))
+    before = await shop.snapshot()
+    monkeypatch.setattr(OrderService, "prepare_lines", hook)
+    # Buat, ubah baris, dan ubah kepala saja: nilai lama tidak pernah dipakai ulang.
+    changed = await shop.same(order)
+    changed[0].quantity = Decimal(5)
+    for save in (
+        shop.create(shop.line()),
+        shop.patch(order, lines=changed),
+        shop.patch(order, note="x"),
+    ):
+        with pytest.raises(ValueError, match=f"computed columns: .*{column}"):
+            await save
+    assert await shop.snapshot() == before
+
+
+async def test_the_hook_gets_computed_columns_empty_and_equal_results_change_nothing(
+    shop: Shop, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    order = await shop.create(shop.line("2"), shop.line("1"))
+    before = await shop.snapshot()
+    original = OrderService.prepare_lines
+    seen: list[bool] = []
+
+    async def hook(
+        self: OrderService, values: dict[str, Any], lines: list[dict[str, Any]], record: Any
+    ) -> None:
+        seen.append("total" in values or any("amount" in row for row in lines))
+        await original(self, values, lines, record)
+
+    monkeypatch.setattr(OrderService, "prepare_lines", hook)
+    await shop.patch(order)
+    await shop.patch(order, lines=await shop.same(order))
+    assert seen == [False, False]
+    assert await shop.snapshot() == before
+
+
+@pytest.mark.parametrize(
+    ("value", "refused"),
+    [(10**30, True), (-(10**16), True), (10**16 - 1, False), (0, False)],
+)
+def test_integer_results_on_decimal_columns_are_range_checked(value: int, refused: bool) -> None:
+    assert out_of_range(OrderLine, {"amount": value}) == (["amount"] if refused else [])
+
+
+def test_float_results_are_a_programming_error() -> None:
+    with pytest.raises(ValueError, match="not float"):
+        out_of_range(OrderLine, {"amount": 1.5})
+
+
+def test_computed_columns_need_a_hook_and_lines(monkeypatch: pytest.MonkeyPatch) -> None:
+    _register(monkeypatch)
+
+    class Lazy(ResourceService[Order, OrderCreate, OrderUpdate]):
+        repository = OrderRepository
+
+    def refused(message: str, service: type[Any] = OrderService, **changes: Any) -> None:
+        with monkeypatch.context() as patch:
+            patch.setattr(Order, "__ui__", replace(ORDER_UI, **changes))
+            with pytest.raises(ValueError, match=message):
+                ResourceRegistry().register(Resource("test.order", service, {}))
+
+    refused("override", service=Lazy)
+    refused("override", service=Lazy, computed=())  # kolom baris saja
+    refused("needs `lines`", lines=None)
+    refused("are not columns", computed=("missing",))
+    refused("cannot be written", create_schema=WritableTotal)
+    refused("cannot be written", lines=replace(LINES, computed=("quantity",)))
 
 
 # ------------------------------------------------------------------ bentuk galat & deklarasi
@@ -675,6 +776,8 @@ def test_unsafe_line_declarations_are_refused(monkeypatch: pytest.MonkeyPatch) -
     refused("__recycle_children__", table="rls_test_parts")
     refused("input schema", input_schema=OrderCreate)
     refused("min <= max", max=501)
+    for hidden in (FieldUI(read_perm="test.x.view"), FieldUI(write_perm="test.x.edit")):
+        refused("read_perm/write_perm", fields=LINES.fields | {"note": hidden})
     with monkeypatch.context() as patch:
         patch.setattr(inspect(OrderLine), "_sort_key", "a")
         with pytest.raises(ValueError, match="sort after"):
@@ -687,6 +790,10 @@ def test_unsafe_line_declarations_are_refused(monkeypatch: pytest.MonkeyPatch) -
         amount = ApprovalSpec(document_type="test.order", context={"amount": "total"})
         patch.setattr(Order, "__approval__", amount)
         check_documents([Order])  # `total` tidak ada di schema tulis
+        with monkeypatch.context() as undeclared:
+            undeclared.setattr(Order, "__ui__", replace(ORDER_UI, computed=()))
+            with pytest.raises(ValueError, match="approval amount"):
+                check_documents([Order])
         for schema in ("create_schema", "update_schema"):
             patch.setattr(Order, "__ui__", replace(ORDER_UI, **{schema: WritableTotal}))
             with pytest.raises(ValueError, match="approval amount"):

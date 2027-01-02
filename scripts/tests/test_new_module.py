@@ -163,6 +163,18 @@ def test_bad_line_specifications_are_refused(data: dict[str, Any], message: str)
         ModuleSpec.model_validate(data)
 
 
+@pytest.mark.parametrize("approval", [None, {"amount": "fee"}])
+def test_computed_needs_lines(approval: dict[str, str] | None) -> None:
+    """Tanpa `lines` tidak ada kait yang mengisinya, termasuk untuk nominal persetujuan."""
+    data: dict[str, Any] = copy.deepcopy(DEMO)
+    tag = data["resources"][0]
+    tag["fields"].append(_line("fee", "money", computed=True))
+    if approval:
+        tag |= {"scope": "company", "approval": approval}
+    with pytest.raises(ValidationError, match="`computed` needs `lines`"):
+        ModuleSpec.model_validate(data)
+
+
 def test_names_taken_by_the_lines_are_refused() -> None:
     data = _demo()
     data["resources"].append(copy.deepcopy(data["resources"][0]) | {"name": "order_line"})
@@ -206,6 +218,19 @@ def test_lines_generate_a_guarded_model_without_their_own_routes() -> None:
     assert "_LINE_ACTIONS = ('view', 'create', 'edit', 'delete', 'restore', 'export'" in permissions
     keys = new_module.i18n_keys(ModuleSpec.model_validate(DEMO))
     assert {"field.demo.order.lines.amount", "audit.entity.demo_order_lines"} <= set(keys)
+
+
+def test_computed_columns_are_declared_and_the_service_stub_asks_for_them() -> None:
+    spec = ModuleSpec.model_validate(DEMO)
+    models = " ".join(
+        generated_files(spec, DEMO_TARGETS)["modules/demo/generated/models.py"].split()
+    )
+    assert "computed=('amount', )" in models and "computed=('total', )" in models
+    stub = new_module.render_service(spec, spec.resources[1])
+    ast.parse(stub)
+    assert "async def prepare_lines(" in stub and "isi total, lines.amount" in stub
+    assert "NotImplementedError" in stub
+    assert "prepare_lines" not in new_module.render_service(spec, spec.resources[0])
 
 
 def test_the_line_limit_matches_the_framework() -> None:

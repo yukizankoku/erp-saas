@@ -121,6 +121,8 @@ class LinesUI:
     max: int = MAX_LINES
     totals: tuple[str, ...] = ()
     balanced: bool = False
+    # Kolom yang hanya diisi `prepare_lines`: dikosongkan sebelum kait, wajib terisi sesudahnya.
+    computed: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -142,6 +144,7 @@ class ModelUI:
     small: bool = False  # tabel kecil per tenant: sort/filter tanpa indeks diizinkan
     small_reason: str = ""
     lines: LinesUI | None = None
+    computed: tuple[str, ...] = ()  # kolom kepala seperti `LinesUI.computed`; hanya dengan `lines`
 
 
 def lines_of(model: type) -> LinesUI | None:
@@ -541,8 +544,7 @@ def _all_perms(ui: ModelUI) -> frozenset[str]:
         perms |= {a.perm for a in ui.workflow.actions}
     perms |= {"core.approval.view", "core.audit.view"}
     perms |= {f"core.attachments.{action}" for action in ("view", "create", "delete")}
-    fields = [*ui.fields.values(), *(ui.lines.fields.values() if ui.lines else ())]
-    perms |= {p for f in fields for p in (f.read_perm, f.write_perm) if p}
+    perms |= {p for f in ui.fields.values() for p in (f.read_perm, f.write_perm) if p}
     return frozenset(perms)
 
 

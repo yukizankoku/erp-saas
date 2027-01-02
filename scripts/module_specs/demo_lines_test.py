@@ -2,12 +2,11 @@
 """Dokumen berbaris hasil generate (`demo.yaml`, ADR 0024) lewat HTTP.
 
 Disalin `scripts/check_generator.sh` ke `backend/tests/integration/` di salinan repo, tempat modul
-`demo` baru dibuat. Aturan hitung di bawah mewakili isi `demo/order_service.py` yang ditulis tangan.
+`demo` baru dibuat. Aturan hitungnya ada di `demo_order_service.py`.
 """
 
 from collections.abc import Mapping
 from datetime import UTC, datetime, timedelta
-from decimal import Decimal
 from time import perf_counter
 from typing import Any
 from uuid import UUID, uuid4
@@ -33,14 +32,6 @@ from tests.isolation.generated import _create, _seed, enable_generated_modules
 from tests.isolation.harness import SeedEnv
 
 API = "/api/v1/demo/orders"
-
-
-async def _price(
-    self: object, values: dict[str, Any], lines: list[dict[str, Any]], record: object
-) -> None:
-    for row in lines:
-        row["amount"] = row["quantity"] * row["price"]
-    values["total"] = sum((row["amount"] for row in lines), Decimal(0))
 
 
 class Shop:
@@ -98,12 +89,8 @@ async def shop(
     factory: Factory,
     att_tables: None,
     seq_tables: None,
-    monkeypatch: pytest.MonkeyPatch,
 ) -> Shop:
     await enable_generated_modules(admin_engine, world.tenant_id, APP_TEST_ROLE)
-    # Diambil dari registry: modul `demo` tidak ada di repo, jadi tidak diimpor di sini.
-    service = resources.require("demo.order").service
-    monkeypatch.setattr(service, "prepare_lines", _price)
     owner = await _owner(app, client, admin_engine, world)
     made = Shop(client, SeedEnv(admin_engine, factory, world), owner)
     made.contact = await made.seed("contacts.contact")

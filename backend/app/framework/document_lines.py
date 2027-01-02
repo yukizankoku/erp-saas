@@ -75,12 +75,21 @@ def out_of_range(model: type[BaseRecord], values: Mapping[str, Any]) -> list[str
         if key not in columns or value is None:
             continue
         kind = columns[key].type
-        if isinstance(value, Decimal) and isinstance(kind, sa.Numeric) and kind.precision:
-            digits = kind.precision - (kind.scale or 0)
-            if not value.is_finite() or (value and value.adjusted() >= digits):
+        exact = isinstance(kind, sa.Numeric) and not isinstance(kind, sa.Float)
+        if not (exact or type(kind) is sa.Integer):
+            continue
+        if isinstance(value, float):  # kesalahan program: uang dan jumlah tanpa float
+            raise ValueError(f"{model.__name__}.{key}: use Decimal or int, not float")
+        if not isinstance(value, Decimal | int):
+            continue
+        number = Decimal(value)
+        if not exact:
+            if not number.is_finite() or not -(2**31) <= number < 2**31:
                 found.append(key)
-        elif isinstance(value, int) and type(kind) is sa.Integer and not -(2**31) <= value < 2**31:
-            found.append(key)
+        elif (precision := getattr(kind, "precision", None)) is not None:
+            digits = precision - (getattr(kind, "scale", None) or 0)
+            if not number.is_finite() or (number and number.adjusted() >= digits):
+                found.append(key)
     return found
 
 
@@ -135,8 +144,11 @@ class DocumentLines:
         """Cocokkan `id` kiriman dengan baris dokumen ini (`existing`). `items` None = baris tetap
         (kait modul tetap menerima semuanya)."""
 
+        # Nilai hitungan lama tidak diteruskan: kait wajib mengisinya lagi (`writer` memeriksa).
+        kept = [c for c in self.columns if c not in self.spec.computed]
+
         def current(line: Any) -> dict[str, Any]:
-            return {"id": line.id} | {c: getattr(line, c) for c in self.columns}
+            return {"id": line.id} | {c: getattr(line, c) for c in kept}
 
         if items is None:
             return self._line_set([current(x) for x in existing], existing, reordered=False)
@@ -202,6 +214,8 @@ class DocumentLines:
             lines.fixed
         ):
             raise ValueError("line hooks must not reorder rows or change ids and references")
+        if unset := [c for c in self.spec.computed if any(r.get(c) is None for r in lines.rows)]:
+            raise ValueError(f"line hooks must set computed columns: {unset}")
 
         def write(record: BaseRecord) -> None:
             position = 0

@@ -194,6 +194,9 @@ class ResourceSpec(_Strict):
             raise ValueError(f"{self.name}: title {self.title!r} must be a required text field")
         if self.lines is not None:
             self._check_lines(self.lines)
+        elif any(f.computed for f in self.fields):
+            # Satu-satunya kait hitung adalah `prepare_lines`.
+            raise ValueError(f"{self.name}: `computed` needs `lines`")
         for group in self.unique_together:
             if len(group) < 2 or len(set(group)) != len(group) or not set(group) <= set(names):
                 raise ValueError(f"{self.name}: `unique_together` needs two or more of its fields")
@@ -562,6 +565,11 @@ def _dict(values: dict[str, str]) -> str:
     return "{" + ", ".join(f"{k!r}: {v}" for k, v in values.items()) + "}"
 
 
+def _computed(fields: Iterable[FieldSpec], prefix: str = ", ", suffix: str = "") -> str:
+    names = _tuple(f.name for f in fields if f.computed)
+    return "" if names == "()" else f"{prefix}computed={names}{suffix}"
+
+
 def _columns(fields: Iterable[FieldSpec]) -> list[str]:
     out = []
     for f in fields:
@@ -661,8 +669,9 @@ def _model(spec: ModuleSpec, r: ResourceSpec, targets: dict[str, Target]) -> str
             f"\n        lines=LinesUI(table={spec.line_table(r)!r}, "
             f"input_schema=schemas.{r.cls}LineIn, read_schema=schemas.{r.cls}LineRead, "
             f"fields={_dict(_field_ui(r.lines.fields))}, min={r.lines.min}, max={r.lines.max}, "
-            f"totals={_tuple(r.lines.totals)}),"
+            f"totals={_tuple(r.lines.totals)}{_computed(r.lines.fields)}),"
         )
+        declared += _computed(r.fields, prefix="\n        ", suffix=",")
     if children := spec.children(r):
         tables = _tuple(spec.table(c) for c in children)
         marks += f"\n    __detail_children__ = {tables}"
@@ -1057,25 +1066,32 @@ manifest = ModuleManifest(
 
 def render_service(spec: ModuleSpec, r: ResourceSpec) -> str:
     base = f"app.modules.{spec.module}.generated"
-    computed = [f.name for f in (*r.fields, *(r.lines.fields if r.lines else ())) if f.computed]
-    hook = ""
+    computed = [f.name for f in r.fields if f.computed]
+    computed += [f"lines.{f.name}" for f in (r.lines.fields if r.lines else ()) if f.computed]
+    typing, hook = "", ""
     if computed:
-        method = "prepare_lines(values, lines, record)" if r.lines else "validate"
-        hook = f"\n\n    WAJIB diisi: kolom `computed` ({', '.join(computed)}) lewat `{method}`."
-        hook += "\n    Tanpa itu nilainya tetap 0.\n    "
+        typing = "from typing import Any\n\n"
+        todo = f"{spec.key(r)}: isi {', '.join(computed)}"
+        hook = f"""
+    async def prepare_lines(
+        self, values: dict[str, Any], lines: list[dict[str, Any]], record: {r.cls} | None
+    ) -> None:
+        # WAJIB diisi: setiap kolom `computed`, di kepala (`values`) dan di setiap baris.
+        raise NotImplementedError({todo!r})
+"""
     return f'''"""Aturan bisnis {spec.key(r)}. Berkas ini milik Anda: generator tidak menimpanya."""
 
-from {base}.models import {r.cls}
+{typing}from {base}.models import {r.cls}
 from {base}.repositories import {r.cls}Repository
 from {base}.schemas import {r.cls}Create, {r.cls}Update
 from app.framework.resource import ResourceService
 
 
 class {r.cls}Service(ResourceService[{r.cls}, {r.cls}Create, {r.cls}Update]):
-    """Kait: `validate(values, record)` sebelum simpan dan `before_delete(record)`.{hook}"""
+    """Kait: `validate(values, record)` sebelum simpan dan `before_delete(record)`."""
 
     repository = {r.cls}Repository
-'''
+{hook}'''
 
 
 def render_index(specs: list[ModuleSpec]) -> str:
