@@ -5,7 +5,7 @@ menulis apa pun. Rute tambahan yang ditulis tangan tetap wajib punya entri di `s
 """
 
 from collections.abc import Awaitable, Callable
-from typing import Any
+from typing import Any, get_args
 from uuid import UUID
 
 import sqlalchemy as sa
@@ -14,7 +14,9 @@ from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
 from app.core.ids import uuid7
 from app.core.tenancy.context import tenant_context
 from app.framework.approval import spec_of
+from app.framework.recycle import child_tables, record_models
 from app.framework.resource_registry import Resource, references_of, resources
+from app.framework.ui_meta import LinesUI, lines_of
 from app.modules.generated import GENERATED_MODULES
 from tests.isolation.harness import Call, IsolationSpec, RouteKey, SeedEnv
 
@@ -40,9 +42,30 @@ async def _body(
         # Kolom warisan (`__inherits__`) tidak ada di input.
         if column != "company_id" and column in fields and fields[column].is_required():
             body[column] = str(await _create(session, resources.require(key), env))
+    if (lines := lines_of(resource.model)) is not None:
+        body["lines"] = [await _line(session, lines, env)]
     if fit := FIT.get(resource.key):
         await fit(session, env, body)
     return body
+
+
+async def _line(session: AsyncSession, lines: LinesUI, env: SeedEnv) -> dict[str, Any]:
+    """Satu baris sah (ADR 0024): isian wajib saja, rujukan dibuat baru di tenant A."""
+    columns = record_models()[lines.table].__table__.columns  # type: ignore[attr-defined]
+    line: dict[str, Any] = {}
+    for name, info in lines.input_schema.model_fields.items():
+        if not info.is_required():
+            continue
+        if (ref := lines.fields.get(name)) is not None and ref.ref is not None:
+            line[name] = str(await _create(session, resources.require(ref.ref), env))
+        elif isinstance(columns[name].type, sa.Date):
+            line[name] = "2026-12-31"
+        elif isinstance(columns[name].type, sa.Numeric | sa.Integer):
+            line[name] = "1"
+        else:
+            options = get_args(info.annotation)
+            line[name] = options[0] if options else "x"
+    return line
 
 
 async def _derived_unit(session: AsyncSession, env: SeedEnv, body: dict[str, Any]) -> None:
@@ -163,35 +186,43 @@ def _specs(resource: Resource) -> dict[RouteKey, IsolationSpec]:
         submit["POST", f"{item}/submit"] = IsolationSpec(
             seed=submitted, intact=untouched, effect=changed
         )
-    return submit | {
-        ("GET", base): IsolationSpec(seed=listed, cross_tenant="empty"),
-        ("POST", base): IsolationSpec(
-            seed=created,
-            intact=not_written,
-            cross_tenant="reference_invalid" if refers else "own_tenant",
-            own_table=None if refers else table,
-        ),
-        ("GET", item): IsolationSpec(seed=one("GET")),
-        ("PATCH", item): IsolationSpec(
-            seed=one("PATCH", json={resource.ui.title_field: "Diubah"}, headers=HEADERS),
-            intact=untouched,
-            effect=changed,
-        ),
-        ("DELETE", item): IsolationSpec(
-            seed=one("DELETE", headers=HEADERS), intact=untouched, effect=changed
-        ),
-        ("GET", f"{base}/export"): IsolationSpec(
-            seed=exported, cross_tenant="file", extra_permissions=perms[:1]
-        ),
-        ("GET", f"{base}/import/template"): IsolationSpec(seed=template, cross_tenant="self"),
-        ("POST", f"{base}/import"): IsolationSpec(
-            seed=imported,
-            cross_tenant="self",
-            intact=untouched,
-            effect=changed,
-            extra_permissions=perms,
-        ),
-    }
+    imports: dict[RouteKey, IsolationSpec] = {}
+    if lines_of(resource.model) is None:  # dokumen berbaris belum punya rute impor
+        imports = {
+            ("GET", f"{base}/import/template"): IsolationSpec(seed=template, cross_tenant="self"),
+            ("POST", f"{base}/import"): IsolationSpec(
+                seed=imported,
+                cross_tenant="self",
+                intact=untouched,
+                effect=changed,
+                extra_permissions=perms,
+            ),
+        }
+    return (
+        submit
+        | imports
+        | {
+            ("GET", base): IsolationSpec(seed=listed, cross_tenant="empty"),
+            ("POST", base): IsolationSpec(
+                seed=created,
+                intact=not_written,
+                cross_tenant="reference_invalid" if refers else "own_tenant",
+                own_table=None if refers else table,
+            ),
+            ("GET", item): IsolationSpec(seed=one("GET")),
+            ("PATCH", item): IsolationSpec(
+                seed=one("PATCH", json={resource.ui.title_field: "Diubah"}, headers=HEADERS),
+                intact=untouched,
+                effect=changed,
+            ),
+            ("DELETE", item): IsolationSpec(
+                seed=one("DELETE", headers=HEADERS), intact=untouched, effect=changed
+            ),
+            ("GET", f"{base}/export"): IsolationSpec(
+                seed=exported, cross_tenant="file", extra_permissions=perms[:1]
+            ),
+        }
+    )
 
 
 def generated_specs() -> dict[RouteKey, IsolationSpec]:
@@ -215,7 +246,8 @@ async def enable_generated_modules(admin: AsyncEngine, tenant_id: UUID, role: st
             )
         for key in resources:
             if key.split(".")[0] in GENERATED_MODULES:
-                table = resources.require(key).model.__tablename__
-                await conn.execute(
-                    sa.text(f"GRANT SELECT, INSERT, UPDATE, DELETE ON {table} TO {role}")
-                )
+                model = resources.require(key).model
+                for table in (model.__tablename__, *child_tables(model)):
+                    await conn.execute(
+                        sa.text(f"GRANT SELECT, INSERT, UPDATE, DELETE ON {table} TO {role}")
+                    )

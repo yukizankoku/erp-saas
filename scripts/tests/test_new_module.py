@@ -89,10 +89,133 @@ def test_bad_specifications_are_refused(data: dict[str, Any], message: str) -> N
         ModuleSpec.model_validate(data)
 
 
+DEMO = yaml.safe_load((ROOT / "scripts/module_specs/demo.yaml").read_text("utf-8"))
+DEMO_TARGETS = TARGETS | {
+    "demo.tag": Target(table="demo_tags", in_company=False, module="demo"),
+    "products.product": Target(table="products", in_company=False, module="products"),
+    "org.warehouse": Target(
+        table="warehouses",
+        in_company=True,
+        module="org",
+        limited_by=frozenset({"branch", "warehouse"}),
+    ),
+}
+LINE_TEXT = {
+    "name": "memo",
+    "type": "text",
+    "max": 5000,
+    "personal": False,
+    "label": {"id": "Memo", "en": "Memo"},
+}
+
+
+def _demo(
+    order: dict[str, Any] | None = None,
+    lines: dict[str, Any] | None = None,
+    total: dict[str, Any] | None = None,
+    line: dict[str, Any] | None = None,
+    extra: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """`demo.yaml` dengan perubahan pada pesanan, `lines`, field `total`, atau field baris."""
+    data: dict[str, Any] = copy.deepcopy(DEMO)
+    resource = data["resources"][1]
+    block = resource["lines"]
+    resource |= order or {}
+    next(f for f in resource["fields"] if f["name"] == "total").update(total or {})
+    block["fields"][1] |= line or {}
+    block["fields"] += [extra] if extra else []
+    block |= lines or {}
+    return data
+
+
+def _line(name: str, kind: str, **more: Any) -> dict[str, Any]:
+    return {"name": name, "type": kind, "label": {"id": "X", "en": "X"}} | more
+
+
+@pytest.mark.parametrize(
+    ("data", "message"),
+    [
+        (_demo({"approval": None}), "`lines` needs `approval`"),
+        (_demo({"parent": "tag"}), "cannot be combined with `parent`"),
+        (_demo({"lines": None, "approval": None}), "title `code` is only allowed with `lines`"),
+        (_demo(total={"computed": False}), "approval amount must be `computed`"),
+        (_demo(extra=_line("memo", "long_text", personal=False)), "no `long_text` or `unique`"),
+        (_demo(extra=_line("memo", "text", unique=True, personal=False)), "no `long_text`"),
+        (_demo(extra=LINE_TEXT), "exceeds 500000"),
+        (_demo(extra=_line("position", "integer")), "'position' is reserved"),
+        (_demo(extra=_line("order_id", "ref", ref="demo.tag")), "order_id is reserved"),
+        (_demo(extra=_line("lines", "integer")), "reserved"),
+        (_demo(extra=_line("quantity", "integer")), "duplicate field names"),
+        (_demo(line={"computed": True}), "excludes `required`"),
+        (_demo(extra=_line("memo", "date", computed=True)), "only for numbers"),
+        (_demo(extra=_line("tax", "money", computed=True, min=0)), "excludes `required`"),
+        (_demo(extra=_line("tax", "money", computed=True, example="1")), "no `example`"),
+        (_demo(lines={"totals": ["note"]}), "`totals`"),
+        (_demo(lines={"totals": ["amount", "amount"]}), "`totals`"),
+        (_demo(lines={"min": 201}), "`min` is larger than `max`"),
+        (_demo(lines={"max": 501}), "less than or equal to 500"),
+        (_demo(lines={"fields": [_line("tax", "money", computed=True)]}), "written by clients"),
+        (_spec(name="lines"), "reserved"),
+    ],
+)
+def test_bad_line_specifications_are_refused(data: dict[str, Any], message: str) -> None:
+    with pytest.raises(ValidationError, match=message):
+        ModuleSpec.model_validate(data)
+
+
+def test_names_taken_by_the_lines_are_refused() -> None:
+    data = _demo()
+    data["resources"].append(copy.deepcopy(data["resources"][0]) | {"name": "order_line"})
+    data["resources"][-1]["plural"] = "order_notes"
+    with pytest.raises(ValidationError, match="is taken by its lines"):
+        ModuleSpec.model_validate(data)
+
+
+def test_a_line_cannot_refer_to_data_of_a_dimension_the_document_lacks() -> None:
+    data = _demo(extra=_line("warehouse_id", "ref", ref="org.warehouse"))
+    spec = ModuleSpec.model_validate(data)
+    new_module.check_targets(spec, DEMO_TARGETS)  # kepala punya cabang
+    order = data["resources"][1]
+    order["fields"] = [f for f in order["fields"] if f["name"] not in ("branch_id", "contact_id")]
+    with pytest.raises(SystemExit, match=r"lines.warehouse_id: 'org.warehouse' is limited by"):
+        new_module.check_targets(ModuleSpec.model_validate(data), DEMO_TARGETS)
+
+
+def test_lines_generate_a_guarded_model_without_their_own_routes() -> None:
+    files = generated_files(ModuleSpec.model_validate(DEMO), DEMO_TARGETS)
+    models, schemas, controllers, permissions = (
+        " ".join(files[f"modules/demo/generated/{name}.py"].split())
+        for name in ("models", "schemas", "controllers", "permissions")
+    )
+    assert "class OrderLine(BaseRecord, Base):" in models
+    assert '__tablename__ = "demo_order_lines"' in models
+    assert "__recycle_children__ = ('demo_order_lines', )" in models
+    assert '"ix_demo_order_lines_order_id", "tenant_id", "order_id", "position"' in models
+    assert "lines=LinesUI(table='demo_order_lines'" in models
+    assert "class OrderLineIn(CleanInput): id: UUID | None = None" in schemas
+    assert "class OrderDetail(OrderRead):" in schemas
+    # `computed`: dibaca, tidak pernah ditulis klien, bermula 0.
+    assert schemas.count("total: DecimalStr") == 1 and "total: DecimalIn" not in schemas
+    assert 'total: Mapped[Decimal] = mapped_column(Numeric(20, 4), server_default=text("0"))' in (
+        models
+    )
+    # Batas digit juga di baris, supaya angka terlalu besar menjadi 422.
+    assert "price: DecimalIn = Field(ge=0, max_digits=20, decimal_places=4)" in schemas
+    assert '"/orders/import"' not in controllers and '"/tags/import"' in controllers
+    assert "order_lines" not in controllers and "order_lines" not in permissions
+    assert "_LINE_ACTIONS = ('view', 'create', 'edit', 'delete', 'restore', 'export'" in permissions
+    keys = new_module.i18n_keys(ModuleSpec.model_validate(DEMO))
+    assert {"field.demo.order.lines.amount", "audit.entity.demo_order_lines"} <= set(keys)
+
+
+def test_the_line_limit_matches_the_framework() -> None:
+    from app.framework.ui_meta import MAX_LINES
+
+    assert new_module.MAX_LINES == MAX_LINES
+
+
 def test_limits_reach_the_input_schema_and_the_table() -> None:
-    data = yaml.safe_load((ROOT / "scripts/module_specs/demo.yaml").read_text("utf-8"))
-    tag = Target(table="demo_tags", in_company=False, module="demo")
-    files = generated_files(ModuleSpec.model_validate(data), TARGETS | {"demo.tag": tag})
+    files = generated_files(ModuleSpec.model_validate(DEMO), DEMO_TARGETS)
     schemas, models = (
         files["modules/demo/generated/schemas.py"],
         files["modules/demo/generated/models.py"],
@@ -101,10 +224,10 @@ def test_limits_reach_the_input_schema_and_the_table() -> None:
     assert "gt=0, max_digits=20, decimal_places=10" in schemas
     # Teks unik yang kosong akan dianggap kembar, jadi teks kosong ditolak di input.
     assert "reference: str | None = Field(default=None, min_length=1, max_length=40)" in schemas
-    assert 'CheckConstraint("total >= 0", name="total")' in models
+    assert 'CheckConstraint("deposit >= 0", name="deposit")' in models
     assert 'CheckConstraint("rate > 0", name="rate")' in models
     assert '"reference", unique=True, postgresql_where=NOT_DELETED' in models
-    assert "searchable=('code', 'name', 'reference')" in models
+    assert "searchable=('code', 'reference')" in models
 
 
 def test_a_hand_written_page_only_gets_its_menu_and_permissions() -> None:

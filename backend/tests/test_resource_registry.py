@@ -12,6 +12,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 import app.main  # noqa: F401  # memuat semua modul
 from app.framework.approval import ApprovalSpec
+from app.framework.document_lines import line_parent_column
 from app.framework.errors import RecordReferenceInvalid
 from app.framework.recycle import record_models
 from app.framework.resource import ResourceService
@@ -19,12 +20,13 @@ from app.framework.resource_registry import (
     Resource,
     ResourceRegistry,
     check_references,
+    line_references,
     references_of,
     resources,
 )
 from app.framework.resource_schemas import CleanInput
 from app.framework.scope import scope_columns
-from app.framework.ui_meta import FieldUI
+from app.framework.ui_meta import FieldUI, lines_of
 
 
 def _subclasses(cls: type) -> Iterator[type]:
@@ -77,6 +79,14 @@ def test_every_reference_to_a_registered_record_blocks_its_deletion() -> None:
         for key in resources
         for column, target in references_of(resources.require(key).model).items()
     }
+    # Baris dokumen (ADR 0024): rujukannya diperiksa `used_by`; FK ke dokumennya ikut terhapus.
+    for key in resources:
+        model = resources.require(key).model
+        if (lines := lines_of(model)) is None:
+            continue
+        line = record_models()[lines.table]
+        counted |= {(lines.table, c, target) for c, target in line_references(model).items()}
+        counted.add((lines.table, line_parent_column(model, line), key))
     unseen = {
         (name, element.parent.name)
         for name, model in record_models().items()

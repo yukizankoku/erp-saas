@@ -13,6 +13,8 @@ LOGS=${LOG_DIR:-$COPY/logs}; mkdir -p "$LOGS"
 cd "$COPY/backend"
 "$PY" ../scripts/new_module.py ../scripts/module_specs/demo.yaml | grep -v '^{'
 "$PY" ../scripts/new_module.py --check
+# Perilaku dokumen berbaris hasil generate (ADR 0024) diuji terhadap modul yang baru dibuat.
+cp ../scripts/module_specs/demo_lines_test.py tests/integration/test_demo_lines.py
 
 database() { # nama → URL database baru yang kosong
   psql -q "$DATABASE_URL" -c "DROP DATABASE IF EXISTS $1 WITH (FORCE)" -c "CREATE DATABASE $1" >&2
@@ -27,7 +29,8 @@ migrations() {
 }
 integration() {
   local url; url=$(database erp_generator)
-  DATABASE_URL=$url "$PY" -m pytest -q -p no:cacheprovider tests/integration/test_isolation.py -k "demo or reference"
+  DATABASE_URL=$url "$PY" -m pytest -q -p no:cacheprovider \
+    tests/integration/test_isolation.py tests/integration/test_demo_lines.py -k "demo or reference"
 }
 declare -A PIDS
 run() { local name=$1; shift; "$@" >"$LOGS/$name.log" 2>&1 & PIDS[$name]=$!; }
