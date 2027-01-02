@@ -107,6 +107,9 @@ class IsolationSpec:
     intact: Callable[[SeedEnv], Awaitable[bool]] | None = None
     # Opsional: setelah kontrol A, datanya memang berubah (mis. impor gagal tetap menjawab 200).
     effect: Callable[[SeedEnv], Awaitable[bool]] | None = None
+    # Dokumen berbaris (ADR 0024): panggilan tenant kedua atas datanya sendiri, dengan baris yang
+    # merujuk data tenant pertama (`foreign(a, b)`); `foreign(a, a)` = kontrolnya.
+    foreign: Callable[[SeedEnv, SeedEnv], Awaitable[Call]] | None = None
     # Mode "own_tenant": tabel tempat baris hasil POST (id di respons) wajib mendarat di tenant B.
     own_table: str | None = None
     # Kebocoran yang sudah diketahui: test dijalankan `xfail(strict=True)` dengan alasan ini.
@@ -291,6 +294,27 @@ async def _check_own_tenant(
     return []
 
 
+async def _check_foreign(
+    env: IsoEnv,
+    foreign: Callable[[SeedEnv, SeedEnv], Awaitable[Call]],
+    seed_a: SeedEnv,
+    world_b: World,
+    member_b: dict[str, str],
+) -> list[str]:
+    call = await foreign(seed_a, replace(seed_a, world=world_b))
+    response = await _send(env, call, member_b)
+    body = _body(response)
+    errors = body.get("errors", []) if isinstance(body, dict) else []
+    # Harus ditolak pemeriksaan rujukan baris, bukan kebetulan oleh FK database atau sebab lain.
+    refused = any(
+        e.get("code") == "record.reference_invalid" and e["loc"][:2] == ["body", "lines"]
+        for e in errors
+    )
+    if response.status_code != 422 or not refused:
+        return [f"baris merujuk data tenant A: {response.status_code} {response.text[:200]}"]
+    return []
+
+
 async def run_isolation(
     env: IsoEnv,
     spec: IsolationSpec,
@@ -357,6 +381,13 @@ async def run_isolation(
         return failures
     if spec.effect is not None and not await spec.effect(seed_env):
         failures.append(f"kontrol member A tidak mengubah apa pun: {control.text[:200]}")
+
+    if spec.foreign is not None:
+        failures.extend(await _check_foreign(env, spec.foreign, seed_env, world_b, member_b))
+        valid = await spec.foreign(seed_env, seed_env)
+        response = await _send(env, valid, member_a)
+        if not 200 <= response.status_code < 300:
+            failures.append(f"kontrol baris member A → {response.status_code}: {response.text}")
 
     if spec.cross_tenant == "not_found" and cross.status_code != 404:
         failures.append(f"tenant B → data A: {cross.status_code} (wajib 404)")

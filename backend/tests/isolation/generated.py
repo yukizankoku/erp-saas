@@ -49,14 +49,18 @@ async def _body(
     return body
 
 
-async def _line(session: AsyncSession, lines: LinesUI, env: SeedEnv) -> dict[str, Any]:
-    """Satu baris sah (ADR 0024): isian wajib saja, rujukan dibuat baru di tenant A."""
+async def _line(
+    session: AsyncSession, lines: LinesUI, env: SeedEnv, *, all_refs: bool = False
+) -> dict[str, Any]:
+    """Satu baris sah (ADR 0024): isian wajib (`all_refs`: juga semua rujukan), rujukan dibuat baru
+    di tenant `env`."""
     columns = record_models()[lines.table].__table__.columns  # type: ignore[attr-defined]
     line: dict[str, Any] = {}
     for name, info in lines.input_schema.model_fields.items():
-        if not info.is_required():
+        ref = lines.fields.get(name)
+        if not (info.is_required() or (all_refs and ref is not None and ref.ref is not None)):
             continue
-        if (ref := lines.fields.get(name)) is not None and ref.ref is not None:
+        if ref is not None and ref.ref is not None:
             line[name] = str(await _create(session, resources.require(ref.ref), env))
         elif isinstance(columns[name].type, sa.Date):
             line[name] = "2026-12-31"
@@ -174,6 +178,22 @@ def _specs(resource: Resource) -> dict[RouteKey, IsolationSpec]:
         params = {"dry_run": "false"}
         return Call("POST", f"{base}/import", params=params, content=text.encode(), ids=ids)
 
+    lines = lines_of(resource.model)
+    line_refs = lines is not None and any(f.ref for f in lines.fields.values())
+
+    async def foreign_lines(env_a: SeedEnv, env_b: SeedEnv) -> list[dict[str, Any]]:
+        assert lines is not None
+        return [await _seed(env_a, lambda s: _line(s, lines, env_a, all_refs=True))]
+
+    async def posted_foreign(env_a: SeedEnv, env_b: SeedEnv) -> Call:
+        body = await _seed(env_b, lambda s: _body(s, resource, env_b, _new_code()))
+        return Call("POST", base, json=body | {"lines": await foreign_lines(env_a, env_b)})
+
+    async def patched_foreign(env_a: SeedEnv, env_b: SeedEnv) -> Call:
+        own = await _seed(env_b, lambda s: _create(s, resource, env_b))
+        body = {"lines": await foreign_lines(env_a, env_b)}
+        return Call("PATCH", f"{base}/{own}", json=body, headers=HEADERS)
+
     refers = in_company or any(
         resource.ui.create_schema.model_fields[c].is_required()
         for c in references_of(resource.model)
@@ -187,7 +207,7 @@ def _specs(resource: Resource) -> dict[RouteKey, IsolationSpec]:
             seed=submitted, intact=untouched, effect=changed
         )
     imports: dict[RouteKey, IsolationSpec] = {}
-    if lines_of(resource.model) is None:  # dokumen berbaris belum punya rute impor
+    if lines is None:  # dokumen berbaris belum punya rute impor
         imports = {
             ("GET", f"{base}/import/template"): IsolationSpec(seed=template, cross_tenant="self"),
             ("POST", f"{base}/import"): IsolationSpec(
@@ -208,12 +228,14 @@ def _specs(resource: Resource) -> dict[RouteKey, IsolationSpec]:
                 intact=not_written,
                 cross_tenant="reference_invalid" if refers else "own_tenant",
                 own_table=None if refers else table,
+                foreign=posted_foreign if line_refs else None,
             ),
             ("GET", item): IsolationSpec(seed=one("GET")),
             ("PATCH", item): IsolationSpec(
                 seed=one("PATCH", json={resource.ui.title_field: "Diubah"}, headers=HEADERS),
                 intact=untouched,
                 effect=changed,
+                foreign=patched_foreign if line_refs else None,
             ),
             ("DELETE", item): IsolationSpec(
                 seed=one("DELETE", headers=HEADERS), intact=untouched, effect=changed
