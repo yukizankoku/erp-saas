@@ -33,7 +33,14 @@ from app.framework.errors import (
 from app.framework.resource import ResourceRepository, ResourceService, read_records
 from app.framework.resource_registry import Resource, ResourceRegistry, resources
 from app.framework.resource_schemas import CleanInput, DecimalIn, DecimalStr, PatchInput, RecordRead
-from app.framework.ui_meta import Endpoints, FieldUI, LinesUI, ModelUI
+from app.framework.ui_meta import (
+    Endpoints,
+    FieldUI,
+    LinesUI,
+    ModelUI,
+    build_meta,
+    i18n_keys,
+)
 from app.modules.org.schemas import CompanyCreate
 from app.modules.org.services import CompanyService
 from tests.integration.models import Order, OrderLine, Part
@@ -612,6 +619,47 @@ async def test_line_errors_have_the_validation_shape_without_values(shop: Shop) 
             )
             await OrderService(s).create(data)
     assert _locs(refused.value) == [("lines", "record.lines_max")]
+
+
+@pytest.mark.parametrize(
+    ("amount", "total", "loc"),
+    [
+        (Decimal("1e16"), Decimal(0), ("body", "lines", "0", "amount")),
+        (Decimal("9999999999999999.99999"), Decimal(0), ("body", "lines", "0", "amount")),
+        (Decimal("1e200"), Decimal(0), ("body", "lines", "0", "amount")),
+        (Decimal(0), Decimal("1e16"), ("body", "total")),
+    ],
+)
+async def test_a_computed_number_that_does_not_fit_is_refused(
+    shop: Shop,
+    monkeypatch: pytest.MonkeyPatch,
+    amount: Decimal,
+    total: Decimal,
+    loc: tuple[str, ...],
+) -> None:
+    async def huge(
+        self: OrderService, values: dict[str, Any], lines: list[dict[str, Any]], record: object
+    ) -> None:
+        lines[0]["amount"], values["total"] = amount, total
+
+    monkeypatch.setattr(OrderService, "prepare_lines", huge)
+    with pytest.raises(ProblemError) as caught:
+        await shop.create(shop.line())
+    assert caught.value.status_code == 422
+    assert [(tuple(e["loc"]), e["code"]) for e in caught.value.errors] == [
+        (loc, "record.number_too_large")
+    ]
+
+
+def test_metadata_describes_the_lines(monkeypatch: pytest.MonkeyPatch) -> None:
+    _register(monkeypatch)
+    meta = build_meta("test.order", frozenset())
+    assert (meta["lines"]["min"], meta["lines"]["max"]) == (1, 500)
+    fields = {f["key"]: f for f in meta["lines"]["fields"]}
+    assert list(fields) == ["part_id", "quantity", "note", "amount"]
+    assert fields["part_id"]["ref"]["model"] == "test.part"
+    assert fields["amount"]["readOnly"] and not fields["quantity"]["readOnly"]
+    assert "field.test.order.lines.amount" in i18n_keys(ORDER_UI, Order)
 
 
 def test_unsafe_line_declarations_are_refused(monkeypatch: pytest.MonkeyPatch) -> None:

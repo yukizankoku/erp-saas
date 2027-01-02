@@ -86,6 +86,13 @@ _MESSAGES: dict[str, dict[str, tuple[str, str]]] = {
         "id": ("Baris terlalu banyak", "Jumlah baris melebihi batas dokumen ini."),
         "en": ("Too many lines", "This document has more lines than allowed."),
     },
+    "record.number_too_large": {
+        "id": (
+            "Angka terlalu besar",
+            "Angka ini terlalu besar. Kecilkan isian yang menentukannya.",
+        ),
+        "en": ("Number too large", "This number is too large. Lower the values it comes from."),
+    },
     "record.value_taken": {
         "id": ("Nilai sudah dipakai", "Nilai ini sudah dipakai data lain. Gunakan nilai lain."),
         "en": ("Value already in use", "Another record already uses this value. Use another one."),

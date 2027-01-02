@@ -5768,6 +5768,18 @@
             "title": "Labelkey",
             "type": "string"
           },
+          "lines": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Lines"
+          },
           "meta_version": {
             "title": "Meta Version",
             "type": "integer"

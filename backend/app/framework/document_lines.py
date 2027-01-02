@@ -59,9 +59,29 @@ def quantized(model: type[BaseRecord], values: Mapping[str, Any]) -> dict[str, A
         for key, value in values.items():
             if not isinstance(value, Decimal) or not value.is_finite() or key not in columns:
                 continue
+            if value.adjusted() > 60:  # di luar presisi `quantize`; ditolak `out_of_range`
+                continue
             if (scale := getattr(columns[key].type, "scale", None)) is not None:
                 result[key] = value.quantize(Decimal(1).scaleb(-scale), ROUND_HALF_UP)
     return result
+
+
+def out_of_range(model: type[BaseRecord], values: Mapping[str, Any]) -> list[str]:
+    """Kolom yang nilainya (sesudah `quantized`) tidak muat di database. Input sudah dibatasi
+    schema; ini untuk hasil hitungan kait server, supaya menjadi 422, bukan galat database."""
+    columns = sa.inspect(model).columns
+    found = []
+    for key, value in values.items():
+        if key not in columns or value is None:
+            continue
+        kind = columns[key].type
+        if isinstance(value, Decimal) and isinstance(kind, sa.Numeric) and kind.precision:
+            digits = kind.precision - (kind.scale or 0)
+            if not value.is_finite() or (value and value.adjusted() >= digits):
+                found.append(key)
+        elif isinstance(value, int) and type(kind) is sa.Integer and not -(2**31) <= value < 2**31:
+            found.append(key)
+    return found
 
 
 @dataclass(frozen=True, slots=True)

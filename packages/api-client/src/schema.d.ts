@@ -5097,6 +5097,10 @@ export interface components {
             key: string;
             /** Labelkey */
             labelKey: string;
+            /** Lines */
+            lines?: {
+                [key: string]: unknown;
+            } | null;
             /** Meta Version */
             meta_version: number;
             /** Panels */

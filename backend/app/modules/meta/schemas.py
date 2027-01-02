@@ -17,6 +17,7 @@ class ModelMetaRead(BaseModel):
     endpoints: dict[str, str]
     workflow: dict[str, Any] | None = None
     panels: list[dict[str, Any]] = Field(default_factory=list)
+    lines: dict[str, Any] | None = None  # dokumen berbaris (ADR 0024 §4)
 
 
 class ExportSourceRead(BaseModel):
