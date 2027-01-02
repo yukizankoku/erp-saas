@@ -2,7 +2,7 @@
 baru berbagan akun dan berseri nomor."""
 
 from collections.abc import Awaitable, Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import date
 from typing import Any, Literal
 from uuid import UUID
@@ -83,6 +83,28 @@ async def _rows(env: SeedEnv, sql: str, **values: Any) -> int:
         return int(await conn.scalar(text(sql), values) or 0)
 
 
+def _line(seeded: Seeded) -> list[dict[str, str]]:
+    return [{"account_id": seeded.accounts["1110"], "debit": "10"}]
+
+
+async def _foreign_line(env_a: SeedEnv, env_b: SeedEnv, own: Seeded) -> list[dict[str, str]]:
+    """Akun tenant A; untuk kontrol (`foreign(a, a)`) akun perusahaan pemanggil sendiri."""
+    return _line(own if env_a is env_b else await _seed(env_a, "none"))
+
+
+async def _posted_foreign(env_a: SeedEnv, env_b: SeedEnv) -> Call:
+    """Satu-satunya kolom rujukan baris: `account_id`."""
+    own = await _seed(env_b, "none")
+    body = _body(own) | {"lines": await _foreign_line(env_a, env_b, own)}
+    return Call("POST", f"{API}/journals", json=body)
+
+
+async def _patched_foreign(env_a: SeedEnv, env_b: SeedEnv) -> Call:
+    own = await _seed(env_b, "draft")
+    body = {"lines": await _foreign_line(env_a, env_b, own)}
+    return Call("PATCH", f"{API}/journals/{own.journal}", json=body, headers=V1)
+
+
 def _journal_spec(
     method: str, suffix: str = "", *, state: Literal["draft", "posted"] = "draft", **call: Any
 ) -> IsolationSpec:
@@ -137,11 +159,16 @@ def journal_specs() -> dict[RouteKey, IsolationSpec]:
     item = f"{API}/journals/{{journal_id}}"
     return {
         ("GET", f"{API}/journals"): _list_spec(),
-        ("POST", f"{API}/journals"): _written_spec(
-            lambda s: Call("POST", f"{API}/journals", json=_body(s)), "accounting_journals"
+        ("POST", f"{API}/journals"): replace(
+            _written_spec(
+                lambda s: Call("POST", f"{API}/journals", json=_body(s)), "accounting_journals"
+            ),
+            foreign=_posted_foreign,
         ),
         ("GET", item): _journal_spec("GET"),
-        ("PATCH", item): _journal_spec("PATCH", json={"memo": "Diubah"}, headers=V1),
+        ("PATCH", item): replace(
+            _journal_spec("PATCH", json={"memo": "Diubah"}, headers=V1), foreign=_patched_foreign
+        ),
         ("DELETE", item): _journal_spec("DELETE", headers=V1),
         ("POST", f"{item}/post"): _journal_spec("POST", "/post", headers=V1),
         ("POST", f"{item}/reverse"): _journal_spec(
