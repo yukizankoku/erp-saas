@@ -67,6 +67,11 @@ suite("round-trip kondisi", () => {
     expect(parseCondition({ field: "amount", op: "gt", value: v })).toBeNull();
   });
 
+  it("#458: pembanding urutan field kustom juga menolak 1.500", () => {
+    const row = { ...newRow(), field: "custom" as const, key: "qty", op: "gt" as const, values: ["1.500"] };
+    expect(validate({ match: "all", wrapped: false, rows: [row] })).toEqual({ [`${row.id}.0`]: "decimal" });
+  });
+
   it("pindah mode: isian belum lengkap dipulihkan; JSON yang diubah dan tak terwakili ditolak", () => {
     const draft = { ...emptyDraft(), model: { match: "all" as const, wrapped: false, rows: [newRow()] } };
     const json = toJsonMode(draft);

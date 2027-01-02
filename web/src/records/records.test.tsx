@@ -116,7 +116,7 @@ describe("FormView", () => {
     fireEvent.mouseDown(screen.getByRole("tab", { name: "Keuangan" }));
     fireEvent.change(screen.getByLabelText(/Batas kredit/), { target: { value: "abc" } });
     fireEvent.blur(screen.getByLabelText(/Batas kredit/));
-    expect(screen.getByText(/Masukkan angka yang valid/)).toBeInTheDocument();
+    expect(screen.getByText(/Angka tidak terbaca/)).toBeInTheDocument();
     expect(onSave).not.toHaveBeenCalled();
   });
 
