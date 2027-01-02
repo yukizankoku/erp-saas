@@ -33,6 +33,7 @@ def _migration(name: str) -> ModuleType:
 MIGRATION = _migration("20261226_0020_sync_admin_template_permissions")
 IMPORT = _migration("20261228_0022_admin_import_permissions")
 ATTACHMENTS = _migration("20261230_0029_attachment_delete")
+JOURNALS = _migration("20270102_0041_module_accounting_journal_api")
 CODES: tuple[str, ...] = MIGRATION.ADMIN_PERMISSIONS
 # Ada di migrasi lama, tetapi sudah dilepas: notifikasi terbuka bagi setiap anggota (#377).
 RETIRED = {"core.notifications.view", "core.notifications.edit"}
@@ -215,6 +216,23 @@ async def test_import_permissions_reach_existing_admin_roles(
             assert [set(a) for a in added] == [new, new]
         async with clean_db.begin() as conn:
             await conn.run_sync(_run, command.downgrade, "0021")
+
+
+async def test_journal_permissions_reach_existing_admin_roles(
+    clean_db: AsyncEngine,  # noqa: F811
+) -> None:
+    async with clean_db.begin() as conn:
+        await conn.run_sync(_run, command.upgrade, "0040")
+        ids = await _seed(conn)
+    async with clean_db.begin() as conn:
+        await conn.run_sync(_run, command.upgrade, "0041")
+    async with clean_db.connect() as conn:
+        perms, _ = await _role(conn, ids["admin"])
+        assert set(JOURNALS.ADMIN_PERMISSIONS) <= set(perms)
+        for untouched in ("admin_deleted", "custom", "owner"):
+            assert (await _role(conn, ids[untouched]))[1] == 1
+    async with clean_db.begin() as conn:
+        await conn.run_sync(_run, command.downgrade, "0040")
 
 
 async def test_module_migrations_grant_to_admin_only(clean_db: AsyncEngine) -> None:  # noqa: F811

@@ -79,6 +79,8 @@ dibuat, karena memindahkan kepemilikan data antar-modul sesudahnya berarti migra
   diposting ulang dengan kejadian lain.
 - Trigger tidak memeriksa periode, akun nonaktif, atau perubahan akun yang sudah dipakai; itu tugas service.
 - Akses ke perusahaan dan cabang diperiksa pemanggil; kunci periode, akun, dan peran dibaca tanpa scope pengguna.
+- API jurnal manual (ADR 0024 §7) butuh akses ke seluruh perusahaan. Jurnal dari modul lain hanya bisa dibaca di sana;
+  koreksinya lewat dokumen asalnya.
 - Baru mata uang fungsional; jurnal bermata uang asing menyusul, begitu juga pemetaan peran per kategori produk atau
   pajak.
 

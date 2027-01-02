@@ -6,6 +6,18 @@ order: 60
 pages:
   # `edit` = menutup periode, `configure` = membuka kembali.
   - {name: period, route: periods, actions: [view, edit, configure], label: {id: Periode Akuntansi, en: Accounting Periods}}
+  # API jurnal manual (#425). `approve` = memposting, `configure` = membalik; tanpa menu sampai
+  # halaman webnya ada.
+  - name: journal
+    route: journals
+    menu: false
+    actions: [view, create, edit, delete, approve, configure]
+    label: {id: Jurnal, en: Journals}
+  - name: account_role
+    route: account_roles
+    menu: false
+    actions: [view, configure]
+    label: {id: Pemetaan Akun, en: Account Mapping}
 resources:
   - name: account
     plural: accounts

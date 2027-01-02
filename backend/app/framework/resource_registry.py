@@ -177,8 +177,18 @@ def is_numbered(model: type[Any]) -> bool:
     return bool(getattr(model, "__numbered__", False))
 
 
+# Dokumen bernomor tanpa sumber daya terdaftar (tanpa `code`, mis. jurnal).
+_numbered_documents: set[str] = set()
+
+
+def register_numbered_document(key: str) -> None:
+    """Tawarkan `key` sebagai `doc_type` seri penomoran. `<key>.view` harus izin terdaftar."""
+    _numbered_documents.add(key)
+
+
 def numbered_keys() -> list[str]:
-    return sorted(key for key in resources if is_numbered(resources.require(key).model))
+    numbered = {key for key in resources if is_numbered(resources.require(key).model)}
+    return sorted(numbered | _numbered_documents)
 
 
 def approval_keys() -> list[str]:

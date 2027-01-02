@@ -15,3 +15,25 @@ registry.register_menu(
     ),
     label_key="accounting.period",
 )
+registry.register_menu(
+    "accounting",
+    "journal",
+    actions=(
+        "view",
+        "create",
+        "edit",
+        "delete",
+        "approve",
+        "configure",
+    ),
+    label_key="accounting.journal",
+)
+registry.register_menu(
+    "accounting",
+    "account_role",
+    actions=(
+        "view",
+        "configure",
+    ),
+    label_key="accounting.account_role",
+)

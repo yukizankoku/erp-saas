@@ -66,6 +66,7 @@ from tests.integration.iam_helpers import add_member, add_photo, new_user, tenan
 from tests.integration.models import DOC_VIEW, ApprovalDoc, ApprovalDocRepository
 from tests.isolation.generated import generated_specs
 from tests.isolation.harness import Call, IsolationSpec, RouteKey, SeedEnv
+from tests.isolation.journals import journal_specs
 
 A = "/api/v1/auth"
 _AUTH_USER_SCOPED = (
@@ -1635,6 +1636,7 @@ SPECS.update(
         ("POST", f"{_NUM}/preview"): IsolationSpec(seed=_preview_seed, intact=_no_counters),
     }
 )
+SPECS.update(journal_specs())
 
 
 # ------------------------------------------------------------------ IAM: status member (#65)

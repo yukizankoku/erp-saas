@@ -254,6 +254,7 @@ class PageSpec(_Strict):
     route: Name  # alamat web `/<modul>/<route>`
     label: Label
     actions: tuple[Action, ...]
+    menu: bool = True  # False = izin saja, mis. API yang halaman webnya belum ada
 
     @model_validator(mode="after")
     def _consistent(self) -> Self:
@@ -1046,6 +1047,7 @@ def render_manifest(spec: ModuleSpec) -> str:
         f'MenuItem(key="{m}.{p.name}", label="menu.{m}.{p.name}", order={n * 10}, '
         f'route="{f"/{m}/{p.route}".replace("_", "-")}", permission="{m}.{p.name}.view"),'
         for n, p in enumerate(spec.pages, len(spec.resources) + 1)
+        if p.menu
     )
     needs = {str(f.ref).split(".")[0] for f in spec.all_fields() if f.ref} | {"org"}
     needs |= {"numbering"} if any(r.numbering for r in spec.resources) else set()
@@ -1148,7 +1150,8 @@ def i18n_keys(spec: ModuleSpec) -> dict[str, tuple[str, str]]:
                 prefix = f"enum.{key}.lines.{f.name}"
                 out |= {f"{prefix}.{o}": (v.id, v.en) for o, v in f.options.items()}
     for p in spec.pages:
-        out |= {f"{prefix}{m}.{p.name}": (p.label.id, p.label.en) for prefix in ("menu.", "")}
+        prefixes = ("menu.", "") if p.menu else ("",)
+        out |= {f"{prefix}{m}.{p.name}": (p.label.id, p.label.en) for prefix in prefixes}
     return out
 
 
