@@ -72,7 +72,7 @@ UPDATE per baris tidak bisa digabung selama `BaseRecord` memakai `version_id_col
 - **Field kustom pada baris:** ditunda. Kolomnya ada dari `BaseRecord`, tetapi input menolaknya.
 - **Recycle:** baris ikut hapus dan pulih bersama dokumennya. Baris yang dihapus sendiri tidak ikut pulih. Model baris hasil generate memakai `__recyclable__ = True` tanpa `__recycle_permissions__`: tidak tampil di Recycle Bin, tetapi dibersihkan job retensi. Jurnal tidak, karena role aplikasi tanpa DELETE. Memulihkan dokumen masih beberapa query per baris (angka di §6).
 - **Persetujuan:** `approved` yang barisnya berubah kembali ke `draft` (`reopen_on_change`), pengubahnya masuk `approval_editors`. `pending` = 409, terposting = 422. Semua sudah dijaga §10.
-- **Hapus rujukan:** `used_by` ikut memeriksa `LinesUI.fields` semua sumber daya terdaftar dan melaporkan jenis dokumennya. Tanpa ini produk yang dipakai baris pesanan bisa dihapus. Dokumen yang tidak terdaftar sebagai sumber daya (jurnal, PR-3) belum ikut diperiksa.
+- **Hapus rujukan:** `used_by` ikut memeriksa `LinesUI.fields` semua sumber daya terdaftar dan melaporkan jenis dokumennya. Tanpa ini produk yang dipakai baris pesanan bisa dihapus. Dokumen yang tidak terdaftar sebagai sumber daya tidak ikut diperiksa; akun yang dipakai baris jurnal (termasuk draft) dijaga `AccountService`.
 - **Ekspor:** kepala saja dulu. **Impor:** rute dan izin `import` tidak dibuat untuk dokumen berbaris; tempel dari Excel menutup kebutuhan awal. Keduanya perlu issue lanjutan (lihat Hal yang ditunda).
 
 ### 3. Galat per baris
@@ -103,7 +103,7 @@ Bentuk `loc`-nya sama dengan galat Pydantic, jadi web cukup satu pembaca. Kode j
 |---|---|---|
 | 1. Framework | `framework/document_lines.py`, jalur simpan `ResourceService`/`TenantRepository`, `used_by`, label, `LinesUI`, `check_documents` | selesai |
 | 2. Generator | `new_module.py`, `demo.yaml`, JSON meta, isolasi; `approval.amount` wajib `computed`; pulih dan purge 200 baris | selesai |
-| 3. Jurnal manual | `modules/accounting`: `LinesUI`, draft dan posting, izin | belum |
+| 3. Jurnal manual | `modules/accounting`: `LinesUI`, draft dan posting, izin | selesai (§7) |
 | 4. Web: logika murni | angka, tempel dari Excel, penggabungan baris, peta galat | belum |
 | 5. Web: `LinesEditor` | komponen isian baris, keyboard, aksesibilitas | belum |
 | 6. Riwayat dan draf | riwayat baris di `HistoryPanel`, draf `sessionStorage` | belum |
@@ -137,6 +137,17 @@ Bentuk `loc`-nya sama dengan galat Pydantic, jadi web cukup satu pembaca. Kode j
 | Purge | 0,69 detik | 618 |
 
 Pulih dan purge kira-kira 5 dan 3 perintah per baris, jadi pada 500 baris sekitar 2 detik, di atas anggaran tulis 800 ms. Keduanya jarang dipakai; dioptimalkan bila keluhan muncul.
+
+### 7. Catatan pelaksanaan PR-3 (jurnal manual)
+- **Rute** di bawah `/accounting`: `journals` (daftar, detail berbaris, buat, ubah, hapus, `post`, `reverse`) dan `account-roles`. Daftar memakai grammar list standar. `ubah`, `hapus`, dan `post` wajib `If-Match`; `reverse` tidak, karena jurnal terposting tidak berubah.
+- **Izin** memakai aksi yang sudah ada, seperti periode: `accounting.journal.view/create/edit/delete`, `approve` = memposting, `configure` = membalik; `accounting.account_role.view/configure`. Diberikan ke role Admin oleh migrasi 0041; role bawaan lain menunggu #441. Halaman dideklarasikan `menu: false` (opsi baru `pages` di `module.yaml`) sampai halaman webnya ada.
+- **Akses.** Jurnal tidak menyimpan cabang, jadi melihat maupun mengubahnya butuh akses ke seluruh perusahaan. Pengguna satu cabang: daftar kosong, rute lain 403.
+- **Bukan sumber daya terdaftar** (tanpa `code`): `Journal` tetap punya `__ui__` + `LinesUI` (`balanced`, total debit dan kredit), jadi metadata `GET /meta/models/accounting.journal` dan grammar list bekerja tanpa jalur khusus. Yang tidak ikut: ekspor, impor, field kustom, lampiran, Recycle Bin.
+- **Draft** boleh tidak seimbang dan kurang dari dua baris, tetapi tiap baris tetap tepat satu sisi lebih dari nol (constraint tabel 0040), dan akun baru atau berganti harus bisa diposting. Saat diposting semua baris diperiksa ulang.
+- **Jurnal dari modul lain** hanya bisa dibaca. Membalik di sini ditolak (`accounting.journal_has_source`): ADR 0023 §4 tidak mengizinkannya, dan dokumen asalnya akan tertinggal tanpa pasangan.
+- **Seri nomor** tidak dibuat otomatis. Tanpa seri aktif, memposting menjawab 422 `accounting.series_missing`; `accounting.journal` ditawarkan di `GET /numbering/doc-types` (`register_numbered_document`).
+- **Urutan kunci** draft: baris jurnal → `accounts` (berbagi), sama dengan memposting (jurnal → periode → `accounts`), jadi edit dan posting bersamaan tidak deadlock.
+- Riwayat baris (PR-6) dan halaman web (PR-4, PR-5) belum ada.
 
 ## Konsekuensi
 - Jalur simpan semua modul berubah: `TenantRepository.create/update` punya argumen `attach` opsional, tanpa efek bila kosong.
