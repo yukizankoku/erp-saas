@@ -21,7 +21,7 @@ from app.framework.approval import reopen_on_change
 from app.framework.custom_fields.errors import NotFilterable
 from app.framework.custom_fields.service import CustomFieldService
 from app.framework.custom_fields.visibility import FieldAudience
-from app.framework.document_lines import DocumentLines, LineSet
+from app.framework.document_lines import DocumentLines, LineSet, quantized
 from app.framework.documents import document_owners, lock_documents_of
 from app.framework.errors import (
     CodeConflict,
@@ -308,7 +308,10 @@ class ResourceService[T: BaseRecord, C: BaseModel, U: BaseModel]:
     ) -> None:
         """Dokumen berbaris (ADR 0024): isi kolom `computed` di `lines` (keadaan akhir semua baris,
         juga saat hanya kepala yang diubah) dan di `values`. Galat baris: `RecordLinesInvalid`.
-        Tidak boleh menambah atau membuang baris. Dipanggil sebelum `validate`."""
+        Tidak boleh menambah, membuang, atau mengurutkan baris, dan tidak boleh mengubah `id` atau
+        kolom rujukan (`FieldUI(ref=...)`), di baris maupun di `values`: rujukan sudah diperiksa
+        sebelum kait ini, jadi perubahannya ditolak sebagai galat program (ValueError).
+        Dipanggil sebelum `validate`."""
 
     async def before_delete(self, record: T) -> None:
         """Aturan modul sebelum soft delete. Baris sudah dikunci, dan pemakaian oleh sumber daya
@@ -402,8 +405,23 @@ class ResourceService[T: BaseRecord, C: BaseModel, U: BaseModel]:
         await check_references(self.session, self.repository.model, values, company_id)
         if self.lines and lines is not None:
             await self.lines.check_references(lines, company_id)
-            await self.prepare_lines(values, lines.rows, record)
+            await self._prepare(values, lines, record)
         await self.validate(values, record)
+
+    async def _prepare(self, values: dict[str, Any], lines: LineSet, record: T | None) -> None:
+        """`prepare_lines`, dengan angka kepala sebulat kolomnya sebelum dan sesudahnya."""
+        model = self.repository.model
+        references = references_of(model)
+
+        def referenced() -> list[Any]:
+            return [values.get(c, getattr(record, c, None)) for c in references]
+
+        values.update(quantized(model, values))
+        before = referenced()
+        await self.prepare_lines(values, lines.rows, record)
+        if referenced() != before:
+            raise ValueError("prepare_lines must not change reference columns")
+        values.update(quantized(model, values))
 
     def _attach(self, lines: LineSet | None) -> dict[str, Any]:
         """Argumen tambahan repository; kosong bagi sumber daya tanpa baris."""

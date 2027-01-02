@@ -18,6 +18,7 @@ from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
 
 from app.core.tenancy.context import tenant_context
 from app.core.tenancy.scope import DataScope
+from app.framework.approval import ApprovalSpec
 from app.framework.documents import check_documents
 from app.framework.errors import (
     LineIssue,
@@ -75,6 +76,10 @@ class OrderCreate(CleanInput):
 class OrderUpdate(PatchInput):
     note: str | None = None
     lines: list[LineIn] | None = Field(default=None, max_length=500)
+
+
+class WritableTotal(CleanInput):
+    total: DecimalIn
 
 
 class OrderRead(RecordRead):
@@ -489,6 +494,86 @@ async def test_data_used_by_a_line_cannot_be_deleted(shop: Shop) -> None:
     await remove()  # baris terhapus tidak lagi memakainya
 
 
+# ------------------------------------------------------------------ kait & pembulatan
+
+
+async def _thirds(
+    self: OrderService, values: dict[str, Any], lines: list[dict[str, Any]], record: Order | None
+) -> None:
+    for row in lines:
+        row["amount"] = row["quantity"] / 3
+    values["total"] = sum((row["amount"] for row in lines), Decimal(0))
+
+
+async def test_computed_values_are_rounded_like_the_column_before_comparing(
+    shop: Shop, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(OrderService, "prepare_lines", _thirds)
+    order = await shop.create(shop.line("1"), shop.line("0.0000005"))
+    detail = await shop.detail(order)
+    assert [Decimal(x.quantity) for x in detail.lines] == [1, Decimal("0.000001")]  # setengah naik
+    assert Decimal(detail.total) == Decimal("0.3333")
+    await shop.set(order, approval_status="approved")
+    before = await shop.snapshot()
+    sent = await shop.same(order)
+    sent[1].quantity = Decimal("0.0000005")
+    await shop.patch(order, lines=sent)
+    await shop.patch(order)
+    assert await shop.snapshot() == before  # versi tetap, persetujuan tidak gugur
+
+
+def _sort(values: dict[str, Any], lines: list[dict[str, Any]]) -> None:
+    lines.sort(key=lambda row: row["quantity"])
+
+
+def _line_reference(values: dict[str, Any], lines: list[dict[str, Any]]) -> None:
+    lines[0]["part_id"] = values["elsewhere"]
+
+
+@pytest.mark.parametrize("meddle", [_sort, _line_reference])
+async def test_a_hook_cannot_reorder_lines_or_change_their_references(
+    shop: Shop, monkeypatch: pytest.MonkeyPatch, meddle: Any
+) -> None:
+    order = await shop.create(shop.line("2"), shop.line("1"))
+    elsewhere = uuid4()
+
+    async def hook(
+        self: OrderService, values: dict[str, Any], lines: list[dict[str, Any]], record: Any
+    ) -> None:
+        meddle({"elsewhere": elsewhere}, lines)
+
+    monkeypatch.setattr(OrderService, "prepare_lines", hook)
+    before = await shop.snapshot()
+    for save in (shop.create(shop.line("2"), shop.line("1")), shop.patch(order, note="x")):
+        with pytest.raises(ValueError, match="line hooks must not"):
+            await save
+    assert await shop.snapshot() == before
+
+
+async def test_a_hook_cannot_change_a_header_reference(
+    shop: Shop, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    order = await shop.create(shop.line("1"))
+    ui = replace(ORDER_UI, fields={"note": FieldUI(ref="test.part")})
+    monkeypatch.setattr(Order, "__ui__", ui)
+
+    async def hook(
+        self: OrderService, values: dict[str, Any], lines: list[dict[str, Any]], record: Any
+    ) -> None:
+        values["note"] = str(uuid4())
+
+    monkeypatch.setattr(OrderService, "prepare_lines", hook)
+    before = await shop.snapshot()
+    async with shop.act() as s:
+        data = OrderCreate.model_construct(company_id=shop.company, code=None, note=None, lines=[])
+        with pytest.raises(ValueError, match="reference columns"):
+            await OrderService(s).create(data)
+    async with shop.act() as s:  # kepala yang tidak dikirim klien pun tidak boleh diganti
+        with pytest.raises(ValueError, match="reference columns"):
+            await OrderService(s).update(order.id, OrderUpdate(), expected_version=1)
+    assert await shop.snapshot() == before
+
+
 # ------------------------------------------------------------------ bentuk galat & deklarasi
 
 
@@ -550,6 +635,14 @@ def test_unsafe_line_declarations_are_refused(monkeypatch: pytest.MonkeyPatch) -
         patch.setattr(OrderLine, "__plan_quota__", "max_companies", raising=False)
         with pytest.raises(ValueError, match="quota"):
             check_documents([Order])
+    with monkeypatch.context() as patch:
+        amount = ApprovalSpec(document_type="test.order", context={"amount": "total"})
+        patch.setattr(Order, "__approval__", amount)
+        check_documents([Order])  # `total` tidak ada di schema tulis
+        for schema in ("create_schema", "update_schema"):
+            patch.setattr(Order, "__ui__", replace(ORDER_UI, **{schema: WritableTotal}))
+            with pytest.raises(ValueError, match="approval amount"):
+                check_documents([Order])
     unchecked = replace(ORDER_UI, lines=replace(LINES, fields={}))
     monkeypatch.setattr(Order, "__ui__", unchecked)
     registry = ResourceRegistry()

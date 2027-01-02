@@ -32,7 +32,7 @@ Bagian YAML dan hasil generate berlaku mulai PR-2; sisanya sudah berjalan di fra
       - {name: quantity, type: quantity, above: 0, required: true, label: {id: Jumlah, en: Quantity}}
       - {name: amount, type: money, computed: true, label: {id: Nilai, en: Amount}}
 ```
-- `computed: true` (baru, hanya angka): ada di skema baca, tidak ada di skema tulis, `NOT NULL DEFAULT 0`, diisi kait server. Pada dokumen berbaris, field `approval.amount` WAJIB `computed`. Tanpa itu klien bisa mengirim total kecil untuk menghindari syarat persetujuan.
+- `computed: true` (baru, hanya angka): ada di skema baca, tidak ada di skema tulis, `NOT NULL DEFAULT 0`, diisi kait server. Pada dokumen berbaris, field `approval.amount` WAJIB `computed`. Tanpa itu klien bisa mengirim total kecil untuk menghindari syarat persetujuan. Startup sudah menolak nominal persetujuan yang ada di schema tulis (PR-1).
 - Generator menolak: `lines` tanpa `approval` (penjaga §10 hanya mengenali dokumen ber-`__approval__` atau yang bisa terposting), `lines` bersama `parent`, `long_text`/`unique` di baris, ref baris ke data per cabang/gudang bila kepala dokumennya tidak punya dimensi itu, dan jumlah `max` teks × `max` baris > 500.000 karakter. `lines` menjadi nama field terlarang (`demo.yaml` memakainya sebagai integer: ganti nama).
 - **Hasil generate:** kelas `OrderLine`, tabel `<modul>_order_lines` (maks. 40 karakter), kolom `company_id`, `order_id`, `position`, dan field baris. FK komposit `(tenant_id, company_id, order_id)`, indeks `(tenant_id, order_id, position)` tidak unik (menukar urutan akan melanggar indeks unik). `OrderLine` tidak didaftarkan sebagai sumber daya: tanpa rute, izin, `__ui__`, `code`, atau lampiran sendiri. Induk: `__recycle_children__`.
 - **Pemeriksaan runtime** (juga untuk model tulisan tangan). `check_documents()` menolak deklarasi `lines` bila barisnya tidak ada di `__recycle_children__`, dokumennya tidak ber-`__approval__` atau tidak bisa terposting, tanpa kolom `position`, urutan kelasnya sebelum dokumennya, ber-`__plan_quota__`, punya anak sendiri, schema inputnya bukan `id` + kolom bisnis baris, atau `min`/`max` di luar 0-500. `register()` menolak kolom tenant FK baris yang bisa ditulis tanpa `FieldUI(ref=...)`, dan `check()` menolak rujukan baris ke data per cabang/gudang bila dokumennya tidak punya dimensi itu.
@@ -47,7 +47,8 @@ Bagian YAML dan hasil generate berlaku mulai PR-2; sisanya sudah berjalan di fra
 
 **Alur di service.** `framework/document_lines.py` berisi kelas `DocumentLines` yang berdiri sendiri. `ResourceService` memakainya, dan service jurnal bisa memakainya langsung (Journal tidak punya `code`, jadi belum bisa didaftarkan sebagai sumber daya): `load` → `draft` → `check_references` → isi kolom `computed` → `writer` sebagai `attach`. Baris untuk jawaban detail dibaca `read`; `read_records` memanggilnya bila schema detail punya `lines` (bawaan `[]`). `min` diperiksa `prepare_submit` (`record.lines_min`).
 - Urutan: terlihat → scope tulis → versi → field kustom → muat baris lama (1 query) → cocokkan id → rujukan kepala lalu baris → kait `prepare_lines(values, lines, record)` → `validate` → nomor seri (create) → simpan.
-- `prepare_lines` menerima keadaan akhir semua baris, juga saat PATCH hanya mengubah kepala (mis. diskon), lalu mengisi kolom `computed`.
+- `prepare_lines` menerima keadaan akhir semua baris, juga saat PATCH hanya mengubah kepala (mis. diskon), lalu mengisi kolom `computed`. Kait tidak boleh menambah, membuang, atau mengurutkan baris, atau mengubah `id` dan kolom ber-`FieldUI(ref=...)` (baris maupun kepala), karena rujukan sudah diperiksa sebelumnya; pelanggaran = galat program (`ValueError`).
+- Angka dibulatkan ke skala kolomnya (setengah menjauhi nol, seperti PostgreSQL) sebelum dibandingkan dan disimpan, jadi hasil seperti qty/3 tidak tampak berubah di setiap penyimpanan.
 - Rujukan baris diperiksa per kolom dengan satu `SELECT ... WHERE id IN (...) ORDER BY id FOR KEY SHARE`, dan hanya untuk nilai baru atau berubah.
 - **Satu flush, satu kenaikan versi.** `TenantRepository.create/update` mendapat argumen `attach: Callable[[T], None]`, dipanggil di dalam savepoint yang sudah ada, tepat sebelum flush. Saat create, `id` dokumen diisi lebih dulu supaya penjaga §10 mengenalinya sebagai dokumen baru. Kalau baris dikirim dalam flush kedua, versi naik lagi dan dokumennya dikunci ulang.
 - Hanya baris yang berubah: kepala tetap naik satu versi lewat penjaga §10. Tidak ada yang berubah: versi tetap.
@@ -106,6 +107,10 @@ Bentuk `loc`-nya sama dengan galat Pydantic, jadi web cukup satu pembaca. Kode j
 | 4. Web: logika murni | angka, tempel dari Excel, penggabungan baris, peta galat | belum |
 | 5. Web: `LinesEditor` | komponen isian baris, keyboard, aksesibilitas | belum |
 | 6. Riwayat dan draf | riwayat baris di `HistoryPanel`, draf `sessionStorage` | belum |
+
+**Wajib dikerjakan di PR-2:**
+- Batas digit (`max_digits`) di schema baris dan pada hasil hitungan, supaya angka terlalu besar menjadi 422 per baris, bukan galat database.
+- Impor memakai jalur simpan ini tanpa `loc` per baris; galat baris perlu dipetakan ke baris berkas.
 
 ## Konsekuensi
 - Jalur simpan semua modul berubah: `TenantRepository.create/update` punya argumen `attach` opsional, tanpa efek bila kosong.

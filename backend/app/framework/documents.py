@@ -299,7 +299,7 @@ def check_documents(models: Iterable[Model] | None = None) -> None:
         ui = getattr(model, "__ui__", None)
         _check_posted_state(model)
         if (spec := lines_of(model)) is not None:
-            _check_lines(model, spec)
+            _check_lines(model, ui, spec)
         owners = document_owners(model)
         if owners and getattr(model, "__attachment_parent__", None) is not None:
             raise ValueError(f"{name}: attach files to the document, not to its lines")
@@ -329,7 +329,7 @@ def check_documents(models: Iterable[Model] | None = None) -> None:
                 )
 
 
-def _check_lines(document: Model, spec: LinesUI) -> None:
+def _check_lines(document: Model, ui: Any, spec: LinesUI) -> None:
     """Deklarasi `ModelUI.lines` (ADR 0024): barisnya harus terjaga dan tersimpan satu flush."""
     line = record_models().get(spec.table)
     if line is None or not any(parent is document for parent, _ in owners_of(line)):
@@ -356,6 +356,15 @@ def _check_lines(document: Model, spec: LinesUI) -> None:
         raise ValueError(f"{name}: input schema is `id` plus business columns of the line")
     if not 0 <= spec.min <= spec.max <= MAX_LINES:
         raise ValueError(f"{document.__name__}: lines need 0 <= min <= max <= {MAX_LINES}")
+    # Nominal penentu alur persetujuan dihitung server; klien tidak boleh mengecilkannya.
+    approval = spec_of(document)
+    amount = approval.context.get("amount") if approval else None
+    for schema in (ui.create_schema, ui.update_schema):
+        if amount and schema and amount in schema.model_fields:
+            raise ValueError(
+                f"{document.__name__}.{amount}: the approval amount of a document with lines "
+                "must be computed, not written by clients"
+            )
 
 
 def _check_posted_state(model: Model) -> None:
