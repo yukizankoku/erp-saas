@@ -116,8 +116,8 @@ Bentuk `loc`-nya sama dengan galat Pydantic, jadi web cukup satu pembaca. Kode j
 - Jalur simpan semua modul berubah: `TenantRepository.create/update` punya argumen `attach` opsional, tanpa efek bila kosong.
   Perubahan lapisan ini wajib menjalankan suite penuh dan review keamanan.
 - Dua orang yang mengubah dokumen yang sama: yang kedua selalu mendapat 409, walau barisnya berbeda.
-- Form kepala membaca `1.500` sebagai 1,5, sedangkan tabel baris membacanya 1.500 untuk bahasa Indonesia. Sel menampilkan hasil
-  bacaannya setelah selesai diisi, tetapi form kepala sebaiknya disamakan (issue terpisah).
+- Form kepala memakai pembaca angka yang sama dengan tabel baris (`web/src/records/decimal.ts`, #458): `1.500` dibaca 1.500 untuk
+  bahasa Indonesia, dan isian menampilkan hasil bacaannya sebelum disimpan. Nilai dari API tetap desimal bertitik, tidak ditafsir ulang.
 - Model keamanan tidak berubah: tidak ada izin, aturan RLS, atau alur persetujuan baru di PR-1 dan PR-2.
 
 ## Hal yang ditunda

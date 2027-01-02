@@ -1,3 +1,7 @@
+import type { Locale } from "@erp/i18n";
+
+import { compareDecimal, formatDecimal } from "../records/decimal";
+
 /**
  * Logika murni kondisi route untuk editor terstruktur. Grammar mengikuti
  * `backend/app/modules/approval/conditions.py` (ADR 0018 §3). Editor hanya mewakili satu predikat
@@ -69,6 +73,8 @@ export function withKind(row: Row, kind: ValueKind): Row {
   return withOp({ id: row.id, field: row.field, key: row.key, op: row.op, kind, values: [] }, op);
 }
 
+export { compareDecimal, formatDecimal };
+
 const DECIMAL = /^-?\d+(\.\d+)?$/;
 /** "50.000" hampir pasti lima puluh ribu, bukan 50: tiga angka di belakang titik ditolak di editor. */
 const LOOKS_GROUPED = /\.\d{3}$/;
@@ -87,22 +93,7 @@ function valueError(row: Row, v: string): RowError | null {
   if (row.field === "amount") return DECIMAL.test(v) && !LOOKS_GROUPED.test(v) ? null : "decimal";
   if (row.field !== "custom") return UUID.test(v) ? null : "uuid";
   if (row.kind === "integer") return isSafeIntegerText(v) ? null : "integer";
-  return ORDER_OPS.includes(row.op) && !DECIMAL.test(v) ? "decimal" : null;
-}
-
-/** Bandingkan dua desimal string tanpa float (-1, 0, 1). */
-export function compareDecimal(a: string, b: string): number {
-  const split = (v: string) => {
-    const negative = v.startsWith("-");
-    const [int = "0", fraction = ""] = (negative ? v.slice(1) : v).split(".");
-    return { negative, int, fraction };
-  };
-  const x = split(a);
-  const y = split(b);
-  const scale = Math.max(x.fraction.length, y.fraction.length);
-  const big = (d: ReturnType<typeof split>) => (d.negative ? -1n : 1n) * BigInt(d.int + d.fraction.padEnd(scale, "0"));
-  const diff = big(x) - big(y);
-  return diff === 0n ? 0 : diff > 0n ? 1 : -1;
+  return ORDER_OPS.includes(row.op) && (!DECIMAL.test(v) || LOOKS_GROUPED.test(v)) ? "decimal" : null;
 }
 
 export function validate(model: Model): RowErrors {
@@ -256,21 +247,10 @@ export function toEditorMode(draft: Draft): { draft: Draft } | { error: "json" |
   return model ? { draft: { ...draft, mode: "editor", model, generated: null } } : { error: "unsupported" };
 }
 
-const TAG = { id: "id-ID", en: "en-US" } as const;
-
-/** Format desimal string sesuai locale tanpa melewati float. */
-export function formatDecimal(value: string, locale: keyof typeof TAG): string {
-  if (!DECIMAL.test(value)) return value;
-  const negative = value.startsWith("-");
-  const [int = "0", fraction] = (negative ? value.slice(1) : value).split(".");
-  const separator = new Intl.NumberFormat(TAG[locale]).formatToParts(1.5).find((p) => p.type === "decimal")?.value ?? ".";
-  return `${negative ? "-" : ""}${new Intl.NumberFormat(TAG[locale]).format(BigInt(int))}${fraction ? separator + fraction : ""}`;
-}
-
 type Translate = (key: string, params?: Record<string, string | number>) => string;
 
 /** Kalimat terlokalisasi. `names`: UUID huruf kecil → nama company/cabang (selain itu awalan UUID). */
-export function describe(model: Model, t: Translate, locale: keyof typeof TAG, names: Readonly<Record<string, string>> = {}): string {
+export function describe(model: Model, t: Translate, locale: Locale, names: Readonly<Record<string, string>> = {}): string {
   const value = (row: Row, v: string): string => {
     if (row.kind === "boolean") return t(v === "true" ? "common.yes" : "common.no");
     if (row.field === "amount" || row.kind === "integer") return formatDecimal(v, locale);

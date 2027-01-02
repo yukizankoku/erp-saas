@@ -16,6 +16,8 @@ import { HistoryPanel } from "./HistoryPanel";
 import { DateInput, INCOMPLETE, MoneyInput, MultiChoice } from "./CustomInputs";
 import { draftable, draftKey, fits, loadDraft, writeDraft } from "./drafts";
 import { Lookup } from "./Lookup";
+import { isNumeric } from "./format";
+import { NumberInput } from "./NumberInput";
 import { allowedActions, canWrite, labelText, readableFields, rebase } from "./meta";
 import type { ActionMeta, Can, FieldMeta, LookupSource, ModelMeta, Row } from "./meta";
 
@@ -403,11 +405,14 @@ function Form({
         <textarea {...common} rows={3} maxLength={f.maxLength} value={String(v ?? "")} onChange={(e) => set(f.key, e.target.value)}
           className="w-full rounded-md border border-border bg-surface px-3 py-2" />
       );
+    } else if (isNumeric(f)) {
+      input = (
+        <NumberInput {...common} list={f.suggestions && `${id}-list`} className="text-right tabular-nums"
+          value={String(v ?? "")} onChange={(next) => set(f.key, next)} />
+      );
     } else {
       input = (
         <Input {...common} maxLength={f.maxLength} autoComplete="off" list={f.suggestions && `${id}-list`}
-          inputMode={f.type === "number" || f.type === "money" ? "decimal" : undefined}
-          className={f.type === "number" || f.type === "money" ? "text-right tabular-nums" : undefined}
           value={String(v ?? "")} onChange={(e) => set(f.key, e.target.value)} />
       );
     }

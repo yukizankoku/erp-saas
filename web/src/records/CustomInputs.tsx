@@ -5,6 +5,7 @@ import { useI18n } from "../i18n-context";
 import { asMoney, fromLocalInput, toLocalInput } from "./custom";
 import type { FieldMeta } from "./meta";
 import { labelText } from "./meta";
+import { NumberInput } from "./NumberInput";
 
 /** Penanda isian tanggal yang belum lengkap: browser melaporkan nilai kosong, jadi tanpa ini tersimpan sebagai kosong. */
 export const INCOMPLETE = "?";
@@ -44,10 +45,10 @@ export function MoneyInput({ value, onChange, field, label, ...rest }: InputProp
   const { t } = useI18n();
   const money = { amount: "", currency: "", ...asMoney(value) };
   return (
-    <div className="flex items-center gap-2">
-      <Input {...rest} inputMode="decimal" className="text-right tabular-nums" value={money.amount}
-        onChange={(e) => onChange({ ...money, amount: e.target.value })} />
-      {field.currency ? <span className="text-muted">{field.currency}</span> : (
+    <div className="flex items-start gap-2">
+      <NumberInput {...rest} className="text-right tabular-nums" value={money.amount}
+        onChange={(amount) => onChange({ ...money, amount })} />
+      {field.currency ? <span className="py-2 text-muted">{field.currency}</span> : (
         <div className="w-20 shrink-0">
           <Input aria-label={t("records.money.currency", { label })} maxLength={3} autoComplete="off" placeholder="IDR" value={money.currency}
             disabled={rest.disabled} onBlur={rest.onBlur} aria-invalid={rest["aria-invalid"]} aria-describedby={rest["aria-describedby"]}
