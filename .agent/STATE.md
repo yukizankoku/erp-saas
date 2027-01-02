@@ -13,7 +13,7 @@
 - #71 lampiran via `require_permission` (PR #116); #87 GC lampiran; #88 prune throttles; #21 B1 saved view (PR #106);
   #17 B web notifikasi (PR #108); #18 B2 bahasa web (PR #103). Sisa #69: `stat`/HEAD storage. Status "Vercel" `pending` — abaikan.
 - **Merged PO 14 Des:** PR #74 (tenant di token, migrasi `0008`), #80 (Recycle Bin, migrasi `0012`), #97 (API org + `X-Company-Id`), #100 (API
-  menu/konfigurasi modul), #96 (pemilih tenant web). Head migrasi develop = `0039`; Neon produksi = `0031`; run 52913681137 (`0032` + `0033`) menunggu PO approve, `0034`–`0036` menunggu izin PO.
+  menu/konfigurasi modul), #96 (pemilih tenant web). Head migrasi develop = `0040`; Neon produksi = `0031`; run 52913681137 (`0032` + `0033`) menunggu PO approve, `0034`–`0040` menunggu izin PO.
 - #18 kurs & mata uang (PR #101/#118/#119, ADR 0016, migrasi `0014`), #17 A notifikasi (PR #104, ADR 0017, migrasi `0015`), #8 B menu web (PR #121), #65 profil (PR #122, migrasi `0016`).
 - #16 approval bagian A (PR #123, ADR 0018, migrasi `0017`: 6 tabel RLS FORCE, `approval_actions` append-only): hook `__approval__` + `approval_status` milik
   engine (409 `record.approval_pending`). Default fail-closed: tak ada route cocok → 422 `approval.no_route` (auto-approve hanya bila
@@ -46,8 +46,7 @@
   `reopen_on_change()`/`keep_approval(record)`. #317 lampiran di setiap sumber daya (`__attachment_parent__`). #321 (`6bcd001`) modul **Kontak** (`modules/contacts`, migrasi `0026`);
   `personal: true|false` wajib di field teks: nilainya tidak masuk log audit. #322 (`31421ad`, #320 ditutup) 409 `record.in_use` untuk semua sumber daya terdaftar (`used_by`, ADR 0021 §4).
   #326 (`a2d9572`, #310 ditutup, PO) penyunting tidak bisa menyetujui (`approval_editors`, migrasi `0027`); riwayat approval butuh izin lihat datanya (ADR 0018 §6).
-- **Run 2026-12-30T0155:** **#318 ditutup** (#329 `805f73c` API `/api/v1/fields`, migrasi `0028`; #331 `b4672bf` halaman `/settings/custom-fields`). Aturan (ADR 0014 §14): field terbatas hanya diatur
-  Owner/pemegang peran pengisinya; tanda `personal` satu arah dan menyamarkan audit. **#325 ditutup** (#332 `0b1c5ee`): pengunggah lampiran masuk `approval_editors` tanpa menaikkan `version`.
+- **Run 2026-12-30T0155:** #318 field kustom dan #325 pengunggah lampiran sebagai penyunting, keduanya ditutup (ADR 0014 §14: field terbatas hanya diatur Owner/pemegang perannya; tanda `personal` satu arah).
 - **Run 2026-12-30T0241:** **#319 ditutup** (#334 `2df292d`, #336 `b5ca035`; ADR 0009 addendum #319): hapus satu lampiran lewat izin baru `core.attachments.delete`
   (migrasi `0029`; ditolak saat menunggu/disetujui), pratinjau gambar/PDF lewat `blob:` (CSP `img-src 'self' blob:`), tanda "Ditambah setelah persetujuan terakhir" dihitung saat dibaca.
   Izin inti baru WAJIB migrasi `grant_to_admin_roles` + didaftarkan di `test_admin_sync_migration.py`.
@@ -56,13 +55,11 @@
 - **Run 2026-12-30T1223:** **#341 ditutup** (#346 `d90990f`; ADR 0021 §10, `framework/documents.py`): baris dokumen (anak `__recycle_children__`, semua tingkat) terkunci saat dokumennya
   terposting/menunggu, dan membuka ulang dokumen disetujui; `version` dokumen naik. Kode yang memposting: `locked(id)` dulu; jurnal balik: `amend_posted(dokumen, "kolom")`.
   FK ke dokumen WAJIB `__recycle_children__` atau `__document_links__` (startup gagal). **#337 ditutup** (#344) nama jenis data di notifikasi. **#324 ditutup** (#345) teks multi-baris ekspor→impor utuh.
-- **Run 2026-12-30T1313:** **#349 ditutup** (#352 `f0634cd`, ADR 0006): web memakai satu klien API per pengguna per tenant; berganti atau keluar = klien ditutup (`auth.session_changed`).
-  Semua sesi baru lewat `accept()`; kode yang menunggu jaringan jangan mengambil klien baru. **#21:** draf isian form (#348 `1d072d3`), hapus massal (#354 `39ce4df`, satu `DELETE` per baris).
+- **Run 2026-12-30T1313:** #349 (ADR 0006): web memakai satu klien API per pengguna per tenant; sesi baru lewat `accept()`. #21: draf isian form (#348), hapus massal (#354).
 - **Run 2026-12-30T1439:** **#351 ditutup** (#356 `1bfa9bf`, PO, ADR 0008 §13): `GET /org/companies/choices` = kode & nama perusahaan dalam cakupan sendiri untuk semua anggota;
   field baru di sana butuh PO. **#357 ditutup** (#359 `5f5cc0c`, ADR 0010) & **#358 ditutup** (#360 `8ffd9c0`, ADR 0018): Log Audit dan
   halaman Persetujuan tidak mengikuti perusahaan aktif (`NO_COMPANY` di `companyStore.ts`), ada filter perusahaan. `module_enabled(company_id=)` = modul di perusahaan datanya.
-- **Run 2026-12-30T1621:** **#361 ditutup** (#363 `b83c323`, ADR 0018): cakupan kotak masuk disaring di SQL, `truncated` bila batas 1000 tercapai; tautan dokumen
-  memuat `?company=` (dibaca `CompanyContext`). **#353 ditutup** (#364 `4945363`, ADR 0019): preferensi di `localStorage` WAJIB lewat `auth/userStorage.ts` (kunci per pengguna).
+- **Run 2026-12-30T1621:** #361 (ADR 0018, cakupan kotak masuk di SQL) dan #353 (ADR 0019: preferensi di `localStorage` WAJIB lewat `auth/userStorage.ts`) ditutup.
 - **Run 2026-12-30T1811:** **#367 ditutup** (#369 `3fbe88a`, ADR 0019 §3): saved view di server (`saved_views`, migrasi `0030`, `/api/v1/views`, maks. 50, tak diaudit,
   izin `view` via `meta.service.authorize_model`). Gitleaks positif palsu → tulis ulang baris, bukan `.gitleaksignore`. Sisa #21: view bersama (PO), aksi massal filter, keyset.
 - **Run 2026-12-30T1941:** **#365 ditutup** (#371 `9528cff`, ADR 0019): perusahaan aktif di browser per pengguna dan tenant; satu `shellKey` di `App.tsx`.
@@ -75,9 +72,7 @@
   `platform_create_tenant`) dan web #386 `4577740` (`/signup`). Tertutup kecuali `SIGNUP_ENABLED`; `SIGNUP_EMAILS_PER_DAY` di bawah kuota penyedia email. Template email yang bisa dipicu tanpa akun: `register_template(yields=True)`.
 - **Run 2026-12-30T2357:** **#384 ditutup** (#388 `a299c3e`, PO, ADR 0022): akun yang emailnya belum terbukti diambil alih lewat `restart_account` (reset dan pendaftaran); `has_account` null
   untuk tautan salinan; Trial 20 undangan/hari. **#383 ditutup** (#391 `414c118`, ADR 0017). **#380 ditutup** (#390 `ba95b0e`): batas tunggu uji web hanya di `test-setup.ts` dan `vitest.config.ts`.
-- **Run 2026-12-31T0038:** **#389 ditutup** (#394 `91cce28`, ADR 0022): email undangan semua tenant Trial dibatasi bersama (`TRIAL_INVITE_EMAILS_PER_DAY`), lewat itu pakai tautan.
-  **#350 ditutup** (#396 `1d04216`, ADR 0019 §2, §5): metadata `personal: true` (`__audit_personal__`, field kustom `personal`); nilainya tidak ditulis ke penyimpanan browser.
-  **#393 ditutup** (#398 `7810f3e`, ADR 0006): email reset maks. 5/hari per kotak surat; perubahan akun sendiri lewat `_own_user_locked` (kunci + cek sesi).
+- **Run 2026-12-31T0038:** #389 (ADR 0022), #350 (ADR 0019: metadata `personal: true` tidak ditulis ke penyimpanan browser), #393 (ADR 0006: ubah akun sendiri lewat `_own_user_locked`) ditutup.
 - **Run 2026-12-31T0114:** **#397 ditutup** (#403 `f23ffa5`, ADR 0017 §6): email notifikasi 50/hari per kotak surat, 5 per tenant Trial, 10 semua Trial; `EventType.from_platform` bebas; `within_rate` untuk job.
   Kuota 100/hari: pendaftaran 40, undangan Trial 20, notifikasi Trial 10, reset belum terbukti 10. **#400 ditutup** (#404 `801e272`, ADR 0022). **#339 ditutup** (#401 `d82e2c6`, ADR 0009): `records/imageSize.ts`.
 - **Run 2026-12-31T0219:** **#323 ditutup** (#409 `e1081a5`, ADR 0013 §5, migrasi `0032`): tabel pengaturan ber-FK CASCADE ke company/cabang/gudang, didaftarkan di `SETTINGS`
@@ -103,12 +98,14 @@
   **#260 ditutup** (#451 `e004fe9`, ADR 0008): aktor tanpa kode tetap harus aktif; `create_role`/`update_role`/`set_role_permissions` mensyaratkan izinnya di service; tulis `/iam/*` 60/menit/pengguna (lintas tenant),
   kecuali suspend member & cabut undangan (pencabutan akses tak boleh 429).
 - **Run 2027-01-02T0511:** **#421 ditutup** (#454 `72ff079`, migrasi `0039`, ADR 0023 §3): `products.product_unit`, barcode unik lintas produk dan satuannya (trigger), konversi lewat `products/conversion.py`;
-  generator: `unique_together` (semua fieldnya wajib isi). **#425 bagian 1** = PR #455 (migrasi `0040`).
+  generator: `unique_together` (semua fieldnya wajib isi).
+  **#425 bagian 1** (#455 `a0e9df3`, migrasi `0040`, ADR 0023 §4): jurnal hanya lewat `JournalService.post/reverse` (tanpa commit; akses perusahaan dan cabang tugas pemanggil), peran akun `AccountRoleService`; trigger menolak
+  jurnal timpang atau perubahan jurnal terposting. Butuh seri `accounting.journal` buatan admin. **#427 PR-1** (#456 `6433008`, **ADR 0024**): dokumen + baris satu flush lewat `ModelUI(lines=LinesUI(...))`, kait `prepare_lines`.
 - **#165 ADR 0020 Diterima** (PO 25 Des): Trial 30 hr (PO 26 Des, migrasi `0021`; awalnya 14)/5 user/1 co/2 cab/2 gdg/200 MB; tenant lama `business`; audit lihat 90 hr,
   simpan fisik min 1 thn; baca-saja +profil/password/MFA/paket; arsip 30 hr→purge manual; user suspend tak dihitung. Tugas 1–7, 8A, 9, 10A, 10B selesai (`lifecycle` belum terjadwal: butuh secret owner → PO). 8B, 11 belum ada issue. Job partisi audit (8) tak mendesak (partisi s.d. 2028-12; butuh jalur owner).
 ## Berikutnya (urutan)
 0. Pekerja job (`get_job_runner`) belum ada di deployment: pengingat, purge, dan GC hanya mengantre (#248 butir 3, #247).
-1. **Fase 2:** #425 jurnal dan service posting (belum `status:ready`; termasuk sisa #424: akun terpakai, periode tertutup, penutup tahunan), lalu #427 dokumen dengan baris, #426 pajak, #421 satuan produk, #439 impor bertingkat, #445 R1 (PO).
+1. **Fase 2:** #427 PR-2 generator `lines` (ADR 0024 §5; wajib `max_digits`), lalu PR-3 jurnal manual (#425 bagian 2), PR-4/5 web; sesudahnya #426 pajak, jurnal penutup tahunan (#425 bagian 3), #439 impor bertingkat, #458, #457, #445 R1 (PO).
    Fase 1: #26 sisa (template industri dan data contoh; panduan selesai #446), #25 backup, #21 sisa (view bersama: PO), #247 butir 4 + #248 butir 3 (penjadwalan GC/purge, menunggu pekerja job). **Menunggu PO:** #441 (izin role bawaan Finance), #414.
    Lalu 8B job `audit.prune_partitions` (jalur owner; tak mendesak s.d. 2027). Penulis IAM baru WAJIB `_serialize_authz_changes` pertama (ADR 0008);
    penambahan record ber-kuota hanya lewat repository/`ensure_capacity` (guard flush menolak selain itu, ADR 0020 §5 + catatan #217).
