@@ -21,7 +21,12 @@ from app.framework.approval import reopen_on_change
 from app.framework.custom_fields.errors import NotFilterable
 from app.framework.custom_fields.service import CustomFieldService
 from app.framework.custom_fields.visibility import FieldAudience
-from app.framework.document_lines import DocumentLines, LineSet, quantized
+from app.framework.document_lines import (
+    DocumentLines,
+    LineSet,
+    out_of_range,
+    quantized,
+)
 from app.framework.documents import document_owners, lock_documents_of
 from app.framework.errors import (
     CodeConflict,
@@ -307,7 +312,9 @@ class ResourceService[T: BaseRecord, C: BaseModel, U: BaseModel]:
         self, values: dict[str, Any], lines: list[dict[str, Any]], record: T | None
     ) -> None:
         """Dokumen berbaris (ADR 0024): isi kolom `computed` di `lines` (keadaan akhir semua baris,
-        juga saat hanya kepala yang diubah) dan di `values`. Galat baris: `RecordLinesInvalid`.
+        juga saat hanya kepala yang diubah) dan di `values`. Semua kolom `ModelUI.computed` dan
+        `LinesUI.computed` datang kosong dan wajib diisi setiap kali (selain itu ValueError).
+        Galat baris: `RecordLinesInvalid`.
         Tidak boleh menambah, membuang, atau mengurutkan baris, dan tidak boleh mengubah `id` atau
         kolom rujukan (`FieldUI(ref=...)`), di baris maupun di `values`: rujukan sudah diperiksa
         sebelum kait ini, jadi perubahannya ditolak sebagai galat program (ValueError).
@@ -407,6 +414,10 @@ class ResourceService[T: BaseRecord, C: BaseModel, U: BaseModel]:
             await self.lines.check_references(lines, company_id)
             await self._prepare(values, lines, record)
         await self.validate(values, record)
+        # Hasil hitungan di kepala (`prepare_lines`/`validate`) yang tidak muat di kolomnya.
+        model = self.repository.model
+        if too_large := out_of_range(model, quantized(model, values)):
+            raise RecordFieldInvalid(too_large[0], "record.number_too_large")
 
     async def _prepare(self, values: dict[str, Any], lines: LineSet, record: T | None) -> None:
         """`prepare_lines`, dengan angka kepala sebulat kolomnya sebelum dan sesudahnya."""
@@ -418,10 +429,24 @@ class ResourceService[T: BaseRecord, C: BaseModel, U: BaseModel]:
 
         values.update(quantized(model, values))
         before = referenced()
+        computed = model.__ui__.computed  # type: ignore[attr-defined]
+        for column in computed:
+            values.pop(column, None)
         await self.prepare_lines(values, lines.rows, record)
         if referenced() != before:
             raise ValueError("prepare_lines must not change reference columns")
+        if unset := [c for c in computed if values.get(c) is None]:
+            raise ValueError(f"prepare_lines must set computed columns: {unset}")
         values.update(quantized(model, values))
+        assert self.lines is not None
+        line = self.lines.model
+        issues = [
+            LineIssue("record.number_too_large", index, column)
+            for index, row in enumerate(lines.rows)
+            for column in out_of_range(line, quantized(line, row))
+        ]
+        if issues:
+            raise RecordLinesInvalid(issues)
 
     def _attach(self, lines: LineSet | None) -> dict[str, Any]:
         """Argumen tambahan repository; kosong bagi sumber daya tanpa baris."""

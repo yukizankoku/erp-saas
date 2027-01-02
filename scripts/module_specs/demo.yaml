@@ -14,9 +14,9 @@ resources:
     plural: orders
     label: {id: Pesanan, en: Order}
     numbering: true  # kode kosong = nomor otomatis dari seri `demo.order`
+    title: code  # pesanan tidak punya nama: hanya boleh bila ada `lines`
     approval: {amount: total}  # bisa diajukan; syarat alur `amount` = total
     fields:
-      - {name: name, type: text, required: true, personal: false, label: {id: Nama, en: Name}}
       # Kontak dibatasi per cabang, jadi perujuknya juga butuh cabang.
       - {name: contact_id, type: ref, required: true, ref: contacts.contact, label: {id: Kontak, en: Contact}}
       - {name: branch_id, type: ref, ref: org.branch, label: {id: Cabang, en: Branch}}
@@ -29,10 +29,22 @@ resources:
           store: {id: Toko, en: Store}
           online: {id: Daring, en: Online}
       - {name: reference, type: text, max: 40, unique: true, personal: false, label: {id: Referensi, en: Reference}}
-      - {name: total, type: money, min: 0, label: {id: Total, en: Total}}
+      - {name: total, type: money, computed: true, label: {id: Total, en: Total}}
+      - {name: deposit, type: money, min: 0, label: {id: Uang muka, en: Deposit}}
       - {name: quantity, type: quantity, label: {id: Jumlah, en: Quantity}}
       - {name: rate, type: rate, above: 0, label: {id: Kurs, en: Rate}}
-      - {name: lines, type: integer, label: {id: Baris, en: Lines}}
+      - {name: parcels, type: integer, label: {id: Koli, en: Parcels}}
       - {name: due, type: date, label: {id: Jatuh tempo, en: Due}}
       - {name: is_urgent, type: bool, label: {id: Mendesak, en: Urgent}}
       - {name: notes, type: long_text, max: 2000, personal: true, label: {id: Catatan, en: Notes}}
+    lines:
+      label: {id: Baris pesanan, en: Order lines}
+      min: 1  # diperiksa saat diajukan, bukan saat menyimpan draft
+      max: 200
+      totals: [amount]
+      fields:
+        - {name: product_id, type: ref, required: true, ref: products.product, label: {id: Produk, en: Product}}
+        - {name: quantity, type: quantity, above: 0, required: true, label: {id: Jumlah, en: Quantity}}
+        - {name: price, type: money, min: 0, required: true, label: {id: Harga, en: Price}}
+        - {name: amount, type: money, computed: true, label: {id: Nilai, en: Amount}}
+        - {name: note, type: text, max: 200, personal: false, label: {id: Keterangan, en: Note}}

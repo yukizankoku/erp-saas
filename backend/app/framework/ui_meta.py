@@ -121,6 +121,8 @@ class LinesUI:
     max: int = MAX_LINES
     totals: tuple[str, ...] = ()
     balanced: bool = False
+    # Kolom yang hanya diisi `prepare_lines`: dikosongkan sebelum kait, wajib terisi sesudahnya.
+    computed: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -142,6 +144,7 @@ class ModelUI:
     small: bool = False  # tabel kecil per tenant: sort/filter tanpa indeks diizinkan
     small_reason: str = ""
     lines: LinesUI | None = None
+    computed: tuple[str, ...] = ()  # kolom kepala seperti `LinesUI.computed`; hanya dengan `lines`
 
 
 def lines_of(model: type) -> LinesUI | None:
@@ -437,6 +440,36 @@ def build_meta(key: str, permissions: frozenset[str]) -> dict[str, Any]:
     return _build(ui, model, permissions)
 
 
+def _lines_meta(ui: ModelUI, permissions: frozenset[str]) -> dict[str, Any] | None:
+    """`ModelMeta.lines` (ADR 0024 §4): field baris berbentuk sama dengan field kepala."""
+    spec = ui.lines
+    if spec is None:
+        return None
+    model = record_models()[spec.table]
+    line = ModelUI(
+        key=f"{ui.key}.lines",  # kunci i18n `field.<key>.lines.<nama>`
+        read_schema=spec.read_schema,
+        create_schema=spec.input_schema,
+        update_schema=spec.input_schema,
+        endpoints=ui.endpoints,
+        title_field="id",
+        fields=spec.fields,
+    )
+    return {
+        "labelKey": f"field.{ui.key}.lines",
+        "fields": [
+            meta
+            for name in exposed_fields(line, model)
+            if name not in ("id", "position")
+            and (meta := _field_meta(line, model, name, permissions)) is not None
+        ],
+        "min": spec.min,
+        "max": spec.max,
+        "totals": list(spec.totals),
+        "balanced": spec.balanced,
+    }
+
+
 def _build(ui: ModelUI, model: type, permissions: frozenset[str]) -> dict[str, Any]:
     fields = [
         f
@@ -458,6 +491,8 @@ def _build(ui: ModelUI, model: type, permissions: frozenset[str]) -> dict[str, A
     }
     if (wf := _workflow_meta(ui, model, permissions)) is not None:
         out["workflow"] = wf
+    if (lines := _lines_meta(ui, permissions)) is not None:
+        out["lines"] = lines
     # Panel samping (ADR 0019 §4): hanya petunjuk UI, endpoint panel tetap memeriksa izin sendiri.
     if "core.audit.view" in permissions and not getattr(model, "__audit_disabled__", False):
         out["panels"] = [{"key": "audit"}]
@@ -488,7 +523,10 @@ def i18n_keys(ui: ModelUI, model: type) -> set[str]:
     """Semua kunci i18n yang dihasilkan `build_meta` (semua izin) — untuk meta-test katalog."""
     meta = _build(ui, model, _all_perms(ui))
     keys = {meta["labelKey"], meta["pluralLabelKey"]}
-    for f in meta["fields"]:
+    lines = meta.get("lines", {"fields": []})
+    if "labelKey" in lines:
+        keys.add(lines["labelKey"])
+    for f in (*meta["fields"], *lines["fields"]):
         keys.add(f["labelKey"])
         keys.update(o["labelKey"] for o in f.get("options", ()))
         if f.get("tab"):

@@ -12,7 +12,7 @@ dokumen berkali-kali dan bisa meninggalkan dokumen setengah tersimpan.
 ## Keputusan
 
 ### 1. Model, skema, dan pembaruan
-Bagian YAML dan hasil generate berlaku mulai PR-2; sisanya sudah berjalan di framework (PR-1).
+Framework (PR-1) dan generator (PR-2) sudah berjalan.
 
 **YAML** (satu set baris per dokumen; kuncinya selalu `lines`):
 ```yaml
@@ -32,7 +32,7 @@ Bagian YAML dan hasil generate berlaku mulai PR-2; sisanya sudah berjalan di fra
       - {name: quantity, type: quantity, above: 0, required: true, label: {id: Jumlah, en: Quantity}}
       - {name: amount, type: money, computed: true, label: {id: Nilai, en: Amount}}
 ```
-- `computed: true` (baru, hanya angka): ada di skema baca, tidak ada di skema tulis, `NOT NULL DEFAULT 0`, diisi kait server. Pada dokumen berbaris, field `approval.amount` WAJIB `computed`. Tanpa itu klien bisa mengirim total kecil untuk menghindari syarat persetujuan. Startup sudah menolak nominal persetujuan yang ada di schema tulis (PR-1).
+- `computed: true` (baru, hanya angka, hanya pada sumber daya ber-`lines`): ada di skema baca, tidak ada di skema tulis, `NOT NULL DEFAULT 0`, diisi kait server. Pada dokumen berbaris, field `approval.amount` WAJIB `computed`. Tanpa itu klien bisa mengirim total kecil untuk menghindari syarat persetujuan. Startup sudah menolak nominal persetujuan yang ada di schema tulis (PR-1).
 - Generator menolak: `lines` tanpa `approval` (penjaga §10 hanya mengenali dokumen ber-`__approval__` atau yang bisa terposting), `lines` bersama `parent`, `long_text`/`unique` di baris, ref baris ke data per cabang/gudang bila kepala dokumennya tidak punya dimensi itu, dan jumlah `max` teks × `max` baris > 500.000 karakter. `lines` menjadi nama field terlarang (`demo.yaml` memakainya sebagai integer: ganti nama).
 - **Hasil generate:** kelas `OrderLine`, tabel `<modul>_order_lines` (maks. 40 karakter), kolom `company_id`, `order_id`, `position`, dan field baris. FK komposit `(tenant_id, company_id, order_id)`, indeks `(tenant_id, order_id, position)` tidak unik (menukar urutan akan melanggar indeks unik). `OrderLine` tidak didaftarkan sebagai sumber daya: tanpa rute, izin, `__ui__`, `code`, atau lampiran sendiri. Induk: `__recycle_children__`.
 - **Pemeriksaan runtime** (juga untuk model tulisan tangan). `check_documents()` menolak deklarasi `lines` bila barisnya tidak ada di `__recycle_children__`, dokumennya tidak ber-`__approval__` atau tidak bisa terposting, tanpa kolom `position`, urutan kelasnya sebelum dokumennya, ber-`__plan_quota__`, punya anak sendiri, schema inputnya bukan `id` + kolom bisnis baris, atau `min`/`max` di luar 0-500. `register()` menolak kolom tenant FK baris yang bisa ditulis tanpa `FieldUI(ref=...)`, dan `check()` menolak rujukan baris ke data per cabang/gudang bila dokumennya tidak punya dimensi itu.
@@ -70,7 +70,7 @@ UPDATE per baris tidak bisa digabung selama `BaseRecord` memakai `version_id_col
 - **Kuota:** baris tidak dihitung. Model baris ber-`__plan_quota__` ditolak saat startup.
 - **Data pribadi:** `personal` tetap wajib dinyatakan di field teks dan masuk `__audit_personal__`. Nilainya tidak masuk draf browser.
 - **Field kustom pada baris:** ditunda. Kolomnya ada dari `BaseRecord`, tetapi input menolaknya.
-- **Recycle:** baris ikut hapus dan pulih bersama dokumennya. Baris yang dihapus sendiri tidak ikut pulih. Model baris hasil generate memakai `__recyclable__ = True` tanpa `__recycle_permissions__`: tidak tampil di Recycle Bin, tetapi dibersihkan job retensi (perlu uji). Jurnal tidak, karena role aplikasi tanpa DELETE. Memulihkan dokumen masih beberapa query per baris; ukur di PR-2.
+- **Recycle:** baris ikut hapus dan pulih bersama dokumennya. Baris yang dihapus sendiri tidak ikut pulih. Model baris hasil generate memakai `__recyclable__ = True` tanpa `__recycle_permissions__`: tidak tampil di Recycle Bin, tetapi dibersihkan job retensi. Jurnal tidak, karena role aplikasi tanpa DELETE. Memulihkan dokumen masih beberapa query per baris (angka di §6).
 - **Persetujuan:** `approved` yang barisnya berubah kembali ke `draft` (`reopen_on_change`), pengubahnya masuk `approval_editors`. `pending` = 409, terposting = 422. Semua sudah dijaga §10.
 - **Hapus rujukan:** `used_by` ikut memeriksa `LinesUI.fields` semua sumber daya terdaftar dan melaporkan jenis dokumennya. Tanpa ini produk yang dipakai baris pesanan bisa dihapus. Dokumen yang tidak terdaftar sebagai sumber daya (jurnal, PR-3) belum ikut diperiksa.
 - **Ekspor:** kepala saja dulu. **Impor:** rute dan izin `import` tidak dibuat untuk dokumen berbaris; tempel dari Excel menutup kebutuhan awal. Keduanya perlu issue lanjutan (lihat Hal yang ditunda).
@@ -102,15 +102,41 @@ Bentuk `loc`-nya sama dengan galat Pydantic, jadi web cukup satu pembaca. Kode j
 | PR | Lingkup | Keadaan |
 |---|---|---|
 | 1. Framework | `framework/document_lines.py`, jalur simpan `ResourceService`/`TenantRepository`, `used_by`, label, `LinesUI`, `check_documents` | selesai |
-| 2. Generator | `new_module.py`, `demo.yaml`, JSON meta, isolasi; `approval.amount` wajib `computed`; pulih dan purge 200 baris | belum |
+| 2. Generator | `new_module.py`, `demo.yaml`, JSON meta, isolasi; `approval.amount` wajib `computed`; pulih dan purge 200 baris | selesai |
 | 3. Jurnal manual | `modules/accounting`: `LinesUI`, draft dan posting, izin | belum |
 | 4. Web: logika murni | angka, tempel dari Excel, penggabungan baris, peta galat | belum |
 | 5. Web: `LinesEditor` | komponen isian baris, keyboard, aksesibilitas | belum |
 | 6. Riwayat dan draf | riwayat baris di `HistoryPanel`, draf `sessionStorage` | belum |
 
-**Wajib dikerjakan di PR-2:**
-- Batas digit (`max_digits`) di schema baris dan pada hasil hitungan, supaya angka terlalu besar menjadi 422 per baris, bukan galat database.
-- Impor memakai jalur simpan ini tanpa `loc` per baris; galat baris perlu dipetakan ke baris berkas.
+### 6. Catatan pelaksanaan PR-2
+- **Angka terlalu besar.** Input sudah aman sejak sebelumnya: generator memasang `max_digits` dan `decimal_places` (kepala dan baris), dan Pydantic membatasi digit bulatnya. Modul yang sudah dirilis tidak perlu diubah. Hasil hitungan kait server diperiksa framework sebelum disimpan: 422 `record.number_too_large` di `body.lines.<i>.<kolom>` atau `body.<field>`.
+- **Impor.** Dokumen berbaris tidak mendapat rute maupun izin impor, jadi pemetaan galat baris ke baris berkas belum diperlukan. Dikerjakan bersama impor dokumen (Hal yang ditunda).
+- **Tambahan di luar rancangan awal:**
+  - `computed` menolak `required`, `min`, `above`, dan `example`: kolomnya bermula 0.
+  - Nama field baris `position` dan `<dokumen>_id` terlarang; nama sumber daya `<dokumen>_line` ditolak.
+  - Batas 500.000 karakter hanya menghitung field `text`.
+  - Ref baris ke `org.branch`/`org.warehouse` juga mensyaratkan dimensi itu di kepala, sama dengan `check()`.
+  - Model baris memakai `__document_links__` untuk kolom rujukannya, supaya boleh menunjuk dokumen lain.
+  - `ModelMeta.lines` juga memuat `labelKey` (`field.<key>.lines`). Field barisnya memakai kunci `field.<key>.lines.<nama>`.
+- **Kolom `computed` dijaga saat runtime** (hasil review keamanan). Framework mengenalnya dari deklarasi `ModelUI.computed` dan `LinesUI.computed`, bukan menebak:
+  - Nilai lamanya dikosongkan sebelum `prepare_lines`; kolom yang belum terisi sesudahnya = `ValueError` yang menyebut kolomnya, dan tidak ada yang tersimpan. Hasil hitungan yang sama tidak menaikkan versi.
+  - Startup menolak: service tanpa override `prepare_lines`, `computed` tanpa `lines` (generator juga menolak), kolom `computed` di schema tulis, dan nominal persetujuan dokumen berbaris yang tidak dideklarasikan `computed`.
+  - Kerangka service hasil generate berisi `prepare_lines` yang melempar `NotImplementedError` sampai diisi.
+  - Jaminan "terisi" tidak membuktikan rumusnya benar; itu tetap diperiksa di review modul.
+- **Izin per field pada baris** (`read_perm`/`write_perm`) ditolak saat startup: hanya metadata yang menyaringnya, bukan API.
+- **Angka hasil kait:** `int` dan `Decimal` diperiksa terhadap presisi kolom; `float` adalah galat program.
+- **Uji perilaku** atas modul hasil generate ada di `scripts/module_specs/demo_lines_test.py`, dijalankan `check_generator.sh`.
+
+**Terukur, 200 baris** (lewat HTTP, PostgreSQL lokal dengan RLS dan audit, modul `demo`):
+
+| Operasi | Waktu | Perintah SQL |
+|---|---|---|
+| Buat | 0,37 detik | 20 |
+| Hapus (ke Recycle Bin) | 0,16 detik | 214 |
+| Pulihkan | 0,76 detik | 1017 |
+| Purge | 0,69 detik | 618 |
+
+Pulih dan purge kira-kira 5 dan 3 perintah per baris, jadi pada 500 baris sekitar 2 detik, di atas anggaran tulis 800 ms. Keduanya jarang dipakai; dioptimalkan bila keluhan muncul.
 
 ## Konsekuensi
 - Jalur simpan semua modul berubah: `TenantRepository.create/update` punya argumen `attach` opsional, tanpa efek bila kosong.

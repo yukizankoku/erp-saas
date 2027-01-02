@@ -80,6 +80,7 @@ class ResourceRegistry:
                 raise ValueError(
                     f"{resource.key!r}: line {sorted(unchecked)} need FieldUI(ref=...)"
                 )
+        _check_computed(resource, schemas)
         if resource.ui.update_schema and "company_id" in resource.ui.update_schema.model_fields:
             raise ValueError(f"{resource.key!r}: company_id must not be updatable")
         if is_numbered(resource.model):  # seri penomoran berlaku per company
@@ -141,6 +142,30 @@ class ResourceRegistry:
             raise ValueError(f"{key}: inherited columns and {link!r} cannot be written by clients")
         if set(columns) != set(scope_columns(parent).values()) - {"company_id"}:
             raise ValueError(f"{key}: inherit every branch and warehouse column of its parent")
+
+
+def _check_computed(resource: Resource, schemas: tuple[Any, ...]) -> None:
+    """Kolom `computed` hanya terisi lewat `prepare_lines`; tanpa itu nilainya diam-diam tetap 0
+    (termasuk nominal persetujuan), jadi ditolak saat startup (ADR 0024)."""
+    from app.framework.resource import ResourceService  # lokal: impor melingkar
+
+    computed: tuple[str, ...] = getattr(resource.ui, "computed", ())
+    lines = lines_of(resource.model)
+    line_computed = lines.computed if lines else ()
+    if computed and lines is None:
+        raise ValueError(f"{resource.key!r}: `computed` needs `lines`")
+    if not (computed or line_computed):
+        return
+    if resource.service.prepare_lines is ResourceService.prepare_lines:
+        raise ValueError(f"{resource.key!r}: computed columns need a `prepare_lines` override")
+    targets = [(resource.model, computed, schemas)]
+    if lines is not None:
+        targets.append((record_models()[lines.table], line_computed, (lines.input_schema,)))
+    for model, names, inputs in targets:
+        if unknown := set(names) - {a.key for a in sa.inspect(model).column_attrs}:
+            raise ValueError(f"{resource.key!r}: computed {sorted(unknown)} are not columns")
+        if written := {n for s in inputs if s for n in s.model_fields} & set(names):
+            raise ValueError(f"{resource.key!r}: computed {sorted(written)} cannot be written")
 
 
 resources = ResourceRegistry()

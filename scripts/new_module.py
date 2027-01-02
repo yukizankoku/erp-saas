@@ -36,6 +36,9 @@ FieldType = Literal[
     "text", "long_text", "integer", "quantity", "money", "rate", "date", "bool", "select", "ref"
 ]
 DECIMALS = {"quantity": 6, "money": 4, "rate": 10}  # CLAUDE.md butir 5: tanpa float
+MAX_LINES = 500  # = `MAX_LINES` di app/framework/ui_meta.py (dijaga test)
+# Semua teks semua baris satu dokumen: body simpan dibatasi 1 MiB (ADR 0024 §2).
+MAX_LINE_TEXT = 500_000
 # Teks selalu wajib menyatakan `personal`; tipe lain hanya bila namanya lazim untuk data pribadi.
 PERSONAL_NAME = re.compile(
     r"(birth|lahir|dob|gender|sex|marital|religion|agama|blood|salary|gaji|wage|income|phone|nik"
@@ -46,6 +49,7 @@ RESERVED = {
     *("created_at", "created_by", "updated_at", "updated_by", "deleted_at", "deleted_by"),
     *("delete_batch_id", "is_posted", "nullable", "approval_status", "approval_context"),
     "approval_editors",
+    "lines",
 }
 # Rujukan yang juga dimensi scope: pengguna ber-scope cabang/gudang hanya melihat miliknya.
 SCOPE_REFS = {"org.branch": "branch", "org.warehouse": "warehouse"}
@@ -88,6 +92,7 @@ class FieldSpec(_Strict):
     min: int | None = Field(default=None, ge=-1_000_000_000, le=1_000_000_000)  # boleh sama
     above: int | None = Field(default=None, ge=-1_000_000_000, le=1_000_000_000)  # harus lebih
     personal: bool | None = None  # True = nilainya tidak ditulis ke log audit (ADR 0010 §6)
+    computed: bool = False  # diisi kait server: tidak ada di schema tulis (ADR 0024 §1)
 
     @model_validator(mode="after")
     def _consistent(self) -> Self:
@@ -109,6 +114,14 @@ class FieldSpec(_Strict):
                 raise ValueError(f"{self.name}: `min` and `above` are only for numbers")
             if self.min is not None and self.above is not None:
                 raise ValueError(f"{self.name}: use `min` or `above`, not both")
+        if self.computed:
+            if self.type != "integer" and self.type not in DECIMALS:
+                raise ValueError(f"{self.name}: `computed` is only for numbers")
+            # Kolomnya bermula 0: CHECK `min`/`above` atau isian wajib tidak bisa dijanjikan.
+            if self.required or self.min is not None or self.above is not None:
+                raise ValueError(f"{self.name}: `computed` excludes `required`, `min`, `above`")
+            if self.example is not None:
+                raise ValueError(f"{self.name}: a `computed` field has no `example`")
         if self.unique and self.personal:
             # 409/422 "sudah dipakai" memberi tahu bahwa nilai pribadi itu ada di data lain.
             raise ValueError(f"{self.name}: a personal field cannot be `unique`")
@@ -119,6 +132,36 @@ class FieldSpec(_Strict):
 
 class ApprovalOptions(_Strict):
     amount: Name | None = None  # field `money` yang dinilai sebagai nominal oleh syarat alur
+
+
+class LinesSpec(_Strict):
+    """Baris dokumen (ADR 0024): kelas `<SumberDaya>Line`, kunci `lines` di API."""
+
+    label: Label
+    min: int = Field(default=0, ge=0, le=MAX_LINES)  # diperiksa saat diajukan
+    max: int = Field(default=MAX_LINES, ge=1, le=MAX_LINES)
+    totals: tuple[Name, ...] = ()  # kolom yang dijumlahkan di kaki tabel web
+    fields: tuple[FieldSpec, ...] = Field(min_length=1, max_length=30)
+
+    @model_validator(mode="after")
+    def _consistent(self) -> Self:
+        names = [f.name for f in self.fields]
+        if len(set(names)) != len(names):
+            raise ValueError("lines: duplicate field names")
+        if "position" in names:
+            raise ValueError("lines: field name 'position' is reserved")
+        if bad := [f.name for f in self.fields if f.type == "long_text" or f.unique]:
+            raise ValueError(f"lines: {bad}: no `long_text` or `unique` in lines")
+        if all(f.computed for f in self.fields):
+            raise ValueError("lines: at least one field must be written by clients")
+        if self.min > self.max:
+            raise ValueError("lines: `min` is larger than `max`")
+        numbers = {f.name for f in self.fields if f.type == "integer" or f.type in DECIMALS}
+        if len(set(self.totals)) != len(self.totals) or not set(self.totals) <= numbers:
+            raise ValueError("lines: `totals` must be distinct numeric line fields")
+        if sum(f.max for f in self.fields if f.type == "text") * self.max > MAX_LINE_TEXT:
+            raise ValueError(f"lines: text `max` times `max` lines exceeds {MAX_LINE_TEXT}")
+        return self
 
 
 class ResourceSpec(_Strict):
@@ -136,6 +179,7 @@ class ResourceSpec(_Strict):
     # menunjuk field terakhir.
     unique_together: tuple[tuple[Name, ...], ...] = ()
     fields: tuple[FieldSpec, ...] = Field(min_length=1, max_length=60)
+    lines: LinesSpec | None = None
 
     @model_validator(mode="after")
     def _consistent(self) -> Self:
@@ -143,8 +187,16 @@ class ResourceSpec(_Strict):
         if len(set(names)) != len(names):
             raise ValueError(f"{self.name}: duplicate field names")
         title = next((f for f in self.fields if f.name == self.title), None)
-        if title is None or title.type != "text" or not title.required:
+        if self.title == "code":
+            if self.lines is None:
+                raise ValueError(f"{self.name}: title `code` is only allowed with `lines`")
+        elif title is None or title.type != "text" or not title.required:
             raise ValueError(f"{self.name}: title {self.title!r} must be a required text field")
+        if self.lines is not None:
+            self._check_lines(self.lines)
+        elif any(f.computed for f in self.fields):
+            # Satu-satunya kait hitung adalah `prepare_lines`.
+            raise ValueError(f"{self.name}: `computed` needs `lines`")
         for group in self.unique_together:
             if len(group) < 2 or len(set(group)) != len(group) or not set(group) <= set(names):
                 raise ValueError(f"{self.name}: `unique_together` needs two or more of its fields")
@@ -169,6 +221,18 @@ class ResourceSpec(_Strict):
         if len(set(scoped)) != len(scoped):
             raise ValueError(f"{self.name}: at most one field may point to each of {scoped}")
         return self
+
+    def _check_lines(self, lines: LinesSpec) -> None:
+        # Penjaga isi dokumen hanya mengenali dokumen ber-persetujuan atau yang bisa terposting.
+        if self.approval is None:
+            raise ValueError(f"{self.name}: `lines` needs `approval`")
+        if self.parent is not None:
+            raise ValueError(f"{self.name}: `lines` cannot be combined with `parent`")
+        if f"{self.name}_id" in {f.name for f in lines.fields}:
+            raise ValueError(f"{self.name}: line field {self.name}_id is reserved")
+        amount = self.approval.amount
+        if amount and not any(f.name == amount and f.computed for f in self.fields):
+            raise ValueError(f"{self.name}: with `lines`, approval amount must be `computed`")
 
     @property
     def cls(self) -> str:
@@ -224,6 +288,12 @@ class ModuleSpec(_Strict):
                     raise ValueError(f"{resource.name}: `unique_together` index name is too long")
             if resource.parent is not None:
                 self._check_parent(resource)
+            if resource.lines is not None:
+                if len(self.line_table(resource)) > 40:
+                    raise ValueError(f"table {self.line_table(resource)!r} is longer than 40")
+                name, tables = f"{resource.name}_line", {self.table(r) for r in self.resources}
+                if name in {r.name for r in self.resources} or self.line_table(resource) in tables:
+                    raise ValueError(f"{resource.name}: {name!r} is taken by its lines")
         return self
 
     def _check_parent(self, r: ResourceSpec) -> None:
@@ -258,6 +328,19 @@ class ModuleSpec(_Strict):
     def table(self, r: ResourceSpec) -> str:
         return r.plural if r.plural == self.module else f"{self.module}_{r.plural}"
 
+    def line_table(self, r: ResourceSpec) -> str:
+        return f"{self.module}_{r.name}_lines"
+
+    def tables(self) -> list[str]:
+        out = [self.table(r) for r in self.resources]
+        return out + [self.line_table(r) for r in self.resources if r.lines]
+
+    def all_fields(self) -> list[FieldSpec]:
+        """Field kepala dan baris semua sumber daya."""
+        return [
+            f for r in self.resources for f in (*r.fields, *(r.lines.fields if r.lines else ()))
+        ]
+
     def key(self, r: ResourceSpec) -> str:
         return f"{self.module}.{r.name}"
 
@@ -287,6 +370,11 @@ def _tuple(values: Iterable[str]) -> str:
     return "(" + "".join(f"{v!r}, " for v in values) + ")"
 
 
+def _literal(values: tuple[str, ...]) -> str:
+    """Tuple tanpa koma penutup: ruff menuliskannya satu baris bila muat."""
+    return "(" + ", ".join(repr(v) for v in values) + ")"
+
+
 def _column(f: FieldSpec) -> tuple[str, str]:
     """(anotasi, `mapped_column(...)`) SQLAlchemy."""
     python, sql = {
@@ -298,11 +386,13 @@ def _column(f: FieldSpec) -> tuple[str, str]:
         "select": ("str", "String(30)"),
         "ref": ("UUID", ""),
     }.get(f.type, ("Decimal", f"Numeric(20, {DECIMALS.get(f.type, 0)})"))
-    optional = not f.required and f.type != "bool"
+    optional = not f.required and f.type != "bool" and not f.computed
     annotation = f"{python} | None" if optional else python
     if f.type == "ref":
         return annotation, f"tenant_fk_column(nullable={optional})"
     default = ', server_default=text("false")' if f.type == "bool" else ""
+    if f.computed:
+        default = ', server_default=text("0")'
     return annotation, f"mapped_column({sql}{default})"
 
 
@@ -344,7 +434,7 @@ def _read(f: FieldSpec) -> str:
     python = {"integer": "int", "date": "date", "bool": "bool", "ref": "UUID"}.get(
         f.type, "DecimalStr" if f.type in DECIMALS else "str"
     )
-    optional = " | None" if not f.required and f.type != "bool" else ""
+    optional = " | None" if not f.required and f.type != "bool" and not f.computed else ""
     label = f"\n    {f.name}_label: str | None = None" if f.type == "ref" else ""
     return f"    {f.name}: {python}{optional}{label}"
 
@@ -357,7 +447,7 @@ def _read_lines(spec: ModuleSpec, r: ResourceSpec) -> list[str]:
 def render_schemas(spec: ModuleSpec) -> str:
     out = [
         HEADER + "from datetime import date\nfrom typing import Literal\nfrom uuid import UUID\n",
-        "from pydantic import Field\n",
+        "from pydantic import BaseModel, ConfigDict, Field\n",
         "from app.framework.resource_schemas import (CleanInput, CustomFieldsIn, DecimalIn, "
         "DecimalStr, ListPage, PatchInput, RecordRead)\n",
     ]
@@ -367,14 +457,26 @@ def render_schemas(spec: ModuleSpec) -> str:
         if r.numbering:
             code = f"str | None = Field(default=None, {limits})"
         company = "    company_id: UUID\n" if r.in_company else ""
-        nullable = [f.name for f in r.fields if not f.required and f.type != "bool"]
+        written = [f for f in r.fields if not f.computed]
+        nullable = [f.name for f in written if not f.required and f.type != "bool"]
         link = spec.parent_column(r)  # rincian tidak pindah induk
-        editable = [f for f in r.fields if f.name != link]
+        editable = [f for f in written if f.name != link]
+        create_lines = update_lines = detail = ""
+        if r.lines:
+            out.append(_line_schemas(r, r.lines))
+            many, limit = f"list[{r.cls}LineIn]", f"max_length={r.lines.max}"
+            create_lines = f"\n    lines: {many} = Field(default_factory=list, {limit})"
+            update_lines = f"\n    lines: {many} | None = Field(default=None, {limit})"
+            detail = f"""
+
+class {r.cls}Detail({r.cls}Read):
+    lines: list[{r.cls}LineRead] = Field(default_factory=list)
+"""
         out.append(f"""
 class {r.cls}Create(CleanInput):
 {company}    code: {code}
-{chr(10).join(_input(f, patch=False) for f in r.fields)}
-    custom_fields: CustomFieldsIn = Field(default_factory=dict)
+{chr(10).join(_input(f, patch=False) for f in written)}
+    custom_fields: CustomFieldsIn = Field(default_factory=dict){create_lines}
 
 
 class {r.cls}Update(PatchInput):
@@ -382,7 +484,7 @@ class {r.cls}Update(PatchInput):
 
     code: str | None = Field(default=None, {limits})
 {chr(10).join(_input(f, patch=True) for f in editable)}
-    custom_fields: CustomFieldsIn | None = None
+    custom_fields: CustomFieldsIn | None = None{update_lines}
 
 
 class {r.cls}Read(RecordRead):
@@ -392,43 +494,30 @@ class {r.cls}Read(RecordRead):
 
 class {r.cls}Page(ListPage):
     items: list[{r.cls}Read]
-""")
+{detail}""")
     return "\n".join(out)
 
 
-def _model(spec: ModuleSpec, r: ResourceSpec, targets: dict[str, Target]) -> str:
-    key, table = spec.key(r), spec.table(r)
-    fields = (*r.fields, *spec.inherited(r))
-    refs = [f for f in fields if f.ref is not None]
-    company = ["company_id"] if r.in_company else []
-    prefix = ", ".join(repr(c) for c in ["tenant_id", *company])
-    named = "_".join(["tenant_id", *company])
-    scope = {"company": "company_id"} if r.in_company else {}
-    scope |= {SCOPE_REFS[f.ref]: f.name for f in refs if f.ref in SCOPE_REFS}
-    ui = {"company_id": 'FieldUI(ref="org.company")'} if r.in_company else {}
-    ui |= {f.name: f'FieldUI(ref="{f.ref}")' for f in refs}
-    ui |= {f.name: 'FieldUI(widget="textarea")' for f in fields if f.type == "long_text"}
-    ui |= {f.name: 'FieldUI(type="money")' for f in fields if f.type == "money"}
-    args = [f'custom_fields_gin("{table}")']
-    if r.in_company:
-        args.append('tenant_fk("companies", "company_id", ondelete="RESTRICT")')
-        args.append('UniqueConstraint("tenant_id", "company_id", "id")')  # target FK satu company
-    args.append(
-        f'Index("uq_{table}_{named}_code", {prefix}, "code", unique=True, '
-        "postgresql_where=NOT_DELETED)"
-    )
-    for f in refs:
-        target = targets[str(f.ref)]
-        if target.in_company:
-            columns = ("tenant_id", "company_id", "id")
-            args.append(
-                f'ForeignKeyConstraint(["tenant_id", "company_id", "{f.name}"], '
-                f"{[f'{target.table}.{c}' for c in columns]!r}, "
-                f'name="fk_{table}_{f.name}", ondelete="RESTRICT")'
-            )
-        else:
-            args.append(f'tenant_fk("{target.table}", "{f.name}", ondelete="RESTRICT")')
-        args.append(f'Index("ix_{table}_{f.name}", {prefix}, "{f.name}")')
+def _line_schemas(r: ResourceSpec, lines: LinesSpec) -> str:
+    written = [_input(f, patch=False) for f in lines.fields if not f.computed]
+    return f"""
+class {r.cls}LineIn(CleanInput):
+    id: UUID | None = None
+{chr(10).join(written)}
+
+
+class {r.cls}LineRead(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: UUID
+    position: int
+{chr(10).join(_read(f) for f in lines.fields)}
+"""
+
+
+def _field_args(table: str, named: str, prefix: str, fields: Iterable[FieldSpec]) -> list[str]:
+    """CHECK dan indeks unik per field."""
+    args = []
     for f in fields:
         if f.type == "select":
             allowed = ", ".join(f"'{o}'" for o in f.options)
@@ -443,6 +532,115 @@ def _model(spec: ModuleSpec, r: ResourceSpec, targets: dict[str, Target]) -> str
                 f'Index("uq_{table}_{named}_{f.name}", {prefix}, "{f.name}", unique=True, '
                 "postgresql_where=NOT_DELETED)"
             )
+    return args
+
+
+def _ref_args(
+    table: str, prefix: str, refs: Iterable[FieldSpec], targets: dict[str, Target]
+) -> list[str]:
+    args = []
+    for f in refs:
+        target = targets[str(f.ref)]
+        if target.in_company:
+            columns = ("tenant_id", "company_id", "id")
+            args.append(
+                f'ForeignKeyConstraint(["tenant_id", "company_id", "{f.name}"], '
+                f"{[f'{target.table}.{c}' for c in columns]!r}, "
+                f'name="fk_{table}_{f.name}", ondelete="RESTRICT")'
+            )
+        else:
+            args.append(f'tenant_fk("{target.table}", "{f.name}", ondelete="RESTRICT")')
+        args.append(f'Index("ix_{table}_{f.name}", {prefix}, "{f.name}")')
+    return args
+
+
+def _field_ui(fields: Iterable[FieldSpec]) -> dict[str, str]:
+    fields = tuple(fields)
+    ui = {f.name: f'FieldUI(ref="{f.ref}")' for f in fields if f.ref is not None}
+    ui |= {f.name: 'FieldUI(widget="textarea")' for f in fields if f.type == "long_text"}
+    return ui | {f.name: 'FieldUI(type="money")' for f in fields if f.type == "money"}
+
+
+def _dict(values: dict[str, str]) -> str:
+    return "{" + ", ".join(f"{k!r}: {v}" for k, v in values.items()) + "}"
+
+
+def _computed(fields: Iterable[FieldSpec], prefix: str = ", ", suffix: str = "") -> str:
+    names = _tuple(f.name for f in fields if f.computed)
+    return "" if names == "()" else f"{prefix}computed={names}{suffix}"
+
+
+def _columns(fields: Iterable[FieldSpec]) -> list[str]:
+    out = []
+    for f in fields:
+        annotation, column = _column(f)
+        out.append(f"    {f.name}: Mapped[{annotation}] = {column}")
+    return out
+
+
+def _personal(fields: Iterable[FieldSpec]) -> str:
+    if not (names := ", ".join(repr(f.name) for f in fields if f.personal)):
+        return ""
+    return f"\n    __audit_personal__: ClassVar[frozenset[str]] = frozenset({{{names}}})"
+
+
+def _line_model(spec: ModuleSpec, r: ResourceSpec, targets: dict[str, Target]) -> str:
+    assert r.lines is not None
+    table, parent, link = spec.line_table(r), spec.table(r), f"{r.name}_id"
+    fields = r.lines.fields
+    refs = [f for f in fields if f.ref is not None]
+    keys = ("tenant_id", "company_id", "id")
+    args = [
+        f'ForeignKeyConstraint(["tenant_id", "company_id", "{link}"], '
+        f"{[f'{parent}.{c}' for c in keys]!r}, "
+        f'name="fk_{table}_{link}", ondelete="RESTRICT")',
+        # Tidak unik: menukar urutan dua baris akan melanggarnya di tengah flush.
+        f'Index("ix_{table}_{link}", "tenant_id", "{link}", "position")',
+    ]
+    prefix, named = "'tenant_id', 'company_id'", "tenant_id_company_id"
+    args += _ref_args(table, prefix, refs, targets)
+    args += _field_args(table, named, prefix, fields)
+    columns = [
+        "    company_id: Mapped[UUID] = tenant_fk_column()",
+        f"    {link}: Mapped[UUID] = tenant_fk_column()",
+        "    position: Mapped[int] = mapped_column(Integer)",
+        *_columns(fields),
+    ]
+    marks = _personal(fields)
+    if refs:  # rujukan, bukan isi dokumen lain (`check_documents`)
+        marks += f"\n    __document_links__ = {_tuple(f.name for f in refs)}"
+    return f"""
+class {r.cls}Line(BaseRecord, Base):
+    __tablename__ = "{table}"
+    __recyclable__ = True{marks}
+    __scope_columns__: ClassVar[dict[str, str]] = {{"company": "company_id"}}
+    __table_args__ = ({", ".join(args)},)
+
+{chr(10).join(columns)}
+"""
+
+
+def _model(spec: ModuleSpec, r: ResourceSpec, targets: dict[str, Target]) -> str:
+    key, table = spec.key(r), spec.table(r)
+    fields = (*r.fields, *spec.inherited(r))
+    refs = [f for f in fields if f.ref is not None]
+    company = ["company_id"] if r.in_company else []
+    prefix = ", ".join(repr(c) for c in ["tenant_id", *company])
+    named = "_".join(["tenant_id", *company])
+    scope = {"company": "company_id"} if r.in_company else {}
+    scope |= {SCOPE_REFS[f.ref]: f.name for f in refs if f.ref in SCOPE_REFS}
+    ui = {"company_id": 'FieldUI(ref="org.company")'} if r.in_company else {}
+    ui |= _field_ui(fields)
+    args = [f'custom_fields_gin("{table}")']
+    if r.in_company:
+        args.append('tenant_fk("companies", "company_id", ondelete="RESTRICT")')
+        args.append('UniqueConstraint("tenant_id", "company_id", "id")')  # target FK satu company
+    args.append(
+        f'Index("uq_{table}_{named}_code", {prefix}, "code", unique=True, '
+        "postgresql_where=NOT_DELETED)"
+    )
+    args += _ref_args(table, prefix, refs, targets)
+    args += _field_args(table, named, prefix, fields)
     for group in r.unique_together:
         args.append(
             f'Index("{_unique_name(table, group)}", {prefix}, '
@@ -450,9 +648,7 @@ def _model(spec: ModuleSpec, r: ResourceSpec, targets: dict[str, Target]) -> str
         )
     columns_sql = ["    company_id: Mapped[UUID] = tenant_fk_column()"] if r.in_company else []
     columns_sql.append(f"    code: Mapped[str] = mapped_column(String({r.code_max}))")
-    for f in fields:
-        annotation, column = _column(f)
-        columns_sql.append(f"    {f.name}: Mapped[{annotation}] = {column}")
+    columns_sql += _columns(fields)
     marks = "\n    __numbered__ = True" if r.numbering else ""
     if r.approval is not None:
         args.append(f'Index("ix_{table}_approval_status", {prefix}, "approval_status")')
@@ -465,8 +661,17 @@ def _model(spec: ModuleSpec, r: ResourceSpec, targets: dict[str, Target]) -> str
             f'link="{spec.route(r)}?id={{id}}", label_column="code", '
             f"names={(r.label.id, r.label.en)!r})"
         )
-    if personal := ", ".join(repr(f.name) for f in r.fields if f.personal):
-        marks += f"\n    __audit_personal__: ClassVar[frozenset[str]] = frozenset({{{personal}}})"
+    marks += _personal(r.fields)
+    declared = ""
+    if r.lines:
+        marks += f"\n    __recycle_children__ = {_tuple([spec.line_table(r)])}"
+        declared = (
+            f"\n        lines=LinesUI(table={spec.line_table(r)!r}, "
+            f"input_schema=schemas.{r.cls}LineIn, read_schema=schemas.{r.cls}LineRead, "
+            f"fields={_dict(_field_ui(r.lines.fields))}, min={r.lines.min}, max={r.lines.max}, "
+            f"totals={_tuple(r.lines.totals)}{_computed(r.lines.fields)}),"
+        )
+        declared += _computed(r.fields, prefix="\n        ", suffix=",")
     if children := spec.children(r):
         tables = _tuple(spec.table(c) for c in children)
         marks += f"\n    __detail_children__ = {tables}"
@@ -501,7 +706,7 @@ class {r.cls}(BaseRecord, Base):
         searchable={lookups!r},
         sortable=("code",),
         filterable={_tuple([*company, *(f.name for f in refs), *status])},
-        fields={{{", ".join(f"{k!r}: {v}" for k, v in ui.items())}}},
+        fields={_dict(ui)},{declared}
     )
     __table_args__ = ({", ".join(args)},)
 
@@ -510,7 +715,7 @@ class {r.cls}(BaseRecord, Base):
 
 
 def render_models(spec: ModuleSpec, targets: dict[str, Target]) -> str:
-    used = {str(f.ref) for r in spec.resources for f in r.fields if f.ref is not None}
+    used = {str(f.ref) for f in spec.all_fields() if f.ref is not None}
     modules = {targets[key].module for key in used} | {"org"}
     imports = "".join(
         f"from app.modules.{m}{'.generated' if m in GENERATED else ''} import models as _{m}_models"
@@ -526,9 +731,12 @@ def render_models(spec: ModuleSpec, targets: dict[str, Target]) -> str:
         "from app.framework.approval import (ApprovalSpec, approval_editors_column, "
         "approval_status_column)\n"
         "from app.framework.record import (NOT_DELETED, BaseRecord, custom_fields_gin, tenant_fk, "
-        "tenant_fk_column)\nfrom app.framework.ui_meta import Endpoints, FieldUI, ModelUI\n"
+        "tenant_fk_column)\n"
+        "from app.framework.ui_meta import Endpoints, FieldUI, LinesUI, ModelUI\n"
         f"{imports}from app.modules.{spec.module}.generated import schemas\n"
         + "".join(_model(spec, r, targets) for r in spec.resources)
+        # Sesudah dokumennya (`_sort_key` = modul.NamaKelas) sudah dijamin nama `<Dokumen>Line`.
+        + "".join(_line_model(spec, r, targets) for r in spec.resources if r.lines)
     )
 
 
@@ -541,7 +749,9 @@ def render_controllers(spec: ModuleSpec) -> str:
         for r in spec.resources
     )
     schemas = ", ".join(
-        f"{r.cls}{part}" for r in spec.resources for part in ("Create", "Page", "Read", "Update")
+        f"{r.cls}{part}"
+        for r in spec.resources
+        for part in ("Create", "Page", "Read", "Update", *(("Detail",) if r.lines else ()))
     )
     out = [
         f"""{HEADER}from typing import Annotated
@@ -592,6 +802,8 @@ def _routes(spec: ModuleSpec, r: ResourceSpec) -> str:
     query = "".join(f"    {p}: UUID | None = None,\n" for p in parents)
     given = "".join(f", {p}={p}" for p in parents)
     match = "    match_active_company(access, body.company_id)\n" if r.in_company else ""
+    detail = f"{cls}Detail" if r.lines else f"{cls}Read"  # jawaban satu dokumen memuat barisnya
+    imports = "" if r.lines else _import_routes(key, one, many, path)
     return f"""
 @router.get("{path}", response_model={cls}Page)
 async def list_{many}(
@@ -607,21 +819,84 @@ async def list_{many}(
     return {cls}Page(**page_meta(result), items=items)
 
 
-@router.post("{path}", response_model={cls}Read, status_code=status.HTTP_201_CREATED)
+@router.post("{path}", response_model={detail}, status_code=status.HTTP_201_CREATED)
 async def create_{one}(
     body: {cls}Create,
     access: Annotated[AccessContext, _perm("{key}.create")],
     _module: Module,
     session: Session,
     response: Response,
-) -> {cls}Read:
+) -> {detail}:
 {match}    record = await {cls}Service(session).create(body, access=access)
-    (out,) = await read_records({cls}Read, [record], session, access)
+    (out,) = await read_records({detail}, [record], session, access)
     await session.commit()
     set_etag(response, out.version)
     return out
 
 
+{imports}@router.get("{path}/export", response_class=Response, responses=EXPORT_RESPONSES)
+@allow_when_archived
+async def export_{many}(
+    access: Annotated[AccessContext, _perm("{key}.export")],
+    _module: Module,
+    session: Session,
+    params: Params,
+    export: Export,
+{query}) -> Response:
+    out = await export_resource(session, access, "{key}", params, export{given})
+    await session.commit()  # event audit `export`
+    return out
+
+
+@router.get("{path}/{{{one}_id}}", response_model={detail})
+async def get_{one}(
+    {one}_id: UUID,
+    access: Annotated[AccessContext, _perm("{key}.view")],
+    _module: Module,
+    session: Session,
+    response: Response,
+) -> {detail}:
+    record = await {cls}Service(session).get({one}_id)
+    (out,) = await read_records({detail}, [record], session, access)
+    set_etag(response, out.version)
+    return out
+
+
+@router.patch("{path}/{{{one}_id}}", response_model={detail})
+async def update_{one}(
+    {one}_id: UUID,
+    body: {cls}Update,
+    access: Annotated[AccessContext, _perm("{key}.edit")],
+    _module: Module,
+    version: IfMatch,
+    session: Session,
+    response: Response,
+) -> {detail}:
+    record = await {cls}Service(session).update(
+        {one}_id, body, expected_version=version, access=access
+    )
+    (out,) = await read_records({detail}, [record], session, access)
+    await session.commit()
+    set_etag(response, out.version)
+    return out
+
+
+@router.delete("{path}/{{{one}_id}}", status_code=status.HTTP_204_NO_CONTENT)
+async def delete_{one}(
+    {one}_id: UUID,
+    _: Annotated[AccessContext, _perm("{key}.delete")],
+    _module: Module,
+    version: IfMatch,
+    session: Session,
+) -> Response:
+    await {cls}Service(session).soft_delete({one}_id, expected_version=version)
+    await session.commit()
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
+{_submit_route(key, detail, cls, one, path) if r.approval is not None else ""}"""
+
+
+def _import_routes(key: str, one: str, many: str, path: str) -> str:
+    return f"""\
 @router.get("{path}/import/template", response_class=Response, responses=TEMPLATE_RESPONSES)
 async def {one}_import_template(
     access: Annotated[AccessContext, _perm("{key}.import")],
@@ -652,71 +927,13 @@ async def import_{many}(
     return out
 
 
-@router.get("{path}/export", response_class=Response, responses=EXPORT_RESPONSES)
-@allow_when_archived
-async def export_{many}(
-    access: Annotated[AccessContext, _perm("{key}.export")],
-    _module: Module,
-    session: Session,
-    params: Params,
-    export: Export,
-{query}) -> Response:
-    out = await export_resource(session, access, "{key}", params, export{given})
-    await session.commit()  # event audit `export`
-    return out
+"""
 
 
-@router.get("{path}/{{{one}_id}}", response_model={cls}Read)
-async def get_{one}(
-    {one}_id: UUID,
-    access: Annotated[AccessContext, _perm("{key}.view")],
-    _module: Module,
-    session: Session,
-    response: Response,
-) -> {cls}Read:
-    record = await {cls}Service(session).get({one}_id)
-    (out,) = await read_records({cls}Read, [record], session, access)
-    set_etag(response, out.version)
-    return out
-
-
-@router.patch("{path}/{{{one}_id}}", response_model={cls}Read)
-async def update_{one}(
-    {one}_id: UUID,
-    body: {cls}Update,
-    access: Annotated[AccessContext, _perm("{key}.edit")],
-    _module: Module,
-    version: IfMatch,
-    session: Session,
-    response: Response,
-) -> {cls}Read:
-    record = await {cls}Service(session).update(
-        {one}_id, body, expected_version=version, access=access
-    )
-    (out,) = await read_records({cls}Read, [record], session, access)
-    await session.commit()
-    set_etag(response, out.version)
-    return out
-
-
-@router.delete("{path}/{{{one}_id}}", status_code=status.HTTP_204_NO_CONTENT)
-async def delete_{one}(
-    {one}_id: UUID,
-    _: Annotated[AccessContext, _perm("{key}.delete")],
-    _module: Module,
-    version: IfMatch,
-    session: Session,
-) -> Response:
-    await {cls}Service(session).soft_delete({one}_id, expected_version=version)
-    await session.commit()
-    return Response(status_code=status.HTTP_204_NO_CONTENT)
-{_submit_route(key, cls, one, path) if r.approval is not None else ""}"""
-
-
-def _submit_route(key: str, cls: str, one: str, path: str) -> str:
+def _submit_route(key: str, detail: str, cls: str, one: str, path: str) -> str:
     return f"""
 
-@router.post("{path}/{{{one}_id}}/submit", response_model={cls}Read)
+@router.post("{path}/{{{one}_id}}/submit", response_model={detail})
 async def submit_{one}(
     {one}_id: UUID,
     access: Annotated[AccessContext, _perm("{key}.edit")],
@@ -725,10 +942,10 @@ async def submit_{one}(
     session: Session,
     approvals: Approvals,
     response: Response,
-) -> {cls}Read:
+) -> {detail}:
     service = {cls}Service(session)
     outcome = await submit_record(service, approvals, {one}_id, expected_version=version)
-    (out,) = await read_records({cls}Read, [await service.get({one}_id)], session, access)
+    (out,) = await read_records({detail}, [await service.get({one}_id)], session, access)
     await commit_and_notify(approvals, outcome)
     set_etag(response, out.version)
     return out
@@ -770,7 +987,8 @@ def render_resources(spec: ModuleSpec) -> str:
         for r in spec.resources
     ]
     for r in spec.resources:
-        examples = {"code": "CTH"} | {f.name: e for f in r.fields if (e := example_of(f))}
+        written = [f for f in r.fields if not f.computed]
+        examples = {"code": "CTH"} | {f.name: e for f in written if (e := example_of(f))}
         out.append(
             f"\nresources.register(Resource({spec.key(r)!r}, {r.cls}Service, "
             f"{labels_of(spec, r)!r}, {examples!r}))\n"
@@ -793,16 +1011,25 @@ def render_repositories(spec: ModuleSpec) -> str:
 
 
 def render_permissions(spec: ModuleSpec) -> str:
-    menus = _tuple(r.name for r in spec.resources)
-    return f"""{HEADER}from app.core.iam.registry import registry
+    base = ("view", "create", "edit", "delete", "restore")
+    # Dokumen berbaris belum punya impor (ADR 0024 §2): izinnya pun tidak dibuat.
+    groups = [
+        ("_ACTIONS", (*base, "import", "export"), [r.name for r in spec.resources if not r.lines]),
+        ("_LINE_ACTIONS", (*base, "export"), [r.name for r in spec.resources if r.lines]),
+    ]
+    loops = "".join(
+        f"""
+{constant} = {_literal(actions)}
 
-_ACTIONS = ("view", "create", "edit", "delete", "restore", "import", "export")
-
-for _menu in {menus}:
+for _menu in {_tuple(menus)}:
     registry.register_menu(
-        "{spec.module}", _menu, actions=_ACTIONS, label_key=f"{spec.module}.{{_menu}}"
+        "{spec.module}", _menu, actions={constant}, label_key=f"{spec.module}.{{_menu}}"
     )
-""" + "".join(
+"""
+        for constant, actions, menus in groups
+        if menus
+    )
+    return f"{HEADER}from app.core.iam.registry import registry\n{loops}" + "".join(
         f'registry.register_menu("{spec.module}", "{p.name}", actions={_tuple(p.actions)}, '
         f'label_key="{spec.module}.{p.name}")\n'
         for p in spec.pages
@@ -820,7 +1047,7 @@ def render_manifest(spec: ModuleSpec) -> str:
         f'route="{f"/{m}/{p.route}".replace("_", "-")}", permission="{m}.{p.name}.view"),'
         for n, p in enumerate(spec.pages, len(spec.resources) + 1)
     )
-    needs = {str(f.ref).split(".")[0] for r in spec.resources for f in r.fields if f.ref} | {"org"}
+    needs = {str(f.ref).split(".")[0] for f in spec.all_fields() if f.ref} | {"org"}
     needs |= {"numbering"} if any(r.numbering for r in spec.resources) else set()
     needs |= {"approval"} if any(r.approval for r in spec.resources) else set()
     return f"""{HEADER}from app.core.modules.manifest import MenuItem, ModuleManifest
@@ -839,9 +1066,22 @@ manifest = ModuleManifest(
 
 def render_service(spec: ModuleSpec, r: ResourceSpec) -> str:
     base = f"app.modules.{spec.module}.generated"
+    computed = [f.name for f in r.fields if f.computed]
+    computed += [f"lines.{f.name}" for f in (r.lines.fields if r.lines else ()) if f.computed]
+    typing, hook = "", ""
+    if computed:
+        typing = "from typing import Any\n\n"
+        todo = f"{spec.key(r)}: isi {', '.join(computed)}"
+        hook = f"""
+    async def prepare_lines(
+        self, values: dict[str, Any], lines: list[dict[str, Any]], record: {r.cls} | None
+    ) -> None:
+        # WAJIB diisi: setiap kolom `computed`, di kepala (`values`) dan di setiap baris.
+        raise NotImplementedError({todo!r})
+"""
     return f'''"""Aturan bisnis {spec.key(r)}. Berkas ini milik Anda: generator tidak menimpanya."""
 
-from {base}.models import {r.cls}
+{typing}from {base}.models import {r.cls}
 from {base}.repositories import {r.cls}Repository
 from {base}.schemas import {r.cls}Create, {r.cls}Update
 from app.framework.resource import ResourceService
@@ -851,7 +1091,7 @@ class {r.cls}Service(ResourceService[{r.cls}, {r.cls}Create, {r.cls}Update]):
     """Kait: `validate(values, record)` sebelum simpan dan `before_delete(record)`."""
 
     repository = {r.cls}Repository
-'''
+{hook}'''
 
 
 def render_index(specs: list[ModuleSpec]) -> str:
@@ -900,6 +1140,13 @@ def i18n_keys(spec: ModuleSpec) -> dict[str, tuple[str, str]]:
         out |= {f"field.{key}.{n}": label for n, label in labels_of(spec, r).items()}
         for f in r.fields:
             out |= {f"enum.{key}.{f.name}.{o}": (v.id, v.en) for o, v in f.options.items()}
+        if r.lines:
+            pair = (r.lines.label.id, r.lines.label.en)
+            out |= {f"audit.entity.{spec.line_table(r)}": pair, f"field.{key}.lines": pair}
+            for f in r.lines.fields:
+                out[f"field.{key}.lines.{f.name}"] = (f.label.id, f.label.en)
+                prefix = f"enum.{key}.lines.{f.name}"
+                out |= {f"{prefix}.{o}": (v.id, v.en) for o, v in f.options.items()}
     for p in spec.pages:
         out |= {f"{prefix}{m}.{p.name}": (p.label.id, p.label.en) for prefix in ("menu.", "")}
     return out
@@ -972,6 +1219,19 @@ def limits_of(spec: ModuleSpec, r: ResourceSpec) -> frozenset[str]:
 
 def check_targets(spec: ModuleSpec, targets: dict[str, Target]) -> None:
     for r in spec.resources:
+        for f in r.lines.fields if r.lines else ():
+            if f.ref is None:
+                continue
+            where = f"{spec.key(r)}.lines.{f.name}"
+            if f.ref not in targets:
+                raise SystemExit(f"{where}: unknown reference target {f.ref!r}")
+            # Tanpa pengecualian `SCOPE_REFS`: sama dengan `ResourceRegistry.check()`.
+            limits = targets[f.ref].limited_by
+            if limits and not limits & limits_of(spec, r):
+                raise SystemExit(
+                    f"{where}: {f.ref!r} is limited by {sorted(limits)}; "
+                    "the document needs a field that points to the same branch or warehouse"
+                )
         for f in r.fields:
             if f.ref is None:
                 continue
@@ -1019,7 +1279,7 @@ def write_migration(backend: Path, spec: ModuleSpec) -> Path | None:
     now = datetime.now(UTC)
     revision = f"{int(max(ids)) + 1:04d}"
     path = versions / f"{now:%Y%m%d}_{revision}_module_{spec.module}.py"
-    args = [spec.module, revision, heads[0], ",".join(spec.table(r) for r in spec.resources)]
+    args = [spec.module, revision, heads[0], ",".join(spec.tables())]
     script = Path(__file__).with_name("module_migration.py")
     subprocess.run(  # noqa: S603  # argumen dari spesifikasi yang sudah divalidasi
         [sys.executable, str(script), str(path), *args], cwd=backend, check=True

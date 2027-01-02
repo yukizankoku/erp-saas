@@ -354,13 +354,16 @@ def _check_lines(document: Model, ui: Any, spec: LinesUI) -> None:
     managed |= {fk for _, fk in owners_of(line)}
     if "id" not in spec.input_schema.model_fields or written - (columns - managed):
         raise ValueError(f"{name}: input schema is `id` plus business columns of the line")
+    if any(f.read_perm or f.write_perm for f in spec.fields.values()):
+        # Hanya metadata yang menyaringnya: jawaban API tetap memuat dan menerima nilainya.
+        raise ValueError(f"{name}: read_perm/write_perm are not supported on line fields")
     if not 0 <= spec.min <= spec.max <= MAX_LINES:
         raise ValueError(f"{document.__name__}: lines need 0 <= min <= max <= {MAX_LINES}")
     # Nominal penentu alur persetujuan dihitung server; klien tidak boleh mengecilkannya.
     approval = spec_of(document)
     amount = approval.context.get("amount") if approval else None
     for schema in (ui.create_schema, ui.update_schema):
-        if amount and schema and amount in schema.model_fields:
+        if amount and (amount not in ui.computed or (schema and amount in schema.model_fields)):
             raise ValueError(
                 f"{document.__name__}.{amount}: the approval amount of a document with lines "
                 "must be computed, not written by clients"
