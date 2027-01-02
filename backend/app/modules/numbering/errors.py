@@ -21,6 +21,16 @@ class SeriesUnavailable(RecordError):
     status_code = 422
 
 
+class JournalSeriesMissing(SeriesUnavailable):
+    """Posting jurnal tanpa seri `accounting.journal` aktif."""
+
+    code = "accounting.series_missing"
+
+    def __init__(self, doc_type: str) -> None:
+        super().__init__(doc_type)
+        self.details = {"doc_type": doc_type}
+
+
 class SeriesExhausted(RecordError):
     """Terlalu banyak nomor berurutan sudah dipakai kode manual; pola perlu diganti."""
 

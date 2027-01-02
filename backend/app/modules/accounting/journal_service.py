@@ -31,14 +31,18 @@ from app.framework.errors import (
     CodeConflict,
     JournalAlreadyReversed,
     JournalSourcePosted,
+    LineIssue,
     RecordFieldInvalid,
+    RecordLinesInvalid,
     RecordNotFound,
+    RecordPostedLocked,
     RecordReferenceInvalid,
     VersionConflict,
 )
 from app.framework.plan_quota import prepare_quota_lock
 from app.framework.recycle import violation
 from app.framework.repository import FOREIGN_KEY_VIOLATION
+from app.framework.resource_registry import register_numbered_document
 from app.modules.accounting.account_roles import (
     ROLE_TYPES,
     ensure_postable,
@@ -48,10 +52,12 @@ from app.modules.accounting.account_roles import (
 from app.modules.accounting.locks import ACCOUNTS, company_lock
 from app.modules.accounting.models import Journal, JournalLine
 from app.modules.accounting.period_service import ensure_period_open
+from app.modules.numbering.errors import JournalSeriesMissing, SeriesUnavailable
 from app.modules.numbering.service import NumberingService
 from app.modules.org.services import CompanyService
 
 DOC_TYPE = "accounting.journal"  # seri penomoran
+register_numbered_document(DOC_TYPE)
 _STEP = Decimal("0.0001")
 _LIMIT = Decimal(10) ** 16  # NUMERIC(20,4)
 _SOURCE_MAX = 64
@@ -127,6 +133,32 @@ async def _all_or_nothing(session: AsyncSession) -> AsyncIterator[None]:
         raise
 
 
+def ensure_manual(journal: Journal) -> None:
+    """Jurnal dari modul lain (berasal) atau jurnal balik tidak diubah lewat jurnal manual."""
+    if journal.source_type is not None or journal.reversal_of_id is not None:
+        raise RecordFieldInvalid("journal_id", "accounting.journal_has_source")
+
+
+async def account_issues(
+    session: AsyncSession, company_id: UUID, rows: Sequence[tuple[int, UUID]]
+) -> list[LineIssue]:
+    """`rows` = (indeks baris, akun): akun harus ada di perusahaan ini dan bisa diposting."""
+    accounts = await find_accounts(session, company_id, {account for _, account in rows})
+    issues = []
+    for index, account_id in rows:
+        account = accounts.get(account_id)
+        if account is None:
+            reason = "record.reference_invalid"
+        elif account.is_group:
+            reason = "accounting.account_group"
+        elif account.is_inactive:
+            reason = "accounting.account_inactive"
+        else:
+            continue
+        issues.append(LineIssue(reason, index, "account_id"))
+    return issues
+
+
 class JournalService:
     def __init__(self, session: AsyncSession) -> None:
         self.session = session
@@ -159,6 +191,30 @@ class JournalService:
             )
             resolved = await self._resolve(company_id, lines)
             return await self._write(journal, company.timezone, resolved)
+
+    async def post_draft(self, journal_id: UUID, *, expected_version: int) -> Journal:
+        """Posting draft tersimpan (jurnal manual). Akses diperiksa pemanggil. Baris dikunci lebih
+        dulu, jadi yang diposting persis versi yang dilihat pemanggil."""
+        async with _all_or_nothing(self.session):
+            journal = await self._locked(journal_id)
+            company = await CompanyService(self.session).get(journal.company_id)
+            if journal.version != expected_version:
+                raise VersionConflict()
+            if journal.status != "draft":
+                raise RecordPostedLocked()
+            ensure_manual(journal)
+            lines = await self._lines(journal)
+            if len(lines) < 2:
+                raise RecordLinesInvalid([LineIssue("accounting.entries_too_few")])
+            if sum(line.debit for line in lines) != sum(line.credit for line in lines):
+                raise RecordLinesInvalid([LineIssue("accounting.unbalanced")])
+            await ensure_period_open(self.session, company.id, journal.entry_date)
+            await company_lock(self.session, ACCOUNTS, company.id, shared=True)
+            rows = [(index, line.account_id) for index, line in enumerate(lines)]
+            if issues := await account_issues(self.session, company.id, rows):
+                raise RecordLinesInvalid(issues)
+            await self._number(journal, company.timezone)
+            return journal
 
     async def reverse(self, journal_id: UUID, on: date, memo: str | None = None) -> Journal:
         """Jurnal balik bertanggal `on`: debit dan kredit ditukar persis. Akun yang kini nonaktif
@@ -229,15 +285,22 @@ class JournalService:
                 )
             )
         await self.session.flush()
+        await self._number(journal, timezone)
+        return journal
+
+    async def _number(self, journal: Journal, timezone: str) -> None:
+        """Nomor dari seri, lalu satu UPDATE yang memposting."""
         # Siang hari di zona perusahaan: periode seri mengikuti tanggal jurnal, bukan hari ini.
         at = datetime.combine(journal.entry_date, time(12), ZoneInfo(timezone))
-        number = await NumberingService(self.session).next_number(
-            DOC_TYPE, journal.company_id, at=at
-        )
+        try:
+            number = await NumberingService(self.session).next_number(
+                DOC_TYPE, journal.company_id, at=at
+            )
+        except SeriesUnavailable as exc:
+            raise JournalSeriesMissing(DOC_TYPE) from exc
         journal.status, journal.number = "posted", number
         journal.posted_at, journal.posted_by = datetime.now(UTC), current_user_id()
         await self.session.flush()
-        return journal
 
     async def _locked(self, journal_id: UUID) -> Journal:
         """Dikunci sampai transaksi selesai, supaya dua pembalikan tidak berjalan bersamaan."""
@@ -274,6 +337,7 @@ class JournalService:
                 JournalLine.journal_id == journal.id,
                 JournalLine.deleted_at.is_(None),
             )
-            .order_by(JournalLine.position)
+            .order_by(JournalLine.position, JournalLine.id)
+            .execution_options(populate_existing=True)
         )
         return (await self.session.scalars(stmt)).all()

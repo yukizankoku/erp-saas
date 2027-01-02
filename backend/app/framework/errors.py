@@ -262,6 +262,30 @@ _MESSAGES: dict[str, dict[str, tuple[str, str]]] = {
         "id": ("Jurnal belum diposting", "Hanya jurnal terposting yang bisa dibalik."),
         "en": ("Journal not posted", "Only a posted journal can be reversed."),
     },
+    "accounting.journal_has_source": {
+        "id": (
+            "Jurnal dari dokumen lain",
+            "Jurnal ini dibuat oleh dokumen lain atau merupakan jurnal balik, jadi tidak bisa "
+            "diubah atau dibalik di sini.",
+        ),
+        "en": (
+            "Journal from another document",
+            "This journal comes from another document or is a reversal, so it cannot be changed "
+            "or reversed here.",
+        ),
+    },
+    "accounting.series_missing": {
+        "id": (
+            "Seri nomor jurnal belum ada",
+            "Buat dulu seri penomoran aktif dengan jenis dokumen accounting.journal di menu "
+            "Penomoran Dokumen.",
+        ),
+        "en": (
+            "No journal number series",
+            "Create an active number series for document type accounting.journal in Document "
+            "Numbering first.",
+        ),
+    },
     "accounting.reversal_of_reversal": {
         "id": ("Jurnal balik", "Jurnal balik tidak bisa dibalik. Buat jurnal baru."),
         "en": ("Reversal journal", "A reversal cannot be reversed. Create a new journal."),

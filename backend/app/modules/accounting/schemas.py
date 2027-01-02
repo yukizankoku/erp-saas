@@ -10,7 +10,8 @@ from pydantic import AfterValidator, BaseModel, StringConstraints
 from app.core.plain_name import NO_NAME, plain_name
 from app.framework.resource_schemas import CleanInput
 from app.modules.accounting.account_templates import TemplateKey
-from app.modules.accounting.models import REASON_MAX
+
+REASON_MAX = 500
 
 
 class TemplateInstall(CleanInput):
@@ -22,7 +23,7 @@ class TemplateInstalled(BaseModel):
     created: int
 
 
-def _readable(reason: str) -> str:
+def readable(reason: str) -> str:
     """Alasan masuk log audit yang tidak bisa diperbaiki, jadi harus terbaca apa adanya: ada huruf
     atau angka, tanpa karakter tersembunyi atau pembalik arah teks."""
     if any(unicodedata.category(c) in ("Cc", "Cf") and c not in "\r\n\t" for c in reason):
@@ -58,5 +59,5 @@ class PeriodReopen(CleanInput):
     reason: Annotated[
         str,
         StringConstraints(strip_whitespace=True, min_length=1, max_length=REASON_MAX),
-        AfterValidator(_readable),
+        AfterValidator(readable),
     ]

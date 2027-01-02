@@ -24,9 +24,18 @@ from sqlalchemy.orm import Mapped, mapped_column
 
 from app.core.db import Base
 from app.framework.record import NOT_DELETED, BaseRecord, tenant_fk, tenant_fk_column
+from app.framework.ui_meta import (
+    ActionUI,
+    Endpoints,
+    FieldUI,
+    LinesUI,
+    ModelUI,
+    StateUI,
+    WorkflowUI,
+)
+from app.modules.accounting import journal_schemas
 from app.modules.accounting.generated import models as _generated_models  # noqa: F401 - target FK
-
-REASON_MAX = 500
+from app.modules.accounting.schemas import REASON_MAX
 
 
 class PeriodLock(BaseRecord, Base):
@@ -76,6 +85,53 @@ class Journal(BaseRecord, Base):
     __recycle_children__ = ("accounting_journal_lines",)
     __posted_statuses__ = frozenset({"posted"})
     __document_links__ = ("reversal_of_id",)
+    # Bukan sumber daya terdaftar (tanpa `code`); `__ui__` untuk grammar daftar dan metadata.
+    __ui__: ClassVar[ModelUI] = ModelUI(
+        key="accounting.journal",
+        read_schema=journal_schemas.JournalRead,
+        create_schema=journal_schemas.JournalCreate,
+        update_schema=journal_schemas.JournalUpdate,
+        endpoints=Endpoints(base="/accounting/journals"),
+        title_field="number",
+        list_columns=("number", "entry_date", "memo", "status"),
+        searchable=("number", "memo"),
+        sortable=("number", "entry_date"),
+        filterable=("company_id", "entry_date", "number", "status", "source_type"),
+        fields={
+            "company_id": FieldUI(ref="org.company"),
+            "memo": FieldUI(widget="textarea"),
+            "source_id": FieldUI(hidden=True),
+            "source_event": FieldUI(hidden=True),
+            "reversal_of_id": FieldUI(hidden=True),
+            "posted_by": FieldUI(hidden=True),
+        },
+        workflow=WorkflowUI(
+            field="status",
+            states=(
+                StateUI("draft", "enum.accounting.journal.status.draft"),
+                StateUI("posted", "enum.accounting.journal.status.posted", "success", locked=True),
+            ),
+            actions=(
+                ActionUI(
+                    "post",
+                    "accounting.journal.approve",
+                    ("draft",),
+                    "posted",
+                    risky=True,
+                    endpoint="post",
+                ),
+            ),
+        ),
+        lines=LinesUI(
+            table="accounting_journal_lines",
+            input_schema=journal_schemas.JournalLineIn,
+            read_schema=journal_schemas.JournalLineRead,
+            fields={"account_id": FieldUI(ref="accounting.account")},
+            min=2,
+            totals=("debit", "credit"),
+            balanced=True,
+        ),
+    )
     __table_args__ = (
         tenant_fk("companies", "company_id", ondelete="RESTRICT"),
         UniqueConstraint("tenant_id", "company_id", "id"),
@@ -117,6 +173,8 @@ class Journal(BaseRecord, Base):
         ),
         Index("ix_accounting_journals_reversal_of_id", "tenant_id", "company_id", "reversal_of_id"),
         Index("ix_accounting_journals_entry_date", "tenant_id", "company_id", "entry_date"),
+        Index("ix_accounting_journals_status", "tenant_id", "company_id", "status", "entry_date"),
+        Index("ix_accounting_journals_source_type", "tenant_id", "source_type"),
         CheckConstraint("status IN ('draft', 'posted')", name="status"),
         CheckConstraint(
             "(status = 'posted' AND number IS NOT NULL AND posted_at IS NOT NULL "
